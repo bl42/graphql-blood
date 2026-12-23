@@ -277,7 +277,9 @@ priv fn resolve_object(parent: str, source: std.json.Value, plan: Vec<Selection>
     "{${std.text.join(entries, ",")}}"
 }
 
-priv fn dispatch(schema: Schema, request: Request) -> Response needs { Resolver } fails { Rejection } {
+priv struct Plan { root: str, fields: Vec<Selection> }
+
+priv fn validate_request(schema: Schema, request: Request) -> Plan fails { Rejection } {
     if request.query.len() > 65536 { fail Rejection { message: "Operation too large.", status: 413 } }
     let operations = parse(request.query) catch {
         SyntaxError { message } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED" },
@@ -289,15 +291,21 @@ priv fn dispatch(schema: Schema, request: Request) -> Response needs { Resolver 
     let values = bind_variables(op, request.variables)?
     let remaining: u64 = 1048576
     let plan = prepare(schema, op.kind, op.fields, op.variables, values, mut remaining)?
-    let errors: Vec<str> = []
-    let path: Vec<str> = []
-    let data = resolve_object(op.kind, .Null, plan, mut path, mut errors)
+    Plan { root: op.kind, fields: plan }
+}
+
+priv fn response(data: str, errors: Vec<str>) -> Response {
     let extra = if errors.is_empty() { "" } else { ",\"errors\":[${std.text.join(errors, ",")}]" }
     Response { status: 200, body: "{\"data\":$data$extra}" }
 }
 
 pub fn execute(schema: Schema, request: Request) -> Response needs { Resolver } {
-    dispatch(schema, request) catch {
-        Rejection { message, code, status } => Response.error(status, message, code),
+    if schema.typed { return internal.invalid_schema() }
+    let plan = validate_request(schema, request) catch {
+        Rejection { message, code, status } => return Response.error(status, message, code),
     }
+    let errors: Vec<str> = []
+    let path: Vec<str> = []
+    let data = resolve_object(plan.root, .Null, plan.fields, mut path, mut errors)
+    response(data, errors)
 }

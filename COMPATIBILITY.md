@@ -15,6 +15,20 @@ Baseline: [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api
 
 ## Design notes
 
+On `main` after 0.0.1, [typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. HTTP request arrays remain unsupported. Manual `graphql.serve` adds `SchemaError` to its failure row.
+
+### Apollo Server test correspondence
+
+The [native field tests](fields_tests.blood) adapt behaviors from Apollo Server commit `cd0a9644dd180c4b3b5b946a94338d4195be902a`. Run `blood test -k Apollo` without a JS runtime.
+
+| Upstream test group | Blood coverage |
+| --- | --- |
+| [runQuery: context, variables, operation name and field resolver](https://github.com/apollographql/apollo-server/blob/cd0a9644dd180c4b3b5b946a94338d4195be902a/packages/server/src/__tests__/runQuery.test.ts#L211-L298) | Select the named operation, coerce a variable into a child argument, combine a stored field with a computed child and request context. Blood registers custom fields by coordinate. |
+| [executeOperation: parsing, validation, variable errors and context](https://github.com/apollographql/apollo-server/blob/cd0a9644dd180c4b3b5b946a94338d4195be902a/packages/server/src/__tests__/ApolloServer.test.ts#L577-L720) | Check error categories, HTTP 400 on invalid variables, zero resolver effects on rejection, and isolated context through two HTTP requests. |
+| [Error details](https://github.com/apollographql/apollo-server/blob/cd0a9644dd180c4b3b5b946a94338d4195be902a/packages/server/src/__tests__/ApolloServer.test.ts#L516-L560) | Check the complete public error, alias/index path and unaffected data. Blood uses explicit domain error projection. |
+
+The comparisons cover observable behavior. JavaScript AST input, `rootValue` callbacks, plugin hooks, debug stacks, compound input objects and source locations are outside this suite.
+
 The [Apollo integration testing guide](https://www.apollographql.com/docs/apollo-server/testing/testing) exercises operations through the request pipeline. Here `execute` returns the wire status and JSON body, so assertions can cover the public result without a socket. HTTP tests additionally use Blood's `http.call_req` to exercise routing and content types. See [Apollo error handling](https://www.apollographql.com/docs/apollo-server/data/errors) for the reference error categories. Error wording, status choices and validation order may differ.
 
 The parser and schema routines have no host effects. `prepare` checks the selected operation before any mutation resolver runs. `Resolver` is a Blood service, and `Properties` is one possible implementation. On the development branch, resolvers can depend on `Context` directly. The HTTP handler binds request-specific providers before execution. The effect boundary allows test layers and production layers to share the same execution path. See Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), [HTTP package](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/http), `blood guide effects`, `blood guide packages`, and `blood guide testing`.
@@ -27,7 +41,7 @@ blood test --engine native --release
 blood test --engine native --guard
 blood test --seeds 64
 blood check
-blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
+blood lint api.blood fields.blood typed.blood fields_tests.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
 blood build greetings.main -o .blood/greetings
 bash scripts/consumer.sh
 ```

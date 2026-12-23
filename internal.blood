@@ -1,7 +1,36 @@
 namespace graphql.internal
 
 /// Runtime helpers referenced by code generated in downstream packages.
-pub struct Draft { priv fields: Vec<graphql.Definition> }
+pub struct Draft { priv fields: Vec<graphql.Definition>, priv batches: Vec<str> = [] }
+
+pub trait Derived {}
+
+pub fn store<T: Derived>() -> Vec<T> { [] }
+
+pub fn retain<T: Derived + std.Clone>(mut values: Vec<T>, value: T) -> std.json.Value {
+    let id = values.len()
+    values.push(value.clone())
+    std.json.Value.from_u64(id)
+}
+
+pub fn index(call: graphql.Call) -> u64 { call.source.as_u64() ?? 0 }
+pub fn snapshot<T: std.Clone>(value: T) -> T { value.clone() }
+
+pub struct Items { priv values: Vec<std.json.Value> = [] }
+pub fn items() -> Items { Items {} }
+pub fn append(mut items: Items, value: std.json.Value) { items.values.push(value.clone()) }
+pub fn array(items: Items) -> std.json.Value {
+    let values = std.buf.new<std.json.Value>()
+    for v in items.values { values.push(v.clone()) }
+    .List { items: values }
+}
+pub fn absent() -> std.json.Value { .Null }
+
+pub fn batch(mut draft: Draft, key: str) { draft.batches.push(key.clone()) }
+
+pub fn finish_typed(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
+    graphql.typed_schema(move draft.fields, move draft.batches)?
+}
 
 pub fn empty() -> Draft { Draft { fields: [] } }
 

@@ -23,7 +23,7 @@ jobs:
       - run: blood test --engine native --guard
       - run: blood test --seeds 64
       - run: blood check
-      - run: blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
+      - run: blood lint api.blood fields.blood typed.blood fields_tests.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
       - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
       - name: Exercise the generated HTTP listener
         run: |
@@ -34,4 +34,7 @@ jobs:
             -H 'Content-Type: application/json' -d '{"query":"{hello}"}' \
             http://127.0.0.1:4000/graphql)
           test "$body" = '{"data":{"hello":"Hello, world!"}}'
+          nested=$(curl -fsS --max-time 5 -H 'Content-Type: application/json' \
+            -d '{"query":"{posts{author{name}}}"}' http://127.0.0.1:4000/graphql)
+          test "$nested" = '{"data":{"posts":[{"author":{"name":"Ada"}},{"author":{"name":"Lin"}}]}}'
       - run: bash scripts/consumer.sh

@@ -2,6 +2,8 @@ namespace graphql
 
 pub struct Schema {
     priv fields: Vec<Definition>,
+    priv typed: bool = false,
+    priv batches: Vec<str> = [],
 }
 
 pub struct Definition {

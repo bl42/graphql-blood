@@ -1,7 +1,8 @@
 namespace graphql
 
 /// GraphQL projection is independent of JSON rename and omission policies.
-@deriver(derive_output, uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put])
+@deriver(derive_output, outputs: ["default", "impl graphql.internal.Derived for {T}"],
+    uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put, internal.Derived])
 pub trait Output {
     fn project(value: Self) -> std.json.Value
 }
@@ -58,7 +59,11 @@ pub fn derive_output(s: std.meta.Schema) -> std.meta.DerivePlan {
         let finish = invoke(mut b, std.meta.declared_use(s, "std.json.ObjectBuilder.finish")?, [std.meta.CallArg { convention: .Move, value: object }])
         let block = std.meta.block_tail(mut b, stmts, finish)
         let body = std.meta.let_expr(mut b, "object", ty, init, block)
-        std.meta.emit(b, [std.meta.ImplFn { name: "project", overflow: .Default, body }])
+        let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+        std.meta.items(b, [
+            .Impl { trait_def: s.trait_def, self_type: target, fns: [std.meta.ImplFn { name: "project", overflow: .Default, body }] },
+            .Impl { trait_def: std.meta.declared_use(s, "graphql.internal.Derived")?, self_type: target, fns: [] },
+        ])
     } catch {
         std.meta.Refused { field, reason } => .Refuse { field, reason },
     }

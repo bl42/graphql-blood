@@ -1,0 +1,368 @@
+namespace graphql
+
+@derive(Output)
+priv struct Article { pub title: str, priv writer: str }
+@derive(Output)
+priv struct Writer { pub name: str }
+@derive(Output)
+priv struct Reply { pub text: str, priv writer: str }
+@derive(Output)
+priv struct Page { pub posts: Vec<Option<Article>> }
+
+priv struct Redacted { pub text: str }
+impl Output for Redacted {
+    fn project(value: Self) -> std.json.Value {
+        let object = std.json.object()
+        object.push("text", .Str("hidden"))
+        object.finish()
+    }
+}
+
+@derive(Copy)
+priv enum LookupError { Denied, Offline }
+impl Error for LookupError {
+    fn public_error(e: Self) -> FieldError {
+        FieldError { message: "Unavailable", code: "FORBIDDEN" }
+    }
+}
+
+priv service Trace {
+    fn add(event: str)
+    fn list() -> Vec<str>
+}
+priv layer Trace.Test: Trace {
+    let events: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn add(event: str) { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.push(event.clone()) }) }
+    fn list() -> Vec<str> { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.clone() }) }
+}
+
+@derive(Api)
+priv service Journal {
+    @query
+    fn page() -> Page
+    @query
+    fn strict() -> Vec<Article>
+    @query
+    fn matrix() -> Vec<Vec<Option<Article>>>
+    @field
+    fn author(parent: Article) -> Writer fails { LookupError }
+    @field
+    fn replies(parent: Article, limit: Option<i32>) -> Vec<Reply>
+    @field(name: "author", batch: true)
+    fn writers(parents: Vec<Reply>) -> Vec<Result<Option<Writer>, LookupError>> fails { LookupError }
+    @field
+    fn related(parent: Article) -> Option<Article>
+    @field
+    fn note(parent: Article) -> Redacted
+    @mutation
+    fn publish(title: str) -> Article
+}
+
+priv fn articles() -> Vec<Option<Article>> {
+    [.Some(Article { title: "One", writer: "A" }), .None, .Some(Article { title: "Two", writer: "B" })]
+}
+
+priv layer Journal.Test: Journal needs { Trace, Context } {
+    fn page() -> Page {
+        Trace.add("page")
+        Page { posts: articles() }
+    }
+    fn strict() -> Vec<Article> { [Article { title: "Two", writer: "B" }] }
+    fn matrix() -> Vec<Vec<Option<Article>>> { [articles(), [], articles()] }
+    fn author(parent: Article) -> Writer fails { LookupError } {
+        Trace.add("author:${parent.writer}")
+        if Context.get("denied") is .Some(.Str(parent_id)) && parent_id == parent.writer { fail .Denied }
+        let viewer = (Context.get("viewer") ?? .Null).as_str() ?? "reader"
+        Writer { name: "$viewer:${parent.writer}" }
+    }
+    fn replies(parent: Article, limit: Option<i32>) -> Vec<Reply> {
+        let n = limit ?? 2
+        Trace.add("replies:${parent.title}:$n")
+        let result: Vec<Reply> = []
+        if n > 0 { result.push(Reply { text: "first", writer: parent.writer.clone() }) }
+        if n > 1 { result.push(Reply { text: "second", writer: "A" }) }
+        result
+    }
+    fn writers(parents: Vec<Reply>) -> Vec<Result<Option<Writer>, LookupError>> fails { LookupError } {
+        Trace.add("batch:${parents.len()}")
+        if Context.get("offline").is_some() { fail .Offline }
+        if Context.get("short").is_some() { return [] }
+        let items: Vec<Result<Option<Writer>, LookupError>> = []
+        for p in parents {
+            if Context.get("denied") is .Some(.Str(id)) && p.writer == id { items.push(.Err(.Denied)) }
+            else if p.writer.is_empty() { items.push(.Ok(.None)) }
+            else { items.push(.Ok(.Some(Writer { name: p.writer.clone() }))) }
+        }
+        items
+    }
+    fn related(parent: Article) -> Option<Article> { .Some(parent.clone()) }
+    fn note(parent: Article) -> Redacted { Redacted { text: "private" } }
+    fn publish(title: str) -> Article {
+        Trace.add("publish:$title")
+        Article { title: title.clone(), writer: title.clone() }
+    }
+}
+
+// Native adaptations of Apollo Server's executeOperation and runQuery cases.
+// See COMPATIBILITY.md for the upstream revision and scope of the comparison.
+test "Apollo runQuery selects the named operation and passes variables to nested fields" {
+    let doc = r#"query Other { page { posts { title } } }
+                 query Feed($count: Int!) { strict { replies(limit:$count) { text } } }"#
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let result = Journal.execute(Request { query: doc.clone(), operation_name: "Feed", variables: std.json.Value.parse(r#"{"count":1}"#)? })
+        assert result.status == 200
+        assert result.body == r#"{"data":{"strict":[{"replies":[{"text":"first"}]}]}}"#
+        assert std.text.join(Trace.list(), ",") == "replies:Two:1"
+        let ambiguous = Journal.execute(Request { query: doc.clone() })
+        assert ambiguous.body.contains("OPERATION_RESOLUTION_FAILURE")
+    }
+}
+
+test "Apollo executeOperation rejects missing, null and wrongly typed variables with 400" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        for vars in ["{}", r#"{"n":null}"#, r#"{"n":"1"}"#] {
+            let response = Journal.execute(Request {
+                query: r#"query Feed($n:Int!){page{posts{replies(limit:$n){text}}}}"#,
+                variables: std.json.Value.parse(vars)?,
+            })
+            assert response.status == 400
+            assert response.body.contains("BAD_USER_INPUT")
+            assert !response.body.contains(r#""data":"#)
+        }
+        assert Trace.list().is_empty()
+    }
+}
+
+test "Apollo executeOperation distinguishes syntax and validation failures before execution" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let syntax = Journal.execute(Request { query: "{" })
+        assert syntax.status == 400 && syntax.body.contains("GRAPHQL_PARSE_FAILED")
+        let validation = Journal.execute(Request { query: "{page{posts{missing @skip(if:true)}}}" })
+        assert validation.status == 400 && validation.body.contains("GRAPHQL_VALIDATION_FAILED")
+        assert Trace.list().is_empty()
+    }
+}
+
+test "Apollo runQuery custom child resolver sees request context alongside default stored fields" {
+    let context = std.json.Value.parse(r#"{"viewer":"guest"}"#)?
+    provide { Context.Fixed(context), Trace.Test, Journal.Test } {
+        let response = Journal.execute(Request { query: "{ strict { __typename title author { name } } }" })
+        assert response.body == r#"{"data":{"strict":[{"__typename":"Article","title":"Two","author":{"name":"guest:B"}}]}}"#
+    }
+}
+
+test "Apollo execution failures expose only mapped errors and retain partial data" {
+    let context = std.json.Value.parse(r#"{"denied":"B"}"#)?
+    provide { Context.Fixed(context), Trace.Test, Journal.Test } {
+        let result = Journal.execute(Request { query: "{page{posts{author{name}}}}" })
+        assert result.status == 200
+        let body = std.json.Value.parse(result.body)?
+        assert body.get("data")?.get("page")?.get("posts")?.at(0)?.encode() == r#"{"author":{"name":"reader:A"}}"#
+        assert body.get("errors")?.encode() == r#"[{"message":"Unavailable","path":["page","posts",2,"author"],"extensions":{"code":"FORBIDDEN"}}]"#
+    }
+}
+
+priv layer FeedHandler: HttpHandler {
+    fn run(req: http.Request, operation: Request) -> Response {
+        let ctx = std.json.object()
+        ctx.push("viewer", .Str(req.header("x-viewer") ?? "guest"))
+        let values = ctx.finish()
+        provide { Context.Fixed(values), Trace.Test, Journal.Test } { Journal.execute(operation) }
+    }
+}
+
+test "Apollo HTTP context is isolated across operations and clients cannot override it" {
+    provide { FeedHandler, HttpHandler.App } {
+        let doc = r#"{"query":"{strict{author{name}}}","context":{"viewer":"spoof"}}"#
+        let first = http.call_req(http.TestReq.post("/graphql").header("x-viewer", "Alice").body_json(doc))
+        let next = http.call_req(http.TestReq.post("/graphql").body_json(doc))
+        assert first.body_text()? == r#"{"data":{"strict":[{"author":{"name":"Alice:B"}}]}}"#
+        assert next.body_text()? == r#"{"data":{"strict":[{"author":{"name":"guest:B"}}]}}"#
+    }
+}
+
+test "stored list parents retain private IDs and share only request context" {
+    for viewer in ["alice", "bob"] {
+        let ctx = std.json.object()
+        ctx.push("viewer", .Str(viewer.clone()))
+        let values = ctx.finish()
+        provide { Context.Fixed(values), Trace.Test, Journal.Test } {
+            let result = Journal.execute(Request { query: "{ page { posts { author { name } } } }" })
+            assert result.body == "{\"data\":{\"page\":{\"posts\":[{\"author\":{\"name\":\"$viewer:A\"}},null,{\"author\":{\"name\":\"$viewer:B\"}}]}}}"
+        }
+    }
+}
+
+test "parent is not an argument and private keys fail validation before effects" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        for doc in ["{ page { posts { writer } } }", "{ page { posts { author(parent:1) { name } } } }"] {
+            assert Journal.execute(Request { query: doc.clone() }).status == 400
+        }
+        assert Trace.list().is_empty()
+    }
+}
+
+test "skips are lazy and cyclic relations complete only to requested depth" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: "{ strict { related { related { title } } author @skip(if:true) { name } } }" })
+        assert res.body == r#"{"data":{"strict":[{"related":{"related":{"title":"Two"}}}]}}"#
+        assert Trace.list().is_empty()
+    }
+}
+
+test "nested lists batch once per alias preserving duplicate IDs and gaps" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: "{ matrix { a:replies(limit:1){by:author{name}} b:replies(limit:2){by:author{name}} } }" })
+        let matrix = std.json.Value.parse(res.body)?.get("data")?.get("matrix")?
+        assert matrix.at(0)?.at(1)?.is_null()
+        assert matrix.at(1)?.len() == 0
+        assert matrix.at(2)?.at(2)?.encode() == r#"{"a":[{"by":{"name":"B"}}],"b":[{"by":{"name":"B"}},{"by":{"name":"A"}}]}"#
+        let batches = [event.clone() for event in Trace.list() if event.starts_with("batch:")]
+        assert batches.len() == 2 && batches.contains("batch:4") && batches.contains("batch:8")
+    }
+}
+
+test "non-null field errors preserve indices and bubble to nearest nullable parent" {
+    let ctx = std.json.Value.parse(r#"{"denied":"B"}"#)?
+    provide { Context.Fixed(ctx), Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: "{ page { feed:posts { by:author { name } } } }" })
+        assert res.body.contains(r#""path":["page","feed",2,"by"]"#)
+        assert res.body.contains(r#""feed":[{"by":{"name":"reader:A"}},null,null]"#)
+        let strict = Journal.execute(Request { query: "{ strict { author { name } } }" })
+        assert strict.body.contains(r#""data":null"#)
+        assert strict.body.contains("FORBIDDEN")
+    }
+}
+
+test "batch errors stay at the original paths and invalid lengths discard all results" {
+    for mode in [r#"{"short":true}"#, r#"{"offline":true}"#, r#"{"denied":"A"}"#] {
+        let ctx = std.json.Value.parse(mode)?
+        provide { Context.Fixed(ctx), Trace.Test, Journal.Test } {
+            let res = Journal.execute(Request { query: "{ page { posts { replies { by:author { name } } } } }" })
+            let body = std.json.Value.parse(res.body)?
+            assert body.get("errors")?.len() == (if mode.contains("denied") { 3 } else { 4 })
+            assert res.body.contains(r#""path":["page","posts",2,"replies",1,"by"]"#)
+            assert res.body.contains(if mode.contains("short") { "INTERNAL_SERVER_ERROR" } else { "FORBIDDEN" })
+        }
+    }
+}
+
+test "mutation descendants finish before the next write and root failures stop later writes" {
+    let ctx = std.json.Value.parse(r#"{"denied":"B"}"#)?
+    provide { Context.Fixed(ctx), Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: r#"mutation { a:publish(title:"A"){author{name}} b:publish(title:"B"){author{name}} c:publish(title:"C"){title} }"# })
+        assert res.body.contains(r#""data":null"#)
+        assert std.text.join(Trace.list(), ",") == "publish:A,author:A,publish:B,author:B"
+    }
+}
+
+test "computed schemas reject JSON-only execution before parsing or resolver effects" {
+    provide { Context.Empty, Trace.Test, Journal.Test, Journal.Resolver } {
+        let res = execute(Journal.schema()?, Request { query: "{" })
+        assert res.status == 500 && res.body.contains("INTERNAL_SERVER_ERROR")
+        let result = try Resolver.resolve(Call { name: "page", parent: "Query", source: .Null, args: .Null })
+        assert result.is_err()
+        assert Trace.list().is_empty()
+    }
+}
+
+test "computed fields preserve handwritten projection on uncomputed subtrees" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: "{strict{note{text}}}" })
+        assert res.body == r#"{"data":{"strict":[{"note":{"text":"hidden"}}]}}"#
+    }
+}
+
+test "manual listener refuses a computed graph before binding" {
+    provide { std.sys.Host, Context.Empty, Trace.Test, Journal.Test, Journal.Resolver } {
+        let schema = Journal.schema()?
+        let rejected = try {
+            serve(schema, 0)?
+            false
+        } catch {
+            SchemaError { .. } => true,
+            e => fail e,
+        }
+        assert rejected
+    }
+}
+
+test "no batch work for absent children or skipped aliases" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: "{ strict { replies(limit:0){author{name}} other: replies @include(if:false){author{name}} } }" })
+        assert res.body == r#"{"data":{"strict":[{"replies":[]}]}}"#
+        assert std.text.join(Trace.list(), ",") == "replies:Two:0"
+    }
+}
+
+@derive(Output)
+priv struct Link { priv key: str }
+
+@derive(Api)
+priv service Links {
+    @query
+    fn links() -> Vec<Link>
+    @field(batch: true)
+    fn next(parents: Vec<Link>, deny: bool) -> Vec<Result<Link, LookupError>>
+    @field
+    fn label(parent: Link) -> Option<str>
+}
+
+priv layer Links.Test: Links {
+    fn links() -> Vec<Link> { [Link { key: "a" }, Link { key: "" }, Link { key: "b" }] }
+    fn next(parents: Vec<Link>, deny: bool) -> Vec<Result<Link, LookupError>> {
+        let results: Vec<Result<Link, LookupError>> = []
+        for parent in parents {
+            if deny && !parent.key.is_empty() { results.push(.Err(.Denied)) }
+            else { results.push(.Ok(parent.clone())) }
+        }
+        results
+    }
+    fn label(parent: Link) -> Option<str> {
+        if parent.key.is_empty() { return .None }
+        .Some(parent.key.clone())
+    }
+}
+
+test "computed-only objects survive nested batch returns and nullable absence" {
+    provide { Links.Test } {
+        let res = Links.execute(Request { query: "{links{next(deny:false){label}}}" })
+        assert res.body == r#"{"data":{"links":[{"next":{"label":"a"}},{"next":{"label":null}},{"next":{"label":"b"}}]}}"#
+    }
+}
+
+test "batch records every returned failure even when the first nulls the root" {
+    provide { Links.Test } {
+        let res = Links.execute(Request { query: "{feed:links{by:next(deny:true){label}}}" })
+        let body = std.json.Value.parse(res.body)?
+        assert body.get("data")?.is_null()
+        assert body.get("errors")?.len() == 2
+        assert res.body.contains(r#""path":["feed",0,"by"]"#)
+        assert res.body.contains(r#""path":["feed",2,"by"]"#)
+    }
+}
+
+@derive(Output)
+priv struct Category { pub children: Vec<Category>, priv key: str }
+
+@derive(Api)
+priv service Tree {
+    @query
+    fn root() -> Category
+    @field
+    fn label(parent: Category) -> str
+}
+
+priv layer Tree.Test: Tree {
+    fn root() -> Category {
+        Category { key: "root", children: [Category { key: "leaf", children: [] }] }
+    }
+    fn label(parent: Category) -> str { parent.key.clone() }
+}
+
+test "stored children can share the same type as their computed parent" {
+    provide { Tree.Test } {
+        let result = Tree.execute(Request { query: "{root{children{label} label}}" })
+        assert result.body == r#"{"data":{"root":{"children":[{"label":"leaf"}],"label":"root"}}}"#
+    }
+}

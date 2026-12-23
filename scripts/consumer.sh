@@ -39,6 +39,12 @@ reject() {
 namespace consumer
 pub struct PrivateError {}
 pub struct Book { pub count: Option<Option<str>> }
+@derive(graphql.Output)
+pub struct Row { pub title: str, priv key: str }
+pub struct Custom { pub text: str }
+impl graphql.Output for Custom {
+    fn project(value: Self) -> std.json.Value { .Null }
+}
 @derive(graphql.Api)
 pub service Example {
     @graphql.query
@@ -62,3 +68,26 @@ for name in schema execute serve; do
     reject "priv fn $name() -> bool" "$name: Reserved"
 done
 reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'
+
+root_query=$'@graphql.query\n    fn row() -> Row\n    '
+bad_field() {
+    reject "${root_query}$1" "${2:-Invalid @graphql.field declaration}"
+}
+bad_field $'@graphql.field\n    fn missing() -> str'
+bad_field $'@graphql.field\n    fn name(parent: Option<Row>) -> str'
+bad_field $'@graphql.field\n    fn name(parent: Vec<Row>) -> str'
+bad_field $'@graphql.field\n    fn name(parent: str) -> str'
+bad_field $'@graphql.field\n    fn name(mut parent: Row) -> str'
+bad_field $'@graphql.field\n    fn name(move parent: Row) -> str'
+bad_field $'@graphql.field(name: "title")\n    fn name(parent: Row) -> str' 'Field collides with stored data'
+bad_field $'@graphql.field\n    fn key(parent: Row) -> str' 'Field collides with stored data'
+bad_field $'@graphql.field\n    fn name(parent: Row) -> str\n    @graphql.field(name: "name")\n    fn other(parent: Row) -> str' 'Duplicate computed field'
+bad_field $'@graphql.field(batch: true)\n    fn names(parents: Vec<Row>) -> Vec<str>'
+bad_field $'@graphql.field(batch: true)\n    fn names(parents: Vec<Row>) -> Vec<Result<str, PrivateError>> fails { graphql.FieldError }'
+bad_field $'@graphql.field(name: "__name")\n    fn name(parent: Row) -> str'
+bad_field $'@graphql.field(batch: false, batch: false)\n    fn name(parent: Row) -> str'
+bad_field $'@graphql.field(name: "x", name: "x")\n    fn name(parent: Row) -> str'
+bad_field $'@graphql.field(bulk: true)\n    fn name(parent: Row) -> str'
+bad_field $'@graphql.field\n    fn name(parent: Row) -> str fails { PrivateError }' 'no impl of `graphql.Error`'
+reject $'@graphql.field\n    fn name(parent: Row) -> str' 'Unreachable field parent'
+reject $'@graphql.query\n    fn custom() -> Custom\n    @graphql.field\n    fn label(parent: Custom) -> str' 'graphql.internal.Derived'

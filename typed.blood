@@ -1,0 +1,191 @@
+namespace graphql
+
+/// Generated layers keep their typed stores local to a single invocation.
+pub service Runner {
+    fn run(schema: Schema, request: Request) -> Response
+}
+
+pub fn typed_schema(move fields: Vec<Definition>, move batches: Vec<str>) -> Schema fails { SchemaError } {
+    let schema = Schema.new(move fields)?
+    schema.typed = true
+    schema.batches = batches
+    schema
+}
+
+pub fn wrong_resolver() -> std.json.Value fails { FieldError } {
+    fail FieldError { message: "Computed fields require typed execution" }
+}
+
+/// A response slot contains either a projected value or an index into a typed
+/// store. Only scalar leaves are encoded directly into the response.
+priv struct Slot {
+    parent: u64
+    key: str
+    output: str
+    source: std.json.Value = .Null
+    children: Vec<u64> = []
+    dead: bool = false
+}
+
+priv struct Task {
+    parent: str
+    field: Selection
+    parents: Vec<u64>
+}
+
+pub struct Frame {
+    priv slots: Vec<Slot> = []
+    priv stack: Vec<Task> = []
+    priv batches: Vec<str> = []
+    priv errors: Vec<str> = []
+    priv rejected: Option<Response> = .None
+    priv current: Option<Task> = .None
+    priv cursor: u64 = 0
+    priv end: u64 = 0
+    priv children: Vec<u64> = []
+}
+
+priv fn schedule(mut f: Frame, parent: str, fields: Vec<Selection>, parents: Vec<u64>) {
+    if parents.is_empty() { return }
+    for i in 0..fields.len() {
+        f.stack.push(Task { parent: parent.clone(), field: fields[fields.len() - 1 - i].clone(), parents: parents.clone() })
+    }
+}
+
+pub fn start(schema: Schema, request: Request) -> Frame {
+    let plan = validate_request(schema, request) catch {
+        Rejection { message, code, status } => return Frame { rejected: .Some(Response.error(status, message, code)) },
+    }
+    let f = Frame { batches: schema.batches.clone() }
+    f.slots.push(Slot { parent: 0, key: "", output: plan.root.clone() })
+    schedule(mut f, plan.root, plan.fields, [0])
+    f
+}
+
+priv fn live(slots: Vec<Slot>, index: u64) -> bool {
+    let i = index
+    while !slots[i].dead {
+        if i == 0 { return true }
+        i = slots[i].parent
+    }
+    false
+}
+
+priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
+    let reverse: Vec<str> = []
+    let i = index
+    let bubble = true
+    while i != 0 {
+        reverse.push(f.slots[i].key.clone())
+        if bubble {
+            f.slots[i].dead = true
+            bubble = f.slots[i].output.ends_with("!")
+        }
+        i = f.slots[i].parent
+    }
+    if bubble { f.slots[0].dead = true }
+    let path = [reverse[reverse.len() - 1 - j].clone() for j in 0..reverse.len()]
+    f.errors.push(problem(e.message, e.code, path))
+}
+
+priv fn attach(mut f: Frame, parent: u64, key: str, output: str, value: std.json.Value, error: Option<FieldError>) {
+    let i = f.slots.len()
+    f.slots[parent].children.push(i)
+    f.slots.push(Slot { parent, key: key.clone(), output: output.clone() })
+    if error is .Some(e) { invalidate(mut f, i, e); return }
+    if value.is_null() {
+        f.slots[i].dead = true
+        if output.ends_with("!") { invalidate(mut f, i, FieldError { message: "Cannot return null for a non-nullable field." }) }
+    } else if output.starts_with("[") {
+        if !value.is_array() { invalidate(mut f, i, FieldError { message: "Expected a list" }); return }
+        let item = output[1..output.len() - (if output.ends_with("!") { 2 } else { 1 })].clone()
+        for j in 0..value.len() { attach(mut f, i, "$j", item, value.at(j) ?? .Null, .None) }
+    } else {
+        f.slots[i].source = value.clone()
+        if !is_scalar(base_type(output)) { f.children.push(i) }
+    }
+}
+
+priv fn record(mut f: Frame, value: std.json.Value, error: Option<FieldError>) {
+    let .Some(t) = f.current else { return }
+    let parent = t.parents[f.cursor]
+    let key = std.json.encode(t.field.key)
+    let output = t.field.output.clone()
+    f.cursor += 1
+    attach(mut f, parent, key, output, value, error)
+}
+
+pub fn accept(mut f: Frame, value: std.json.Value) { record(mut f, value, .None) }
+
+pub fn item_error<E: Error>(mut f: Frame, e: E) { record(mut f, .Null, .Some(E.public_error(e))) }
+
+pub fn failed<E: Error>(mut f: Frame, e: E) {
+    let public = E.public_error(e)
+    while f.cursor < f.end { record(mut f, .Null, .Some(public.clone())) }
+}
+
+pub fn check_count<T>(mut f: Frame, results: Vec<T>) -> bool {
+    if results.len() == f.end - f.cursor { return true }
+    failed(mut f, FieldError { message: "Invalid batch result length" })
+    false
+}
+
+/// Finish a selection across all its parents before scheduling descendants.
+/// The stack keeps the next root mutation behind the entire previous subtree.
+pub fn advance(mut f: Frame) -> bool {
+    while true {
+        if f.current is .Some(t) {
+            while f.cursor < t.parents.len() && !live(f.slots, t.parents[f.cursor]) { f.cursor += 1 }
+            if f.cursor < t.parents.len() {
+                f.end = if f.batches.contains("${t.parent}.${t.field.name}") { t.parents.len() } else { f.cursor + 1 }
+                if t.field.name != "__typename" { return true }
+                let name = t.parent.clone()
+                accept(mut f, .Str(name))
+                continue
+            }
+            let fields = t.field.children.clone()
+            let parent = base_type(t.field.output)
+            let children = std.mem.take(mut f.children)
+            schedule(mut f, parent, fields, children)
+        }
+        let task = f.stack.pop() catch { NotFound { .. } => return false }
+        let parents = [p for p in task.parents if live(f.slots, p)]
+        task.parents = parents
+        f.current = .Some(task)
+        f.cursor = 0
+    }
+    false
+}
+
+pub fn current_call(f: Frame) -> Call {
+    let .Some(t) = f.current else { return Call { parent: "", name: "", source: .Null, args: .Null } }
+    Call { parent: t.parent.clone(), name: t.field.name.clone(), args: t.field.args.clone(), source: f.slots[t.parents[f.cursor]].source.clone() }
+}
+
+pub fn parents<T: std.Clone>(f: Frame, store: Vec<T>) -> Vec<T> {
+    let .Some(t) = f.current else { return [] }
+    let group: Vec<T> = []
+    for i in f.cursor..f.end {
+        let index = f.slots[t.parents[i]].source.as_u64() ?? 0
+        group.push(store[index].clone())
+    }
+    group
+}
+
+priv fn render(slots: Vec<Slot>, i: u64) -> str {
+    if slots[i].dead { return "null" }
+    let list = slots[i].output.starts_with("[")
+    if !list && is_scalar(base_type(slots[i].output)) { return slots[i].source.encode() }
+    let parts: Vec<str> = []
+    for child in slots[i].children {
+        let value = render(slots, child)
+        parts.push(if list { value.clone() } else { "${slots[child].key}:$value" })
+    }
+    let body = std.text.join(parts, ",")
+    if list { "[$body]" } else { "{$body}" }
+}
+
+pub fn finish_frame(f: Frame) -> Response {
+    if f.rejected is .Some(res) { return res.clone() }
+    response(render(f.slots, 0), f.errors)
+}

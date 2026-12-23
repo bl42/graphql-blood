@@ -57,3 +57,31 @@ test "HTTP context lasts one request" {
 test "manual schema errors are reported before serving" {
     assert (try graphql.Schema.new([])).is_err()
 }
+
+@derive(graphql.Output)
+pub struct Shelf { pub entries: Vec<Option<ResultRow>> }
+
+@derive(graphql.Api)
+pub service Catalog {
+    @graphql.query
+    fn shelf() -> Shelf
+    @graphql.field(name: "label", batch: true)
+    fn labels(parents: Vec<ResultRow>) -> Vec<Result<str, Denied>> fails { Denied }
+}
+
+pub layer Catalog.Live: Catalog {
+    fn shelf() -> Shelf {
+        Shelf { entries: [.Some(ResultRow { name: "A", tags: [], secret: "42" }), .None] }
+    }
+    fn labels(parents: Vec<ResultRow>) -> Vec<Result<str, Denied>> fails { Denied } {
+        if parents.len() != 1 || parents[0].secret != "42" { fail Denied {} }
+        [.Ok("available")]
+    }
+}
+
+test "downstream batch receives the private key beneath a stored nullable list" {
+    provide { Catalog.Live } {
+        let res = Catalog.execute(graphql.Request { query: "{shelf{entries{name label}}}" })
+        assert res.body == r#"{"data":{"shelf":{"entries":[{"name":"A","label":"available"},null]}}}"#
+    }
+}

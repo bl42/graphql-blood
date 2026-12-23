@@ -1,15 +1,31 @@
 namespace greetings
 
+@derive(graphql.Output)
+priv struct Post { pub title: str, priv author_id: str }
+
+@derive(graphql.Output)
+priv struct Author { pub name: str }
+
 @derive(graphql.Api)
 priv service Greetings {
     @graphql.query
     fn hello(name: Option<str>) -> str
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> Author
 }
 
 priv layer Greetings.Live: Greetings {
     fn hello(name: Option<str>) -> str {
         let who = name ?? "world"
         "Hello, $who!"
+    }
+    fn posts() -> Vec<Post> {
+        [Post { title: "First", author_id: "1" }, Post { title: "Second", author_id: "2" }]
+    }
+    fn author(parent: Post) -> Author {
+        Author { name: if parent.author_id == "1" { "Ada" } else { "Lin" } }
     }
 }
 
@@ -22,5 +38,12 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys
 test "greeting example defaults to world" {
     provide { Greetings.Live } {
         assert Greetings.execute(graphql.Request { query: "{hello}" }).body == r#"{"data":{"hello":"Hello, world!"}}"#
+    }
+}
+
+test "each post supplies its own author key" {
+    provide { Greetings.Live } {
+        let result = Greetings.execute(graphql.Request { query: "{posts{author{name}}}" })
+        assert result.body == r#"{"data":{"posts":[{"author":{"name":"Ada"}},{"author":{"name":"Lin"}}]}}"#
     }
 }

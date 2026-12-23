@@ -3,13 +3,18 @@ namespace graphql
 /// Only explicitly marked operations are exposed.
 pub trait query {}
 pub trait mutation {}
+pub trait field {}
 
 /// Derive a schema and a resolver layer from a typed service.
 @deriver(derive_api,
-    outputs: ["fn {T}.schema", "layer {T}.Resolver", "fn {T}.execute", "fn {T}.serve"],
+    outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve"],
     uses: [query, mutation, Schema, Resolver, Request, Response, execute, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
-        internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject])
+        internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
+        field, internal.store, internal.retain, internal.snapshot, internal.index, internal.Items, internal.items, internal.append,
+        internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
+        Runner, Frame, start, advance, current_call, parents, accept, failed, item_error, check_count, finish_frame,
+        wrong_resolver, serve_typed, Call, FieldError])
 pub trait Api {}
 
 priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: Vec<std.meta.Def>, depth: u64) -> str fails { std.meta.Refused } {
@@ -67,9 +72,13 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         fail std.meta.Refused { field: "", reason: "Apply graphql.Api to a service" }
     }
     if !mounts.is_empty() { fail std.meta.Refused { field: "", reason: "Service mounts are unsupported" } }
+    let computed = std.meta.declared_use(s, "graphql.field")?
+    for op in ops {
+        for attr in op.attrs {
+            if attr.by.id == computed.id { return typed_plan(s, ops)? }
+        }
+    }
     let b = std.meta.builder(s)
-    let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
-    let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
     let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
     let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
     let decode = std.meta.declared_use(s, "graphql.internal.decode")?
@@ -164,10 +173,21 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     arms.push(std.meta.arm(mut b, wildcard, missing))
     let key = invoke(mut b, std.meta.declared_use(s, "graphql.internal.key")?, [std.meta.read_arg(call)])
     let dispatch = std.meta.match_expr(mut b, key, arms)
+    let req = std.meta.param(mut b, 1)
+    let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute")?, [std.meta.read_arg(call), std.meta.read_arg(req)])
+    let runner = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: legacy })
+    api_items(s, move b, stmts, dispatch, runner, false)?
+}
+
+priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let service_info = std.meta.def_info(s, s.target)
+    let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
+    let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let call = std.meta.param(mut b, 0)
     let init = invoke(mut b, std.meta.declared_use(s, "graphql.internal.empty")?, [])
     let local = std.meta.local(mut b, "schema")
     let draft = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.internal.Draft")?, args: [] })
-    let finish = invoke(mut b, std.meta.declared_use(s, "graphql.internal.finish")?, [std.meta.CallArg { convention: .Move, value: local }])
+    let finish = invoke(mut b, std.meta.declared_use(s, if typed { "graphql.internal.finish_typed" } else { "graphql.internal.finish" })?, [std.meta.CallArg { convention: .Move, value: local }])
     let checked = propagate(mut b, finish)
     let block = std.meta.block_tail(mut b, stmts, checked)
     let body = std.meta.let_expr(mut b, "schema", draft, init, block)
@@ -175,26 +195,29 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let response = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Response")?, args: [] })
     let built = invoke(mut b, std.meta.emitted_def(0), [])
     let valid = propagate(mut b, built)
-    let run = invoke(mut b, std.meta.declared_use(s, "graphql.execute")?, [std.meta.read_arg(valid), std.meta.read_arg(call)])
+    let service = std.meta.declared_use(s, "graphql.Runner")?
+    let run = invoke(mut b, service, [std.meta.read_arg(valid), std.meta.read_arg(call)], [], "run")
     let invalid = invoke(mut b, std.meta.declared_use(s, "graphql.internal.invalid_schema")?, [])
     let any = std.meta.wild_pat(mut b)
     let rejected = std.meta.arm(mut b, any, invalid)
     let handled = std.meta.push_expr(mut b, .Try { body: run, arms: [rejected], pass_on: false })
-    let paired = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: handled })
+    let paired = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(2)], body: handled })
     let needs: Vec<std.meta.Ty> = [target]
     for name in ["std.sys.Net", "std.sys.Poll", "std.sys.Clock"] {
         needs.push(std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, name)?, args: [] }))
     }
     let port = std.meta.push_ty(mut b, .Scalar(.U16))
     let unit = std.meta.push_ty(mut b, .Unit)
-    let listen = invoke(mut b, std.meta.declared_use(s, "graphql.serve")?, [std.meta.read_arg(valid), std.meta.read_arg(call)])
+    let listen = invoke(mut b, std.meta.declared_use(s, "graphql.serve_typed")?, [std.meta.read_arg(valid), std.meta.read_arg(call)])
     let started = propagate(mut b, listen)
-    let server = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: started })
+    let server = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(2)], body: started })
     let items: Vec<std.meta.Item> = [
         .Fn { name: "${service_info.name}.schema", params: [], return_type: schema, needs: [], overflow: .Default, body },
         .Layer { name: "${service_info.name}.Resolver", params: [], needs: [target],
             target: .Some(std.meta.declared_use(s, "graphql.Resolver")?),
             ops: [std.meta.ImplFn { name: "resolve", overflow: .Default, body: dispatch }] },
+        .Layer { name: "${service_info.name}.Runner", params: [], needs: [target], target: .Some(service),
+            ops: [std.meta.ImplFn { name: "run", overflow: .Default, body: runner }] },
         .Fn { name: "${service_info.name}.execute", params: [
             std.meta.ParamSig { name: "request", ty: request, convention: .Read, attrs: [], refined: .None },
         ], return_type: response, needs: [target], overflow: .Default, body: paired },
@@ -202,7 +225,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
             std.meta.ParamSig { name: "port", ty: port, convention: .Read, attrs: [], refined: .None },
         ], return_type: unit, needs, overflow: .Default, body: server },
     ]
-    .Items { types: b.types, pats: b.pats, exprs: b.exprs, items }
+    std.meta.items(b, items)
 }
 
 @budget(max_steps: 12000000)

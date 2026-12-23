@@ -74,11 +74,50 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 `str`, `bool`, `i32` and `f64` map to `String!`, `Boolean!`, `Int!` and `Float!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Arguments use these types. Results may also include `@derive(graphql.Output)` structs. Use dedicated output structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood field names and empty values independently of `std.Json` policies.
 
-Mark each exposed operation with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](api_tests.blood).
+Mark roots with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](api_tests.blood).
+
+### Nested field resolvers
+
+The first parameter of `@graphql.field` receives the actual parent. For `{ posts { author { name } } }`, each call receives its own `Post`, including the private key. Clients cannot select `author_id` or supply `parent`.
+
+```blood
+@derive(graphql.Output)
+pub struct Post { pub title: str, priv author_id: str }
+@derive(graphql.Output)
+pub struct Author { pub name: str }
+
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> Author fails { graphql.FieldError }
+}
+
+pub layer Blog.Live: Blog needs { Posts, Authors } {
+    fn posts() -> Vec<Post> { Posts.list() }
+    fn author(parent: Post) -> Author fails { graphql.FieldError } {
+        Authors.require(parent.author_id)?
+    }
+}
+```
+
+`Posts` and `Authors` are application services. Bind them alongside `Blog.Live` and any request-specific viewer. Additional parameters after the parent become GraphQL arguments. Only selected relationships execute. See the [runnable example](examples/greetings/main.blood).
+
+For bulk reads, replace `author` with this signature in both the service and its layer (the annotation goes on the service only):
+
+```blood
+@graphql.field(name: "author", batch: true)
+fn authors(parents: Vec<Post>) -> Vec<Result<Author, graphql.FieldError>> fails { graphql.FieldError }
+```
+
+Return one result per input in order, preserving duplicates. A selected field batches across nested lists under the same root. Separate aliases get separate calls. A wrong result count fails the entire group. See the [field contract](docs/typed-fields.md) and [tests](fields_tests.blood).
+
+Use `Blog.execute` or `Blog.serve` for computed graphs. `Blog.schema()` supports inspection; the JSON-only `graphql.execute` and `graphql.serve` reject computed schemas. Direct `graphql.serve` callers must now handle `graphql.SchemaError`.
 
 ### Request-scoped HTTP
 
-For a fixed implementation, [the standalone example](examples/greetings/main.blood) uses `Greetings.serve(4000)?` to bind the resolver and validate the schema once at startup. `Greetings.execute` builds a fresh schema per call. For manual reuse, obtain `Greetings.schema()?` once and provide `Greetings.Resolver` around `graphql.execute`.
+For a fixed implementation, [the standalone example](examples/greetings/main.blood) uses `Greetings.serve(4000)?` to bind the resolver and validate the schema once at startup. `Greetings.execute` builds a fresh schema per call. For services without computed fields, you can also obtain `Greetings.schema()?` once and provide `Greetings.Resolver` around `graphql.execute`.
 
 To use `http` directly, **replace** the `deps` and `grants` above with this set. Blood requires a single grant path per dependency.
 

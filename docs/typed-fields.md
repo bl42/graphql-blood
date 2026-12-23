@@ -1,6 +1,6 @@
-# Typed field resolvers — proposed API
+# Typed field resolvers
 
-Design only, against `d7b559d` and Blood 0.0.19. The new annotations below are not in the package. Scope: typed computed fields for the existing query/mutation subset, including lists and request-scoped effects.
+Development branch, Blood 0.0.19. Scope: typed computed fields for the existing query/mutation subset, including lists and request-scoped effects. See the [working example](../examples/greetings/main.blood).
 
 ## Start with the application
 
@@ -73,7 +73,7 @@ For fixed dependencies `Blog.serve(port)?` still works. Layers outside `serve` l
 ## Execution contract
 
 1. Reuse the validated schema and `prepare` plan. Validate the entire selected operation, including skipped fields, before any resolver effects. Preserve existing size limits, duplicate response-key rejection, directive filtering, context and error mapping.
-2. Generate typed dispatch from the same service as the schema. Keep each actual parent alive through its selected children. A generated node enum and per-execution worklist are one viable implementation. Store owned values in the execution frame; borrow one parent for the duration of a call. Never round-trip the parent through JSON, put hidden keys in the projected result, or store a mutable current parent in context. Release frame state on success and failure. Traverse only the finite selection plan, even for cyclic schema relationships.
+2. The derive emits a runner with one local store per traversed type. The execution frame tracks indices into those stores, the response tree and a stack of pending selections. A single-parent method borrows the corresponding value. No private keys enter the projected JSON or request context. Owned parents stay alive until the operation finishes. Only the finite selection plan is traversed, even for cyclic schema relationships.
 3. Complete `Option` and `Vec` recursively. Null parents and empty lists have no child work. `__typename` needs no user call. Read selected stored fields from typed parents. Only selected computed occurrences invoke application methods. Independent aliases get independent coerced arguments, paths and results. Preserve response order and list indices. Finish each top-level mutation and its children before starting the next. No promise of sibling evaluation order. Do not run a later mutation if non-null failure already nullified the root.
 4. `Option<Author>.None` is successful absence. A failed lookup for `Author!` needs a mapped domain failure. Emit each failure once at its aliased path, bubble null through non-null wrappers to the nearest nullable slot and retain unaffected siblings. A missing projected key remains an internal field error. Never send raw domain diagnostics or parent contents to clients.
 5. For a graph with computed fields, `Blog.execute` and `Blog.serve` are the execution entry points. Both use the same typed completion path. `Blog.serve` builds once at startup; `Blog.execute` builds per call. No new schema-reuse method. Keep `Blog.schema()` for inspection and mark its sealed result as requiring typed execution. Keep the required generated `Blog.Resolver` symbol, but its JSON-only `resolve` always fails with an internal `FieldError` before touching application services.
@@ -98,7 +98,7 @@ For example, with a batch declaration for `Comment.author`, `posts { comments { 
 
 Record every already-returned item failure at its original response path before bubbling any nulls. A whole-call failure maps to every affected path. Keep those errors even if bubbling subsequently nulls the whole list. For `[Post!]!`, a batch with failures at indices 0 and 2 returns `data: null` and both paths. A sequential resolver may stop after index 0. Never invent errors for work that did not run. Equivalence requires identical data and equivalent mapped errors for evaluated occurrences, independent of error ordering or additional occurrences evaluated in the batch.
 
-## Acceptance before shipping
+## Verification
 
 - Compile and run as an external Blood dependency, including a stored wrapper containing `Vec<Option<Post>>`, a nested computed `Comment.author`, and two posts with different private keys sharing a viewer. Repeat with another viewer. Querying `author_id` or passing `parent:` must fail validation before any lookup.
 - For `feed: posts { by: author { name } }`, a denial at index 1 yields path `["feed",1,"by"]`, nulls only that post for `[Post]!`, and nulls `data` for `[Post!]!`. Verify nullable absence, nested lists, null parents, empty lists, partial errors and mutation ordering.
@@ -106,4 +106,4 @@ Record every already-returned item failure at its original response path before 
 - Compare single and batch results under the equivalence rule above. Prove one bulk call across the two nested comment lists above, including duplicate IDs and gaps, and correct indexed paths. Test wrong lengths, multiple errors under `[Post!]!`, per-item and whole-call failure, and no reuse across identities.
 - Compile refusals for every invalid signature, duplicate marker argument, name collision, unreachable parent, unmapped error and missing traversal marker. Exercise `Blog.execute`, real HTTP, request-scoped handlers, all three manual wiring failures and legacy execution with the updated `graphql.serve` failure row.
 
-**Evidence so far:** Blood 0.0.19 scratch tests passed for two typed parents sharing one viewer, a generated node enum dispatching typed operations with private keys, one derive emitting both projection and marker implementations, and a borrowed batch service returning per-item and whole-call failures. A handwritten projection without the marker failed type checking. A small deriver read the parent type, both annotation arguments and the `Result` type arguments. These are isolated language checks. Full generated traversal, end-to-end marker enforcement, scheduling and HTTP integration remain implementation gates.
+See [native execution tests](../fields_tests.blood), [external package tests](../scripts/consumer-tests.txt), [compiler refusal cases](../scripts/consumer.sh) and the [HTTP smoke test](../.github/workflows/test.yml). The executor is synchronous. The stores retain values for the whole operation and batch formation copies parents, so applications should bound list sizes and use compact output types.

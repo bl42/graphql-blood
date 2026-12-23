@@ -105,6 +105,17 @@ pub layer HttpHandler.App: http.App needs { HttpHandler } {
 /// Serve /graphql on loopback with the caller's resolver.
 pub fn serve(schema: Schema, port: u16)
     needs { Resolver, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
+    fails { std.sys.IoError, http.RouteConflict, SchemaError } {
+    if schema.typed { fail SchemaError { message: "Use the generated API to serve computed fields" } }
     provide { HttpHandler.Standalone(schema), HttpHandler.App } { http.serve(port)? }
+}
+
+priv layer HttpHandler.Typed(schema: Schema): HttpHandler needs { Runner } {
+    fn run(req: http.Request, operation: Request) -> Response { Runner.run(schema, operation) }
+}
+
+pub fn serve_typed(schema: Schema, port: u16)
+    needs { Runner, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    provide { HttpHandler.Typed(schema), HttpHandler.App } { http.serve(port)? }
 }
