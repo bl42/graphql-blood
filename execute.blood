@@ -75,8 +75,7 @@ priv struct Selection {
     key: str
     output: str
     declared: str
-    // Empty for abstract scopes, which cannot establish mutual exclusion.
-    object_scope: str
+    abstract_parent: bool
     args: std.json.Value
     children: Vec<Selection>
     included: bool
@@ -114,10 +113,11 @@ priv fn select_operation(ops: Vec<Operation>, name: str) -> u64 fails { Rejectio
 }
 
 priv fn validate_variables(schema: Schema, op: Operation) fails { Rejection } {
+    if op.variables.is_empty() { return }
     let names: Vec<str> = []
     // Ordinary argument compatibility implies the type is referenced. A
     // variable embedded in a custom scalar has no typed argument position.
-    let check_membership = !schema.codecs.is_empty() && !op.variables.is_empty()
+    let check_membership = !schema.codecs.is_empty()
     let available: Vec<str> = if check_membership { type_names(schema) } else { [] }
     for v in op.variables {
         let name = base_type(v.type_name)
@@ -285,8 +285,12 @@ priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Paramet
             if param.name == arg.name {
                 known = true
                 // §5.8.5: a OneOf member is a non-null position for variable use.
-                let expected = if one_of { "${param.type_name}!" } else { param.type_name.clone() }
-                if input_value(schema, arg.value, expected, vars, values, param.default_value.is_some())? is .Some(value) {
+                let parsed = if one_of {
+                    input_value(schema, arg.value, "${param.type_name}!", vars, values)?
+                } else {
+                    input_value(schema, arg.value, param.type_name, vars, values, param.default_value.is_some())?
+                }
+                if parsed is .Some(value) {
                     obj.push(arg.name, value)
                 } else if param.default_value is .Some(v) { obj.push(arg.name, v) }
             }
@@ -413,14 +417,14 @@ priv fn fragment_index(fragments: Vec<Fragment>, name: str) -> u64 fails { Rejec
 
 /// A group includes excluded fields until conflict validation is complete.
 /// Its first included occurrence determines its position in the response.
-priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, move object_scope: str, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
+priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, abstract_parent: bool, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
     for i in 0..plan.len() {
         if plan[i].key != field.alias { continue }
         if plan[i].name != field.name || !same_arguments(plan[i].inputs, field.arguments) ||
             !matching_wrappers(plan[i].declared, declared) || (plan[i].scalar && plan[i].declared != declared) {
             fail Rejection { message: "Conflicting fields for response key ${field.alias}." }
         }
-        if object_scope.is_empty() { plan[i].object_scope = "" }
+        if abstract_parent { plan[i].abstract_parent = true }
         if keep && !plan[i].included {
             plan[i].included = true
             plan[i].location = field.location
@@ -430,7 +434,7 @@ priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, dec
         return i
     }
     plan.push(Selection { location: field.location, directives: def.directives.clone(), name: field.name.clone(), key: field.alias.clone(), output: def.type_name.clone(),
-        declared: declared.clone(), object_scope, args, children: [], scalar: !field.selected, inputs: field.arguments.clone(), included: keep })
+        declared: declared.clone(), abstract_parent, args, children: [], scalar: !field.selected, inputs: field.arguments.clone(), included: keep })
     plan.len() - 1
 }
 
@@ -531,8 +535,7 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
             if size > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
             state.remaining -= size
         }
-        let scope = if parent == runtime { parent.clone() } else { "" }
-        let index = merge_field(mut plan, field, def, declared, move scope, move args, keep)?
+        let index = merge_field(mut plan, field, def, declared, parent != runtime, move args, keep)?
         if keep && argument_error.is_some() { plan[index].argument_error = argument_error }
         if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
         if field.selected {
@@ -618,23 +621,28 @@ priv fn matching_wrappers(left: str, right: str) -> bool {
     matching_wrappers(a[1..a.len()-1], b[1..b.len()-1])
 }
 
-priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>, exclusive: bool = false) fails { Rejection } {
+// The containing branches identify concrete parents. Nested selections can
+// converge on the same object even when the outer branches differ.
+priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>, different_parents: bool, exclusive: bool = false) fails { Rejection } {
     for a in left {
         for b in right {
             if a.key != b.key { continue }
-            let distinct = exclusive || (!a.object_scope.is_empty() && !b.object_scope.is_empty() && a.object_scope != b.object_scope)
+            let distinct = exclusive || (different_parents && !a.abstract_parent && !b.abstract_parent)
             if !distinct && (a.name != b.name || !same_arguments(a.inputs, b.inputs)) {
                 fail Rejection { message: "Conflicting fields for response key ${a.key}." }
             }
             if !matching_wrappers(a.declared, b.declared) || ((a.scalar || b.scalar) && a.declared != b.declared) {
                 fail Rejection { message: "Incompatible return types for ${a.key}." }
             }
-            compare_shapes(a.children, b.children, distinct)?
+            if a.scalar { continue }
+            let left_type = base_type(a.output)
+            let right_type = base_type(b.output)
+            compare_shapes(a.children, b.children, left_type != right_type, distinct)?
             for x in a.branches {
-                compare_shapes(x.fields, b.children, distinct)?
-                for y in b.branches { compare_shapes(x.fields, y.fields, distinct)? }
+                compare_shapes(x.fields, b.children, x.name != right_type, distinct)?
+                for y in b.branches { compare_shapes(x.fields, y.fields, x.name != y.name, distinct)? }
             }
-            for y in b.branches { compare_shapes(a.children, y.fields, distinct)? }
+            for y in b.branches { compare_shapes(a.children, y.fields, left_type != y.name, distinct)? }
         }
     }
 }
@@ -642,7 +650,7 @@ priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>, exclusive: b
 priv fn check_shapes(branches: Vec<Branch>) fails { Rejection } {
     for i in 0..branches.len() {
         for j in 0..i {
-            compare_shapes(branches[i].fields, branches[j].fields)?
+            compare_shapes(branches[i].fields, branches[j].fields, true)?
         }
     }
 }
