@@ -22,6 +22,31 @@ Package {
 EOF
 sed -n '/^namespace consumer$/,/^```$/p' "$root/README.md" | sed '/^```$/d' > main.blood
 blood pkg lock
+blood check
 result=$(blood run)
 echo "$result"
 test "$result" = '{"data":{"hello":"Hello, Blood!"}}'
+
+# Refuse malformed declarations at the derive boundary, before serving.
+reject() {
+    local declaration=$1 reason=$2
+    cat > main.blood <<EOF
+namespace consumer
+pub struct PrivateError {}
+@derive(graphql.Api)
+pub service Example {
+    fn ping() -> bool
+    $declaration
+}
+pub fn main() { let _ = Example.schema() }
+EOF
+    if blood check >diagnostic 2>&1; then
+        echo "Accepted invalid declaration: $declaration" >&2
+        exit 1
+    fi
+    grep -F "$reason" diagnostic || { cat diagnostic >&2; exit 1; }
+}
+reject 'fn count() -> u64' 'Use str, bool, i32, f64'
+reject 'fn x(id: Option<Option<str>>) -> str' 'Nested Option'
+reject 'fn data() -> str fails { PrivateError }' 'Map errors to graphql.FieldError'
+reject $'@graphql.mutation(typo: true)\n    fn save() -> bool' 'mutation takes no arguments'

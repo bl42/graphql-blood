@@ -83,7 +83,10 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         let sig = op.sig
         let parent = "Query"
         for attr in op.attrs {
-            if attr.by.id == marker.id { parent = "Mutation" }
+            if attr.by.id == marker.id {
+                if !attr.args.is_empty() { fail std.meta.Refused { field: sig.name.clone(), reason: "mutation takes no arguments" } }
+                parent = "Mutation"
+            }
         }
         if parent == "Query" { has_query = true }
         if !schema_name(sig.name) || sig.name == "schema" {
