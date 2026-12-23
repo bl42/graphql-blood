@@ -88,6 +88,7 @@ priv layer Journal.Test: Journal needs { Trace, Context } {
         if Context.get("offline").is_some() { fail .Offline }
         if Context.get("short").is_some() { return [] }
         let items: Vec<Result<Option<Writer>, LookupError>> = []
+        if Context.get("long").is_some() { items.push(.Ok(.Some(Writer { name: "wrong" }))) }
         for p in parents {
             if Context.get("denied") is .Some(.Str(id)) && p.writer == id { items.push(.Err(.Denied)) }
             else if p.writer.is_empty() { items.push(.Ok(.None)) }
@@ -235,14 +236,17 @@ test "non-null field errors preserve indices and bubble to nearest nullable pare
 }
 
 test "batch errors stay at the original paths and invalid lengths discard all results" {
-    for mode in [r#"{"short":true}"#, r#"{"offline":true}"#, r#"{"denied":"A"}"#] {
+    for mode in [r#"{"short":true}"#, r#"{"long":true}"#, r#"{"offline":true}"#, r#"{"denied":"A"}"#] {
         let ctx = std.json.Value.parse(mode)?
         provide { Context.Fixed(ctx), Trace.Test, Journal.Test } {
             let res = Journal.execute(Request { query: "{ page { posts { replies { by:author { name } } } } }" })
             let body = std.json.Value.parse(res.body)?
             assert body.get("errors")?.len() == (if mode.contains("denied") { 3 } else { 4 })
             assert res.body.contains(r#""path":["page","posts",2,"replies",1,"by"]"#)
-            assert res.body.contains(if mode.contains("short") { "INTERNAL_SERVER_ERROR" } else { "FORBIDDEN" })
+            if mode.contains("short") || mode.contains("long") {
+                assert res.body.contains("INTERNAL_SERVER_ERROR")
+                assert !res.body.contains(r#""name":"#)
+            } else { assert res.body.contains("FORBIDDEN") }
         }
     }
 }
@@ -305,11 +309,17 @@ priv service Links {
     @field(batch: true)
     fn next(parents: Vec<Link>, deny: bool) -> Vec<Result<Link, LookupError>>
     @field
+    fn single(parent: Link, deny: bool) -> Link fails { LookupError }
+    @field
     fn label(parent: Link) -> Option<str>
 }
 
 priv layer Links.Test: Links {
     fn links() -> Vec<Link> { [Link { key: "a" }, Link { key: "" }, Link { key: "b" }] }
+    fn single(parent: Link, deny: bool) -> Link fails { LookupError } {
+        if deny && !parent.key.is_empty() { fail .Denied }
+        parent.clone()
+    }
     fn next(parents: Vec<Link>, deny: bool) -> Vec<Result<Link, LookupError>> {
         let results: Vec<Result<Link, LookupError>> = []
         for parent in parents {
@@ -339,6 +349,22 @@ test "batch records every returned failure even when the first nulls the root" {
         assert body.get("errors")?.len() == 2
         assert res.body.contains(r#""path":["feed",0,"by"]"#)
         assert res.body.contains(r#""path":["feed",2,"by"]"#)
+    }
+}
+
+test "single and batch execution agree on data and on errors for evaluated parents" {
+    provide { Links.Test } {
+        for deny in ["true", "false"] {
+            let single = Links.execute(Request { query: "{links{by:single(deny:$deny){label}}}" })
+            let batch = Links.execute(Request { query: "{links{by:next(deny:$deny){label}}}" })
+            let left = std.json.Value.parse(single.body)?
+            let right = std.json.Value.parse(batch.body)?
+            assert left.get("data")?.encode() == right.get("data")?.encode()
+            if deny == "true" {
+                assert left.get("errors")?.len() == 1
+                assert left.get("errors")?.at(0)?.encode() == right.get("errors")?.at(0)?.encode()
+            } else { assert single.body == batch.body }
+        }
     }
 }
 

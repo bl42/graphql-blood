@@ -1,5 +1,10 @@
 namespace graphql.internal
 
+/// A generated layer pairs the validated schema with its execution strategy.
+pub service Runner {
+    fn run(schema: graphql.Schema, request: graphql.Request) -> graphql.Response
+}
+
 /// Runtime helpers referenced by code generated in downstream packages.
 pub struct Draft { priv fields: Vec<graphql.Definition>, priv batches: Vec<str> = [] }
 

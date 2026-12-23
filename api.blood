@@ -13,7 +13,7 @@ pub trait field {}
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
         field, internal.store, internal.retain, internal.snapshot, internal.index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
-        Runner, Frame, start, advance, current_call, parents, accept, failed, item_error, check_count, finish_frame,
+        internal.Runner, Frame, start, advance, current_call, parents, accept, failed, item_error, check_count, finish_frame,
         wrong_resolver, serve_typed, Call, FieldError])
 pub trait Api {}
 
@@ -195,7 +195,7 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
     let response = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Response")?, args: [] })
     let built = invoke(mut b, std.meta.emitted_def(0), [])
     let valid = propagate(mut b, built)
-    let service = std.meta.declared_use(s, "graphql.Runner")?
+    let service = std.meta.declared_use(s, "graphql.internal.Runner")?
     let run = invoke(mut b, service, [std.meta.read_arg(valid), std.meta.read_arg(call)], [], "run")
     let invalid = invoke(mut b, std.meta.declared_use(s, "graphql.internal.invalid_schema")?, [])
     let any = std.meta.wild_pat(mut b)

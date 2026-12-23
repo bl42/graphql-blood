@@ -110,12 +110,12 @@ pub fn serve(schema: Schema, port: u16)
     provide { HttpHandler.Standalone(schema), HttpHandler.App } { http.serve(port)? }
 }
 
-priv layer HttpHandler.Typed(schema: Schema): HttpHandler needs { Runner } {
-    fn run(req: http.Request, operation: Request) -> Response { Runner.run(schema, operation) }
+priv layer HttpHandler.Typed(schema: Schema): HttpHandler needs { internal.Runner } {
+    fn run(req: http.Request, operation: Request) -> Response { internal.Runner.run(schema, operation) }
 }
 
 pub fn serve_typed(schema: Schema, port: u16)
-    needs { Runner, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    needs { internal.Runner, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { std.sys.IoError, http.RouteConflict } {
     provide { HttpHandler.Typed(schema), HttpHandler.App } { http.serve(port)? }
 }

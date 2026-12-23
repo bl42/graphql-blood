@@ -1,10 +1,5 @@
 namespace graphql
 
-/// Generated layers keep their typed stores local to a single invocation.
-pub service Runner {
-    fn run(schema: Schema, request: Request) -> Response
-}
-
 pub fn typed_schema(move fields: Vec<Definition>, move batches: Vec<str>) -> Schema fails { SchemaError } {
     let schema = Schema.new(move fields)?
     schema.typed = true
