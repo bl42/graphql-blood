@@ -6,7 +6,7 @@ For an application using typed resolvers, queries, mutations and one JSON respon
 
 ## What we observed
 
-The [live comparison](../scripts/apollo-http.mjs) sends the same request to both listeners and checks status, response media type, data and ordered error codes. The same 29 cases matched **14/29** at [the baseline](https://github.com/bl42/graphql-blood/tree/3f7022eecf0e6ba0eb1121feed3fcdf51159b11e) and **29/29** after the HTTP fixes. The suite also prints two known differences separately:
+The [live comparison](../scripts/apollo-http.mjs) sends the same request to both listeners and checks status, response media type, data and ordered error codes. The same 29 cases matched **14/29** at [the baseline](https://github.com/bl42/graphql-blood/tree/3f7022eecf0e6ba0eb1121feed3fcdf51159b11e) and **29/29** after the HTTP fixes. A second set matched **500/500** combinations of two distinct media ranges and preference weights. The suite also prints two known differences separately:
 
 | Request | Blood | Apollo standalone |
 | --- | --- | --- |

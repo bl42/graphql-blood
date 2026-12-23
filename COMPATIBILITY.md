@@ -29,7 +29,7 @@ On `main` after 0.0.1, [typed computed fields](docs/typed-fields.md) support pri
 
 ### Apollo Server test correspondence
 
-The [Apollo Server 6.0.1 review](docs/apollo-server.md) compares both live listeners across 29 HTTP cases and records two differences separately. These checks cover a different surface from the native tests below.
+The [Apollo Server 6.0.1 review](docs/apollo-server.md) compares both live listeners across 29 HTTP cases and 500 `Accept` combinations, and records two differences separately. These checks cover a different surface from the native tests below.
 
 The [native field tests](graphql/fields_tests.blood) adapt behaviors from Apollo Server commit `cd0a9644dd180c4b3b5b946a94338d4195be902a`. Run `blood test -k Apollo` without a JS runtime.
 

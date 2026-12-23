@@ -73,9 +73,25 @@ const differences = [
   ['CORS preflight', ['OPTIONS', '/graphql', { origin: 'https://example.org', 'access-control-request-method': 'POST' }]],
 ]
 
-try {
+// Test both orders: an exact exclusion takes precedence over a wildcard,
+// and equal weights can leave the choice up to the client.
+function* acceptCases() {
+  const types = [json, gql, 'application/*', '*/*', 'text/plain']
+  const weights = ['', ';q=0', ';q=0.1', ';q=0.999', ';q=1']
+  for (const first of types) for (const second of types) {
+    if (first === second) continue
+    for (const a of weights) for (const b of weights) {
+      const accept = `${first}${a}, ${second}${b}`
+      yield [accept, post({ query }, { accept })]
+    }
+  }
+}
+
+async function compare(group, inputs) {
   let failures = 0
-  for (const [label, input] of cases) {
+  let count = 0
+  for (const [label, input] of inputs) {
+    count++
     const [actual, expected] = await Promise.all([send(blood, input), send(url, input)])
     try {
       assert.deepEqual(actual, expected)
@@ -84,11 +100,16 @@ try {
       console.error(label, JSON.stringify({ blood: actual, apollo: expected }))
     }
   }
-  console.log(`${cases.length - failures}/${cases.length} matching HTTP cases (status, media type, data and error codes)`)
+  console.log(`${count - failures}/${count} matching ${group} cases (status, media type, data and error codes)`)
+  if (failures) process.exitCode = 1
+}
+
+try {
+  await compare('HTTP', cases)
+  await compare('Accept', acceptCases())
   for (const [label, input] of differences) {
     console.log(label, JSON.stringify({ blood: await send(blood, input), apollo: await send(url, input) }))
   }
-  if (failures) process.exitCode = 1
 } finally {
   await server.stop()
 }
