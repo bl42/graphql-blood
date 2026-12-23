@@ -4,6 +4,27 @@ A native [Blood](https://github.com/anomalyco/blood) GraphQL server inspired by 
 
 **Experimental.** Since [0.0.1](https://github.com/bl42/graphql-blood/tree/v0.0.1), the development branch has added typed services, validated schema construction and request-scoped `Context` in place of the old `context` fields. See [compatibility and testing](COMPATIBILITY.md) for the supported GraphQL subset. The example listens on loopback over plain HTTP. Keep it off the public internet. Blood is pre-alpha and its TLS and cryptography are unaudited.
 
+## Performance
+
+For `{ posts { title author { name } } }` with 100 posts sharing 10 authors in memory, Blood served **11.0×** as many requests per second as Apollo Server with direct resolvers and **15.4×** as many with both servers using DataLoader.
+
+**Median HTTP requests per second** · 7 runs · 16 concurrent clients unless noted · 23 December 2026
+
+| Query | Apollo | Blood | Apollo + DataLoader.js | Blood + DataLoader |
+| --- | ---: | ---: | ---: | ---: |
+| Greeting | 29,880 | 265,245 | 30,012 | 261,072 |
+| 1 post, 1 author | 27,079 | 213,344 | 17,837 | 192,660 |
+| 100 posts, 10 authors | 6,088 | 66,829 | 2,462 | 37,834 |
+| 100 posts, 100 authors | 6,092 | 66,741 | 2,563 | 31,279 |
+| 100 posts, 10 authors, 25 µs/call | 358 | 396 | 2,333 | 19,598 |
+| 100 posts, 10 authors, 1 client | 5,778 | 32,989 | 2,566 | 23,669 |
+
+**When does batching help?** Direct resolvers won on cheap in-memory lookups. Both loaders turned 100 calls into one batch of 10 keys for the repeated-author query. With **25 µs of simulated synchronous work per call**, batching increased throughput **6.5× on Apollo** and **49.5× on Blood**. That row models fixed overhead; no database was involved.
+
+Both standalone servers ran on the same logical CPU of an AMD Ryzen AI MAX+ 395, one at a time, over loopback HTTP. Apollo Server 6.0.1 used Node.js 22.24.0 and DataLoader.js 2.2.3. The Blood 0.0.19 release build used the public `Load<T>` API. The client checked all 28,186,544 timed responses.
+
+[Latency, ranges and reproduction steps](benchmarks/README.md) · [Raw measurements](benchmarks/results.csv) · [Apollo fixture](benchmarks/apollo.mjs) · [Blood fixture](benchmarks/native/main.blood)
+
 ## Try the example
 
 Install [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) and Clang 16+. From this checkout:

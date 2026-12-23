@@ -1,0 +1,179 @@
+"""Build from the current checkout and compare the four HTTP servers on Linux."""
+import argparse
+import csv
+import http.client
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import socket
+import subprocess as sp
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+MODES = ["apollo", "blood", "apollo-loader", "blood-loader"]
+# workload, posts, distinct authors, simulated microseconds per call, clients
+CASES = [
+    ("hello", 0, 0, 0, 16),
+    ("single", 1, 1, 0, 16),
+    ("repeated", 100, 10, 0, 16),
+    ("unique", 100, 100, 0, 16),
+    ("work", 100, 10, 25, 16),
+    ("serial", 100, 10, 0, 1),
+]
+SEED = 20261223
+FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
+          "requests,elapsed_ns,p50_ns,p95_ns,new_connections,client_cpu_ns").split(",")
+
+
+def build(work):
+    for package in ["graphql", "dataloader"]:
+        shutil.copytree(ROOT / package, work / package)
+    shutil.copytree(HERE / "native", work / "bench")
+    shutil.copyfile(ROOT / "package.lock", work / "package.lock")
+    manifest = (ROOT / "workspace.blood").read_text()
+    (work / "workspace.blood").write_text(manifest.replace("examples/greetings", "bench"))
+    for name in ("package.json", "package-lock.json", "apollo.mjs", "client.go"):
+        shutil.copyfile(HERE / name, work / name)
+    for command in [
+        ["blood", "build", "bench.main", "--release", "-o", "server"],
+        ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        ["go", "build", "-o", "client", "client.go"],
+    ]:
+        sp.run(command, cwd=work, env=dict(os.environ, CGO_ENABLED="0"), check=True)
+
+
+def messages(size, distinct):
+    if not size:
+        return '{"query":"{hello}"}', b'{"data":{"hello":"Hello, world!"}}'
+    posts = [{"title": f"Post {i}", "author": {"name": f"Name user-{i % distinct}"}}
+             for i in range(size)]
+    expected = json.dumps({"data": {"posts": posts}}, separators=(",", ":"))
+    return '{"query":"{posts{title author{name}}}"}', expected.encode()
+
+
+def start(work, cpu, mode, size, distinct, cost, trace):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    exe = ["node", "apollo.mjs"] if mode.startswith("apollo") else ["./server"]
+    cmd = ["taskset", "-c", str(cpu), *exe, str(port), mode, str(size), str(distinct),
+           str(cost), "trace" if trace else "time"]
+    env = dict(os.environ, NODE_ENV="production", BLOOD_THREADS="1")
+    for name in list(env):
+        if name.startswith("APOLLO_") or name in ("NODE_OPTIONS", "BLOOD_RT_NOCACHE", "BLOOD_RT_SCRUB"):
+            del env[name]
+    server = sp.Popen(cmd, cwd=work, env=env, stdout=trace or sp.DEVNULL)
+    try:
+        deadline = time.monotonic() + 15
+        while server.poll() is None and time.monotonic() < deadline:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=1):
+                    return server, port
+            except ConnectionRefusedError:
+                time.sleep(0.02)
+        raise RuntimeError(f"{mode} did not start")
+    except BaseException:
+        stop(server)
+        raise
+
+
+def stop(server):
+    server.terminate()
+    try:
+        server.wait(timeout=5)
+    except sp.TimeoutExpired:
+        server.kill()
+        server.wait()
+
+
+def preflight(work, cpu, mode, size, distinct, cost, body, expected):
+    """Two consecutive operations must each issue their own expected reads."""
+    reads = ([distinct] if mode.endswith("-loader") else [1] * size) if size else []
+    with tempfile.TemporaryFile() as trace:
+        server, port = start(work, cpu, mode, size, distinct, cost, trace)
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            for _ in range(2):
+                conn.request("POST", "/graphql", body, {"Content-Type": "application/json", "Accept": "application/json"})
+                reply = conn.getresponse()
+                data = reply.read().strip()
+                if reply.status != 200 or data != expected:
+                    raise RuntimeError((mode, reply.status, data[:250]))
+            conn.close()
+        finally:
+            stop(server)
+        trace.seek(0)
+        actual = list(map(int, trace.read().splitlines()))
+        if actual != ([0] + reads) * 2:
+            raise RuntimeError((mode, "unexpected calls", actual))
+    return len(reads), sum(reads)
+
+
+def measure(work, args, case, writer, out):
+    name, size, distinct, cost, clients = case
+    body, expected = messages(size, distinct)
+    (work / "expected.json").write_bytes(expected)
+    counts = {mode: preflight(work, args.cpu, mode, size, distinct, cost, body, expected)
+              for mode in MODES}
+    print(name, "verified calls and keys:", counts, flush=True)
+    if args.check:
+        return
+    servers = {}
+    try:
+        for mode in MODES:
+            servers[mode] = start(work, args.cpu, mode, size, distinct, cost, None)
+        rng = random.Random(SEED + CASES.index(case))
+        for trial in range(1, args.rounds + 1):
+            order = rng.sample(MODES, len(MODES))
+            for pos, mode in enumerate(order, 1):
+                server, port = servers[mode]
+                sample = sp.check_output([
+                    "taskset", "-c", args.load_cpus, "./client",
+                    "-url", f"http://127.0.0.1:{port}/graphql",
+                    "-body", body, "-expected", "expected.json", "-clients", str(clients),
+                    "-warm", "3s" if trial == 1 else "1s", "-duration", f"{args.seconds}s",
+                ], cwd=work, text=True, timeout=args.seconds + 30)
+                if server.poll() is not None:
+                    raise RuntimeError(f"{mode} exited during a run")
+                values = list(map(int, sample.strip().split(",")))
+                writer.writerow([*case, trial, pos, mode, *counts[mode], *values])
+                out.flush()
+            print(name, "round", trial, "complete", flush=True)
+    finally:
+        for server, _ in servers.values():
+            stop(server)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cpu", type=int, default=13)
+    parser.add_argument("--load-cpus", default="8-11")
+    parser.add_argument("--rounds", type=int, default=7)
+    parser.add_argument("--seconds", type=int, default=3)
+    parser.add_argument("--out", type=Path, default=Path("local.csv"))
+    parser.add_argument("--check", action="store_true", help="verify responses and reads only")
+    parser.add_argument("--cases", nargs="+", choices=[c[0] for c in CASES])
+    args = parser.parse_args()
+    if args.rounds < 1 or args.seconds < 1 or args.cpu not in os.sched_getaffinity(0):
+        parser.error("choose positive rounds and seconds, and an available server CPU")
+    load_cpus = sp.check_output(["taskset", "-c", args.load_cpus, "python3", "-c",
+                                 "import os; print(*os.sched_getaffinity(0))"], text=True)
+    if str(args.cpu) in load_cpus.split():
+        parser.error("choose separate CPUs for the load generator and server")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        build(work)
+        with open(os.devnull if args.check else args.out, "w" if args.check else "x", newline="") as out:
+            writer = csv.writer(out, lineterminator="\n")
+            writer.writerow(FIELDS)
+            for case in CASES:
+                if not args.cases or case[0] in args.cases:
+                    measure(work, args, case, writer, out)
+
+
+if __name__ == "__main__":
+    main()

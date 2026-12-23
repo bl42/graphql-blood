@@ -1,0 +1,91 @@
+"""Summarize complete rounds from run.py. No server or third-party tools required."""
+import argparse
+import csv
+from pathlib import Path
+from statistics import median
+
+from run import CASES, FIELDS, MODES
+
+LABELS = {
+    "hello": "Greeting",
+    "single": "1 post, 1 author",
+    "repeated": "100 posts, 10 authors",
+    "unique": "100 posts, 100 authors",
+    "work": "100 posts, 10 authors, 25 µs/call",
+    "serial": "100 posts, 10 authors, 1 client",
+}
+
+
+def load(path):
+    samples = {}
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != FIELDS:
+            raise ValueError("unexpected CSV columns")
+        for row in reader:
+            case = row.pop("case")
+            mode = row.pop("server")
+            values = {k: int(v) for k, v in row.items()}
+            size, distinct, cost, clients = (values[k] for k in ("posts", "authors", "work_us", "clients"))
+            if mode not in MODES or (case, size, distinct, cost, clients) not in CASES:
+                raise ValueError(f"unknown configuration on line {reader.line_num}")
+            expected = (int(size > 0), distinct) if mode.endswith("-loader") else (size, size)
+            if (values["fetches"], values["keys"]) != expected:
+                raise ValueError(f"wrong repository work on line {reader.line_num}")
+            if not (0 < values["p50_ns"] <= values["p95_ns"] <= values["elapsed_ns"]
+                    and values["requests"] >= clients and values["new_connections"] >= 0):
+                raise ValueError(f"invalid measurement on line {reader.line_num}")
+            values["rps"] = values["requests"] * 1e9 / values["elapsed_ns"]
+            samples.setdefault(case, {}).setdefault(mode, []).append(values)
+    if not samples:
+        raise ValueError("empty CSV")
+    rounds = len(next(iter(next(iter(samples.values())).values())))
+    for name, modes in samples.items():
+        if set(modes) != set(MODES):
+            raise ValueError(f"missing server for {name}")
+        for runs in modes.values():
+            if [r["round"] for r in runs] != list(range(1, rounds + 1)):
+                raise ValueError(f"missing or duplicate rounds for {name}")
+        for i in range(rounds):
+            if sorted(runs[i]["order"] for runs in modes.values()) != [1, 2, 3, 4]:
+                raise ValueError(f"invalid round order for {name}")
+    return samples
+
+
+def table(samples, cell):
+    rows = ["| Query | Apollo | Blood | Apollo + DataLoader.js | Blood + DataLoader |",
+            "| --- | ---: | ---: | ---: | ---: |"]
+    for name, modes in samples.items():
+        cells = [cell(modes[mode]) for mode in MODES]
+        rows.append(f"| {LABELS[name]} | " + " | ".join(cells) + " |")
+    return "\n".join(rows)
+
+
+def tables(samples):
+    yield "Requests per second", table(samples, lambda runs: f"{median(r['rps'] for r in runs):,.0f}")
+    for field in ("p50_ns", "p95_ns"):
+        yield field[:3] + " latency (ms)", table(
+            samples, lambda runs: f"{median(r[field] for r in runs) / 1e6:.3f}")
+    yield "Requests per second, minimum–maximum", table(
+        samples, lambda runs: f"{min(r['rps'] for r in runs):,.0f}–{max(r['rps'] for r in runs):,.0f}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("csv", type=Path)
+    args = parser.parse_args()
+    samples = load(args.csv)
+    all_rows = [r for modes in samples.values() for runs in modes.values() for r in runs]
+    print(f"{len(all_rows)} measurements, {sum(r['requests'] for r in all_rows):,} checked requests, "
+          f"{sum(r['new_connections'] for r in all_rows)} new connections during measurement.")
+    for title, text in tables(samples):
+        print(f"\n### {title}\n\n{text}")
+    print("\nThroughput ratios (medians before division):")
+    for name, modes in samples.items():
+        a, b, al, bl = [median(r['rps'] for r in modes[mode]) for mode in MODES]
+        print(f"{name}: Blood/Apollo {b/a:.2f}×, Blood loader/Apollo loader {bl/al:.2f}×; "
+              f"loader/direct within Apollo {al/a:.2f}×, within Blood {bl/b:.2f}×")
+
+
+if __name__ == "__main__":
+    main()

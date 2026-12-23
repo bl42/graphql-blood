@@ -1,0 +1,89 @@
+namespace bench
+
+@derive(graphql.Output)
+priv struct Post { pub title: str, priv author_id: str }
+@derive(graphql.Output)
+priv struct Author { pub name: str }
+
+priv service Repository {
+    fn begin()
+    fn posts() -> Vec<Post>
+    fn read(keys: u64)
+}
+
+priv layer Fixture(size: u64, distinct: u64, work_ns: u64, trace: bool): Repository needs { std.sys.Stdio } {
+    fn begin() {
+        if trace { std.sys.Stdio.write_out("0\n") ?? return }
+    }
+    fn posts() -> Vec<Post> {
+        [Post { title: "Post $i", author_id: "user-${i % distinct}" } for i in 0..size]
+    }
+    fn read(keys: u64) {
+        if trace { std.sys.Stdio.write_out("$keys\n") ?? return }
+        if work_ns > 0 {
+            let start = std.perf.now_ns()
+            while std.perf.now_ns() - start < work_ns {}
+        }
+    }
+}
+
+priv fn lookup(id: str) -> Author { Author { name: "Name $id" } }
+
+@derive(graphql.Api)
+priv service Direct {
+    @graphql.query
+    fn hello() -> str
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> Author
+}
+
+priv layer Direct.Live: Direct needs { Repository } {
+    fn hello() -> str { Repository.begin(); "Hello, world!" }
+    fn posts() -> Vec<Post> { Repository.begin(); Repository.posts() }
+    fn author(parent: Post) -> Author {
+        Repository.read(1)
+        lookup(parent.author_id)
+    }
+}
+
+@derive(graphql.Api)
+priv service Loaded {
+    @graphql.query
+    fn hello() -> str
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> dataloader.Load<Author>
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author, graphql.FieldError>>
+}
+
+priv layer Loaded.Live: Loaded needs { Repository } {
+    fn hello() -> str { Repository.begin(); "Hello, world!" }
+    fn posts() -> Vec<Post> { Repository.begin(); Repository.posts() }
+    fn author(parent: Post) -> dataloader.Load<Author> { .Key(parent.author_id.clone()) }
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author, graphql.FieldError>> {
+        Repository.read(keys.len())
+        [dataloader.Row<Author, graphql.FieldError> { key: id.clone(), result: .Ok(lookup(id)) } for id in keys]
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    let args = std.os.args()
+    if args.len() != 6 { return 1 }
+    let port = std.num.parse_u64(args[0]) ?? return 2
+    let size = std.num.parse_u64(args[2]) ?? return 3
+    let distinct = std.num.parse_u64(args[3]) ?? return 4
+    let us = std.num.parse_u64(args[4]) ?? return 5
+    if port > 65535 || (size > 0 && distinct == 0) || us > 1000000 { return 6 }
+    provide { Fixture(size, distinct, us * 1000, args[5] == "trace") } {
+        match args[1] {
+            "blood" => provide { Direct.Live } { Direct.serve(port.to_u16())? },
+            "blood-loader" => provide { Loaded.Live } { Loaded.serve(port.to_u16())? },
+            _ => return 7,
+        }
+    }
+    0
+}
