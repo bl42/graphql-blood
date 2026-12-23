@@ -1,13 +1,23 @@
 namespace graphql.internal
 
 /// Runtime helpers referenced by code generated in downstream packages.
-pub fn empty() -> graphql.Schema { graphql.Schema { fields: [] } }
+pub struct Draft { priv fields: Vec<graphql.Definition> }
 
-pub fn field(mut schema: graphql.Schema, parent: str, name: str, output: str) {
+pub fn empty() -> Draft { Draft { fields: [] } }
+
+pub fn finish(move draft: Draft) -> graphql.Schema fails { graphql.CoercionError } {
+    graphql.Schema.new(move draft.fields)?
+}
+
+pub fn invalid_schema() -> graphql.Response {
+    graphql.Response.error(500, "Invalid derived schema", "INTERNAL_SERVER_ERROR")
+}
+
+pub fn field(mut schema: Draft, parent: str, name: str, output: str) {
     schema.fields.push(graphql.Definition { parent: parent.clone(), name: name.clone(), type_name: output.clone() })
 }
 
-pub fn argument(mut schema: graphql.Schema, name: str, input: str) {
+pub fn argument(mut schema: Draft, name: str, input: str) {
     let i = schema.fields.len() - 1
     schema.fields[i].arguments.push(graphql.Parameter { name: name.clone(), type_name: input.clone() })
 }
@@ -19,12 +29,23 @@ pub fn decode<T: std.Json>(call: graphql.Call, name: str) -> T fails { graphql.F
     }
 }
 
-pub fn encode<T: std.Json>(value: T) -> std.json.Value fails { graphql.FieldError } {
-    std.json.Value.parse(std.json.encode(value)) catch {
-        std.json.Bad { .. } => fail graphql.FieldError { message: "Invalid resolver output" },
-    }
+pub fn encode<T: graphql.Output>(value: T) -> std.json.Value {
+    T.project(value)
+}
+
+pub fn reject<E: graphql.Error>(e: E) -> std.json.Value fails { graphql.FieldError } {
+    fail E.public_error(e)
 }
 
 pub fn key(call: graphql.Call) -> str { "${call.parent}.${call.name}" }
 
-pub fn property(call: graphql.Call) -> std.json.Value { call.source.get(call.name) ?? .Null }
+pub fn property(call: graphql.Call) -> std.json.Value fails { graphql.FieldError } {
+    if call.parent == "Query" || call.parent == "Mutation" {
+        fail graphql.FieldError { message: "No resolver for ${call.parent}.${call.name}" }
+    }
+    call.source.get(call.name) ?? .Null
+}
+
+pub fn put<T: graphql.Output>(mut object: std.json.ObjectBuilder, key: str, value: T) {
+    object.push(key, T.project(value))
+}

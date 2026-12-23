@@ -15,7 +15,7 @@ test "field lookup respects the parent and defaults to Query" {
 
 test "schema rejects missing roots, conflicting fields, invalid names and unknown types" {
     let field = Definition { name: "a", type_name: "Int" }
-    assert (try validate_schema(Schema { fields: [] })).is_err()
+    assert (try Schema.new([])).is_err()
     assert (try validate_schema(Schema { fields: [field.clone(), field.clone()] })).is_err()
     for name in ["", "0a", "a-b", "__internal", "é"] {
         assert (try validate_schema(Schema { fields: [Definition { name: name.clone(), type_name: "Int" }] })).is_err()

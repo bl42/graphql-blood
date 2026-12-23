@@ -87,7 +87,10 @@ pub layer HttpHandler.App: http.App needs { HttpHandler } {
             _ => return http.Response.wrong_method("GET, POST"),
         }
         match decoded {
-            .Err(err) => http_json(err.status, move "{\"errors\":[{\"message\":${std.json.encode(err.message)}}]}"),
+            .Err(err) => {
+                let response = Response.error(err.status, err.message, "BAD_REQUEST")
+                http_json(response.status, move response.body)
+            },
             .Ok(request) => {
                 let response = HttpHandler.run(req, request)
                 if response.status == 405 {

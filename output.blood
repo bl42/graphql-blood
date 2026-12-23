@@ -1,0 +1,65 @@
+namespace graphql
+
+/// GraphQL projection is independent of JSON rename and omission policies.
+@deriver(derive_output, uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put])
+pub trait Output {
+    fn project(value: Self) -> std.json.Value
+}
+
+impl Output for str {
+    fn project(value: Self) -> std.json.Value { .Str(value.clone()) }
+}
+
+impl Output for bool {
+    fn project(value: Self) -> std.json.Value { .Bool(value) }
+}
+
+impl Output for i32 {
+    fn project(value: Self) -> std.json.Value { std.json.Value.from_i64(value.to_i64()) }
+}
+
+impl Output for f64 {
+    fn project(value: Self) -> std.json.Value { std.json.Value.from_f64(value) }
+}
+
+impl<T: Output> Output for Option<T> {
+    fn project(value: Self) -> std.json.Value {
+        if value is .Some(item) { return T.project(item) }
+        .Null
+    }
+}
+
+impl<T: Output> Output for Vec<T> {
+    fn project(value: Self) -> std.json.Value {
+        let items = std.buf.new<std.json.Value>()
+        for item in value { items.push(T.project(item)) }
+        .List { items }
+    }
+}
+
+pub fn derive_output(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else {
+            return .Refuse { field: "", reason: "Apply graphql.Output to a struct" }
+        }
+        let b = std.meta.builder(s)
+        let ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "std.json.ObjectBuilder")?, args: [] })
+        let init = invoke(mut b, std.meta.declared_use(s, "std.json.object")?, [])
+        let put = std.meta.declared_use(s, "graphql.internal.put")?
+        let object = std.meta.local(mut b, "object")
+        let value = std.meta.param(mut b, 0)
+        let stmts: Vec<std.meta.Expr> = []
+        for field in fields {
+            if field.private { continue }
+            let key = std.meta.str_lit(mut b, field.name)
+            let item = std.meta.field_expr(mut b, value, field.name)
+            stmts.push(invoke(mut b, put, [std.meta.inout_arg(object), std.meta.read_arg(key), std.meta.read_arg(item)], [field.ty]))
+        }
+        let finish = invoke(mut b, std.meta.declared_use(s, "std.json.ObjectBuilder.finish")?, [std.meta.CallArg { convention: .Move, value: object }])
+        let block = std.meta.block_tail(mut b, stmts, finish)
+        let body = std.meta.let_expr(mut b, "object", ty, init, block)
+        std.meta.emit(b, [std.meta.ImplFn { name: "project", overflow: .Default, body }])
+    } catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}

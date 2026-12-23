@@ -12,6 +12,10 @@ pub struct Response {
     pub body: str
 }
 
+pub fn Response.error(status: u16, message: str, code: str) -> Response {
+    Response { status, body: "{\"errors\":[${problem(message, code, [])}]}" }
+}
+
 pub struct Call {
     pub parent: str
     pub name: str
@@ -39,6 +43,15 @@ pub layer Context.Fixed(values: std.json.Value): Context {
 pub struct FieldError {
     pub message: str
     pub code: str = "INTERNAL_SERVER_ERROR"
+}
+
+/// Translate a domain error to the information a GraphQL client may receive.
+pub trait Error {
+    fn public_error(e: Self) -> FieldError
+}
+
+impl Error for FieldError {
+    fn public_error(e: Self) -> FieldError { e.clone() }
 }
 
 pub service Resolver {
@@ -265,9 +278,6 @@ priv fn resolve_object(parent: str, source: std.json.Value, plan: Vec<Selection>
 }
 
 priv fn dispatch(schema: Schema, request: Request) -> Response needs { Resolver } fails { Rejection } {
-    validate_schema(schema) catch {
-        CoercionError { message } => fail Rejection { message, code: "INTERNAL_SERVER_ERROR", status: 500 },
-    }
     if request.query.len() > 65536 { fail Rejection { message: "Operation too large.", status: 413 } }
     let operations = parse(request.query) catch {
         SyntaxError { message } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED" },
@@ -288,6 +298,6 @@ priv fn dispatch(schema: Schema, request: Request) -> Response needs { Resolver 
 
 pub fn execute(schema: Schema, request: Request) -> Response needs { Resolver } {
     dispatch(schema, request) catch {
-        Rejection { message, code, status } => Response { status, body: "{\"errors\":[${problem(message, code, [])}]}" },
+        Rejection { message, code, status } => Response.error(status, message, code),
     }
 }

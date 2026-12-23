@@ -46,13 +46,14 @@ grants: [
 
 ### Typed services
 
-The compiler derives `Greetings.schema()` and `Greetings.Resolver` from the same service declaration. This complete consumer executes without a listener:
+`Greetings.execute` automatically pairs the generated schema and resolver. This complete consumer executes without a listener:
 
 ```blood
 namespace consumer
 
 @derive(graphql.Api)
 pub service Greetings {
+    @graphql.query
     fn hello(name: Option<str>) -> str
 }
 
@@ -64,19 +65,51 @@ pub layer Greetings.Live: Greetings {
 }
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    provide { Greetings.Live, Greetings.Resolver } {
-        let response = graphql.execute(Greetings.schema(), graphql.Request { query: r#"{hello(name:"Blood")}"# })
+    provide { Greetings.Live } {
+        let response = Greetings.execute(graphql.Request { query: r#"{hello(name:"Blood")}"# })
         std.sys.Stdio.write_out(response.body)?
     }
 }
 ```
 
-`str`, `bool`, `i32` and `f64` map to `String!`, `Boolean!`, `Int!` and `Float!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Arguments use these types. Results may also include `@derive(std.Json)` structs. Use dedicated output structs: public fields are included automatically, private fields are excluded from the schema. JSON names must match Blood field names. Operation and argument names are preserved. `schema` is reserved for the generated function.
+`str`, `bool`, `i32` and `f64` map to `String!`, `Boolean!`, `Int!` and `Float!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Arguments use these types. Results may also include `@derive(graphql.Output)` structs. Use dedicated output structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood field names and empty values independently of `std.Json` policies.
 
-Mark a service operation with `@graphql.mutation` to expose it on `Mutation`. Include at least one query. Operations can declare `fails { graphql.FieldError }`; translate domain failures in your layer. See [typed object and mutation examples](api_tests.blood).
+Mark each exposed operation with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema` and `execute` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](api_tests.blood).
+
+### Request-scoped HTTP
+
+For a fixed implementation, [the standalone example](example.blood) builds `Greetings.schema()?` once at startup and provides `Greetings.Resolver`. For request-specific values, provide their services and dependent layers together inside `HttpHandler.run`. Blood binds dependencies when each layer is provided. Here a client may choose a display name; never use a client-supplied header as proof of identity.
+
+```blood
+@derive(graphql.Api)
+pub service Profile {
+    @graphql.query
+    fn name() -> str
+}
+
+pub layer Profile.Live: Profile needs { graphql.Context } {
+    fn name() -> str {
+        (graphql.Context.get("name") ?? .Null).as_str() ?? "anonymous"
+    }
+}
+
+pub layer Profiles: graphql.HttpHandler {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        let fields = std.json.object()
+        fields.push("name", .Str(req.header("x-name") ?? "anonymous"))
+        let values = fields.finish()
+        provide { graphql.Context.Fixed(values), Profile.Live } {
+            Profile.execute(operation)
+        }
+    }
+}
+```
+
+Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Applications naming `http` directly should declare it as a dependency too. Use `graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")` to reject a request. [HTTP tests](http_tests.blood) demonstrate isolation across requests.
 
 ### Manual schemas and effects
 
+- `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or `graphql.serve(schema, port)`.
 - Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name`, `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](execute_tests.blood) show nested fields, lists, errors and variables.
 - Return a JSON value or fail with `graphql.FieldError { message: "Access denied", code: "FORBIDDEN" }`. Both strings are public. Keep diagnostics and credentials out of errors.
 
@@ -93,7 +126,5 @@ pub layer Viewer: graphql.Resolver needs { graphql.Context } {
 ```
 
 Use `graphql.Context.Empty` for anonymous callers or `graphql.Context.Fixed(values)` for a JSON object. Resolvers without this dependency need neither layer. For application-specific identities and repositories, declare typed services on your implementation layer with `needs`.
-
-`graphql.serve(schema, port)` uses the resolver you provide at startup. For HTTP request-specific values, implement `graphql.HttpHandler.run(req, operation)` and provide the context and its dependent resolver together inside `run`. Blood captures dependencies when each layer is provided. Wire the handler and `graphql.HttpHandler.App` into `http.serve`. The [HTTP tests](http_tests.blood) show this pattern using a header and demonstrate isolation between requests. Applications naming `http` directly should declare it as a dependency too.
 
 MIT licensed. Independent project, unaffiliated with Apollo GraphQL.

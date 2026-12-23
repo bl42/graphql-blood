@@ -1,13 +1,15 @@
 namespace graphql
 
-/// Mark an operation as a mutation. All other operations are query fields.
+/// Only explicitly marked operations are exposed.
+pub trait query {}
 pub trait mutation {}
 
 /// Derive a schema and a resolver layer from a typed service.
 @deriver(derive_api,
-    outputs: ["fn {T}.schema", "layer {T}.Resolver"],
-    uses: [mutation, Schema, Resolver, FieldError, internal.empty, internal.field,
-        internal.argument, internal.decode, internal.encode, internal.key, internal.property])
+    outputs: ["fn {T}.schema", "layer {T}.Resolver", "fn {T}.execute"],
+    uses: [query, mutation, Schema, Resolver, Request, Response, execute, internal.empty, internal.field,
+        internal.Draft, internal.finish, internal.invalid_schema,
+        internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject])
 pub trait Api {}
 
 priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: Vec<std.meta.Def>, depth: u64) -> str fails { std.meta.Refused } {
@@ -73,7 +75,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let decode = std.meta.declared_use(s, "graphql.internal.decode")?
     let encode = std.meta.declared_use(s, "graphql.internal.encode")?
     let marker = std.meta.declared_use(s, "graphql.mutation")?
-    let error = std.meta.declared_use(s, "graphql.FieldError")?
+    let query_marker = std.meta.declared_use(s, "graphql.query")?
     let objects: Vec<std.meta.Def> = []
     let stmts: Vec<std.meta.Expr> = []
     let arms: Vec<std.meta.MatchArm> = []
@@ -81,38 +83,56 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let has_query = false
     for op in ops {
         let sig = op.sig
-        let parent = "Query"
+        let parent = ""
         for attr in op.attrs {
-            if attr.by.id == marker.id {
-                if !attr.args.is_empty() { fail std.meta.Refused { field: sig.name.clone(), reason: "mutation takes no arguments" } }
-                parent = "Mutation"
+            if attr.by.id == marker.id || attr.by.id == query_marker.id {
+                if !parent.is_empty() { fail std.meta.Refused { field: sig.name.clone(), reason: "Choose either query or mutation" } }
+                parent = if attr.by.id == marker.id { "Mutation" } else { "Query" }
+                if !attr.args.is_empty() { fail std.meta.Refused { field: sig.name.clone(), reason: "$parent takes no arguments" } }
             }
         }
+        if parent.is_empty() { continue }
         if parent == "Query" { has_query = true }
-        if !schema_name(sig.name) || sig.name == "schema" {
+        if !schema_name(sig.name) || sig.name == "schema" || sig.name == "execute" {
             fail std.meta.Refused { field: sig.name.clone(), reason: "Reserved or invalid field name" }
         }
-        for err in sig.fails {
-            if err.id != error.id { fail std.meta.Refused { field: sig.name.clone(), reason: "Map errors to graphql.FieldError" } }
+        if sig.fails.len() > 1 {
+            fail std.meta.Refused { field: sig.name.clone(), reason: "Group domain errors in one enum implementing graphql.Error" }
         }
-        let result_type = api_type(s, sig.return_type, false, mut objects, 0)?
+        let result_type = api_type(s, sig.return_type, false, mut objects, 0) catch {
+            std.meta.Refused { reason, .. } => fail std.meta.Refused { field: sig.name.clone(), reason },
+        }
         stmts.push(describe(mut b, field_fn, [parent.clone(), sig.name.clone(), result_type]))
         let args: Vec<std.meta.CallArg> = []
+        let steps: Vec<std.meta.Step> = []
         for p in sig.params {
             if !std.meta.is_read(p.convention) || !schema_name(p.name) {
                 fail std.meta.Refused { field: p.name.clone(), reason: "Expected a named borrowed argument" }
             }
-            let t = api_type(s, p.ty, true, mut objects, 0)?
+            let t = api_type(s, p.ty, true, mut objects, 0) catch {
+                std.meta.Refused { reason, .. } => fail std.meta.Refused { field: "${sig.name}.${p.name}", reason },
+            }
             stmts.push(describe(mut b, arg_fn, [p.name.clone(), t]))
             let name = std.meta.str_lit(mut b, p.name)
             let decoded = invoke(mut b, decode, [std.meta.read_arg(call), std.meta.read_arg(name)], [p.ty])
-            args.push(std.meta.read_arg(propagate(mut b, decoded)))
+            let binding = "arg_${p.name}"
+            steps.push(.Let { name: binding.clone(), ty: p.ty, value: propagate(mut b, decoded) })
+            args.push(std.meta.read_arg(std.meta.local(mut b, binding)))
         }
         let raw = invoke(mut b, s.target, args, [], sig.name)
         let value = if sig.fails.is_empty() { raw } else { propagate(mut b, raw) }
         let body = invoke(mut b, encode, [std.meta.read_arg(value)], [sig.return_type])
+        if sig.fails.len() == 1 {
+            let err_ty = std.meta.push_ty(mut b, .Named { def: sig.fails[0], args: [] })
+            let err = std.meta.local(mut b, "err")
+            let mapped = invoke(mut b, std.meta.declared_use(s, "graphql.internal.reject")?, [std.meta.read_arg(err)], [err_ty])
+            let bind = std.meta.bind_pat(mut b, "err")
+            let failure = propagate(mut b, mapped)
+            let arm = std.meta.arm(mut b, bind, failure)
+            body = std.meta.push_expr(mut b, .Try { body, arms: [arm], pass_on: false })
+        }
         let pat = std.meta.str_pat(mut b, "$parent.${sig.name}")
-        let tail = propagate(mut b, body)
+        let tail = std.meta.seq(mut b, steps, body)
         arms.push(std.meta.arm(mut b, pat, tail))
     }
     if !has_query { fail std.meta.Refused { field: "", reason: "Define at least one query field" } }
@@ -135,18 +155,35 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     }
     let wildcard = std.meta.wild_pat(mut b)
     let fallback = invoke(mut b, std.meta.declared_use(s, "graphql.internal.property")?, [std.meta.read_arg(call)])
-    arms.push(std.meta.arm(mut b, wildcard, fallback))
+    let missing = propagate(mut b, fallback)
+    arms.push(std.meta.arm(mut b, wildcard, missing))
     let key = invoke(mut b, std.meta.declared_use(s, "graphql.internal.key")?, [std.meta.read_arg(call)])
     let dispatch = std.meta.match_expr(mut b, key, arms)
     let init = invoke(mut b, std.meta.declared_use(s, "graphql.internal.empty")?, [])
     let local = std.meta.local(mut b, "schema")
-    let block = std.meta.block_tail(mut b, stmts, local)
-    let body = std.meta.let_expr(mut b, "schema", schema, init, block)
+    let draft = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.internal.Draft")?, args: [] })
+    let finish = invoke(mut b, std.meta.declared_use(s, "graphql.internal.finish")?, [std.meta.CallArg { convention: .Move, value: local }])
+    let checked = propagate(mut b, finish)
+    let block = std.meta.block_tail(mut b, stmts, checked)
+    let body = std.meta.let_expr(mut b, "schema", draft, init, block)
+    let request = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Request")?, args: [] })
+    let response = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Response")?, args: [] })
+    let built = invoke(mut b, std.meta.emitted_def(0), [])
+    let valid = propagate(mut b, built)
+    let run = invoke(mut b, std.meta.declared_use(s, "graphql.execute")?, [std.meta.read_arg(valid), std.meta.read_arg(call)])
+    let invalid = invoke(mut b, std.meta.declared_use(s, "graphql.internal.invalid_schema")?, [])
+    let any = std.meta.wild_pat(mut b)
+    let rejected = std.meta.arm(mut b, any, invalid)
+    let handled = std.meta.push_expr(mut b, .Try { body: run, arms: [rejected], pass_on: false })
+    let paired = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: handled })
     let items: Vec<std.meta.Item> = [
         .Fn { name: "${service_info.name}.schema", params: [], return_type: schema, needs: [], overflow: .Default, body },
         .Layer { name: "${service_info.name}.Resolver", params: [], needs: [target],
             target: .Some(std.meta.declared_use(s, "graphql.Resolver")?),
             ops: [std.meta.ImplFn { name: "resolve", overflow: .Default, body: dispatch }] },
+        .Fn { name: "${service_info.name}.execute", params: [
+            std.meta.ParamSig { name: "request", ty: request, convention: .Read, attrs: [], refined: .None },
+        ], return_type: response, needs: [target], overflow: .Default, body: paired },
     ]
     .Items { types: b.types, pats: b.pats, exprs: b.exprs, items }
 }

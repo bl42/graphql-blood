@@ -1,21 +1,21 @@
 namespace graphql
 
-pub struct SyntaxError { pub message: str }
+priv struct SyntaxError { pub message: str }
 
-pub struct Operation {
+priv struct Operation {
     pub kind: str,
     pub name: str,
     pub fields: Vec<Field>,
     pub variables: Vec<Variable>,
 }
 
-pub struct Variable {
+priv struct Variable {
     pub name: str,
     pub type_name: str,
     pub fallback: Option<std.json.Value>,
 }
 
-pub struct Field {
+priv struct Field {
     pub name: str,
     pub alias: str,
     pub arguments: Vec<Argument>,
@@ -23,9 +23,9 @@ pub struct Field {
     pub directives: Vec<Directive>,
 }
 
-pub struct Argument { pub name: str, pub value: Input }
-pub struct Directive { pub name: str, pub condition: Input }
-pub enum Input { Literal(std.json.Value), Variable(str) }
+priv struct Argument { pub name: str, pub value: Input }
+priv struct Directive { pub name: str, pub condition: Input }
+priv enum Input { Literal(std.json.Value), Variable(str) }
 
 priv struct Parser { source: str, at: u64, fields: u64 = 0 }
 
@@ -193,7 +193,7 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
 }
 
 /// Parse executable queries and mutations with scalar inputs and field selections.
-pub fn parse(source: str) -> Vec<Operation> fails { SyntaxError } {
+priv fn parse(source: str) -> Vec<Operation> fails { SyntaxError } {
     let p = Parser { source: source.clone(), at: 0 }
     p.ignore()
     let ops: Vec<Operation> = []

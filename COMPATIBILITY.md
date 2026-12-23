@@ -27,8 +27,9 @@ blood test --engine native --release
 blood test --engine native --guard
 blood test --seeds 64
 blood check
-blood lint document.blood execute.blood schema.blood http.blood example.blood
+blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood example.blood
 blood build graphql.main -o .blood/greetings
+bash scripts/consumer.sh
 ```
 
 The seed sweep runs just the variable round-trip property. Native execution covers HTTP host effects that the VM refuses. `blood lint` without targets also reports advice in upstream HTTP and TLS dependencies. For an end-to-end check, run the [README request](README.md#try-the-example) against the binary. No Apollo differential or GraphQL specification suite has been run.

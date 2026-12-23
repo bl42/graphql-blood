@@ -1,7 +1,7 @@
 namespace graphql
 
 pub struct Schema {
-    pub fields: Vec<Definition>,
+    priv fields: Vec<Definition>,
 }
 
 pub struct Definition {
@@ -20,14 +20,20 @@ pub struct CoercionError {
     pub message: str,
 }
 
-pub fn lookup(schema: Schema, parent: str, name: str) -> Option<Definition> {
+pub fn Schema.new(move fields: Vec<Definition>) -> Schema fails { CoercionError } {
+    let schema = Schema { fields }
+    validate_schema(schema)?
+    schema
+}
+
+priv fn lookup(schema: Schema, parent: str, name: str) -> Option<Definition> {
     for field in schema.fields {
         if field.parent == parent && field.name == name { return .Some(field.clone()) }
     }
     .None
 }
 
-pub fn is_scalar(type_name: str) -> bool {
+priv fn is_scalar(type_name: str) -> bool {
     type_name == "String" || type_name == "Int" || type_name == "Float" ||
         type_name == "Boolean" || type_name == "ID"
 }
@@ -43,7 +49,7 @@ priv fn schema_name(name: str) -> bool {
 }
 
 /// Unwrap a type reference, returning an empty name for malformed wrappers.
-pub fn base_type(type_name: str) -> str {
+priv fn base_type(type_name: str) -> str {
     let start: u64 = 0
     let end = type_name.len()
     while start < end {
@@ -61,7 +67,7 @@ pub fn base_type(type_name: str) -> str {
     ""
 }
 
-pub fn validate_schema(schema: Schema) -> () fails { CoercionError } {
+priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     let objects: Set<str> = Set.new()
     let fields: Set<str> = Set.new()
     for field in schema.fields {
@@ -90,7 +96,7 @@ pub fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     }
 }
 
-pub fn coerce(type_name: str, value: std.json.Value) -> std.json.Value fails { CoercionError } {
+priv fn coerce(type_name: str, value: std.json.Value) -> std.json.Value fails { CoercionError } {
     if !is_scalar(base_type(type_name)) {
         fail CoercionError { message: "Invalid input type $type_name" }
     }

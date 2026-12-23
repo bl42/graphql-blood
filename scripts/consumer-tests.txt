@@ -1,0 +1,59 @@
+namespace consumer
+
+@derive(std.Json, graphql.Output)
+pub struct ResultRow {
+    @std.Json(rename: "alternate")
+    pub name: str
+    @std.Json(omit_empty: true)
+    pub tags: Vec<str>
+    priv secret: str
+}
+
+pub struct Denied {}
+impl graphql.Error for Denied {
+    fn public_error(e: Self) -> graphql.FieldError {
+        graphql.FieldError { message: "Denied", code: "FORBIDDEN" }
+    }
+}
+
+@derive(graphql.Api)
+pub service Inventory {
+    @graphql.query
+    fn rows() -> Vec<ResultRow>
+    @graphql.mutation
+    fn save() -> bool fails { Denied }
+    priv fn helper() -> str
+}
+
+pub layer Inventory.Test: Inventory {
+    fn rows() -> Vec<ResultRow> { [ResultRow { name: "", tags: [], secret: "hidden" }] }
+    fn save() -> bool fails { Denied } { fail Denied {} }
+    fn helper() -> str { "internal" }
+}
+
+test "external projection, exposure rules and errors" {
+    provide { Inventory.Test } {
+        let result = Inventory.execute(graphql.Request { query: "{rows{name tags}}" })
+        assert result.body == r#"{"data":{"rows":[{"name":"","tags":[]}]}}"#
+        assert Inventory.execute(graphql.Request { query: "{helper}" }).status == 400
+        assert Inventory.execute(graphql.Request { query: "{rows{secret}}" }).status == 400
+        assert Inventory.execute(graphql.Request { query: "mutation {save}" }).body.contains("FORBIDDEN")
+    }
+    provide { Inventory.Test, Inventory.Resolver } {
+        assert graphql.execute(Greetings.schema()?, graphql.Request { query: "{hello}" }).body.contains("INTERNAL_SERVER_ERROR")
+    }
+}
+
+test "HTTP context lasts one request" {
+    provide { Profiles, graphql.HttpHandler.App } {
+        let req = http.TestReq.post("/graphql").header("x-name", "Alice").body_json(r#"{"query":"{name}"}"#)
+        assert http.call_req(req).body_text()? == r#"{"data":{"name":"Alice"}}"#
+        let next = http.TestReq.post("/graphql").body_json(r#"{"query":"{name}"}"#)
+        assert http.call_req(next).body_text()? == r#"{"data":{"name":"anonymous"}}"#
+    }
+    assert graphql.Response.error(401, "Sign in", "UNAUTHENTICATED").body.contains("UNAUTHENTICATED")
+}
+
+test "manual schema errors are reported before serving" {
+    assert (try graphql.Schema.new([])).is_err()
+}
