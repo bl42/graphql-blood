@@ -2,9 +2,13 @@ namespace graphql
 
 /// GraphQL projection is independent of JSON rename and omission policies.
 @deriver(derive_output, outputs: ["default", "impl graphql.internal.Derived for {T}"],
-    uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put, internal.Derived])
+    uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put, internal.Derived,
+        internal.member, internal.type_member, internal.unprojected])
 pub trait Output {
     fn project(value: Self) -> std.json.Value
+    /// Derived objects can supply a selected member without building the entire
+    /// projection. Handwritten projections retain control of their output.
+    fn project_member(value: Self, name: str) -> Option<std.json.Value> { .None }
 }
 
 impl Output for str {
@@ -49,19 +53,36 @@ pub fn derive_output(s: std.meta.Schema) -> std.meta.DerivePlan {
         let put = std.meta.declared_use(s, "graphql.internal.put")?
         let object = std.meta.local(mut b, "object")
         let value = std.meta.param(mut b, 0)
+        let name = std.meta.param(mut b, 1)
+        let member = std.meta.declared_use(s, "graphql.internal.member")?
+        let arms: Vec<std.meta.MatchArm> = []
+        let typename = std.meta.str_pat(mut b, "__typename")
+        let label = std.meta.str_lit(mut b, std.meta.def_info(s, s.target).name)
+        let kind = invoke(mut b, std.meta.declared_use(s, "graphql.internal.type_member")?, [std.meta.read_arg(label)])
+        arms.push(std.meta.arm(mut b, typename, kind))
         let stmts: Vec<std.meta.Expr> = []
         for field in fields {
             if field.private { continue }
             let key = std.meta.str_lit(mut b, field.name)
             let item = std.meta.field_expr(mut b, value, field.name)
             stmts.push(invoke(mut b, put, [std.meta.inout_arg(object), std.meta.read_arg(key), std.meta.read_arg(item)], [field.ty]))
+            let pat = std.meta.str_pat(mut b, field.name)
+            let selected = invoke(mut b, member, [std.meta.read_arg(item)], [field.ty])
+            arms.push(std.meta.arm(mut b, pat, selected))
         }
+        let wildcard = std.meta.wild_pat(mut b)
+        let fallback = invoke(mut b, std.meta.declared_use(s, "graphql.internal.unprojected")?, [])
+        arms.push(std.meta.arm(mut b, wildcard, fallback))
+        let select = std.meta.match_expr(mut b, name, arms)
         let finish = invoke(mut b, std.meta.declared_use(s, "std.json.ObjectBuilder.finish")?, [std.meta.CallArg { convention: .Move, value: object }])
         let block = std.meta.block_tail(mut b, stmts, finish)
         let body = std.meta.let_expr(mut b, "object", ty, init, block)
         let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
         std.meta.items(b, [
-            .Impl { trait_def: s.trait_def, self_type: target, fns: [std.meta.ImplFn { name: "project", overflow: .Default, body }] },
+            .Impl { trait_def: s.trait_def, self_type: target, fns: [
+                std.meta.ImplFn { name: "project", overflow: .Default, body },
+                std.meta.ImplFn { name: "project_member", overflow: .Default, body: select },
+            ] },
             .Impl { trait_def: std.meta.declared_use(s, "graphql.internal.Derived")?, self_type: target, fns: [] },
         ])
     } catch {

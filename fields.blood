@@ -173,9 +173,9 @@ priv fn pack(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: s
         let items = std.meta.local(mut b, list)
         let item = std.meta.local(mut b, local)
         let encoded = pack(s, mut b, typed, inner, item)?
-        let append = helper(s, mut b, "internal.append", [std.meta.inout_arg(items), std.meta.read_arg(encoded)])?
+        let append = helper(s, mut b, "internal.append", [std.meta.inout_arg(items), std.meta.CallArg { convention: .Move, value: encoded }])?
         let collect = each(mut b, inner, value, local, append)
-        let output = helper(s, mut b, "internal.array", [std.meta.read_arg(items)])?
+        let output = helper(s, mut b, "internal.array", [std.meta.CallArg { convention: .Move, value: items }])?
         let init = helper(s, mut b, "internal.items", [])?
         let list_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.internal.Items")?, args: [] })
         let body = std.meta.block_tail(mut b, [collect], output)
@@ -186,9 +186,19 @@ priv fn pack(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: s
 }
 
 priv fn complete_value(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: std.meta.Ty, value: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
-    let encoded = pack(s, mut b, typed, ty, value)?
     let frame = std.meta.local(mut b, "frame")
-    helper(s, mut b, "accept", [std.meta.inout_arg(frame), std.meta.read_arg(encoded)])?
+    let optional = std.meta.instance_item(s, ty, "std.Option")
+    let object = optional ?? ty
+    if std.meta.ty_node(s, object) is .Named { def, .. } {
+        let info = std.meta.def_info(s, def)
+        if info.generic_path.is_empty() && info.shape is .Struct && !typed.contains(info.name) && info.path != "std.Vec" {
+            let method = if optional.is_some() { "accept_optional_object" } else { "accept_object" }
+            return helper(s, mut b, method, [std.meta.inout_arg(frame), std.meta.read_arg(value)], [object])?
+        }
+    }
+    let encoded = pack(s, mut b, typed, ty, value)?
+    let accept = if typed.contains(leaf_name(s, ty)) { "accept_stored" } else { "accept" }
+    helper(s, mut b, accept, [std.meta.inout_arg(frame), std.meta.CallArg { convention: .Move, value: encoded }])?
 }
 
 priv fn complete_batch(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, item: Binding, value: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
@@ -221,10 +231,22 @@ priv fn on_error(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.Exp
 }
 
 priv fn source_expr(s: std.meta.Schema, mut b: std.meta.Builder, parent: str) -> std.meta.Expr fails { std.meta.Refused } {
-    let call = std.meta.local(mut b, "call")
-    let index = helper(s, mut b, "internal.index", [std.meta.read_arg(call)])?
+    let frame = std.meta.local(mut b, "frame")
+    let index = helper(s, mut b, "source_index", [std.meta.read_arg(frame)])?
     let base = std.meta.local(mut b, "store_$parent")
     std.meta.push_expr(mut b, .Index { base, index })
+}
+
+/// Match the coordinate and decode its arguments once for a whole selection.
+priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b, "frame")
+    let more = helper(s, mut b, "next_parent", [std.meta.inout_arg(frame)])?
+    let again = std.meta.push_expr(mut b, .Recur { args: [] })
+    let unit = std.meta.unit(mut b)
+    let stop = std.meta.push_expr(mut b, .Break { value: unit })
+    let branch = std.meta.if_expr(mut b, more, again, stop)
+    let step = std.meta.block_tail(mut b, [body], branch)
+    std.meta.push_expr(mut b, .TailLoop { inits: [], body: step })
 }
 
 priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>) -> std.meta.DerivePlan fails { std.meta.Refused } {
@@ -236,7 +258,6 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let locals: Vec<std.meta.Step> = []
     let known = objects.clone()
     let frame = std.meta.local(mut b, "frame")
-    let call = std.meta.local(mut b, "call")
     let field_error = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.FieldError")?, args: [] })
     for item in bindings {
         let key = "${item.parent}.${item.name}"
@@ -261,19 +282,35 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             let t = api_type(s, p.ty, true, mut known, 0)?
             stmts.push(describe(mut b, arg_fn, [p.name.clone(), t]))
             let name = std.meta.str_lit(mut b, p.name)
-            let decoded = helper(s, mut b, "internal.decode", [std.meta.read_arg(call), std.meta.read_arg(name)], [p.ty])?
+            let decoded = helper(s, mut b, "field_argument", [std.meta.read_arg(frame), std.meta.read_arg(name)], [p.ty])?
             steps.push(.Let { name: "arg_$i", ty: p.ty, value: propagate(mut b, decoded) })
             args.push(std.meta.read_arg(std.meta.local(mut b, "arg_$i")))
         }
         let raw = invoke(mut b, s.target, args, [], item.sig.name)
         let value = if item.sig.fails.is_empty() { raw } else { propagate(mut b, raw) }
+        if item.batch && item.owner is .Some(owner) {
+            let store = std.meta.local(mut b, "store_${item.parent}")
+            let all = helper(s, mut b, "whole_store", [std.meta.read_arg(frame), std.meta.read_arg(store)], [owner])?
+            args[0] = std.meta.read_arg(store)
+            let borrowed = invoke(mut b, s.target, args, [], item.sig.name)
+            let direct = if item.sig.fails.is_empty() { borrowed } else { propagate(mut b, borrowed) }
+            value = std.meta.if_expr(mut b, all, direct, value)
+        }
         let returned = std.meta.local(mut b, "returned")
-        let completed = if item.batch { complete_batch(s, mut b, typed, item, returned)? } else { complete_value(s, mut b, typed, item.result, returned)? }
+        let completed = if item.batch {
+            complete_batch(s, mut b, typed, item, returned)?
+        } else if std.meta.instance_item(s, item.result, "std.Vec") is .Some(elem) &&
+            std.meta.ty_node(s, elem) is .Named { def, .. } && typed.contains(std.meta.def_info(s, def).name) {
+            let store = std.meta.local(mut b, "store_${std.meta.def_info(s, def).name}")
+            helper(s, mut b, "accept_list", [std.meta.inout_arg(frame), std.meta.inout_arg(store),
+                std.meta.CallArg { convention: .Move, value: returned }], [elem])?
+        } else { complete_value(s, mut b, typed, item.result, returned)? }
         let body = std.meta.let_expr(mut b, "returned", item.sig.return_type, value, completed)
         if !item.sig.fails.is_empty() {
             let err_ty = std.meta.push_ty(mut b, .Named { def: item.sig.fails[0], args: [] })
             body = on_error(s, mut b, body, err_ty)?
         }
+        if item.owner.is_some() && !item.batch { body = for_parents(s, mut b, body)? }
         let tail = std.meta.seq(mut b, steps, body)
         let pat = std.meta.str_pat(mut b, key)
         arms.push(std.meta.arm(mut b, pat, tail))
@@ -298,22 +335,24 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             if leaf_name(s, f.ty) == info.name {
                 value = helper(s, mut b, "internal.snapshot", [std.meta.read_arg(value)], [f.ty])?
             }
-            let body = complete_value(s, mut b, typed, f.ty, value)?
+            let completed = complete_value(s, mut b, typed, f.ty, value)?
+            let body = for_parents(s, mut b, completed)?
             let pat = std.meta.str_pat(mut b, "${info.name}.${f.name}")
             arms.push(std.meta.arm(mut b, pat, body))
         }
     }
-    let fallback = helper(s, mut b, "internal.property", [std.meta.read_arg(call)])?
+    let fallback = helper(s, mut b, "projected_property", [std.meta.read_arg(frame)])?
     let projected = propagate(mut b, fallback)
-    let accept = helper(s, mut b, "accept", [std.meta.inout_arg(frame), std.meta.read_arg(projected)])?
+    let local = std.meta.local(mut b, "property")
+    let put = helper(s, mut b, "accept", [std.meta.inout_arg(frame), std.meta.CallArg { convention: .Move, value: local }])?
+    let json = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "std.json.Value")?, args: [] })
+    let accept = std.meta.let_expr(mut b, "property", json, projected, put)
     let wild = std.meta.wild_pat(mut b)
-    arms.push(std.meta.arm(mut b, wild, accept))
-    let key = helper(s, mut b, "internal.key", [std.meta.read_arg(call)])?
+    let properties = for_parents(s, mut b, accept)?
+    arms.push(std.meta.arm(mut b, wild, properties))
+    let key = helper(s, mut b, "coordinate", [std.meta.read_arg(frame)])?
     let dispatch = std.meta.match_expr(mut b, key, arms)
-    let handled = on_error(s, mut b, dispatch, field_error)?
-    let current = helper(s, mut b, "current_call", [std.meta.read_arg(frame)])?
-    let call_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Call")?, args: [] })
-    let step = std.meta.let_expr(mut b, "call", call_ty, current, handled)
+    let step = on_error(s, mut b, dispatch, field_error)?
     let more = helper(s, mut b, "advance", [std.meta.inout_arg(frame)])?
     let again = std.meta.push_expr(mut b, .Recur { args: [] })
     let next = std.meta.block_tail(mut b, [step], again)

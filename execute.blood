@@ -80,17 +80,17 @@ priv struct Rejection {
     status: u16 = 400
 }
 
-priv fn select_operation(ops: Vec<Operation>, name: str) -> Operation fails { Rejection } {
+priv fn select_operation(ops: Vec<Operation>, name: str) -> u64 fails { Rejection } {
+    if ops.len() == 1 && (name.is_empty() || ops[0].name == name) { return 0 }
     let names: Vec<str> = []
-    let selected: Option<Operation> = .None
-    for op in ops {
+    let selected: Option<u64> = .None
+    for i in 0..ops.len() {
+        let op = ops[i]
         if names.contains(op.name) || (ops.len() > 1 && op.name.is_empty()) {
             fail Rejection { message: "Operations must have unique names." }
         }
         names.push(op.name.clone())
-        if op.name == name || (name.is_empty() && ops.len() == 1) {
-            selected = .Some(op.clone())
-        }
+        if op.name == name { selected = .Some(i) }
     }
     let .Some(op) = selected else {
         fail Rejection { message: "Specify a valid operation name.", code: "OPERATION_RESOLUTION_FAILURE" }
@@ -284,7 +284,7 @@ priv fn validate_request(schema: Schema, request: Request) -> Plan fails { Rejec
     let operations = parse(request.query) catch {
         SyntaxError { message } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED" },
     }
-    let op = select_operation(operations, request.operation_name)?
+    let op = operations[select_operation(operations, request.operation_name)?]
     if request.read_only && op.kind != "Query" {
         fail Rejection { message: "GET only supports queries.", code: "BAD_REQUEST", status: 405 }
     }

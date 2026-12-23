@@ -5,6 +5,12 @@ pub service Runner {
     fn run(schema: graphql.Schema, request: graphql.Request) -> graphql.Response
 }
 
+pub layer TypedHandler(schema: graphql.Schema): graphql.HttpHandler needs { Runner } {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        Runner.run(schema, operation)
+    }
+}
+
 /// Runtime helpers referenced by code generated in downstream packages.
 pub struct Draft { priv fields: Vec<graphql.Definition>, priv batches: Vec<str> = [] }
 
@@ -12,24 +18,27 @@ pub trait Derived {}
 
 pub fn store<T: Derived>() -> Vec<T> { [] }
 
-pub fn retain<T: Derived + std.Clone>(mut values: Vec<T>, value: T) -> std.json.Value {
+/// The wrapper shape of values retained by a generated store. An absent
+/// parent and the first parent (index zero) must always be distinct.
+pub enum Stored {
+    Absent,
+    Parent { index: u64 },
+    List { items: Vec<Stored> },
+}
+
+pub fn retain<T: Derived + std.Clone>(mut values: Vec<T>, value: T) -> Stored {
     let id = values.len()
     values.push(value.clone())
-    std.json.Value.from_u64(id)
+    .Parent(id)
 }
 
-pub fn index(call: graphql.Call) -> u64 { call.source.as_u64() ?? 0 }
 pub fn snapshot<T: std.Clone>(value: T) -> T { value.clone() }
 
-pub struct Items { priv values: Vec<std.json.Value> = [] }
+pub struct Items { priv values: Vec<Stored> = [] }
 pub fn items() -> Items { Items {} }
-pub fn append(mut items: Items, value: std.json.Value) { items.values.push(value.clone()) }
-pub fn array(items: Items) -> std.json.Value {
-    let values = std.buf.new<std.json.Value>()
-    for v in items.values { values.push(v.clone()) }
-    .List { items: values }
-}
-pub fn absent() -> std.json.Value { .Null }
+pub fn append(mut items: Items, move value: Stored) { items.values.push(value) }
+pub fn array(move items: Items) -> Stored { .List { items: move items.values } }
+pub fn absent() -> Stored { .Absent }
 
 pub fn batch(mut draft: Draft, key: str) { draft.batches.push(key.clone()) }
 
@@ -57,7 +66,11 @@ pub fn argument(mut schema: Draft, name: str, input: str) {
 }
 
 pub fn decode<T: std.Json>(call: graphql.Call, name: str) -> T fails { graphql.FieldError } {
-    let value = call.args.get(name) ?? .Null
+    decode_value<T>(call.args, name)?
+}
+
+pub fn decode_value<T: std.Json>(args: std.json.Value, name: str) -> T fails { graphql.FieldError } {
+    let value = args.get(name) ?? .Null
     std.json.decode<T>(value.encode()) catch {
         std.json.Bad { .. } => fail graphql.FieldError { message: "Invalid argument $name", code: "BAD_USER_INPUT" },
     }
@@ -66,6 +79,10 @@ pub fn decode<T: std.Json>(call: graphql.Call, name: str) -> T fails { graphql.F
 pub fn encode<T: graphql.Output>(value: T) -> std.json.Value {
     T.project(value)
 }
+
+pub fn member<T: graphql.Output>(value: T) -> Option<std.json.Value> { .Some(T.project(value)) }
+pub fn unprojected() -> Option<std.json.Value> { .None }
+pub fn type_member(name: str) -> Option<std.json.Value> { .Some(.Str(name.clone())) }
 
 pub fn reject<E: graphql.Error>(e: E) -> std.json.Value fails { graphql.FieldError } {
     fail E.public_error(e)
@@ -83,5 +100,6 @@ pub fn property(call: graphql.Call) -> std.json.Value fails { graphql.FieldError
 }
 
 pub fn put<T: graphql.Output>(mut object: std.json.ObjectBuilder, key: str, value: T) {
-    object.push(key, T.project(value))
+    object.keys.push(key.clone())
+    object.values.push(T.project(value))
 }

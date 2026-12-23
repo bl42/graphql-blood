@@ -13,10 +13,13 @@ priv struct Redacted { pub text: str }
 impl Output for Redacted {
     fn project(value: Self) -> std.json.Value {
         let object = std.json.object()
-        object.push("text", .Str("hidden"))
+        if !value.text.is_empty() { object.push("text", .Str("hidden")) }
         object.finish()
     }
 }
+
+@derive(Output)
+priv struct Summary { pub secret: Redacted, pub scores: Vec<Option<f64>>, pub rating: f64 }
 
 @derive(Copy)
 priv enum LookupError { Denied, Offline }
@@ -54,6 +57,10 @@ priv service Journal {
     fn related(parent: Article) -> Option<Article>
     @field
     fn note(parent: Article) -> Redacted
+    @field
+    fn summary(parent: Article) -> Option<Summary>
+    @field
+    fn requiredSummary(parent: Article) -> Summary
     @mutation
     fn publish(title: str) -> Article
 }
@@ -98,6 +105,13 @@ priv layer Journal.Test: Journal needs { Trace, Context } {
     }
     fn related(parent: Article) -> Option<Article> { .Some(parent.clone()) }
     fn note(parent: Article) -> Redacted { Redacted { text: "private" } }
+    fn requiredSummary(parent: Article) -> Summary {
+        Summary { secret: Redacted { text: "" }, scores: [], rating: std.f64.INFINITY }
+    }
+    fn summary(parent: Article) -> Option<Summary> {
+        .Some(Summary { secret: Redacted { text: if parent.writer == "B" { "" } else { "private" } },
+            scores: [.Some(1.0), .Some(std.f64.INFINITY)], rating: std.f64.INFINITY })
+    }
     fn publish(title: str) -> Article {
         Trace.add("publish:$title")
         Article { title: title.clone(), writer: title.clone() }
@@ -211,6 +225,17 @@ test "skips are lazy and cyclic relations complete only to requested depth" {
     }
 }
 
+test "typed strings round trip punctuation, controls and long Unicode text" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        for text in ["", "é 🎱", "the \"quote\" and \\ path\n\t\r", "A long plain title with more than twenty-three bytes", "after sixteen chars: \"🎱\""] {
+            let args = std.json.object()
+            args.push("title", .Str(text.clone()))
+            let res = Journal.execute(Request { query: r#"mutation Put($title:String!){publish(title:$title){title}}"#, variables: args.finish() })
+            assert std.json.Value.parse(res.body)?.get("data")?.get("publish")?.get("title")?.as_str() == .Some(text.clone())
+        }
+    }
+}
+
 test "nested lists batch once per alias preserving duplicate IDs and gaps" {
     provide { Context.Empty, Trace.Test, Journal.Test } {
         let res = Journal.execute(Request { query: "{ matrix { a:replies(limit:1){by:author{name}} b:replies(limit:2){by:author{name}} } }" })
@@ -220,6 +245,18 @@ test "nested lists batch once per alias preserving duplicate IDs and gaps" {
         assert matrix.at(2)?.at(2)?.encode() == r#"{"a":[{"by":{"name":"B"}}],"b":[{"by":{"name":"B"}},{"by":{"name":"A"}}]}"#
         let batches = [event.clone() for event in Trace.list() if event.starts_with("batch:")]
         assert batches.len() == 2 && batches.contains("batch:4") && batches.contains("batch:8")
+    }
+}
+
+test "repeated list selections retain distinct parents and error indices" {
+    let ctx = std.json.Value.parse(r#"{"denied":"B"}"#)?
+    provide { Context.Fixed(ctx), Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: "{page{posts{a:replies(limit:1){author{name}} b:replies(limit:2){text author{name}}}}}" })
+        let body = std.json.Value.parse(res.body)?
+        let second = body.get("data")?.get("page")?.get("posts")?.at(2)?
+        assert second.get("a")?.encode() == r#"[{"author":null}]"#
+        assert second.get("b")?.encode() == r#"[{"text":"first","author":null},{"text":"second","author":{"name":"A"}}]"#
+        assert res.body.contains(r#""path":["page","posts",2,"b",0,"author"]"#)
     }
 }
 
@@ -277,6 +314,35 @@ test "computed fields preserve handwritten projection on uncomputed subtrees" {
     }
 }
 
+test "nested projections respect redaction, missing keys and non-finite scalar nullability" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let r = Journal.execute(Request { query: "{page{posts{summary{secret{text} scores}}}}" })
+        let body = std.json.Value.parse(r.body)?
+        let rows = body.get("data")?.get("page")?.get("posts")?
+        assert rows.at(0)?.get("summary")?.get("secret")?.get("text")?.as_str() == .Some("hidden")
+        assert rows.at(0)?.get("summary")?.get("scores")?.at(1)?.is_null()
+        assert rows.at(2)?.get("summary")?.is_null()
+        assert r.body.contains(r#""path":["page","posts",2,"summary","secret","text"]"#)
+        let rating = Journal.execute(Request { query: "{strict{summary{value:rating}}}" })
+        assert rating.body.contains(r#""path":["strict",0,"summary","value"]"#)
+        assert rating.body.contains(r#""summary":null"#)
+    }
+}
+
+test "aliased scalar projections keep type names, order and nullable boundaries" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let names = Journal.execute(Request { query: "{strict{author{kind:__typename a:name b:name}}}" })
+        assert names.body.contains(r#"{"kind":"Writer","a":"reader:B","b":"reader:B"}"#)
+        for field in ["summary", "requiredSummary"] {
+            let r = Journal.execute(Request { query: "{strict{$field{kind:__typename bad:rating again:rating}}}" })
+            assert r.body.contains("\"path\":[\"strict\",0,\"$field\",\"bad\"]")
+            assert !r.body.contains("again")
+            if field == "summary" { assert r.body.contains("\"summary\":null") }
+            else { assert r.body.contains("\"data\":null") }
+        }
+    }
+}
+
 test "manual listener refuses a computed graph before binding" {
     provide { std.sys.Host, Context.Empty, Trace.Test, Journal.Test, Journal.Resolver } {
         let schema = Journal.schema()?
@@ -288,6 +354,28 @@ test "manual listener refuses a computed graph before binding" {
             e => fail e,
         }
         assert rejected
+    }
+}
+
+test "repeated HTTP operations isolate variables, selected names and GET mutation policy" {
+    let schema = Journal.schema()?
+    provide { Context.Empty, Trace.Test, Journal.Test, Journal.Runner, internal.TypedHandler(schema), HttpHandler.App } {
+        for n in [1u64, 2, 1] {
+            let req = http.TestReq.post("/graphql").body_json("{\"query\":\"query Q(\\u0024n:Int=1){strict{replies(limit:\\u0024n){text}}}\",\"variables\":{\"n\":$n}}")
+            let result = std.json.Value.parse(http.call_req(req).body_text()?)?
+            assert result.get("data")?.get("strict")?.at(0)?.get("replies")?.len() == n
+        }
+        for name in ["page", "strict", "strict"] {
+            let req = http.TestReq.post("/graphql").body_json("{\"query\":\"query page {page{__typename}} query strict {strict{title}}\",\"operationName\":\"$name\"}")
+            assert std.json.Value.parse(http.call_req(req).body_text()?)?.get("data")?.get_view(name).is_some()
+        }
+        for i in 0..2 {
+            let req = http.TestReq.post("/graphql").body_json(r#"{"query":"mutation{publish(title:\"X\"){title}}"}"#)
+            assert http.call_req(req).status == 200
+        }
+        let get = http.TestReq.get("/graphql?query=mutation%7Bpublish%28title%3A%22X%22%29%7Btitle%7D%7D").header("apollo-require-preflight","true")
+        assert http.call_req(get).status == 405
+        assert std.text.join(Trace.list(), ",") == "replies:Two:1,replies:Two:2,replies:Two:1,page,publish:X,publish:X"
     }
 }
 

@@ -11,10 +11,10 @@ pub trait field {}
     uses: [query, mutation, Schema, Resolver, Request, Response, execute, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
-        field, internal.store, internal.retain, internal.snapshot, internal.index, internal.Items, internal.items, internal.append,
+        field, internal.store, internal.retain, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
-        internal.Runner, Frame, start, advance, current_call, parents, accept, failed, item_error, check_count, finish_frame,
-        wrong_resolver, serve_typed, Call, FieldError])
+        internal.Runner, Frame, start, advance, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
+        wrong_resolver, serve_typed, field_argument, projected_property, accept_stored, accept_optional_object, std.json.Value, FieldError])
 pub trait Api {}
 
 priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: Vec<std.meta.Def>, depth: u64) -> str fails { std.meta.Refused } {
