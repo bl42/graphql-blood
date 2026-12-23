@@ -25,10 +25,14 @@ jobs:
       - run: blood check
       - run: blood lint graphql/*.blood dataloader/*.blood examples/greetings/main.blood
       - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
-      - name: Install the test-only GraphQL.js reference
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install test-only GraphQL.js and Apollo Server references
         run: |
-          cp scripts/reference.mjs "$RUNNER_TEMP/"
-          npm install --prefix "$RUNNER_TEMP" --no-save --ignore-scripts --no-audit graphql@17.1.0
+          cp scripts/reference.mjs scripts/apollo-http.mjs "$RUNNER_TEMP/"
+          npm install --prefix "$RUNNER_TEMP" --no-save --ignore-scripts --no-audit graphql@17.1.0 @apollo/server@6.0.1
       - name: Exercise the generated HTTP listener
         run: |
           "$RUNNER_TEMP/greetings" &
@@ -42,6 +46,7 @@ jobs:
             -d '{"query":"{posts{author{name}}}"}' http://127.0.0.1:4000/graphql)
           test "$nested" = '{"data":{"posts":[{"author":{"name":"Ada"}},{"author":{"name":"Lin"}}]}}'
           node "$RUNNER_TEMP/reference.mjs"
+          node "$RUNNER_TEMP/apollo-http.mjs"
       - run: bash scripts/consumer.sh
       - name: Compare validation, execution and introspection with pinned upstream sources
         run: bash scripts/validation.sh

@@ -43,6 +43,110 @@ priv layer Names: HttpHandler {
     }
 }
 
+test "HTTP GET accepts Apollo client preflight signals and stays read-only" {
+    provide { Names, HttpHandler.App } {
+        for (key, value) in [("X-Apollo-Operation-Name","Profile"), ("Content-Type","Application/JSON; charset=utf-8"), ("Apollo-Require-Preflight","true")] {
+            let reply = http.call_req(http.TestReq.get("/graphql?query=%7Bname%7D").header(key, value))
+            assert reply.status == 200
+            assert reply.body_text()? == r#"{"data":{"name":"anonymous"}}"#
+            let write = http.call_req(http.TestReq.get("/graphql?query=mutation%7Bx%7D").header(key, value))
+            assert write.status == 405 && (write.header("Allow") ?? "") == "POST"
+        }
+        let empty = http.TestReq.get("/graphql?query=%7Bname%7D").header("x-apollo-operation-name", " ")
+        assert http.call_req(empty).status == 400
+    }
+}
+
+test "HTTP GET refuses non-JSON content types even with a preflight header" {
+    provide { Names, HttpHandler.App } {
+        let req = http.TestReq.get("/graphql?query=%7Bname%7D").header("apollo-require-preflight", "true")
+        assert http.call_req(req.header("content-type", "text/plain")).status == 415
+    }
+}
+
+test "HTTP GET requires JSON objects for supplied variables and extensions" {
+    provide { Names, HttpHandler.App } {
+        for param in ["variables", "extensions"] {
+            for invalid in ["null", "[]", "1", "false"] {
+                let req = http.TestReq.get("/graphql?query=%7Bname%7D&$param=$invalid")
+                assert http.call_req(req.header("apollo-require-preflight", "true")).status == 400
+            }
+        }
+        let post = http.TestReq.post("/graphql").body_json(r#"{"query":"{name}","variables":null,"extensions":null}"#)
+        assert http.call_req(post).status == 200
+    }
+}
+
+test "HTTP negotiates JSON responses by specificity, weight and client order" {
+    let gql = "application/graphql-response+json"
+    let json = "application/json"
+    provide { Names, HttpHandler.App } {
+        for (accept, want_graphql) in [
+            ("*/*", false), ("application/*", false), ("Application/GraphQL-Response+JSON", true),
+            ("$gql, $json", true), ("$json, $gql", false), ("$json;q=0.3, $gql;q=0.95", true),
+            ("$gql;q=0.5, $json;q=1", false), ("$json;q=0, application/*", true),
+            ("application/*;q=0, */*, $gql;q=0.001", true),
+            ("text/html;note=\"quoted,comma\", $gql", true),
+        ] {
+            let req = http.TestReq.post("/graphql").header("accept", accept).body_json(r#"{"query":"{name}"}"#)
+            let reply = http.call_req(req)
+            assert reply.status == 200
+            assert (reply.content_type() ?? "") == (if want_graphql { gql } else { json })
+            assert (reply.header("Vary") ?? "") == "Accept"
+            assert reply.body_text()? == r#"{"data":{"name":"anonymous"}}"#
+        }
+    }
+}
+
+test "HTTP combines repeated Accept lines in wire order" {
+    provide { Names, HttpHandler.App } {
+        let req = http.TestReq.get("/graphql?query=%7Bname%7D").header("apollo-require-preflight", "true")
+            .header("Accept", "application/json;q=0.3").header("accept", "application/graphql-response+json")
+        let result = http.call_req(req)
+        assert result.status == 200
+        assert (result.content_type() ?? "") == "application/graphql-response+json"
+    }
+}
+
+test "HTTP responses with request-specific data and errors are not cacheable by default" {
+    provide { Names, HttpHandler.App } {
+        for query in ["%7Bname%7D", "%7Bunknown%7D"] {
+            let req = http.TestReq.get("/graphql?query=$query").header("x-name", "Alice").header("apollo-require-preflight", "true")
+            let reply = http.call_req(req)
+            assert (reply.header("Cache-Control") ?? "") == "no-store"
+        }
+    }
+}
+
+test "HTTP uses the negotiated response type on GraphQL and transport errors" {
+    provide { Names, HttpHandler.App } {
+        for body in [r#"{"query":"{unknown}"}"#, r#"{"variables":[]}"#] {
+            let problem = http.call_req(http.TestReq.post("/graphql").header("accept", "application/graphql-response+json").body_json(body))
+            assert problem.status == 400
+            assert (problem.content_type() ?? "") == "application/graphql-response+json"
+            assert problem.body_text()?.contains("errors")
+        }
+    }
+}
+
+priv layer NoWrites: HttpHandler {
+    fn run(req: http.Request, operation: Request) -> Response {
+        assert false
+        Response.error(500, "Unexpected write", "INTERNAL_SERVER_ERROR")
+    }
+}
+
+test "HTTP refuses unacceptable representations before a mutation can write" {
+    provide { NoWrites, HttpHandler.App } {
+        for accept in ["text/plain", "application/*;q=0, */*", "application/json;q=0", "application/json;q=1.1", "text/plain;note=\"x,application/json,y\""] {
+            let req = http.TestReq.post("/graphql").header("accept", accept).body_json(r#"{"query":"mutation { save }"}"#)
+            let problem = http.call_req(req)
+            assert problem.status == 406
+            assert problem.body_text()?.contains("BAD_REQUEST")
+        }
+    }
+}
+
 test "request context comes from the server even if a client supplies context" {
     provide { Names, HttpHandler.App } {
         let req = http.TestReq.post("/graphql").header("x-name", "Alice").body_json(r#"{"query":"{name}","context":{"name":"Bob"}}"#)

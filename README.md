@@ -26,7 +26,9 @@ curl http://127.0.0.1:4000/graphql \
 {"data":{"msg":"Hello, Blood!"}}
 ```
 
-GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` header. Send mutations by POST. See [the greetings package](examples/greetings/main.blood) for the complete app.
+GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` or `X-Apollo-Operation-Name` header, or `Content-Type: application/json`. A supplied GET content type must be JSON. Send mutations by POST. See [the greetings package](examples/greetings/main.blood) for the complete app.
+
+The endpoint returns `application/json` by default and supports `Accept: application/graphql-response+json`. If neither representation is acceptable, it returns 406 before calling the application. GraphQL responses use `Cache-Control: no-store`. Cross-origin browser clients still need a host or proxy that handles CORS. See [the Apollo Server comparison](docs/apollo-server.md) for remaining gaps.
 
 ### Fragments and merged fields
 

@@ -1,0 +1,114 @@
+namespace graphql
+
+// RFC 9110 §12.5.1: the most specific range sets each representation's
+// weight, including q=0. Compare the resulting weights only after that.
+@derive(Copy)
+priv struct Preference {
+    specificity: u64 = 0
+    weight: u64 = 0
+    position: u64 = 0
+}
+
+priv fn consider(mut best: Preference, candidate: Preference) {
+    if candidate.specificity > best.specificity ||
+        (candidate.specificity == best.specificity && candidate.weight > best.weight) {
+        best = candidate
+    }
+}
+
+// Represent qvalues in thousandths. A malformed weight never grants consent.
+priv fn quality(value: str) -> u64 {
+    if value.is_empty() || value.len() > 5 { return 0 }
+    let one = value.byte(0) == '1'
+    if !one && value.byte(0) != '0' { return 0 }
+    let weight: u64 = if one { 1000 } else { 0 }
+    if value.len() == 1 { return weight }
+    if value.byte(1) != '.' { return 0 }
+    let scale: u64 = 100
+    for i in 2..value.len() {
+        let c = value.byte(i)
+        if c < '0' || c > '9' || (one && c != '0') { return 0 }
+        weight += (c - '0').to_u64() * scale
+        scale /= 10
+    }
+    weight
+}
+
+priv fn media_range(range: str, at: u64, mut json: Preference, mut graphql_json: Preference) {
+    let parts = range.split(";")
+    let media = std.text.ascii_lower_str(parts[0].trim())
+    let specificity: u64 = match media {
+        "*/*" => 1,
+        "application/*" => 2,
+        "application/json" | "application/graphql-response+json" => 3,
+        _ => return,
+    }
+    let weight: u64 = 1000
+    let weighted = false
+    for i in 1..parts.len() {
+        let part = parts[i].trim()
+        if part.is_empty() { continue }
+        let eq = part.find("=") ?? return
+        let key = part[..eq].trim()
+        let value = part[eq+1..].trim()
+        if key.eq_ignore_ascii_case("q") && !weighted {
+            weight = quality(value)
+            weighted = true
+        } else if !key.eq_ignore_ascii_case("charset") ||
+                !(value.eq_ignore_ascii_case("utf-8") || value.eq_ignore_ascii_case("\"utf-8\"")) {
+            return
+        }
+    }
+    let candidate = Preference { specificity, weight, position: at }
+    if specificity < 3 || media == "application/json" { consider(mut json, candidate) }
+    if specificity < 3 || media == "application/graphql-response+json" { consider(mut graphql_json, candidate) }
+}
+
+priv fn accept_line(value: str, offset: u64, mut json: Preference, mut gql: Preference) {
+    // A comma in a quoted parameter belongs to that range.
+    let start: u64 = 0
+    let quoted = false
+    let escaped = false
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if escaped { escaped = false }
+        else if quoted && c == '\\' { escaped = true }
+        else if c == '"' { quoted = !quoted }
+        else if !quoted && c == ',' {
+            media_range(value[start..i], offset + start, mut json, mut gql)
+            start = i + 1
+        }
+    }
+    if !quoted { media_range(value[start..], offset + start, mut json, mut gql) }
+}
+
+priv fn response_media(req: http.Request) -> Option<str> {
+    let headers = req.head().headers
+    let end = headers.off.to_u64() + headers.len.to_u64()
+    let bytes = req.rx.view_of()
+    let json = Preference {}
+    let gql = Preference {}
+    let supplied = false
+    // Request.header returns only the first line. Accept is a list, so
+    // process subsequent lines too, preserving the client's preference order.
+    while (try http.header_in(bytes, headers, "accept")) is .Ok(span) {
+        let offset = span.off.to_u64()
+        let limit = offset + span.len.to_u64()
+        let value = std.bytes.to_str(bytes[offset..limit]) ?? return .None
+        if !value.is_empty() {
+            supplied = true
+            accept_line(value, offset, mut json, mut gql)
+        }
+        let next = limit
+        while next < end && bytes[next] != '\n' { next += 1 }
+        if next >= end { break }
+        headers = std.bytes.Span { off: (next + 1).to_u32(), len: (end - next - 1).to_u32() }
+    }
+    if !supplied { return .Some("application/json") }
+    if json.weight == 0 && gql.weight == 0 { return .None }
+    if gql.weight > json.weight || (gql.weight == json.weight &&
+        (gql.specificity > json.specificity || (gql.specificity == json.specificity && gql.position < json.position))) {
+        return .Some("application/graphql-response+json")
+    }
+    .Some("application/json")
+}
