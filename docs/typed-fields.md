@@ -1,0 +1,109 @@
+# Typed field resolvers — proposed API
+
+Design only, against `d7b559d` and Blood 0.0.19. The new annotations below are not in the package. Scope: typed computed fields for the existing query/mutation subset, including lists and request-scoped effects.
+
+## Start with the application
+
+```blood
+@derive(graphql.Output)
+pub struct Post {
+    pub id: str
+    pub title: str
+    priv author_id: str
+}
+
+@derive(graphql.Output)
+pub struct Author { pub name: str }
+
+@derive(graphql.Output)
+pub struct Comment { pub text: str, priv author_id: str }
+
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts() -> Vec<Option<Post>>
+
+    @graphql.field
+    fn author(parent: Post) -> Author fails { BlogError }
+
+    @graphql.field
+    fn comments(parent: Post, limit: Option<i32>) -> Vec<Comment> fails { BlogError }
+
+    @graphql.field(name: "author")
+    fn comment_author(parent: Comment) -> Option<Author> fails { BlogError }
+}
+```
+
+```graphql
+type Query { posts: [Post]! }
+type Post { id: String!, title: String!, author: Author!, comments(limit: Int): [Comment!]! }
+type Comment { text: String!, author: Author }
+type Author { name: String! }
+```
+
+One service declares the graph. Applications split the work across ordinary services. For example, `Posts`, `Authors`, `Comments` and `Viewer` are application dependencies. `BlogError` is an application enum implementing `graphql.Error`; each operation may declare one mapped error type. The following layer assumes matching repository signatures.
+
+```blood
+pub layer Blog.Live: Blog needs { Posts, Authors, Comments } {
+    fn posts() -> Vec<Option<Post>> { Posts.list() }
+    fn author(parent: Post) -> Author fails { BlogError } {
+        Authors.require(parent.author_id)?
+    }
+    fn comments(parent: Post, limit: Option<i32>) -> Vec<Comment> fails { BlogError } {
+        Comments.for_post(parent.id, limit)?
+    }
+    fn comment_author(parent: Comment) -> Option<Author> fails { BlogError } {
+        Authors.find(parent.author_id)?
+    }
+}
+```
+
+`Authors.Live` may itself need `Viewer`, permissions or a request-local cache. Inside `HttpHandler.run`, authenticate the request first, then `provide { Viewer.Fixed(user), Authors.Live, Posts.Live, Comments.Live, Blog.Live } { Blog.execute(operation) }`. Bind any `graphql.Context` provider its consumers need in that same scope. The viewer is shared within a request; the parent is the particular object being completed. Construct a `Post` in its home namespace or supply a constructor there.
+
+For fixed dependencies `Blog.serve(port)?` still works. Layers outside `serve` live across requests. Never bind a request identity there. A plain `PostFields` service can own field logic; delegate to it from `Blog.Live`. There is no global discovery or merging of separately derived services. Blood reflects only the target service's operations.
+
+## Derive contract
+
+- Exactly one of `@graphql.query`, `@graphql.mutation`, `@graphql.field` marks each exposed operation. Helpers stay hidden. Reserve generated names even for helpers. Require a query root. `field` accepts only a literal string `name:` and a literal boolean `batch:` (both optional; batching defaults to false). Reject duplicate keys even when values agree, unknown keys, positional arguments, wrong literal types, repeated markers and conflicting markers.
+- For an ordinary field the first parameter, by position, must be a borrowed, concrete struct with `@derive(graphql.Output)`. Reject missing, mutable, moved, optional, scalar, list and generic parents. The parent is never a client argument. Remaining arguments and return wrappers follow the existing scalar, `Option` and `Vec` rules. Do not infer a field by parameter name.
+- Resolve by `(parent type identity, GraphQL field name)`. Check GraphQL names and reserved `__` prefixes, duplicate type names, duplicate bindings and collisions with stored fields. Never let a computed field reuse a private key's name. Reject two methods targeting the same coordinate even if their arguments differ. Alias syntax in the query is independent of `name:`.
+- Starting from root results, walk public stored fields and computed results, unwrapping lists and optionals. Iterate to a fixed point by type identity; cycles are legal, disconnected field parents are errors. A type can have just computed fields. Reject empty reachable objects. Diagnostics identify the operation, parameter or coordinate.
+- `@derive(graphql.Output)` emits the usual projection and an internal marker implementation for typed traversal. Require the marker via generated trait bounds on each computed parent and every stored object ancestor leading to one. A handwritten `Output` alone lacks that marker; refuse it there rather than bypass custom redaction. Manually implementing the internal marker is unsupported. Subtrees without computed descendants still use their `Output` implementations, including custom ones. Private fields participate in neither schema nor projection. Use dedicated output types.
+
+## Execution contract
+
+1. Reuse the validated schema and `prepare` plan. Validate the entire selected operation, including skipped fields, before any resolver effects. Preserve existing size limits, duplicate response-key rejection, directive filtering, context and error mapping.
+2. Generate typed dispatch from the same service as the schema. Keep each actual parent alive through its selected children. A generated node enum and per-execution worklist are one viable implementation. Store owned values in the execution frame; borrow one parent for the duration of a call. Never round-trip the parent through JSON, put hidden keys in the projected result, or store a mutable current parent in context. Release frame state on success and failure. Traverse only the finite selection plan, even for cyclic schema relationships.
+3. Complete `Option` and `Vec` recursively. Null parents and empty lists have no child work. `__typename` needs no user call. Read selected stored fields from typed parents. Only selected computed occurrences invoke application methods. Independent aliases get independent coerced arguments, paths and results. Preserve response order and list indices. Finish each top-level mutation and its children before starting the next. No promise of sibling evaluation order. Do not run a later mutation if non-null failure already nullified the root.
+4. `Option<Author>.None` is successful absence. A failed lookup for `Author!` needs a mapped domain failure. Emit each failure once at its aliased path, bubble null through non-null wrappers to the nearest nullable slot and retain unaffected siblings. A missing projected key remains an internal field error. Never send raw domain diagnostics or parent contents to clients.
+5. For a graph with computed fields, `Blog.execute` and `Blog.serve` are the execution entry points. Both use the same typed completion path. `Blog.serve` builds once at startup; `Blog.execute` builds per call. No new schema-reuse method. Keep `Blog.schema()` for inspection and mark its sealed result as requiring typed execution. Keep the required generated `Blog.Resolver` symbol, but its JSON-only `resolve` always fails with an internal `FieldError` before touching application services.
+6. Passing a computed schema to manual `graphql.execute` returns HTTP 500 with `INTERNAL_SERVER_ERROR` before parsing or effects. Manual `graphql.serve` rejects it before binding. This adds `SchemaError` to `graphql.serve`'s existing `fails { std.sys.IoError, http.RouteConflict }`; callers propagating errors must extend their failure row. Manual schemas and derived APIs without `@graphql.field` retain their existing execution behavior, including JSON resolver composition.
+
+## Batching when a list would cause N+1
+
+Single-parent methods are the default. A synchronous per-request cache may deduplicate repeated keys, but cannot batch independent misses. For a bulk backend replace the single `author` declaration with:
+
+```blood
+@graphql.field(name: "author", batch: true)
+fn authors(parents: Vec<Post>) -> Vec<Result<Author, BlogError>> fails { BlogError }
+```
+
+The schema stays `Post.author: Author!`. The outer vectors and `Result` are execution details. Require a borrowed `Vec<P>` and a `Vec<Result<R,E>>`, with `E: graphql.Error`; an optional whole-call failure must use the same `E`. `R` follows ordinary output rules, including `Option` for absence. Reject malformed envelopes. No inferred batching for ordinary list returns.
+
+For each selected occurrence within one root field, collect all live non-null parents across list boundaries. An occurrence is one node of the validated selection plan with one set of coerced arguments, independent of runtime indices. Resolve its ancestors first. Call the batch method once for the entire nonempty group, even for a singleton. Never merge different plan nodes, aliases, requests or mutation steps. No call for an empty group.
+
+Keep an ordered path per input, traversing lists in index order and skipping null slots. Keep duplicates. The application may deduplicate authorized keys and chunk repository reads internally, then restore input order. Return exactly one result per parent. Check length before consuming any result; on mismatch discard the vector and report a generic internal error at every affected path. No process-wide loader or cache is implied.
+
+For example, with a batch declaration for `Comment.author`, `posts { comments { by: author { name } } }` over two posts with two comments and one comment makes **one** author call. Its three slots map back to `posts[0].comments[0].by`, `posts[0].comments[1].by`, and `posts[1].comments[0].by`.
+
+Record every already-returned item failure at its original response path before bubbling any nulls. A whole-call failure maps to every affected path. Keep those errors even if bubbling subsequently nulls the whole list. For `[Post!]!`, a batch with failures at indices 0 and 2 returns `data: null` and both paths. A sequential resolver may stop after index 0. Never invent errors for work that did not run. Equivalence requires identical data and equivalent mapped errors for evaluated occurrences, independent of error ordering or additional occurrences evaluated in the batch.
+
+## Acceptance before shipping
+
+- Compile and run as an external Blood dependency, including a stored wrapper containing `Vec<Option<Post>>`, a nested computed `Comment.author`, and two posts with different private keys sharing a viewer. Repeat with another viewer. Querying `author_id` or passing `parent:` must fail validation before any lookup.
+- For `feed: posts { by: author { name } }`, a denial at index 1 yields path `["feed",1,"by"]`, nulls only that post for `[Post]!`, and nulls `data` for `[Post!]!`. Verify nullable absence, nested lists, null parents, empty lists, partial errors and mutation ordering.
+- Omitted and skipped relationships make zero lookups. Two aliases of `comments` with different limits preserve separate results. `Post.author` and `Comment.author` dispatch independently. A cyclic relationship completes only the selected depth.
+- Compare single and batch results under the equivalence rule above. Prove one bulk call across the two nested comment lists above, including duplicate IDs and gaps, and correct indexed paths. Test wrong lengths, multiple errors under `[Post!]!`, per-item and whole-call failure, and no reuse across identities.
+- Compile refusals for every invalid signature, duplicate marker argument, name collision, unreachable parent, unmapped error and missing traversal marker. Exercise `Blog.execute`, real HTTP, request-scoped handlers, all three manual wiring failures and legacy execution with the updated `graphql.serve` failure row.
+
+**Evidence so far:** Blood 0.0.19 scratch tests passed for two typed parents sharing one viewer, a generated node enum dispatching typed operations with private keys, one derive emitting both projection and marker implementations, and a borrowed batch service returning per-item and whole-call failures. A handwritten projection without the marker failed type checking. A small deriver read the parent type, both annotation arguments and the `Result` type arguments. These are isolated language checks. Full generated traversal, end-to-end marker enforcement, scheduling and HTTP integration remain implementation gates.
