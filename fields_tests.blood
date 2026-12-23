@@ -311,6 +311,8 @@ test "computed fields preserve handwritten projection on uncomputed subtrees" {
     provide { Context.Empty, Trace.Test, Journal.Test } {
         let res = Journal.execute(Request { query: "{strict{note{text}}}" })
         assert res.body == r#"{"data":{"strict":[{"note":{"text":"hidden"}}]}}"#
+        let named = Journal.execute(Request { query: "{strict{note{__typename text}}}" })
+        assert named.body == r#"{"data":{"strict":[{"note":{"__typename":"Redacted","text":"hidden"}}]}}"#
     }
 }
 
