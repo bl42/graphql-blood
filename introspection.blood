@@ -1,0 +1,204 @@
+namespace graphql
+
+priv fn meta_fields(parent: str) -> Vec<Definition> {
+    let spec = match parent {
+        "Query" => "__schema:__Schema! __type:__Type",
+        "__Schema" => "description:String types:[__Type!]! queryType:__Type! mutationType:__Type subscriptionType:__Type directives:[__Directive!]!",
+        "__Type" => "kind:__TypeKind! name:String description:String specifiedByURL:String fields:[__Field!] interfaces:[__Type!] possibleTypes:[__Type!] enumValues:[__EnumValue!] inputFields:[__InputValue!] ofType:__Type isOneOf:Boolean",
+        "__Field" => "name:String! description:String args:[__InputValue!]! type:__Type! isDeprecated:Boolean! deprecationReason:String",
+        "__InputValue" => "name:String! description:String type:__Type! defaultValue:String isDeprecated:Boolean! deprecationReason:String",
+        "__EnumValue" => "name:String! description:String isDeprecated:Boolean! deprecationReason:String",
+        "__Directive" => "name:String! description:String isRepeatable:Boolean! locations:[__DirectiveLocation!]! args:[__InputValue!]! isDeprecated:Boolean! deprecationReason:String",
+        _ => return [],
+    }
+    let fields: Vec<Definition> = []
+    for entry in spec.split(" ") {
+        let parts = entry.split(":")
+        let name = parts[0]
+        let args: Vec<Parameter> = []
+        if name == "__type" { args.push(Parameter { name: "name", type_name: "String!" }) }
+        if name == "args" || name == "fields" || name == "inputFields" || name == "enumValues" {
+            args.push(Parameter { name: "includeDeprecated", type_name: "Boolean", default_value: .Some(.Bool(false)) })
+        }
+        fields.push(Definition { parent: parent.clone(), name: name.clone(), type_name: parts[1].clone(), arguments: args })
+    }
+    fields
+}
+
+priv fn meta_enum(name: str) -> Vec<str> {
+    if name == "__TypeKind" { return "SCALAR OBJECT INTERFACE UNION ENUM INPUT_OBJECT LIST NON_NULL".split(" ") }
+    if name == "__DirectiveLocation" {
+        return "QUERY MUTATION SUBSCRIPTION FIELD FRAGMENT_DEFINITION FRAGMENT_SPREAD INLINE_FRAGMENT VARIABLE_DEFINITION SCHEMA SCALAR OBJECT FIELD_DEFINITION ARGUMENT_DEFINITION INTERFACE UNION ENUM ENUM_VALUE INPUT_OBJECT INPUT_FIELD_DEFINITION".split(" ")
+    }
+    []
+}
+
+priv fn object_names(schema: Schema) -> Vec<str> {
+    let names: Vec<str> = []
+    for field in schema.fields {
+        if !names.contains(field.parent) { names.push(field.parent.clone()) }
+    }
+    names
+}
+
+priv fn type_names(schema: Schema) -> Vec<str> {
+    let names = object_names(schema)
+    for t in schema.types { if !names.contains(t.name) { names.push(t.name.clone()) } }
+    for name in ["String", "Boolean", "__Schema", "__Type", "__Field", "__EnumValue", "__InputValue", "__Directive", "__DirectiveLocation", "__TypeKind"] {
+        names.push(name.clone())
+    }
+    for f in schema.fields {
+        let name = base_type(f.type_name)
+        if !names.contains(name) { names.push(name.clone()) }
+        for a in f.arguments {
+            let arg = base_type(a.type_name)
+            if !names.contains(arg) { names.push(arg.clone()) }
+        }
+    }
+    for t in schema.types {
+        for p in t.inputs {
+            let n = base_type(p.type_name)
+            if !names.contains(n) { names.push(n.clone()) }
+        }
+    }
+    for d in schema.directives {
+        for a in d.arguments {
+            let arg = base_type(a.type_name)
+            if !names.contains(arg) { names.push(arg.clone()) }
+        }
+    }
+    names
+}
+
+priv fn type_kind(schema: Schema, t: str) -> str {
+    if t.ends_with("!") { return "NON_NULL" }
+    if t.starts_with("[") { return "LIST" }
+    if is_scalar(t) { return "SCALAR" }
+    if t == "__TypeKind" || t == "__DirectiveLocation" { return "ENUM" }
+    if named_type(schema, t) is .Some(def) { return def.kind.clone() }
+    "OBJECT"
+}
+
+priv fn labels(names: Vec<str>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for name in names { items.push(.Str(name.clone())) }
+    .List { items }
+}
+
+priv fn meta_inputs(schema: Schema, params: Vec<Parameter>) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for p in params {
+        let obj = std.json.object()
+        obj.push("name", .Str(p.name.clone()))
+        obj.push("type", .Str(p.type_name.clone()))
+        if p.default_value is .Some(v) { obj.push("defaultValue", .Str(print_value(schema, p.type_name, v))) }
+        items.push(obj.finish())
+    }
+    .List { items }
+}
+
+priv fn meta_output_fields(schema: Schema, name: str, deprecated: bool) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    let fields = if name.starts_with("__") { meta_fields(name) } else {
+        [f.clone() for f in schema.fields if f.parent == name]
+    }
+    for f in fields {
+        if !deprecated && f.deprecated.is_some() { continue }
+        let obj = std.json.object()
+        obj.push("name", .Str(f.name.clone()))
+        obj.push("type", .Str(f.type_name.clone()))
+        obj.push("args", meta_inputs(schema, f.arguments))
+        if !f.description.is_empty() { obj.push("description", .Str(f.description.clone())) }
+        if f.deprecated is .Some(reason) {
+            obj.push("deprecationReason", .Str(reason.clone()))
+            obj.push("isDeprecated", .Bool(true))
+        }
+        items.push(obj.finish())
+    }
+    .List { items }
+}
+
+priv fn meta_directives(schema: Schema) -> std.json.Value {
+    let items = std.buf.new<std.json.Value>()
+    for d in schema.directives {
+        let obj = std.json.object()
+        obj.push("name", .Str(d.name.clone()))
+        obj.push("locations", labels(d.locations))
+        obj.push("args", meta_inputs(schema, d.arguments))
+        obj.push("isRepeatable", .Bool(d.repeatable))
+        if !d.description.is_empty() { obj.push("description", .Str(d.description.clone())) }
+        items.push(obj.finish())
+    }
+    for name in ["skip", "include", "deprecated", "specifiedBy", "oneOf"] {
+        let obj = std.json.object()
+        obj.push("name", .Str(name.clone()))
+        let params: Vec<Parameter> = []
+        let locations: Vec<str> = []
+        if name == "skip" || name == "include" {
+            params.push(Parameter { name: "if", type_name: "Boolean!" })
+            locations = ["FIELD", "FRAGMENT_SPREAD", "INLINE_FRAGMENT"]
+        } else if name == "deprecated" {
+            params.push(Parameter { name: "reason", type_name: "String", default_value: .Some(.Str("No longer supported")) })
+            locations = ["FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INPUT_FIELD_DEFINITION", "ENUM_VALUE"]
+        } else if name == "specifiedBy" {
+            params.push(Parameter { name: "url", type_name: "String!" })
+            locations = ["SCALAR"]
+        } else { locations = ["INPUT_OBJECT"] }
+        obj.push("locations", labels(locations))
+        obj.push("args", meta_inputs(schema, params))
+        items.push(obj.finish())
+    }
+    .List { items }
+}
+
+/// Keep type references as names until a requested __Type field is resolved.
+/// This also handles recursive object types without expanding a schema tree.
+priv fn introspect(schema: Schema, parent: str, source: std.json.Value, field: Selection) -> std.json.Value {
+    let name = field.name
+    if parent == "Query" {
+        if name == "__schema" { return .Bool(true) }
+        let t = (field.args.get("name") ?? .Null).as_str() ?? ""
+        if type_names(schema).contains(t) { return .Str(t.clone()) }
+        return .Null
+    }
+    if parent == "__Schema" {
+        if name == "types" { return labels(type_names(schema)) }
+        if name == "queryType" { return .Str("Query") }
+        if name == "mutationType" && object_names(schema).contains("Mutation") { return .Str("Mutation") }
+        if name == "subscriptionType" && object_names(schema).contains("Subscription") { return .Str("Subscription") }
+        if name == "directives" { return meta_directives(schema) }
+        return .Null
+    }
+    if parent == "__Type" {
+        let t = source.as_str() ?? ""
+        let kind = type_kind(schema, t)
+        if name == "kind" { return .Str(kind.clone()) }
+        if kind == "NON_NULL" || kind == "LIST" {
+            if name != "ofType" { return .Null }
+            if kind == "LIST" { return .Str(t[1..t.len()-1].clone()) }
+            return .Str(nullable(t))
+        }
+        if name == "name" { return .Str(t.clone()) }
+        if name == "fields" && (kind == "OBJECT" || kind == "INTERFACE") {
+            return meta_output_fields(schema, t, (field.args.get("includeDeprecated") ?? .Null).as_bool() ?? false)
+        }
+        if name == "interfaces" && (kind == "OBJECT" || kind == "INTERFACE") { return labels(interfaces(schema, t)) }
+        if named_type(schema, t) is .Some(def) {
+            if name == "possibleTypes" && abstract_type(schema, t) { return labels(def.values) }
+            if name == "description" && !def.description.is_empty() { return .Str(def.description.clone()) }
+            if name == "specifiedByURL" && !def.specified_by.is_empty() { return .Str(def.specified_by.clone()) }
+        }
+        if name == "enumValues" && kind == "ENUM" {
+            if named_type(schema, t) is .Some(def) { return labels(def.values) }
+            return labels(meta_enum(t))
+        }
+        if kind == "INPUT_OBJECT" && named_type(schema, t) is .Some(def) {
+            if name == "inputFields" { return meta_inputs(schema, def.inputs) }
+            if name == "isOneOf" { return .Bool(def.one_of) }
+        }
+        return .Null
+    }
+    if parent == "__EnumValue" && name == "name" { return source.clone() }
+    if name == "isDeprecated" || name == "isRepeatable" { return source.get(name) ?? .Bool(false) }
+    source.get(name) ?? .Null
+}

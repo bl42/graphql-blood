@@ -11,6 +11,7 @@ pub trait field {}
     uses: [query, mutation, Schema, Resolver, Request, Response, execute, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
+        internal.declare, internal.enum_value, internal.input_field,
         field, internal.store, internal.retain, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
@@ -33,7 +34,7 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
         .Bool => "Boolean!",
         .Scalar(.I32) => "Int!",
         .Scalar(.F64) => "Float!",
-        .Named { def, .. } if !input => {
+        .Named { def, .. } => {
             let info = std.meta.def_info(s, def)
             if !info.generic_path.is_empty() || !schema_name(info.name) || is_scalar(info.name) || info.name == "Query" || info.name == "Mutation" {
                 fail std.meta.Refused { field: info.name, reason: "Expected a named GraphQL output object" }
@@ -48,6 +49,44 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
             "${info.name}!"
         },
         _ => fail std.meta.Refused { field: "", reason: "Use str, bool, i32, f64, Option, Vec or an output struct" },
+    }
+}
+
+priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec<std.meta.Def>,
+    mut inputs: Vec<std.meta.Def>, mut stmts: Vec<std.meta.Expr>) fails { std.meta.Refused } {
+    let declare = std.meta.declared_use(s, "graphql.internal.declare")?
+    let member = std.meta.declared_use(s, "graphql.internal.input_field")?
+    let label = std.meta.declared_use(s, "graphql.internal.enum_value")?
+    for d in outputs {
+        let info = std.meta.def_info(s, d)
+        if info.shape is .Enum { .. } {
+            let found = false
+            for other in inputs { if other.id == d.id { found = true } }
+            if !found { inputs.push(d) }
+        }
+    }
+    let i: u64 = 0
+    while i < inputs.len() {
+        let info = std.meta.def_info(s, inputs[i])
+        i += 1
+        match info.shape {
+            .Enum { variants, .. } => {
+                stmts.push(describe(mut b, declare, [info.name.clone(), "ENUM"]))
+                for v in variants {
+                    if v.private || !v.fields.is_empty() { fail std.meta.Refused { field: v.name.clone(), reason: "Expected a public unit variant" } }
+                    stmts.push(describe(mut b, label, [v.name.clone()]))
+                }
+            },
+            .Struct { fields, .. } => {
+                stmts.push(describe(mut b, declare, [info.name.clone(), "INPUT_OBJECT"]))
+                for f in fields {
+                    if f.private { fail std.meta.Refused { field: f.name.clone(), reason: "Input fields must be public" } }
+                    let t = api_type(s, f.ty, true, mut inputs, 0)?
+                    stmts.push(describe(mut b, member, [f.name.clone(), t]))
+                }
+            },
+            _ => fail std.meta.Refused { field: info.name, reason: "Expected an input struct or enum" },
+        }
     }
 }
 
@@ -86,6 +125,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let marker = std.meta.declared_use(s, "graphql.mutation")?
     let query_marker = std.meta.declared_use(s, "graphql.query")?
     let objects: Vec<std.meta.Def> = []
+    let inputs: Vec<std.meta.Def> = []
     let stmts: Vec<std.meta.Expr> = []
     let arms: Vec<std.meta.MatchArm> = []
     let call = std.meta.param(mut b, 0)
@@ -121,7 +161,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
             if !std.meta.is_read(p.convention) || !schema_name(p.name) {
                 fail std.meta.Refused { field: p.name.clone(), reason: "Expected a named borrowed argument" }
             }
-            let t = api_type(s, p.ty, true, mut objects, 0) catch {
+            let t = api_type(s, p.ty, true, mut inputs, 0) catch {
                 std.meta.Refused { reason, .. } => fail std.meta.Refused { field: "${sig.name}.${p.name}", reason },
             }
             stmts.push(describe(mut b, arg_fn, [p.name.clone(), t]))
@@ -152,6 +192,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     while i < objects.len() {
         let info = std.meta.def_info(s, objects[i])
         i += 1
+        if info.shape is .Enum { .. } { continue }
         let .Struct { fields, .. } = info.shape else {
             fail std.meta.Refused { field: info.name, reason: "Expected a JSON output struct" }
         }
@@ -167,6 +208,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         }
         if count == 0 { fail std.meta.Refused { field: info.name, reason: "Output object needs public fields" } }
     }
+    describe_types(s, mut b, objects, mut inputs, mut stmts)?
     let wildcard = std.meta.wild_pat(mut b)
     let fallback = invoke(mut b, std.meta.declared_use(s, "graphql.internal.property")?, [std.meta.read_arg(call)])
     let missing = propagate(mut b, fallback)

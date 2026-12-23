@@ -87,6 +87,7 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.Der
     while i < objects.len() {
         let info = std.meta.def_info(s, objects[i])
         i += 1
+        if info.shape is .Enum { .. } { continue }
         let .Struct { fields, .. } = info.shape else { fail std.meta.Refused { field: info.name, reason: "Expected an output struct" } }
         let count: u64 = 0
         for f in fields {
@@ -257,6 +258,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let arms: Vec<std.meta.MatchArm> = []
     let locals: Vec<std.meta.Step> = []
     let known = objects.clone()
+    let inputs: Vec<std.meta.Def> = []
     let frame = std.meta.local(mut b, "frame")
     let field_error = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.FieldError")?, args: [] })
     for item in bindings {
@@ -279,7 +281,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
         for i in start..item.sig.params.len() {
             let p = item.sig.params[i]
             if !std.meta.is_read(p.convention) || !schema_name(p.name) { fail std.meta.Refused { field: p.name.clone(), reason: "Expected a named borrowed argument" } }
-            let t = api_type(s, p.ty, true, mut known, 0)?
+            let t = api_type(s, p.ty, true, mut inputs, 0)?
             stmts.push(describe(mut b, arg_fn, [p.name.clone(), t]))
             let name = std.meta.str_lit(mut b, p.name)
             let decoded = helper(s, mut b, "field_argument", [std.meta.read_arg(frame), std.meta.read_arg(name)], [p.ty])?
@@ -341,6 +343,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             arms.push(std.meta.arm(mut b, pat, body))
         }
     }
+    describe_types(s, mut b, objects, mut inputs, mut stmts)?
     let fallback = helper(s, mut b, "projected_property", [std.meta.read_arg(frame)])?
     let projected = propagate(mut b, fallback)
     let local = std.meta.local(mut b, "property")
@@ -353,14 +356,14 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let key = helper(s, mut b, "coordinate", [std.meta.read_arg(frame)])?
     let dispatch = std.meta.match_expr(mut b, key, arms)
     let step = on_error(s, mut b, dispatch, field_error)?
-    let more = helper(s, mut b, "advance", [std.meta.inout_arg(frame)])?
+    let schema = std.meta.param(mut b, 0)
+    let more = helper(s, mut b, "advance", [std.meta.inout_arg(frame), std.meta.read_arg(schema)])?
     let again = std.meta.push_expr(mut b, .Recur { args: [] })
     let next = std.meta.block_tail(mut b, [step], again)
     let finish = helper(s, mut b, "finish_frame", [std.meta.read_arg(frame)])?
     let stop = std.meta.push_expr(mut b, .Break { value: finish })
     let branch = std.meta.if_expr(mut b, more, next, stop)
     let run = std.meta.push_expr(mut b, .TailLoop { inits: [], body: branch })
-    let schema = std.meta.param(mut b, 0)
     let request = std.meta.param(mut b, 1)
     let init = helper(s, mut b, "start", [std.meta.read_arg(schema), std.meta.read_arg(request)])?
     let frame_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Frame")?, args: [] })

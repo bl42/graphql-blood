@@ -171,6 +171,19 @@ test "reject bare enum tokens in string arguments" {
     assert run_request(Request { query: "{ echo(text: hello) }" }).status == 400
 }
 
+test "unused variables and null defaults at non-null locations are invalid" {
+    for doc in [r"query Q($unused:Int){__typename}", r#"query Q($x:String=null){echo(text:$x)}"#] {
+        assert run_request(Request { query: doc.clone() }).status == 400
+    }
+}
+
+test "validation syntax and resolver errors carry one-based source locations" {
+    for query in ["{\n  unknown}", "{\n  ?}", "{\n  private:secret}"] {
+        let r = run_request(Request { query: query.clone() })
+        assert r.body.contains(r#""locations":[{"line":2,"column":3}]"#)
+    }
+}
+
 test "operation selection must be unambiguous" {
     let doc = "query A { secret } query B { secret }"
     for name in ["", "C"] {

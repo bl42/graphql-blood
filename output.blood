@@ -3,7 +3,7 @@ namespace graphql
 /// GraphQL projection is independent of JSON rename and omission policies.
 @deriver(derive_output, outputs: ["default", "impl graphql.internal.Derived for {T}"],
     uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put, internal.Derived,
-        internal.member, internal.type_member, internal.unprojected])
+        internal.member, internal.type_member, internal.unprojected, internal.enum_output])
 pub trait Output {
     fn project(value: Self) -> std.json.Value
     /// Derived objects can supply a selected member without building the entire
@@ -44,6 +44,28 @@ impl<T: Output> Output for Vec<T> {
 
 pub fn derive_output(s: std.meta.Schema) -> std.meta.DerivePlan {
     try {
+        if std.meta.def_info(s, s.target).shape is .Enum { variants, .. } {
+            let b = std.meta.builder(s)
+            let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+            let arms: Vec<std.meta.MatchArm> = []
+            for v in variants {
+                if !v.fields.is_empty() || v.private { return .Refuse { field: v.name.clone(), reason: "Expected a public unit variant" } }
+                let pat = std.meta.push_pat(mut b, .Variant { ty: s.target, variant: v.name.clone(), fields: [] })
+                let label = std.meta.str_lit(mut b, v.name)
+                let result = invoke(mut b, std.meta.declared_use(s, "graphql.internal.enum_output")?, [std.meta.read_arg(label)])
+                arms.push(std.meta.arm(mut b, pat, result))
+            }
+            let value = std.meta.param(mut b, 0)
+            let body = std.meta.match_expr(mut b, value, arms)
+            let fallback = invoke(mut b, std.meta.declared_use(s, "graphql.internal.unprojected")?, [])
+            return std.meta.items(b, [
+                .Impl { trait_def: s.trait_def, self_type: target, fns: [
+                    std.meta.ImplFn { name: "project", overflow: .Default, body },
+                    std.meta.ImplFn { name: "project_member", overflow: .Default, body: fallback },
+                ] },
+                .Impl { trait_def: std.meta.declared_use(s, "graphql.internal.Derived")?, self_type: target, fns: [] },
+            ])
+        }
         let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else {
             return .Refuse { field: "", reason: "Apply graphql.Output to a struct" }
         }

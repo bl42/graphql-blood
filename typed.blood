@@ -1,7 +1,7 @@
 namespace graphql
 
-pub fn typed_schema(move fields: Vec<Definition>, move batches: Vec<str>) -> Schema fails { SchemaError } {
-    let schema = Schema.new(move fields)?
+pub fn typed_schema(move fields: Vec<Definition>, move batches: Vec<str>, move types: Vec<TypeDefinition> = []) -> Schema fails { SchemaError } {
+    let schema = Schema.new(move fields, move types)?
     schema.typed = true
     schema.batches = batches
     schema
@@ -66,7 +66,7 @@ priv fn schedule(mut f: Frame, parent: str, move fields: Vec<Selection>, move pa
             leaf_key = .Some(f.keys.len())
             for child in field.children { f.keys.push(std.json.encode(child.key)) }
         }
-        let scalar = is_scalar(base_type(field.output))
+        let scalar = field.scalar
         let group = if fields.is_empty() { std.mem.take(mut parents) } else { parents.clone() }
         f.stack.push(Task { parent: parent.clone(), field, parents: group,
             key, coordinate, leaf_key, batch, scalar })
@@ -75,14 +75,14 @@ priv fn schedule(mut f: Frame, parent: str, move fields: Vec<Selection>, move pa
 
 priv fn scalar_selection(fields: Vec<Selection>) -> bool {
     for field in fields {
-        if field.output.starts_with("[") || !is_scalar(base_type(field.output)) { return false }
+        if field.output.starts_with("[") || !field.scalar { return false }
     }
     true
 }
 
 pub fn start(schema: Schema, request: Request) -> Frame {
     let plan = validate_request(schema, request) catch {
-        Rejection { message, code, status } => return Frame { rejected: .Some(Response.error(status, message, code)) },
+        Rejection { message, code, status, location } => return Frame { rejected: .Some(rejection(status, message, code, location)) },
     }
     let f = Frame { batches: schema.batches.clone() }
     f.slots.push(Slot { parent: 0, key: 0 })
@@ -114,7 +114,15 @@ priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
     }
     if bubble { f.slots[0].dead = true }
     let path = [reverse[reverse.len() - 1 - j].clone() for j in 0..reverse.len()]
-    f.errors.push(problem(e.message, e.code, path))
+    let location: Option<Location> = .None
+    if f.current is .Some(task) {
+        location = .Some(task.field.location)
+        let key = f.slots[index].key
+        if task.leaf_key is .Some(first) && key >= first && key - first < task.field.children.len() && !f.slots[f.slots[index].parent].list {
+            location = .Some(task.field.children[key - first].location)
+        }
+    }
+    f.errors.push(problem(e.message, e.code, path, location))
 }
 
 priv fn link(mut f: Frame, parent: u64, key: u64, required: bool, list: bool, scalar: bool) -> u64 {
@@ -276,12 +284,17 @@ pub fn next_parent(mut f: Frame) -> bool {
 
 /// Finish a selection across all its parents before scheduling descendants.
 /// The stack keeps the next root mutation behind the entire previous subtree.
-pub fn advance(mut f: Frame) -> bool {
+pub fn advance(mut f: Frame, schema: Schema) -> bool {
     while true {
         let ready = next_parent(mut f)
         if f.current is .Some(t) {
             if ready {
-                if t.field.name != "__typename" { return true }
+                if t.field.name != "__typename" {
+                    if !t.parent.starts_with("__") && !t.field.name.starts_with("__") { return true }
+                    let value = introspect(schema, t.parent, f.slots[t.parents[f.cursor]].source, t.field)
+                    accept(mut f, move value)
+                    continue
+                }
                 let name = t.parent.clone()
                 accept(mut f, move std.json.Value.Str(name))
                 continue

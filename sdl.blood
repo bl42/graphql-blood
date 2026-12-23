@@ -1,0 +1,237 @@
+namespace graphql
+
+pub fn Parser.description(mut p: Parser) -> str fails { SyntaxError } {
+    if p.peek() != '"' { return "" }
+    p.literal()?.as_str() ?? ""
+}
+
+pub fn Parser.annotation(mut p: Parser, name: str, key: str, fallback: str) -> str fails { SyntaxError } {
+    if p.name()? != name { fail p.error("Expected @$name") }
+    if !p.take('(') { return fallback.clone() }
+    if p.name()? != key { fail p.error("Expected $key") }
+    p.expect(":")?
+    if p.peek() != '"' { fail p.error("Expected string") }
+    let value = p.description()?
+    p.expect(")")?
+    value
+}
+
+priv struct PendingDefault { parent: str, field: str, index: u64, value: Input }
+priv struct Implementation { name: str, interface_name: str }
+
+pub fn Parser.parameters(mut p: Parser, parent: str, field: str, close: u8, mut defaults: Vec<PendingDefault>) -> Vec<Parameter> fails { SyntaxError } {
+    let list: Vec<Parameter> = []
+    loop {
+        let _ = p.description()?
+        let name = p.name()?
+        p.expect(":")?
+        let t = p.type_ref(0)?
+        if p.take('=') {
+            defaults.push(PendingDefault { parent: parent.clone(), field: field.clone(), index: list.len(), value: p.input(0, true)? })
+        }
+        list.push(Parameter { name, type_name: t })
+        if p.take(close) { break }
+    }
+    list
+}
+
+priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
+    let p = Parser { source: source.clone(), at: 0 }
+    p.ignore()
+    let schema = Schema { fields: [] }
+    let defaults: Vec<PendingDefault> = []
+    let implementations: Vec<Implementation> = []
+    let names: Vec<str> = []
+    while p.at < source.len() {
+        let description = p.description()?
+        let kind = p.name()?
+        if kind == "directive" {
+            p.expect("@")?
+            let key = p.name()?
+            let args: Vec<Parameter> = if p.take('(') { p.parameters("@", key, ')', mut defaults)? } else { [] }
+            let next = p.name()?
+            let repeatable = next == "repeatable"
+            if repeatable { next = p.name()? }
+            if next != "on" { fail p.error("Expected on") }
+            let _ = p.take('|')
+            let locations: Vec<str> = [p.name()?]
+            while p.take('|') { locations.push(p.name()?) }
+            schema.directives.push(DirectiveDefinition { name: key, arguments: args, repeatable, locations, description })
+            continue
+        }
+        let name = p.name()?
+        if names.contains(name) { fail p.error("Duplicate type $name") }
+        names.push(name.clone())
+        if kind == "type" || kind == "interface" {
+            if kind == "interface" {
+                schema.types.push(TypeDefinition { name: name.clone(), kind: "INTERFACE", description })
+            } else if name_start(p.peek()) {
+                if p.name()? != "implements" { fail p.error("Expected implements") }
+                let _ = p.take('&')
+                loop {
+                    implementations.push(Implementation { name: name.clone(), interface_name: p.name()? })
+                    if !p.take('&') { break }
+                }
+            }
+            p.expect("{")?
+            loop {
+                let doc = p.description()?
+                let key = p.name()?
+                let args: Vec<Parameter> = if p.take('(') { p.parameters(name, key, ')', mut defaults)? } else { [] }
+                p.expect(":")?
+                let t = p.type_ref(0)?
+                let deprecated: Option<str> = if p.take('@') { .Some(p.annotation("deprecated", "reason", "No longer supported")?) } else { .None }
+                schema.fields.push(Definition { parent: name.clone(), name: key, type_name: t, arguments: args, description: doc, deprecated })
+                if p.take('}') { break }
+            }
+        } else if kind == "input" {
+            let one_of = p.take('@')
+            if one_of && p.name()? != "oneOf" { fail p.error("Expected @oneOf") }
+            p.expect("{")?
+            let inputs = p.parameters(name, "", '}', mut defaults)?
+            schema.types.push(TypeDefinition { name, kind: "INPUT_OBJECT", inputs, description, one_of })
+        } else if kind == "enum" {
+            p.expect("{")?
+            let values: Vec<str> = []
+            loop {
+                let _ = p.description()?
+                values.push(p.name()?)
+                if p.take('}') { break }
+            }
+            schema.types.push(TypeDefinition { name, kind: "ENUM", values, description })
+        } else if kind == "union" {
+            p.expect("=")?
+            let _ = p.take('|')
+            let values: Vec<str> = [p.name()?]
+            while p.take('|') { values.push(p.name()?) }
+            schema.types.push(TypeDefinition { name, kind: "UNION", values, description })
+        } else if kind == "scalar" {
+            let specified_by = if p.take('@') { p.annotation("specifiedBy", "url", "")? } else { "" }
+            schema.types.push(TypeDefinition { name, kind: "SCALAR", description, specified_by })
+        } else { fail p.error("Unsupported definition $kind") }
+    }
+    for entry in implementations {
+        let found = false
+        for t in mut schema.types {
+            if t.name == entry.interface_name && t.kind == "INTERFACE" {
+                t.values.push(entry.name.clone())
+                found = true
+            }
+        }
+        if !found { fail p.error("Unknown interface ${entry.interface_name}") }
+    }
+    validate_schema(schema) catch { CoercionError { message } => fail p.error(message) }
+    for d in defaults {
+        if d.parent == "@" {
+            for i in 0..schema.directives.len() {
+                if schema.directives[i].name != d.field { continue }
+                let value = input_value(schema, d.value, schema.directives[i].arguments[d.index].type_name, [], .Null) catch {
+                    Rejection { message, .. } => fail p.error(message),
+                }
+                schema.directives[i].arguments[d.index].default_value = value
+            }
+        } else if d.field.is_empty() {
+            for i in 0..schema.types.len() {
+                if schema.types[i].name != d.parent { continue }
+                let value = input_value(schema, d.value, schema.types[i].inputs[d.index].type_name, [], .Null) catch {
+                    Rejection { message, .. } => fail p.error(message),
+                }
+                schema.types[i].inputs[d.index].default_value = value
+            }
+        } else {
+            for i in 0..schema.fields.len() {
+                if schema.fields[i].parent != d.parent || schema.fields[i].name != d.field { continue }
+                let value = input_value(schema, d.value, schema.fields[i].arguments[d.index].type_name, [], .Null) catch {
+                    Rejection { message, .. } => fail p.error(message),
+                }
+                schema.fields[i].arguments[d.index].default_value = value
+            }
+        }
+    }
+    schema
+}
+
+pub fn Schema.parse(source: str) -> Schema fails { SchemaError } {
+    let parsed = read_sdl(source) catch { SyntaxError { message, .. } => fail SchemaError { message } }
+    Schema.new(move parsed.fields, move parsed.types, move parsed.directives)?
+}
+
+priv fn print_value(schema: Schema, t: str, value: std.json.Value) -> str {
+    if value.is_null() { return "null" }
+    let name = nullable(t)
+    if name.starts_with("[") && value is .List(items) {
+        let values: Vec<str> = []
+        for i in 0..items.len() { values.push(print_value(schema, name[1..name.len()-1], items[i])) }
+        return "[${std.text.join(values, ", ")}]"
+    }
+    if named_type(schema, name) is .Some(def) {
+        if def.kind == "ENUM" { return value.as_str() ?? "null" }
+        if def.kind == "INPUT_OBJECT" {
+            let values: Vec<str> = []
+            for f in def.inputs {
+                if value.get_view(f.name) is .Some(v) { values.push("${f.name}: ${print_value(schema, f.type_name, v)}") }
+            }
+            return "{${std.text.join(values, ", ")}}"
+        }
+    }
+    value.encode()
+}
+
+priv fn print_params(schema: Schema, params: Vec<Parameter>, separator: str) -> str {
+    let parts: Vec<str> = []
+    for p in params {
+        let text = "${p.name}: ${p.type_name}"
+        if p.default_value is .Some(v) { text.push(" = ${print_value(schema, p.type_name, v)}") }
+        parts.push(text)
+    }
+    std.text.join(parts, separator)
+}
+
+priv fn interfaces(schema: Schema, name: str) -> Vec<str> {
+    [t.name.clone() for t in schema.types if t.kind == "INTERFACE" && t.values.contains(name)]
+}
+
+pub fn Schema.sdl(schema: Schema) -> str {
+    let blocks: Vec<str> = []
+    for d in schema.directives {
+        let text = ""
+        if !d.description.is_empty() { text.push("${std.json.encode(d.description)}\n") }
+        text.push("directive @${d.name}")
+        if !d.arguments.is_empty() { text.push("(${print_params(schema, d.arguments, ", ")})") }
+        if d.repeatable { text.push(" repeatable") }
+        text.push(" on ${std.text.join(d.locations, " | ")}")
+        blocks.push(text)
+    }
+    for t in schema.types {
+        let text = if t.description.is_empty() { "" } else { "${std.json.encode(t.description)}\n" }
+        if t.kind == "INPUT_OBJECT" {
+            let directive = if t.one_of { " @oneOf" } else { "" }
+            text.push("input ${t.name}$directive {\n  ${print_params(schema, t.inputs, "\n  ")}\n}")
+        } else if t.kind == "ENUM" { text.push("enum ${t.name} {\n  ${std.text.join(t.values, "\n  ")}\n}") }
+        else if t.kind == "UNION" { text.push("union ${t.name} = ${std.text.join(t.values, " | ")}") }
+        else if t.kind == "SCALAR" {
+            text.push("scalar ${t.name}")
+            if !t.specified_by.is_empty() { text.push(" @specifiedBy(url: ${std.json.encode(t.specified_by)})") }
+        } else { continue }
+        blocks.push(text)
+    }
+    for name in object_names(schema) {
+        let prefix = if type_kind(schema, name) == "INTERFACE" { "interface" } else { "type" }
+        let text = "$prefix $name"
+        let implemented = interfaces(schema, name)
+        if !implemented.is_empty() { text.push(" implements ${std.text.join(implemented, " & ")}") }
+        text.push(" {\n")
+        for field in schema.fields {
+            if field.parent != name { continue }
+            if !field.description.is_empty() { text.push("  ${std.json.encode(field.description)}\n") }
+            text.push("  ${field.name}")
+            if !field.arguments.is_empty() { text.push("(${print_params(schema, field.arguments, ", ")})") }
+            text.push(": ${field.type_name}")
+            if field.deprecated is .Some(reason) { text.push(" @deprecated(reason: ${std.json.encode(reason)})") }
+            text.push("\n")
+        }
+        text.push("}")
+        blocks.push(text)
+    }
+    std.text.join(blocks, "\n\n")
+}

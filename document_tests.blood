@@ -10,16 +10,16 @@ test "parse named operations with defaults, aliases and conditional selections" 
     assert ops[0].variables[0].name == "id"
     assert ops[0].variables[0].type_name == "ID!"
     assert ops[0].variables[0].fallback.is_none()
-    assert ops[0].variables[1].fallback is .Some(.Bool(true))
+    assert ops[0].variables[1].fallback is .Some(.Literal(.Bool(true)))
     let field = ops[0].fields[0]
     assert field.alias == "me" && field.name == "member"
     assert field.arguments[0].name == "id"
     assert field.arguments[0].value is .Variable("id")
     assert field.directives[0].name == "include"
-    assert field.directives[0].condition is .Variable("show")
+    assert field.directives[0].arguments[0].value is .Variable("show")
     assert field.children[0].alias == "id"
     assert field.children[1].directives[0].name == "skip"
-    assert field.children[1].directives[0].condition is .Literal(.Bool(false))
+    assert field.children[1].directives[0].arguments[0].value is .Literal(.Bool(false))
 }
 
 test "anonymous query preserves scalar values and ignores comments outside strings" {
@@ -34,8 +34,8 @@ test "anonymous query preserves scalar values and ignores comments outside strin
 
 test "reject malformed or unsupported documents" {
     for source in ["", "{}", "{ f", "{ f() }", "{ f(x: 01) }", "{ f(a: 1b: 2) }",
-        "{ f(a: \"oops) }", "{ f @include(x:true) }", "{ f @other }",
-        r"query($x:Int=$y){f}", "subscription S {f}", "{ f } é",
+        "{ f(a: \"oops) }", "{ f @include(x:) }", "{ f @ }",
+        r"query($x:Int=$y){f}", "unsupported S {f}", "{ f } é",
         "{. . .F}", "{..F}", "{...}", "{... on Query {}}", "{... on {f}}",
         "fragment on on Query {f}", "fragment F Query {f}", "fragment F on [Query] {f}"] {
         let result = try parse(source)
@@ -54,5 +54,5 @@ test "accept 64 selection levels and reject deeper nesting" {
 
 test "syntax errors identify missing punctuation and its byte offset" {
     let result = try parse("{ f(x 1) }")
-    assert result is .Err(SyntaxError { message: "Expected ':' at byte 6" })
+    assert result is .Err(SyntaxError { message: "Expected ':' at byte 6", .. })
 }

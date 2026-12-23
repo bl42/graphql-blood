@@ -1,0 +1,108 @@
+namespace graphql
+
+priv layer Annotated: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        let names: Vec<str> = []
+        for directive in call.directives {
+            names.push((directive.args.get("name") ?? .Null).as_str() ?? "")
+        }
+        .Str(std.text.join(names, ","))
+    }
+}
+
+test "custom field directives expose coerced arguments in order and validate locations and repeatability" {
+    let schema = Schema.parse(r#"directive @tag(name: String! = "all") repeatable on FIELD
+        directive @once on FIELD type Query { labels:String! }"#)?
+    let copy = Schema.parse(schema.sdl())?
+    provide { Annotated } {
+        let result = execute(copy, Request { query: r#"query Q($v:String!="first"){labels @tag(name:$v) @tag}"# })
+        assert result.body == r#"{"data":{"labels":"first,all"}}"#
+        for q in ["{labels @once @once}", "{labels @tag(name:1)}", "{... @tag {labels}}", "{labels @missing}"] {
+            assert execute(copy, Request { query: q.clone() }).status == 400
+        }
+    }
+}
+
+priv fn email_value(raw: std.json.Value) -> Option<std.json.Value> {
+    if raw.as_str() is .Some(s) && s.contains("@") { return .Some(.Str(std.text.ascii_lower_str(s))) }
+    .None
+}
+
+test "custom scalar codecs reject invalid variables and transform literal inputs and results" {
+    let schema = Schema.parse("scalar Email type Query { echo(text: Email!): Email! }")?
+    schema.scalar("Email", email_value, email_value)?
+    provide { Context.Empty, Example } {
+        let r = execute(schema, Request { query: r#"{echo(text:"A@B.COM")}"# })
+        assert r.body == r#"{"data":{"echo":"a@b.com"}}"#
+        let v = std.json.Value.parse(r#"{"email":"invalid"}"#)?
+        assert execute(schema, Request { query: r"query($email:Email!){echo(text:$email)}", variables: v }).status == 400
+    }
+}
+
+test "oneOf inputs distinguish omission from null and reject multiple choices" {
+    let schema = Schema.parse("input By @oneOf { id: ID name: String } type Query { find(by:By!): String }")?
+    provide { Context.Empty, Resolver.Properties } {
+        for q in ["{find(by:{})}", "{find(by:{id:null})}", "{find(by:{id:1 name:\"a\"})}",
+            r#"query($id:ID){find(by:{id:$id})}"#] {
+            assert execute(schema, Request { query: q.clone() }).status == 400
+        }
+        assert execute(schema, Request { query: "{find(by:{id:1})}" }).status == 200
+        let variables = std.json.Value.parse(r#"{"by":{"name":null}}"#)?
+        assert execute(schema, Request { query: r"query($by:By!){find(by:$by)}", variables }).status == 400
+    }
+}
+
+test "SDL rejects uninhabitable input cycles and invalid interfaces and defaults" {
+    for s in ["input A { a:A! }", "input A @oneOf { b:Int! }", "input A @oneOf { b:Int = 1 }",
+        "type X { f(a:Int): Int f: Int }", "type X { f(a:Int=1): Int f: Int }",
+        "interface Named {name: String!} type X implements Named {name: String}",
+        "type X { f(a:Int=\"oops\"): Int }"] {
+        assert (try Schema.parse("type Query{ ok: Boolean } $s")).is_err()
+    }
+    let _ = Schema.parse("input Tree { kids: [Tree!]! } type Query { size(t:Tree!): Int }")?
+}
+
+test "custom scalar declarations expose their URL and enforce the configured wire type" {
+    let schema = Schema.parse("scalar Email @specifiedBy(url:\"https://example.org/email\") type Query{ echo(text: Email!): Email! }")?
+    provide { Context.Empty, Example } {
+        let r = execute(schema, Request { query: r#"{echo(text:"a@b.io") __type(name:"Email"){kind specifiedByURL}}"# })
+        assert r.body == r#"{"data":{"echo":"a@b.io","__type":{"kind":"SCALAR","specifiedByURL":"https://example.org/email"}}}"#
+        assert execute(schema, Request { query: "{echo(text:1)}" }).status == 400
+    }
+}
+
+test "SDL round trips input objects, defaults, enums, descriptions and deprecation" {
+    let schema = Schema.parse(r#"
+        enum Color { RED BLUE }
+        input Pick { color: Color = RED }
+        type Query {
+          "Greeting"
+          echo(text: String! = "hello"): String!
+          old: Int @deprecated(reason:"Use echo")
+          choose(pick: Pick): Color
+        }
+    "#)?
+    let copy = Schema.parse(schema.sdl())?
+    provide { Context.Empty, Example } {
+        let res = execute(copy, Request { query: "{echo __type(name:\"Query\"){fields{name description}}}" })
+        assert res.body == r#"{"data":{"echo":"hello","__type":{"fields":[{"name":"echo","description":"Greeting"},{"name":"choose","description":null}]}}}"#
+    }
+}
+
+test "block strings normalize indentation and CRLF" {
+    let r = run_request(Request { query: "{echo(text:\"\"\"\r\n  hello\r\n    world\r\n  \"\"\")}" })
+    assert r.body == r#"{"data":{"echo":"hello\n  world"}}"#
+}
+
+test "abstract types dispatch fragments by runtime type and expose possible types" {
+    let schema = Schema.parse("interface Node { id: ID! } type Person implements Node { id: ID! name: String! } type Post implements Node { id: ID! title: String! } union Hit = Person | Post type Query { nodes: [Node!]! hits: [Hit!]! }")?
+    let ctx = std.json.Value.parse(r#"{"nodes":[{"__typename":"Person","id":3,"name":"Ada"},{"__typename":"Post","id":"4","title":"Blood"}],"hits":[{"__typename":"Post","title":"Hello"}]}"#)?
+    provide { Context.Fixed(ctx), Resolver.Properties } {
+        let r = execute(schema, Request { query: "{nodes{id __typename ... on Person{label:name} ... on Post{label:title}} hits{... on Post{title}}}" })
+        assert r.body == r#"{"data":{"nodes":[{"id":"3","__typename":"Person","label":"Ada"},{"id":"4","__typename":"Post","label":"Blood"}],"hits":[{"title":"Hello"}]}}"#
+        assert execute(schema, Request { query: "{hits{title}}" }).status == 400
+        assert execute(schema, Request { query: "{nodes{... on Query {__typename}}}" }).status == 400
+        let types = execute(schema, Request { query: r#"{__type(name:"Node"){possibleTypes{name}}}"# })
+        assert types.body.contains(r#""possibleTypes":[{"name":"Person"},{"name":"Post"}]"#)
+    }
+}

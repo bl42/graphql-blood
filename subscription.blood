@@ -1,0 +1,43 @@
+namespace graphql
+
+/// Provide a source per stream. None ends the stream; a JSON null is an event.
+pub service EventSource {
+    fn next(call: Call, index: u64) -> Option<std.json.Value> fails { FieldError }
+}
+
+pub struct Subscription {
+    priv schema: Schema
+    priv field: Selection
+    priv index: u64 = 0
+    priv closed: bool = false
+}
+
+pub struct SubscriptionError { pub response: Response }
+
+pub fn subscribe(move schema: Schema, request: Request) -> Subscription fails { SubscriptionError } {
+    if schema.typed { fail SubscriptionError { response: internal.invalid_schema() } }
+    let plan = validate_request(schema, request, true) catch {
+        Rejection { message, code, status, location } => fail SubscriptionError { response: rejection(status, message, code, location) },
+    }
+    Subscription { schema, field: plan.fields[0].clone() }
+}
+
+pub fn Subscription.next(mut stream: Subscription) -> Option<Response> needs { EventSource, Resolver } {
+    if stream.closed { return .None }
+    let field = stream.field
+    let key = std.json.encode(field.key)
+    let call = Call { parent: "Subscription", name: field.name.clone(), args: field.args.clone(), source: .Null, directives: field.directives.clone() }
+    let event = EventSource.next(call, stream.index) catch {
+        FieldError { message, code } => {
+            stream.closed = true
+            return .Some(response("null", [problem(message, code, [key.clone()], .Some(field.location))]))
+        },
+    }
+    let .Some(value) = event else { stream.closed = true; return .None }
+    let errors: Vec<str> = []
+    let path: Vec<str> = [key.clone()]
+    let result = complete(stream.schema, field.output, value, field, mut path, mut errors)
+    let data = if result == "null" && field.output.ends_with("!") { "null" } else { "{$key:$result}" }
+    stream.index += 1
+    .Some(response(data, errors))
+}

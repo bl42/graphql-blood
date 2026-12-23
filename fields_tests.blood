@@ -173,7 +173,7 @@ test "Apollo execution failures expose only mapped errors and retain partial dat
         assert result.status == 200
         let body = std.json.Value.parse(result.body)?
         assert body.get("data")?.get("page")?.get("posts")?.at(0)?.encode() == r#"{"author":{"name":"reader:A"}}"#
-        assert body.get("errors")?.encode() == r#"[{"message":"Unavailable","path":["page","posts",2,"author"],"extensions":{"code":"FORBIDDEN"}}]"#
+        assert body.get("errors")?.encode() == r#"[{"message":"Unavailable","locations":[{"line":1,"column":13}],"path":["page","posts",2,"author"],"extensions":{"code":"FORBIDDEN"}}]"#
     }
 }
 
@@ -342,6 +342,15 @@ test "fragment merging resolves a mutation and nested batch once per response ke
         assert std.text.join(Trace.list(), ",") == "publish:X,replies:X:1,batch:1"
         let bad = Journal.execute(Request { query: r#"mutation {publish(title:"X"){title} ... on Mutation {publish(title:"Y"){title}}}"# })
         assert bad.status == 400 && Trace.list().len() == 3
+    }
+}
+
+test "introspection of computed graphs excludes private keys and bypasses application resolvers" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: r#"{__type(name:"Article"){fields{name args{name}}} __schema{mutationType{name}}}"# })
+        assert res.body.contains(r#""name":"author""#) && res.body.contains(r#""name":"limit""#)
+        assert res.body.contains(r#""mutationType":{"name":"Mutation"}"#)
+        assert !res.body.contains("writer") && Trace.list().is_empty()
     }
 }
 

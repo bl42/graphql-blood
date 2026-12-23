@@ -12,7 +12,23 @@ pub layer TypedHandler(schema: graphql.Schema): graphql.HttpHandler needs { Runn
 }
 
 /// Runtime helpers referenced by code generated in downstream packages.
-pub struct Draft { priv fields: Vec<graphql.Definition>, priv batches: Vec<str> = [] }
+pub struct Draft { priv fields: Vec<graphql.Definition>, priv batches: Vec<str> = [], priv types: Vec<graphql.TypeDefinition> = [] }
+
+pub fn declare(mut draft: Draft, name: str, kind: str) {
+    draft.types.push(graphql.TypeDefinition { name: name.clone(), kind: kind.clone() })
+}
+
+pub fn input_field(mut draft: Draft, name: str, t: str) {
+    let i = draft.types.len() - 1
+    draft.types[i].inputs.push(graphql.Parameter { name: name.clone(), type_name: t.clone() })
+}
+
+pub fn enum_value(mut draft: Draft, name: str) {
+    let i = draft.types.len() - 1
+    draft.types[i].values.push(name.clone())
+}
+
+pub fn enum_output(name: str) -> std.json.Value { .Str(name.clone()) }
 
 pub trait Derived {}
 
@@ -43,13 +59,13 @@ pub fn absent() -> Stored { .Absent }
 pub fn batch(mut draft: Draft, key: str) { draft.batches.push(key.clone()) }
 
 pub fn finish_typed(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
-    graphql.typed_schema(move draft.fields, move draft.batches)?
+    graphql.typed_schema(move draft.fields, move draft.batches, move draft.types)?
 }
 
 pub fn empty() -> Draft { Draft { fields: [] } }
 
 pub fn finish(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
-    graphql.Schema.new(move draft.fields)?
+    graphql.Schema.new(move draft.fields, move draft.types)?
 }
 
 pub fn invalid_schema() -> graphql.Response {

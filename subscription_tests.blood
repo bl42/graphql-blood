@@ -1,0 +1,33 @@
+namespace graphql
+
+priv layer TestEvents: EventSource {
+    fn next(call: Call, index: u64) -> Option<std.json.Value> fails { FieldError } {
+        if index == 0 { return .Some(call.args.get("text") ?? .Null) }
+        if index == 1 { return .Some(.Null) }
+        if index == 2 { return .Some(.Str("last")) }
+        .None
+    }
+}
+
+test "subscription stream yields one aliased response per event and recovers from null propagation" {
+    let schema = Schema.parse("type Query { ok:Boolean } type Subscription { message(text:String!):String! }")?
+    let stream = subscribe(move schema, Request { query: r#"subscription S($x:String!="first"){msg:message(text:$x)}"# })?
+    provide { Context.Empty, Resolver.Properties, TestEvents } {
+        let empty = Response { status: 0, body: "" }
+        assert (stream.next() ?? empty.clone()).body == r#"{"data":{"msg":"first"}}"#
+        let failure = stream.next() ?? empty.clone()
+        assert failure.body.contains(r#""data":null"#) && failure.body.contains(r#""path":["msg"]"#)
+        assert (stream.next() ?? empty).body == r#"{"data":{"msg":"last"}}"#
+        assert stream.next().is_none()
+    }
+}
+
+test "subscription requires a single non-introspection root and a streaming executor" {
+    let schema = Schema.parse("type Query { ok:Boolean } type Subscription { message:String }")?
+    for query in ["{ok}", "subscription {__typename}", "subscription {a:message b:message}", "subscription {message @skip(if:true)}"] {
+        assert (try subscribe(move schema.clone(), Request { query: query.clone() })).is_err()
+    }
+    provide { Context.Empty, Resolver.Properties } {
+        assert execute(schema, Request { query: "subscription {message}" }).status == 400
+    }
+}

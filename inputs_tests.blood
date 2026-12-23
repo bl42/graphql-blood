@@ -1,0 +1,63 @@
+namespace graphql
+
+@derive(Copy, std.Json, Output)
+priv enum Access { Reader, Editor }
+
+@derive(std.Json)
+priv struct Filter { pub term: str, pub roles: Vec<Access>, pub limit: Option<i32> }
+
+@derive(Api)
+priv service Search {
+    @query
+    fn find(filter: Filter) -> str
+    @query
+    fn role(value: Access) -> Access
+}
+
+priv layer Search.Test: Search {
+    fn find(filter: Filter) -> str { "${filter.term}:${filter.roles.len()}:${filter.limit ?? 0}" }
+    fn role(value: Access) -> Access { value }
+}
+
+test "derived schema prints SDL that can be used by a manual server" {
+    let s = Search.schema()?.sdl()
+    assert s.contains("input Filter") && s.contains("enum Access") && s.contains("roles: [Access!]!")
+    let _ = Schema.parse(s)?
+}
+
+test "introspection exposes enum and input types with exact list wrappers" {
+    provide { Search.Test } {
+        let res = Search.execute(Request { query: r#"{__schema{queryType{name} mutationType{name}}
+            f:__type(name:"Filter"){kind inputFields{name type{kind ofType{kind ofType{kind ofType{name}}}}}}
+            r:__type(name:"Access"){enumValues{name}} missing:__type(name:"NotAType"){name}}"# })
+        let data = std.json.Value.parse(res.body)?.get("data")?
+        assert data.get("__schema")?.encode() == r#"{"queryType":{"name":"Query"},"mutationType":null}"#
+        assert data.get("f")?.get("kind")?.as_str() == .Some("INPUT_OBJECT")
+        assert data.get("f")?.get("inputFields")?.at(1)?.get("type")?.encode() == r#"{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"Access"}}}}"#
+        assert data.get("r")?.get("enumValues")?.encode() == r#"[{"name":"Reader"},{"name":"Editor"}]"#
+        assert data.get("missing")?.is_null()
+    }
+}
+
+test "input objects accept nested variables and enum lists with singleton coercion" {
+    provide { Search.Test } {
+        for q in [r#"query($r:Access!=Editor){find(filter:{roles:[$r,Reader], term:"tea"})}"#,
+            r#"query($f:Filter!={term:"tea",roles:[Editor,Reader]}){find(filter:$f)}"#] {
+            assert Search.execute(Request { query: q.clone() }).body == r#"{"data":{"find":"tea:2:0"}}"#
+        }
+        let vars = std.json.Value.parse(r#"{"f":{"term":"books","roles":"Reader","limit":2}}"#)?
+        let r = Search.execute(Request { query: r"query($f:Filter!){find(filter:$f) role(value:Editor)}", variables: vars })
+        assert r.body == r#"{"data":{"find":"books:1:2","role":"Editor"}}"#
+    }
+}
+
+test "input objects reject missing unknown duplicate and mistyped fields before execution" {
+    provide { Search.Test } {
+        for q in [r#"{find(filter:{roles:[]})}"#, r#"{find(filter:{term:"t",roles:[],bad:true})}"#,
+            r#"{find(filter:{term:"t",term:"a",roles:[]})}"#, r#"{role(value:"Reader")}"#,
+            "{role(value:Unknown)}", r#"{find(filter:{term:"t",roles:[null]})}"#] {
+            let res = Search.execute(Request { query: q.clone() })
+            assert res.status == 400 && !res.body.contains("\"data\"")
+        }
+    }
+}
