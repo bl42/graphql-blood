@@ -116,6 +116,26 @@ for (const [i, row] of rows.entries()) {
 console.log(`${cases.size} executable documents and ${schemas.size} schemas (${rows.filter(r => r.valid).length} valid), ${mismatches} unexpected mismatches, ${disagreements} spec/reference disagreements`)
 
 const operations = []
+// Decode only literal fixture strings. Never import or execute upstream tests.
+function decodeFixture(s) {
+  return s.replace(/\\(u\{[0-9a-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|.)/g, (_,seq)=>{
+    if (seq.startsWith('u{')) return String.fromCodePoint(parseInt(seq.slice(2,-1),16))
+    if (seq.length>1) return String.fromCharCode(parseInt(seq.slice(1),16))
+    return ({n:'\n',r:'\r',b:'\b',f:'\f',t:'\t',v:'\v','0':'\0'})[seq] ?? seq
+  })
+}
+const lexer = readFileSync(`${upstream}/src/language/__tests__/lexer-test.ts`,'utf8')
+const tokens = new Set()
+for (const [,literal] of lexer.matchAll(/(?:lexOne|expectSyntaxError)\(\s*'((?:\\.|[^'\\])*)'\s*,?\)/g)) {
+  const token = decodeFixture(literal)
+  if (/^["\d.+-]/.test(token) && token.isWellFormed()) tokens.add(token)
+}
+for (const token of tokens) {
+  const schema = `type Query {value(x:${token.startsWith('"')?'String':'Float'}):String}`
+  operations.push({schema,execute:`{value(x:${token})}`,variables:{}})
+}
+assert.equal(tokens.size,94)
+console.log(`${tokens.size} upstream lexer fixtures exercised as argument literals`)
 for (const row of cases.values()) {
   if (row.schema !== mergeSchema || !row.valid) continue
   const items = ['A','B','C'].map(__typename=>({__typename,name:'parent',tag:'label',n:3,child:{name:'child',tag:'nested'}}))
@@ -169,6 +189,19 @@ for (const [i,row] of operations.entries()) {
   const rootValue = row.variables ? {...row.root,value:args=>JSON.stringify(args)} : row.root
   const args = {schema:compiled.get(row.schema), source:row.execute, rootValue, variableValues:JSON.parse(JSON.stringify(row.variables ?? {}))}
   let expected = graphqlSync(args)
+  if (row.execute === String.raw`{value(x:"too long \u{000000000} esc")}`) {
+    assert.match(expected.errors[0].message,/Invalid Unicode escape sequence/)
+    disagreements++
+    console.log('GraphQL.js limits braced escapes to eight digits; §2 uses HexDigit+ with a scalar range check')
+    expected = graphqlSync({...args,source:String.raw`{value(x:"too long \u{0} esc")}`})
+  }
+  if (row.execute === '{value(x:-1.123e4567)}') {
+    assert.equal(graphqlSync({...args,rootValue:{value:args=>String(args.x)}}).data.value,'-Infinity')
+    disagreements++
+    console.log('GraphQL.js passed -Infinity to the resolver; §3.5.2 requires a request error')
+    assert.deepEqual(normalize(actual[i]),{rejected:true})
+    continue
+  }
   // §5.8.5 IsVariableUsageAllowed permits a non-null variable default. The
   // reference validator handles Choice and Choice! inconsistently. Check its
   // exact rejection, then compare the independently executed operation.
@@ -286,4 +319,5 @@ for (const [i,row] of streams.entries()) {
 }
 console.log(`${streams.length} subscription requests matched including per-event data and error paths`)
 console.log(`${disagreements} documented specification/reference differences; ${mismatches} unexpected mismatches`)
+assert.equal(disagreements,5)
 if (mismatches) process.exitCode = 1

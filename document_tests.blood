@@ -1,5 +1,13 @@
 namespace graphql
 
+test "fixed width unicode escapes require complete surrogate pairs" {
+    for invalid in [r"\uD800",r"\uDFFF",r"\uDEAD",r"\uD800\n",r"\uD800\u0041",r"\uD800\u{DC00}",r"\uD800\uD800"] {
+        assert (try parse("{f(x:\"$invalid\")}")).is_err()
+    }
+    let doc = parse(r#"{f(x:"\uD83C\uDFB1\\uDEAD")}"#)?
+    assert doc.operations[0].fields[0].arguments[0].value is .Literal(.Str("🎱\\uDEAD"))
+}
+
 test "number tokens end before adjacent negative literals and enforce fraction and exponent syntax" {
     let doc = parse("{f(values:[1-2 3.14-0.5 1e-2-3E+4])}")?
     assert doc.operations[0].fields[0].arguments[0].value is .List(v) && v.len() == 6

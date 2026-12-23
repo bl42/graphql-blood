@@ -131,19 +131,41 @@ priv fn block_value(raw: str) -> str {
     std.text.join(result, "\n").replace("\\\"\"\"", "\"\"\"")
 }
 
+priv fn hex_digit(mut p: Parser) -> u32 fails { SyntaxError } {
+    let c = p.peek()
+    let value = if digit(c) { (c - '0').to_u32() }
+    else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 }
+    else if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 }
+    else { fail p.error("Invalid Unicode escape") }
+    p.at += 1
+    value
+}
+
+priv fn fixed_unit(mut p: Parser) -> u32 fails { SyntaxError } {
+    p.at += 2
+    let n: u32 = 0
+    for _ in 0..4 { n = n * 16 + hex_digit(mut p)? }
+    n
+}
+
+/// Validate before JSON decoding, which can replace unpaired surrogates.
+priv fn fixed_escape(mut p: Parser) fails { SyntaxError } {
+    let high = fixed_unit(mut p)?
+    if high < 0xd800 || high > 0xdfff { return }
+    if high > 0xdbff || !p.source[p.at..p.source.len()].starts_with("\\u") {
+        fail p.error("Unpaired Unicode surrogate")
+    }
+    let low = fixed_unit(mut p)?
+    if low < 0xdc00 || low > 0xdfff { fail p.error("Expected trailing Unicode surrogate") }
+}
+
 priv fn braced_escape(mut p: Parser) -> str fails { SyntaxError } {
     p.at += 3
     let start = p.at
     let n: u32 = 0
     while p.peek() != '}' {
-        let c = p.peek()
         if n > 0x10fff { fail p.error("Invalid Unicode scalar") }
-        n *= 16
-        if digit(c) { n += (c - '0').to_u32() }
-        else if c >= 'a' && c <= 'f' { n += (c - 'a').to_u32() + 10 }
-        else if c >= 'A' && c <= 'F' { n += (c - 'A').to_u32() + 10 }
-        else { fail p.error("Invalid Unicode escape") }
-        p.at += 1
+        n = n * 16 + hex_digit(mut p)?
     }
     if start == p.at || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) { fail p.error("Invalid Unicode scalar") }
     p.at += 1
@@ -183,7 +205,11 @@ pub fn Parser.literal(mut p: Parser) -> std.json.Value fails { SyntaxError } {
                 part = p.at
                 continue
             }
-            if p.peek() == '\\' && p.source[p.at..p.source.len()].starts_with("\\u{") {
+            if p.peek() == '\\' && p.source[p.at..p.source.len()].starts_with("\\u") {
+                if !p.source[p.at..p.source.len()].starts_with("\\u{") {
+                    fixed_escape(mut p)?
+                    continue
+                }
                 normalized.push(p.source[part..p.at])
                 normalized.push(braced_escape(mut p)?)
                 part = p.at
