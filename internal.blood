@@ -43,7 +43,9 @@ pub fn property(call: graphql.Call) -> std.json.Value fails { graphql.FieldError
     if call.parent == "Query" || call.parent == "Mutation" {
         fail graphql.FieldError { message: "No resolver for ${call.parent}.${call.name}" }
     }
-    call.source.get(call.name) ?? .Null
+    call.source.get(call.name) catch {
+        NotFound { .. } => fail graphql.FieldError { message: "Missing output field ${call.parent}.${call.name}" },
+    }
 }
 
 pub fn put<T: graphql.Output>(mut object: std.json.ObjectBuilder, key: str, value: T) {

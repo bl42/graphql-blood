@@ -83,6 +83,9 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let has_query = false
     for op in ops {
         let sig = op.sig
+        if sig.name == "schema" || sig.name == "execute" || sig.name == "serve" {
+            fail std.meta.Refused { field: sig.name.clone(), reason: "Reserved for generated GraphQL methods" }
+        }
         let parent = ""
         for attr in op.attrs {
             if attr.by.id == marker.id || attr.by.id == query_marker.id {
@@ -93,7 +96,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         }
         if parent.is_empty() { continue }
         if parent == "Query" { has_query = true }
-        if !schema_name(sig.name) || sig.name == "schema" || sig.name == "execute" || sig.name == "serve" {
+        if !schema_name(sig.name) {
             fail std.meta.Refused { field: sig.name.clone(), reason: "Reserved or invalid field name" }
         }
         if sig.fails.len() > 1 {
@@ -147,7 +150,9 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         for field in fields {
             if field.private { continue }
             if !schema_name(field.name) { fail std.meta.Refused { field: field.name.clone(), reason: "Invalid field name" } }
-            let t = api_type(s, field.ty, false, mut objects, 0)?
+            let t = api_type(s, field.ty, false, mut objects, 0) catch {
+                std.meta.Refused { reason, .. } => fail std.meta.Refused { field: "${info.name}.${field.name}", reason },
+            }
             stmts.push(describe(mut b, field_fn, [info.name.clone(), field.name.clone(), t]))
             count += 1
         }

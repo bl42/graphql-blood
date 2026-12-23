@@ -1,5 +1,37 @@
 namespace graphql
 
+priv struct CustomRow { pub title: Option<str> }
+
+impl Output for CustomRow {
+    fn project(row: Self) -> std.json.Value {
+        let obj = std.json.object()
+        if row.title.is_none() { obj.push("title", .Null) }
+        obj.finish()
+    }
+}
+
+@derive(Api)
+priv service Projection {
+    @query
+    fn row(missing: bool) -> CustomRow
+}
+
+priv layer Projection.Test: Projection {
+    fn row(missing: bool) -> CustomRow {
+        CustomRow { title: if missing { .Some("omitted") } else { .None } }
+    }
+}
+
+test "missing output keys are errors while explicit nullable values succeed" {
+    provide { Projection.Test } {
+        let absent = Projection.execute(Request { query: "{ row(missing:true) { title } }" })
+        assert absent.body.contains("INTERNAL_SERVER_ERROR")
+        assert absent.body.contains(r#""path":["row","title"]"#)
+        let present = Projection.execute(Request { query: "{ row(missing:false) { title } }" })
+        assert present.body == r#"{"data":{"row":{"title":null}}}"#
+    }
+}
+
 @derive(std.Json, Output)
 priv struct Book {
     @std.Json(rename: "label")

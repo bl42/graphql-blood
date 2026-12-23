@@ -25,4 +25,13 @@ jobs:
       - run: blood check
       - run: blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
       - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
+      - name: Exercise the generated HTTP listener
+        run: |
+          "$RUNNER_TEMP/greetings" &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          body=$(curl -fsS --retry 3 --retry-connrefused --max-time 5 \
+            -H 'Content-Type: application/json' -d '{"query":"{hello}"}' \
+            http://127.0.0.1:4000/graphql)
+          test "$body" = '{"data":{"hello":"Hello, world!"}}'
       - run: bash scripts/consumer.sh

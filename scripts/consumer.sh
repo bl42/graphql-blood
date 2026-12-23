@@ -38,6 +38,7 @@ reject() {
     cat > main.blood <<EOF
 namespace consumer
 pub struct PrivateError {}
+pub struct Book { pub count: Option<Option<str>> }
 @derive(graphql.Api)
 pub service Example {
     @graphql.query
@@ -57,3 +58,7 @@ reject $'@graphql.query\n    fn x(id: Option<Option<str>>) -> str' 'x.id: Nested
 reject $'@graphql.query\n    fn data() -> str fails { PrivateError }' 'no impl of `graphql.Error`'
 reject $'@graphql.mutation(typo: true)\n    fn save() -> bool' 'Mutation takes no arguments'
 reject $'@graphql.query\n    @graphql.mutation\n    fn save() -> bool' 'Choose either query or mutation'
+for name in schema execute serve; do
+    reject "priv fn $name() -> bool" "$name: Reserved"
+done
+reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'

@@ -2,7 +2,7 @@
 
 A native [Blood](https://github.com/anomalyco/blood) GraphQL server inspired by Apollo Server. Write a schema in Blood, provide a resolver layer, and run the same operation in a test or over HTTP. No Node.js runtime.
 
-**Experimental.** The development API below replaces the `context` fields in [0.0.1](https://github.com/bl42/graphql-blood/tree/v0.0.1) with a `Context` service. See [compatibility and testing](COMPATIBILITY.md) for the supported GraphQL subset. The example listens on loopback over plain HTTP. Keep it off the public internet. Blood is pre-alpha and its TLS and cryptography are unaudited.
+**Experimental.** Since [0.0.1](https://github.com/bl42/graphql-blood/tree/v0.0.1), the development branch has added typed services, validated schema construction and request-scoped `Context` in place of the old `context` fields. See [compatibility and testing](COMPATIBILITY.md) for the supported GraphQL subset. The example listens on loopback over plain HTTP. Keep it off the public internet. Blood is pre-alpha and its TLS and cryptography are unaudited.
 
 ## Try the example
 
@@ -121,7 +121,7 @@ pub layer Profiles: graphql.HttpHandler {
 }
 ```
 
-Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Applications naming `http` directly should declare it as a dependency too. Use `graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")` to reject a request. [HTTP tests](http_tests.blood) demonstrate isolation across requests.
+Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Use `graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")` to reject a request. [HTTP tests](http_tests.blood) demonstrate isolation across requests.
 
 ### Manual schemas and effects
 
