@@ -23,6 +23,6 @@ jobs:
       - run: blood test --engine native --guard
       - run: blood test --seeds 64
       - run: blood check
-      - run: blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood example.blood
-      - run: blood build graphql.main -o "$RUNNER_TEMP/greetings"
+      - run: blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
+      - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
       - run: bash scripts/consumer.sh

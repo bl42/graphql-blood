@@ -1,0 +1,26 @@
+namespace greetings
+
+@derive(graphql.Api)
+priv service Greetings {
+    @graphql.query
+    fn hello(name: Option<str>) -> str
+}
+
+priv layer Greetings.Live: Greetings {
+    fn hello(name: Option<str>) -> str {
+        let who = name ?? "world"
+        "Hello, $who!"
+    }
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    provide { Greetings.Live } {
+        Greetings.serve(4000)?
+    }
+}
+
+test "greeting example defaults to world" {
+    provide { Greetings.Live } {
+        assert Greetings.execute(graphql.Request { query: "{hello}" }).body == r#"{"data":{"hello":"Hello, world!"}}"#
+    }
+}

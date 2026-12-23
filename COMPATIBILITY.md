@@ -27,8 +27,8 @@ blood test --engine native --release
 blood test --engine native --guard
 blood test --seeds 64
 blood check
-blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood example.blood
-blood build graphql.main -o .blood/greetings
+blood lint api.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
+blood build greetings.main -o .blood/greetings
 bash scripts/consumer.sh
 ```
 

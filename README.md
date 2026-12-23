@@ -11,7 +11,7 @@ Install [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) 
 ```sh
 blood pkg fetch
 blood test
-blood run graphql.main
+blood run greetings.main
 ```
 
 In another terminal:
@@ -26,7 +26,7 @@ curl http://127.0.0.1:4000/graphql \
 {"data":{"msg":"Hello, Blood!"}}
 ```
 
-GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` header. Send mutations by POST. See [example.blood](example.blood) for the complete app.
+GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` header. Send mutations by POST. See [the greetings package](examples/greetings/main.blood) for the complete app.
 
 ## Use as a package
 
@@ -74,11 +74,27 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 `str`, `bool`, `i32` and `f64` map to `String!`, `Boolean!`, `Int!` and `Float!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Arguments use these types. Results may also include `@derive(graphql.Output)` structs. Use dedicated output structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood field names and empty values independently of `std.Json` policies.
 
-Mark each exposed operation with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema` and `execute` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](api_tests.blood).
+Mark each exposed operation with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](api_tests.blood).
 
 ### Request-scoped HTTP
 
-For a fixed implementation, [the standalone example](example.blood) builds `Greetings.schema()?` once at startup and provides `Greetings.Resolver`. For request-specific values, provide their services and dependent layers together inside `HttpHandler.run`. Blood binds dependencies when each layer is provided. Here a client may choose a display name; never use a client-supplied header as proof of identity.
+For a fixed implementation, [the standalone example](examples/greetings/main.blood) uses `Greetings.serve(4000)?` to bind the resolver and validate the schema once at startup. `Greetings.execute` builds a fresh schema per call. For manual reuse, obtain `Greetings.schema()?` once and provide `Greetings.Resolver` around `graphql.execute`.
+
+To use `http` directly, **replace** the `deps` and `grants` above with this set. Blood requires a single grant path per dependency.
+
+```blood
+deps: [
+    Dep { name: "graphql", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+]
+grants: [
+    Grant { via: ["http", "schedule"], caps: [.Clock] }
+    Grant { via: ["http", "tls"], caps: [.Fs] }
+    Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+]
+```
+
+Provide request-specific services and dependent layers together inside `HttpHandler.run`. Blood binds dependencies when each layer is provided. Here a client may choose a display name; never use a client-supplied header as proof of identity.
 
 ```blood
 @derive(graphql.Api)

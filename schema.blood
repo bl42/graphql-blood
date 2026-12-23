@@ -16,13 +16,17 @@ pub struct Parameter {
     pub type_name: str,
 }
 
-pub struct CoercionError {
+priv struct CoercionError {
     pub message: str,
 }
 
-pub fn Schema.new(move fields: Vec<Definition>) -> Schema fails { CoercionError } {
+pub struct SchemaError { pub message: str }
+
+pub fn Schema.new(move fields: Vec<Definition>) -> Schema fails { SchemaError } {
     let schema = Schema { fields }
-    validate_schema(schema)?
+    validate_schema(schema) catch {
+        CoercionError { message } => fail SchemaError { message },
+    }
     schema
 }
 

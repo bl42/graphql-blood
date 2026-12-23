@@ -6,9 +6,9 @@ pub trait mutation {}
 
 /// Derive a schema and a resolver layer from a typed service.
 @deriver(derive_api,
-    outputs: ["fn {T}.schema", "layer {T}.Resolver", "fn {T}.execute"],
+    outputs: ["fn {T}.schema", "layer {T}.Resolver", "fn {T}.execute", "fn {T}.serve"],
     uses: [query, mutation, Schema, Resolver, Request, Response, execute, internal.empty, internal.field,
-        internal.Draft, internal.finish, internal.invalid_schema,
+        internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject])
 pub trait Api {}
 
@@ -93,7 +93,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         }
         if parent.is_empty() { continue }
         if parent == "Query" { has_query = true }
-        if !schema_name(sig.name) || sig.name == "schema" || sig.name == "execute" {
+        if !schema_name(sig.name) || sig.name == "schema" || sig.name == "execute" || sig.name == "serve" {
             fail std.meta.Refused { field: sig.name.clone(), reason: "Reserved or invalid field name" }
         }
         if sig.fails.len() > 1 {
@@ -176,6 +176,15 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let rejected = std.meta.arm(mut b, any, invalid)
     let handled = std.meta.push_expr(mut b, .Try { body: run, arms: [rejected], pass_on: false })
     let paired = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: handled })
+    let needs: Vec<std.meta.Ty> = [target]
+    for name in ["std.sys.Net", "std.sys.Poll", "std.sys.Clock"] {
+        needs.push(std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, name)?, args: [] }))
+    }
+    let port = std.meta.push_ty(mut b, .Scalar(.U16))
+    let unit = std.meta.push_ty(mut b, .Unit)
+    let listen = invoke(mut b, std.meta.declared_use(s, "graphql.serve")?, [std.meta.read_arg(valid), std.meta.read_arg(call)])
+    let started = propagate(mut b, listen)
+    let server = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: started })
     let items: Vec<std.meta.Item> = [
         .Fn { name: "${service_info.name}.schema", params: [], return_type: schema, needs: [], overflow: .Default, body },
         .Layer { name: "${service_info.name}.Resolver", params: [], needs: [target],
@@ -184,6 +193,9 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         .Fn { name: "${service_info.name}.execute", params: [
             std.meta.ParamSig { name: "request", ty: request, convention: .Read, attrs: [], refined: .None },
         ], return_type: response, needs: [target], overflow: .Default, body: paired },
+        .Fn { name: "${service_info.name}.serve", params: [
+            std.meta.ParamSig { name: "port", ty: port, convention: .Read, attrs: [], refined: .None },
+        ], return_type: unit, needs, overflow: .Default, body: server },
     ]
     .Items { types: b.types, pats: b.pats, exprs: b.exprs, items }
 }

@@ -5,7 +5,7 @@ pub struct Draft { priv fields: Vec<graphql.Definition> }
 
 pub fn empty() -> Draft { Draft { fields: [] } }
 
-pub fn finish(move draft: Draft) -> graphql.Schema fails { graphql.CoercionError } {
+pub fn finish(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
     graphql.Schema.new(move draft.fields)?
 }
 
