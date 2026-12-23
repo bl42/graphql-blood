@@ -1,5 +1,64 @@
 namespace graphql
 
+test "independent declaration errors do not hide field errors in other operations" {
+    let s = fixture()
+    let doc = r"query A($x:Missing,$y:Unknown) {echo(text:$x) b:echo(text:$y)}
+        query B @wrong {bad}
+        query C {other}"
+    let result = try s.validate(doc)
+    let .Err(e) = result else { assert false; return }
+    let errors = std.json.Value.parse(e.response.body)?.get("errors")?
+    assert errors.len() == 5
+    assert errors.at(0)?.encode().contains("declaration") && errors.at(1)?.encode().contains("declaration")
+    assert errors.at(2)?.encode().contains("@wrong") && errors.at(3)?.encode().contains("bad") && errors.at(4)?.encode().contains("other")
+}
+
+test "an invalid parent does not cause spurious unused variable errors" {
+    let r = run_request(Request {query:r"query($v:String!){missing{echo(text:$v)}}"})
+    assert r.body.contains("missing") && !r.body.contains("Unused variable")
+}
+
+test "validation caps nested diagnostics at one hundred across the document" {
+    let query = "{viewer{"
+    for i in 0..110 { query.push("bad$i ") }
+    query.push("} other}")
+    let r = run_request(Request {query})
+    let errors = std.json.Value.parse(r.body)?.get("errors")?
+    assert errors.len() == 100 && errors.at(0)?.encode().contains("bad0")
+}
+
+test "standalone validation and execution report independent errors with precise locations" {
+    let query = "{\n  missing\n  viewer { bad }\n  echo(wrong:1)\n  secret @unknown\n  echo(text:3)\n}"
+    let s = fixture()
+    let checked = try s.validate(query)
+    let .Err(e) = checked else { assert false; return }
+    let r = run_request(Request {query})
+    assert e.response.body == r.body && r.status == 400
+    let body = std.json.Value.parse(r.body)?
+    assert body.get_view("data").is_none()
+    let errors = body.get("errors")?
+    assert errors.len() == 5
+    for i in 0..5 {
+        let at = errors.at(i)?.get("locations")?.at(0)?
+        assert at.get("line")?.encode() == "${i+2}"
+        assert at.get("column")?.encode() == ["3","12","8","10","13"][i]
+    }
+}
+
+test "conflicting fields report both locations and repeated spreads deduplicate diagnostics" {
+    let r = run_request(Request {query:"{x:secret\n x:viewer{name} ...F ...F} fragment F on Query{unknown}"})
+    let errors = std.json.Value.parse(r.body)?.get("errors")?
+    assert errors.len() == 2
+    assert errors.at(0)?.get("locations")?.encode() == r#"[{"line":1,"column":2},{"line":2,"column":2}]"#
+}
+
+test "unused fragment and invalid operation directives have source positions" {
+    for q in ["{secret}\n  fragment F on Query{secret}", "query Q\n  @bad {secret}"] {
+        let r = run_request(Request {query:q.clone()})
+        assert r.body.contains(r#""locations":[{"line":2,"column":3}]"#)
+    }
+}
+
 test "document errors take precedence over operation selection and variable coercion" {
     for query in [r"query Q($x:String!){echo(text:$x) missing}", r"query A{missing} query B{__typename}"] {
         let r = run_request(Request {query:query.clone()})

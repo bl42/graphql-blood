@@ -17,7 +17,7 @@ pub struct SubscriptionError { pub response: Response }
 pub fn subscribe(move schema: Schema, request: Request) -> Subscription fails { SubscriptionError } {
     if schema.typed { fail SubscriptionError { response: internal.invalid_schema() } }
     let plan = validate_request(schema, request, true) catch {
-        Rejection { message, code, status, location } => fail SubscriptionError { response: rejection(status, message, code, location) },
+        e => fail SubscriptionError { response: request_error(e) },
     }
     let field = plan.fields[0]
     if field.argument_error is .Some(message) {

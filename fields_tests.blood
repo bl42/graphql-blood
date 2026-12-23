@@ -118,6 +118,15 @@ priv layer Journal.Test: Journal needs { Trace, Context } {
     }
 }
 
+test "multiple invalid mutation selections reject the entire typed request before writes" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let result = Journal.execute(Request {query:r#"mutation{publish(title:"first"){title} missing other}"#})
+        let body = std.json.Value.parse(result.body)?
+        assert result.status == 400 && body.get_view("data").is_none()
+        assert body.get("errors")?.len() == 2 && Trace.list().is_empty()
+    }
+}
+
 // Native adaptations of Apollo Server's executeOperation and runQuery cases.
 // See COMPATIBILITY.md for the upstream revision and scope of the comparison.
 test "Apollo runQuery selects the named operation and passes variables to nested fields" {

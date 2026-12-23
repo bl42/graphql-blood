@@ -82,7 +82,7 @@ priv fn scalar_selection(fields: Vec<Selection>) -> bool {
 
 pub fn start(schema: Schema, request: Request) -> Frame {
     let plan = validate_request(schema, request) catch {
-        Rejection { message, code, status, location } => return Frame { rejected: .Some(rejection(status, message, code, location)) },
+        e => return Frame { rejected: .Some(request_error(e)) },
     }
     let f = Frame { batches: schema.batches.clone() }
     f.slots.push(Slot { parent: 0, key: 0 })

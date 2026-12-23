@@ -78,6 +78,18 @@ for (const [on,fields] of Object.entries({
 const merges = []
 for (const a of selections) for (const b of selections) merges.push(['abstract field merging',`{items{${a} ${b}}}`])
 addQueries(mergeSchema,merges)
+const narrow = mergeSchema.replace('items:[Item!]!', 'items:[Item!]! a:A')
+const nested = []
+for (const x of ['name','tag','n','child{x:name}','child{x:tag}']) {
+  for (const y of ['name','tag','n','child{x:name}','child{x:tag}']) {
+    const left = `... on B{key:${x}}`
+    const right = `... on B @skip(if:true){key:${y}}`
+    nested.push(['unreachable siblings',`{a{... on Named{${left} ${right}}}}`],
+      ['unreachable merged parents',`{a{... on Named{${left}}} a{... on Named{${right}}}}`],
+      ['unreachable named spreads',`{a{... on Named{...F ...G}}} fragment F on B{key:${x}} fragment G on B{key:${y}}`])
+  }
+}
+addQueries(narrow,nested)
 const rows = Array.from(cases.values())
 const schemas = new Set()
 for (const path of readdirSync(`${upstream}/src`, {recursive:true}).sort()) {
@@ -88,6 +100,27 @@ for (const path of readdirSync(`${upstream}/src`, {recursive:true}).sort()) {
   }
 }
 assert.equal(schemas.size,306)
+// Vary the wrapper and inherited contract independently. Also exercise
+// forward extensions of interfaces that have no concrete type at declaration.
+for (const child of ['Root','Child','Leaf','Leaf!','[Leaf]','[Leaf!]!']) {
+  for (const required of ['Root','Root!','[Root]','[Root!]!']) {
+    for (const inherited of ['Root & Child','Child']) {
+      schemas.add(`schema {query:Read} type Read {node:Root}
+        extend interface Child {next:${child}}
+        interface Root {next:${required}}
+        interface Child implements Root {id:ID!}
+        type Leaf implements ${inherited} {id:ID! next:${child}}`)
+    }
+  }
+}
+for (const edge of ['Choice','Choice!','[Choice!]!']) {
+  for (const escape of ['','n:Int','more:[Choice!]']) {
+    schemas.add(`type Query {find(filter:Choice):Int}
+      input Choice @oneOf {node:Node ${escape}}
+      input Node {link:${edge}}`)
+  }
+}
+assert.equal(schemas.size,363)
 for (const sdl of schemas) {
   let valid = true
   try { assertValidSchema(buildSchema(sdl)) } catch { valid = false }
@@ -109,10 +142,42 @@ const results = run(rows)
 let mismatches = 0
 for (const [i, row] of rows.entries()) {
   if (row.query && typeof results[i] === 'string') throw Error(`Native fixture schema: ${results[i]}`)
+  if (row.query && results[i] !== true) {
+    assert.ok(results[i].errors?.length && !('data' in results[i]))
+    for (const error of results[i].errors) {
+      assert.ok(error.locations?.length && error.locations.every(p=>p.line>0 && p.column>0), JSON.stringify({row:row.query,error}))
+    }
+  }
   if (row.valid === (results[i] === true)) continue
   console.error(row.name, (row.query ?? row.schema).replace(/\s+/g,' '), results[i] === true ? 'unexpected acceptance' : results[i].errors?.[0].message ?? results[i])
   mismatches++
 }
+const diagnostics = [
+  '{\n  unknown\n  missing\n  a { nope }\n}',
+  '{ a { name(bad:1) tag } }',
+  '{ a { name @invalid } other }',
+  '{ a { x:name x:n } }',
+  '{ a { ... on Named { ... on B { x:name } ... on B { x:tag } } } }',
+  '{ a { ...F ...F } } fragment F on A { bad missing }',
+  '{ a { name } }\nfragment Unused on A { name }',
+  'query One { missing } query Two { other }',
+  'query X{a{n}} query X{a{name}}',
+  '{...F} fragment F on Query{a{n}} fragment F on Query{a{name}}',
+  'query Q($x:Boolean!,$x:Boolean!){a @skip(if:$x){n}}',
+  'query Q($x:String){a @skip(if:$x){n}}',
+  '{a @skip(if:1){n}}',
+  '{a @skip(if:true) @skip(if:true){n}}',
+  '{a @skip(if:true,if:true){n}}',
+]
+const diagnosticSchema = buildSchema(narrow)
+const nativeDiagnostics = run(diagnostics.map(query=>({schema:narrow,query})))
+for (const [i,query] of diagnostics.entries()) {
+  const expected = validate(diagnosticSchema,parse(query))
+  assert.ok(expected.length)
+  const positions = errors => errors.map(e=>e.locations.map(p=>`${p.line}:${p.column}`).sort().join(',')).sort()
+  assert.deepEqual(positions(nativeDiagnostics[i].errors),positions(expected),query)
+}
+console.log(`${diagnostics.length} validation error sets matched including all source positions`)
 console.log(`${cases.size} executable documents and ${schemas.size} schemas (${rows.filter(r => r.valid).length} valid), ${mismatches} unexpected mismatches, ${disagreements} spec/reference disagreements`)
 
 const operations = []

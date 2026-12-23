@@ -10,10 +10,12 @@ priv struct Document {
     fragments: Vec<Fragment> = []
 }
 
-priv struct Fragment { name: str, condition: str, fields: Vec<Field>, directives: Vec<Directive> }
+priv struct Fragment { location: Location, name_at: Location, name: str, condition: str, fields: Vec<Field>, directives: Vec<Directive> }
 priv enum Spread { Named(str), Inline(str) }
 
 priv struct Operation {
+    location: Location
+    name_at: Location
     directives: Vec<Directive>
     pub kind: str,
     pub name: str,
@@ -23,6 +25,7 @@ priv struct Operation {
 
 priv struct Variable {
     location: Location
+    name_at: Location
     directives: Vec<Directive>
     pub name: str,
     pub type_name: str,
@@ -40,8 +43,8 @@ priv struct Field {
     pub directives: Vec<Directive>,
 }
 
-priv struct Argument { pub name: str, pub value: Input }
-priv struct Directive { pub name: str, pub arguments: Vec<Argument> }
+priv struct Argument { location: Location, value_at: Location, pub name: str, pub value: Input }
+priv struct Directive { location: Location = Location {}, pub name: str, pub arguments: Vec<Argument> }
 priv enum Input { Literal(std.json.Value), Variable(str), Symbol(str), List(Vec<Input>), Object(Vec<Argument>) }
 
 pub struct Parser { priv source: str, priv at: u64, priv fields: u64 = 0, priv scanned: u64 = 0, priv position: Location = Location {} }
@@ -56,6 +59,12 @@ priv fn position(p: Parser) -> Location {
         } else if c < 128 || c >= 192 { loc.column += 1 }
     }
     loc
+}
+
+priv fn mark(mut p: Parser) -> Location {
+    p.position = position(p)
+    p.scanned = p.at
+    p.position
 }
 
 pub fn Parser.error(p: Parser, message: str) -> SyntaxError {
@@ -261,9 +270,11 @@ pub fn Parser.input(mut p: Parser, depth: u64 = 0, constant: bool = false) -> In
     if p.take('{') {
         let fields: Vec<Argument> = []
         while !p.take('}') {
+            let location = mark(mut p)
             let name = p.name()?
             p.expect(":")?
-            fields.push(Argument { name, value: p.input(depth + 1, constant)? })
+            let value_at = mark(mut p)
+            fields.push(Argument { location, value_at, name, value: p.input(depth + 1, constant)? })
         }
         return .Object(fields)
     }
@@ -293,16 +304,15 @@ priv fn Parser.variables(mut p: Parser) -> Vec<Variable> fails { SyntaxError } {
     if !p.take('(') { return vars }
     loop {
         if p.peek() == '"' { let _ = p.description()? }
-        let location = position(p)
-        p.position = location
-        p.scanned = p.at
+        let location = mark(mut p)
         p.expect("$")?
+        let name_at = mark(mut p)
         let name = p.name()?
         p.expect(":")?
         let type_name = p.type_ref(0)?
         let fallback: Option<Input> = if p.take('=') { .Some(p.input(0, true)?) } else { .None }
         let directives = p.directives(true)?
-        vars.push(Variable { name, type_name, fallback, directives, location })
+        vars.push(Variable { name, type_name, fallback, directives, location, name_at })
         if p.take(')') { break }
     }
     vars
@@ -312,9 +322,11 @@ pub fn Parser.arguments(mut p: Parser, constant: bool = false) -> Vec<Argument> 
     let args: Vec<Argument> = []
     if !p.take('(') { return args }
     loop {
+        let location = mark(mut p)
         let name = p.name()?
         p.expect(":")?
-        args.push(Argument { name, value: p.input(0, constant)? })
+        let value_at = mark(mut p)
+        args.push(Argument { location, value_at, name, value: p.input(0, constant)? })
         if p.take(')') { break }
     }
     args
@@ -322,9 +334,11 @@ pub fn Parser.arguments(mut p: Parser, constant: bool = false) -> Vec<Argument> 
 
 priv fn Parser.directives(mut p: Parser, constant: bool = false) -> Vec<Directive> fails { SyntaxError } {
     let items: Vec<Directive> = []
-    while p.take('@') {
+    while p.peek() == '@' {
+        let location = mark(mut p)
+        p.expect("@")?
         let name = p.name()?
-        items.push(Directive { name, arguments: p.arguments(constant)? })
+        items.push(Directive { location, name, arguments: p.arguments(constant)? })
     }
     items
 }
@@ -356,9 +370,7 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
     if p.take('}') { return fields }
     loop {
         p.fields += 1
-        let location = position(p)
-        p.position = location
-        p.scanned = p.at
+        let location = mark(mut p)
         if p.fields > 512 { fail p.error("Document exceeds 512 selections") }
         if p.peek() == '.' {
             fields.push(p.spread(depth)?)
@@ -382,6 +394,8 @@ priv fn parse(source: str) -> Document fails { SyntaxError } {
     p.ignore()
     let doc = Document {}
     loop {
+        let location = mark(mut p)
+        let name_at = location
         let kind = "Query"
         let name = ""
         let variables: Vec<Variable> = []
@@ -389,6 +403,7 @@ priv fn parse(source: str) -> Document fails { SyntaxError } {
         if p.peek() != '{' {
             if p.peek() == '"' { let _ = p.description()? }
             let keyword = p.name()?
+            name_at = mark(mut p)
             if keyword == "fragment" {
                 let fragment = p.name()?
                 if fragment == "on" { fail p.error("Invalid fragment name") }
@@ -396,7 +411,7 @@ priv fn parse(source: str) -> Document fails { SyntaxError } {
                 let condition = p.name()?
                 let annotations = p.directives()?
                 let fields = p.selections(1)?
-                doc.fragments.push(Fragment { name: fragment, condition, fields, directives: annotations })
+                doc.fragments.push(Fragment { location, name_at, name: fragment, condition, fields, directives: annotations })
                 if p.at == source.len() { break }
                 continue
             }
@@ -408,7 +423,7 @@ priv fn parse(source: str) -> Document fails { SyntaxError } {
             directives = p.directives()?
         }
         let fields = p.selections(1)?
-        doc.operations.push(Operation { kind, name, fields, variables, directives })
+        doc.operations.push(Operation { location, name_at, kind, name, fields, variables, directives })
         if p.at == source.len() { break }
     }
     doc

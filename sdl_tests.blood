@@ -1,5 +1,20 @@
 namespace graphql
 
+test "unreachable sibling fragments still share a response shape across nested spreads" {
+    let s = Schema.parse("interface I{name:String} type A implements I{name:String} type B implements I{name:String tag:String n:Int next:B} type Query{a:A}")?
+    for q in ["{a{... on I{... on B{x:name} ... on B{x:tag}}}}",
+        "{a{... on I{...F ...G}}} fragment F on B{x:name} fragment G on B{x:tag}",
+        "{a{... on I{... on B{next{x:tag}}}} a{... on I{... on B{next{x:name}}}}}",
+        "{a{x:name ... on I{... on B @skip(if:true){x:n}}}}"] {
+        assert (try s.validate(q)).is_err()
+    }
+    let query = "{a{x:name ... on I{... on B{x:tag} ... on B{x:tag}}}}"
+    s.validate(query)?
+    provide { Context.Fixed(std.json.Value.parse(r#"{"a":{"name":"A"}}"#)?), Resolver.Properties } {
+        assert execute(s,Request {query}).body == r#"{"data":{"a":{"x":"A"}}}"#
+    }
+}
+
 test "covariant child selections merge across interface and object scopes in either order" {
     let s = Schema.parse("interface Node {child:Node name:String} type B implements Node {child:B name:String tag:String} type Query {item:Node}")?
     for q in ["{item{child{... on B{x:tag}} ... on B{child{x:name}}}}",
