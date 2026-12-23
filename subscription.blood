@@ -26,7 +26,7 @@ pub fn Subscription.next(mut stream: Subscription) -> Option<Response> needs { E
     if stream.closed { return .None }
     let field = stream.field
     let key = std.json.encode(field.key)
-    let call = Call { parent: "Subscription", name: field.name.clone(), args: field.args.clone(), source: .Null, directives: field.directives.clone() }
+    let call = Call { parent: stream.schema.subscription_root.clone(), name: field.name.clone(), args: field.args.clone(), source: .Null, directives: field.directives.clone() }
     let event = EventSource.next(call, stream.index) catch {
         FieldError { message, code } => {
             stream.closed = true

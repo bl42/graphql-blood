@@ -321,11 +321,19 @@ priv struct Validation {
     variables: Vec<str> = []
 }
 
-priv fn mark_variables(input: Input, mut names: Vec<str>) {
+/// Charge each variable reference before materializing nested lists and objects.
+priv fn mark_variables(input: Input, values: std.json.Value, mut remaining: u64, mut names: Vec<str>) fails { Rejection } {
     match input {
-        .Variable(name) => if !names.contains(name) { names.push(name.clone()) },
-        .Object(fields) => for f in fields { mark_variables(f.value, mut names) },
-        .List(items) => for item in items { mark_variables(item, mut names) },
+        .Variable(name) => {
+            if !names.contains(name) { names.push(name.clone()) }
+            if values.get_view(name) is .Some(value) {
+                let bytes = value.encode().len()
+                if bytes > remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
+                remaining -= bytes
+            }
+        },
+        .Object(fields) => for f in fields { mark_variables(f.value, values, mut remaining, mut names)? },
+        .List(items) => for item in items { mark_variables(item, values, mut remaining, mut names)? },
         _ => {},
     }
 }
@@ -368,9 +376,10 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
         state.visits += 1
         state.location = .Some(field.location)
         if !vars.is_empty() {
-            for arg in field.arguments { mark_variables(arg.value, mut state.variables) }
+            let available = state.remaining
+            for arg in field.arguments { mark_variables(arg.value, values, mut available, mut state.variables)? }
             for d in field.directives {
-                for arg in d.arguments { mark_variables(arg.value, mut state.variables) }
+                for arg in d.arguments { mark_variables(arg.value, values, mut available, mut state.variables)? }
             }
         }
         if state.visits > 4096 { fail Rejection { message: "Fragment expansion exceeds 4096 selections.", status: 413 } }
@@ -381,6 +390,11 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
             .None => "FIELD",
         }
         let allowed = included(schema, field.directives, location, vars, values, mut applied)?
+        for directive in applied {
+            let bytes = directive.args.encode().len()
+            if bytes > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
+            state.remaining -= bytes
+        }
         let keep = enabled && allowed
         if !keep { state.skipped = true }
         if field.spread is .Some(spread) {
@@ -530,9 +544,7 @@ priv fn complete(schema: Schema, output: str, value: std.json.Value, selection: 
         if !selection.scalar {
             return resolve_object(schema, base_type(output), value, selection.children, mut path, mut errors)
         }
-        if named_type(schema, base_type(output)) is .Some(t) && t.serialize is .Some(encode) {
-            if encode(value) is .Some(result) && !result.is_null() { return result.encode() }
-        } else if (try coerce_input(schema, output, value)) is .Ok(scalar) { return scalar.encode() }
+        if serialize_scalar(schema, output, value) is .Some(scalar) { return scalar.encode() }
     }
     errors.push(problem("Invalid result for $output.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
     "null"
@@ -590,7 +602,8 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false)
     let fields: Vec<Selection> = []
     for i in 0..doc.operations.len() {
         let current = doc.operations[i]
-        if current.kind != "Query" && !object_names(schema).contains(current.kind) {
+        let root = root_type(schema, current.kind)
+        if current.kind != "Query" && !object_names(schema).contains(root) {
             fail Rejection { message: "Missing ${current.kind} root." }
         }
         validate_variables(schema, current)?
@@ -599,8 +612,7 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false)
         let visited: Vec<u64> = []
         state.fields = 0
         state.variables.clear()
-        let root = current.kind.clone()
-        collect(schema, current.kind, root, current.fields, doc.fragments, current.variables, values, true, 1, mut state, mut visited, mut fields) catch {
+        collect(schema, root, root, current.fields, doc.fragments, current.variables, values, true, 1, mut state, mut visited, mut fields) catch {
             Rejection { message, code, status, .. } => fail Rejection { message, code, status, location: state.location },
         }
         for v in current.variables {
@@ -613,7 +625,7 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false)
     }
     if state.used.len() != doc.fragments.len() { fail Rejection { message: "Unused fragment definition." } }
     if state.skipped { prune(mut plan) }
-    Plan { root: op.kind, fields: plan }
+    Plan { root: root_type(schema, op.kind), fields: plan }
 }
 
 priv fn response(data: str, errors: Vec<str>) -> Response {

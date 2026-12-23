@@ -1,5 +1,34 @@
 namespace consumer
 
+@derive(Copy, std.Json, graphql.Output)
+pub enum Visibility { Public, Private }
+
+@derive(std.Json)
+pub struct Options { pub visibility: Visibility, pub id: graphql.ID }
+
+@derive(graphql.Api)
+pub service Library {
+    @graphql.query
+    fn lookup(options: Options) -> Visibility
+}
+
+pub layer Library.Live: Library {
+    fn lookup(options: Options) -> Visibility { options.visibility }
+}
+
+test "consumer can derive input objects, use enum literals and inspect the resulting schema" {
+    provide { Library.Live } {
+        let r = Library.execute(graphql.Request { query: "{lookup(options:{visibility:Public id:3})}" })
+        assert r.body == r#"{"data":{"lookup":"Public"}}"#
+        let sdl = Library.schema()?.sdl()
+        let schema = graphql.Schema.parse(sdl)?
+        provide { Library.Resolver } {
+            let info = graphql.execute(schema, graphql.Request { query: r#"{__type(name:"Visibility"){kind}}"# })
+            assert info.body == r#"{"data":{"__type":{"kind":"ENUM"}}}"#
+        }
+    }
+}
+
 @derive(std.Json, graphql.Output)
 pub struct ResultRow {
     @std.Json(rename: "alternate")

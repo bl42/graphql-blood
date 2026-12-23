@@ -1,5 +1,29 @@
 namespace graphql
 
+test "result coercion converts scalar outputs but never widens variable inputs" {
+    let schema = Schema.parse("type Query { i:Int s:String b:Boolean f:Float bad:Int }")?
+    let context = std.json.Value.parse(r#"{"i":"42","s":true,"b":1,"f":"1.5","bad":2.5}"#)?
+    provide { Context.Fixed(context), Resolver.Properties } {
+        let result = execute(schema, Request { query: "{i s b f bad}" })
+        let body = std.json.Value.parse(result.body)?
+        assert body.get("data")?.encode() == r#"{"i":42,"s":"true","b":true,"f":1.5,"bad":null}"#
+        assert body.get("errors")?.len() == 1
+    }
+    assert run_request(Request { query: "{echo(text:true)}" }).status == 400
+}
+
+test "nested repeated variable expansion respects the operation budget" {
+    let schema = Schema.parse("type Query{echo(text:[String!]!): [String!]!}")?
+    let text = "12345678"
+    for _ in 0..15 { text.push(text.clone()) }
+    let vars = std.json.object()
+    vars.push("v", .Str(text))
+    provide { Context.Empty, Example } {
+        let result = execute(schema, Request { query: r"query($v:String!){echo(text:[$v,$v,$v,$v,$v])}", variables: vars.finish() })
+        assert result.status == 413
+    }
+}
+
 priv fn fixture() -> Schema {
     Schema { fields: [
         Definition { name: "echo", type_name: "String!", arguments: [Parameter { name: "text", type_name: "String!" }] },

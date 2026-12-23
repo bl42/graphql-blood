@@ -1,5 +1,13 @@
 namespace graphql
 
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ID { pub value: str }
+
+impl Output for ID {
+    fn project(id: Self) -> std.json.Value { .Str(id.value.clone()) }
+}
+
 /// Only explicitly marked operations are exposed.
 pub trait query {}
 pub trait mutation {}
@@ -36,6 +44,7 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
         .Scalar(.F64) => "Float!",
         .Named { def, .. } => {
             let info = std.meta.def_info(s, def)
+            if info.path == "graphql.ID" { return "ID!" }
             if !info.generic_path.is_empty() || !schema_name(info.name) || is_scalar(info.name) || info.name == "Query" || info.name == "Mutation" {
                 fail std.meta.Refused { field: info.name, reason: "Expected a named GraphQL output object" }
             }

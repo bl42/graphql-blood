@@ -1,11 +1,21 @@
 namespace graphql
 
 pub struct Schema {
+    priv query_root: str = "Query"
+    priv mutation_root: str = "Mutation"
+    priv subscription_root: str = "Subscription"
+    priv explicit_roots: bool = false
     priv fields: Vec<Definition>,
     priv types: Vec<TypeDefinition> = [],
     priv directives: Vec<DirectiveDefinition> = [],
     priv typed: bool = false,
     priv batches: Vec<str> = [],
+}
+
+priv fn root_type(schema: Schema, kind: str) -> str {
+    if kind == "Query" { return schema.query_root.clone() }
+    if kind == "Mutation" { return schema.mutation_root.clone() }
+    schema.subscription_root.clone()
 }
 
 pub struct DirectiveDefinition {
@@ -108,8 +118,8 @@ pub fn Schema.new(move fields: Vec<Definition>, move types: Vec<TypeDefinition> 
 }
 
 priv fn lookup(schema: Schema, parent: str, name: str) -> Option<Definition> {
-    if parent.starts_with("__") || (parent == "Query" && name.starts_with("__")) {
-        for field in meta_fields(parent) { if field.name == name { return .Some(field.clone()) } }
+    if parent.starts_with("__") || (parent == schema.query_root && name.starts_with("__")) {
+        for field in meta_fields(if parent == schema.query_root { "Query" } else { parent }) { if field.name == name { return .Some(field.clone()) } }
         return .None
     }
     for field in schema.fields {
@@ -249,13 +259,47 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
             }
         }
     }
-    if !objects.contains("Query") { fail CoercionError { message: "Query must define a field" } }
+    if !objects.contains(schema.query_root) { fail CoercionError { message: "Query must define a field" } }
+    let roots: Vec<str> = []
+    for kind in ["Query", "Mutation", "Subscription"] {
+        let name = root_type(schema, kind)
+        if name.is_empty() || (!schema.explicit_roots && !objects.contains(name)) { continue }
+        if roots.contains(name) || !objects.contains(name) || abstract_type(schema, name) {
+            fail CoercionError { message: "Invalid $kind root $name" }
+        }
+        roots.push(name)
+    }
     for field in schema.fields {
         let name = base_type(field.type_name)
         if name.starts_with("__") || (!leaf(schema, name) && !objects.contains(name) && !abstract_type(schema, name)) {
             fail CoercionError { message: "Invalid output type ${field.type_name} for ${field.parent}.${field.name}" }
         }
     }
+}
+
+/// Output conversion is deliberately more permissive than input coercion.
+priv fn serialize_scalar(schema: Schema, output: str, value: std.json.Value) -> Option<std.json.Value> {
+    let name = base_type(output)
+    if named_type(schema, name) is .Some(t) && t.serialize is .Some(encode) {
+        if encode(value) is .Some(result) && !result.is_null() { return .Some(result.clone()) }
+        return .None
+    }
+    if name == "String" && (value.is_bool() || value.as_f64().is_some()) { return .Some(.Str(value.encode())) }
+    if name == "Boolean" && value.as_f64() is .Some(n) { return .Some(.Bool(n != 0.0)) }
+    if name == "Int" || name == "Float" {
+        let n: f64 = 0.0
+        if value.as_bool() is .Some(flag) { n = if flag { 1.0 } else { 0.0 } }
+        else if value.as_str() is .Some(text) {
+            let .Ok(number) = try std.num.parse_f64(text.trim()) else { return .None }
+            n = number
+        } else if value.as_f64() is .Some(number) { n = number }
+        else { return .None }
+        if !std.f64.is_finite(n) { return .None }
+        if name == "Float" { return .Some(std.json.Value.from_f64(n)) }
+        if n < -2147483648.0 || n > 2147483647.0 || n.trunc() != n { return .None }
+        return .Some(std.json.Value.from_i64(n.to_i64()))
+    }
+    (try coerce_input(schema, output, value)).ok()
 }
 
 priv fn coerce(type_name: str, value: std.json.Value) -> std.json.Value fails { CoercionError } {

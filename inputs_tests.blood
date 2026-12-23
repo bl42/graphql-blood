@@ -1,5 +1,22 @@
 namespace graphql
 
+@derive(Api)
+priv service Identity {
+    @query
+    fn echoID(id: ID) -> ID
+}
+priv layer Identity.Test: Identity {
+    fn echoID(id: ID) -> ID { id.clone() }
+}
+
+test "typed ID accepts integer literals and strings and always serializes a string" {
+    provide { Identity.Test } {
+        let res = Identity.execute(Request { query: r#"{a:echoID(id:123) b:echoID(id:"001")}"# })
+        assert res.body == r#"{"data":{"a":"123","b":"001"}}"#
+        assert Identity.execute(Request { query: "{echoID(id:2.5)}" }).status == 400
+    }
+}
+
 @derive(Copy, std.Json, Output)
 priv enum Access { Reader, Editor }
 

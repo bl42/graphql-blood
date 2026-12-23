@@ -155,7 +155,7 @@ priv fn meta_directives(schema: Schema) -> std.json.Value {
 /// This also handles recursive object types without expanding a schema tree.
 priv fn introspect(schema: Schema, parent: str, source: std.json.Value, field: Selection) -> std.json.Value {
     let name = field.name
-    if parent == "Query" {
+    if parent == schema.query_root {
         if name == "__schema" { return .Bool(true) }
         let t = (field.args.get("name") ?? .Null).as_str() ?? ""
         if type_names(schema).contains(t) { return .Str(t.clone()) }
@@ -163,9 +163,9 @@ priv fn introspect(schema: Schema, parent: str, source: std.json.Value, field: S
     }
     if parent == "__Schema" {
         if name == "types" { return labels(type_names(schema)) }
-        if name == "queryType" { return .Str("Query") }
-        if name == "mutationType" && object_names(schema).contains("Mutation") { return .Str("Mutation") }
-        if name == "subscriptionType" && object_names(schema).contains("Subscription") { return .Str("Subscription") }
+        if name == "queryType" { return .Str(schema.query_root.clone()) }
+        if name == "mutationType" && object_names(schema).contains(schema.mutation_root) { return .Str(schema.mutation_root.clone()) }
+        if name == "subscriptionType" && object_names(schema).contains(schema.subscription_root) { return .Str(schema.subscription_root.clone()) }
         if name == "directives" { return meta_directives(schema) }
         return .Null
     }

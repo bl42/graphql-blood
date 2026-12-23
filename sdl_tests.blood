@@ -1,5 +1,16 @@
 namespace graphql
 
+test "explicit SDL roots and object extensions survive printing and execution" {
+    let schema = Schema.parse("schema { query: Read mutation: Write } type Read { first: String } extend type Read { second: Int } type Write { save:Boolean }")?
+    let copy = Schema.parse(schema.sdl())?
+    let context = std.json.Value.parse(r#"{"first":"a","second":2,"save":true}"#)?
+    provide { Context.Fixed(context), Resolver.Properties } {
+        let res = execute(copy, Request { query: "{__typename first second __schema{queryType{name} mutationType{name}}}" })
+        assert res.body == r#"{"data":{"__typename":"Read","first":"a","second":2,"__schema":{"queryType":{"name":"Read"},"mutationType":{"name":"Write"}}}}"#
+        assert execute(copy, Request { query: "mutation{save}" }).body == r#"{"data":{"save":true}}"#
+    }
+}
+
 priv layer Annotated: Resolver {
     fn resolve(call: Call) -> std.json.Value fails { FieldError } {
         let names: Vec<str> = []

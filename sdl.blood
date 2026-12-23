@@ -42,9 +42,35 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
     let defaults: Vec<PendingDefault> = []
     let implementations: Vec<Implementation> = []
     let names: Vec<str> = []
+    let objects: Vec<str> = []
+    let extensions: Vec<str> = []
     while p.at < source.len() {
         let description = p.description()?
         let kind = p.name()?
+        if kind == "schema" {
+            if schema.explicit_roots { fail p.error("Duplicate schema definition") }
+            schema.explicit_roots = true
+            schema.query_root = ""
+            schema.mutation_root = ""
+            schema.subscription_root = ""
+            p.expect("{")?
+            loop {
+                let operation = p.name()?
+                p.expect(":")?
+                let target = p.name()?
+                if operation == "query" && schema.query_root.is_empty() { schema.query_root = target }
+                else if operation == "mutation" && schema.mutation_root.is_empty() { schema.mutation_root = target }
+                else if operation == "subscription" && schema.subscription_root.is_empty() { schema.subscription_root = target }
+                else { fail p.error("Invalid or duplicate root $operation") }
+                if p.take('}') { break }
+            }
+            continue
+        }
+        let extending = kind == "extend"
+        if extending {
+            kind = p.name()?
+            if kind != "type" { fail p.error("Expected object type extension") }
+        }
         if kind == "directive" {
             p.expect("@")?
             let key = p.name()?
@@ -60,8 +86,12 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
             continue
         }
         let name = p.name()?
-        if names.contains(name) { fail p.error("Duplicate type $name") }
-        names.push(name.clone())
+        if extending { extensions.push(name.clone()) }
+        else {
+            if names.contains(name) { fail p.error("Duplicate type $name") }
+            names.push(name.clone())
+            if kind == "type" { objects.push(name.clone()) }
+        }
         if kind == "type" || kind == "interface" {
             if kind == "interface" {
                 schema.types.push(TypeDefinition { name: name.clone(), kind: "INTERFACE", description })
@@ -110,6 +140,9 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
             schema.types.push(TypeDefinition { name, kind: "SCALAR", description, specified_by })
         } else { fail p.error("Unsupported definition $kind") }
     }
+    for extension in extensions {
+        if !objects.contains(extension) { fail p.error("Cannot extend unknown object $extension") }
+    }
     for entry in implementations {
         let found = false
         for t in mut schema.types {
@@ -153,7 +186,8 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
 
 pub fn Schema.parse(source: str) -> Schema fails { SchemaError } {
     let parsed = read_sdl(source) catch { SyntaxError { message, .. } => fail SchemaError { message } }
-    Schema.new(move parsed.fields, move parsed.types, move parsed.directives)?
+    validate_schema(parsed) catch { CoercionError { message } => fail SchemaError { message } }
+    parsed
 }
 
 priv fn print_value(schema: Schema, t: str, value: std.json.Value) -> str {
@@ -193,6 +227,13 @@ priv fn interfaces(schema: Schema, name: str) -> Vec<str> {
 
 pub fn Schema.sdl(schema: Schema) -> str {
     let blocks: Vec<str> = []
+    if schema.explicit_roots {
+        let roots = "schema {\n  query: ${schema.query_root}"
+        if !schema.mutation_root.is_empty() { roots.push("\n  mutation: ${schema.mutation_root}") }
+        if !schema.subscription_root.is_empty() { roots.push("\n  subscription: ${schema.subscription_root}") }
+        roots.push("\n}")
+        blocks.push(roots)
+    }
     for d in schema.directives {
         let text = ""
         if !d.description.is_empty() { text.push("${std.json.encode(d.description)}\n") }
