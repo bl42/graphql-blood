@@ -1,0 +1,61 @@
+namespace mixed
+
+// Manually specialize the same two map sites to a provider that cannot pause.
+// No owner or return address can need parking on this path.
+priv fn straight(ids:Vec<u64>,mut left:u64,at:u64) -> Vec<Result<User,Problem>>
+    needs {Users} fails {dataloader.Interrupted} {
+    if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+    if ids.len()>left {fail interrupted(at,.Limit(.Items))}
+    left-=ids.len()
+    let responses=Vec.with_capacity<Result<User,Problem>>(ids.len())
+    for id in ids {
+        if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+        responses.push(try Users.by_id(id))
+        if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+    }
+    responses
+}
+priv fn immediate_job(s:Blog.RunState,job:graphql.Work,at:u64,mut left:u64) -> Blog.Answer
+    needs {Blog,Users,Audit} fails {dataloader.Interrupted} {
+    let op=graphql.work_key(s.plan,job) catch {e=>return .Failed(e)}
+    if op==Blog.op_index("Post.reviewers") {
+        let note=start_list(s.store_Post[job.source])
+        let values=straight(s.store_Post[job.source].reviewer_ids,mut left,at) catch {stop=>{abandon(note);fail stop}}
+        let people=complete_list(note,move values) catch {e=>return .Failed(graphql.work_error(e))}
+        return .V3(people)
+    }
+    if op==Blog.op_index("Post.featured") {
+        Audit.note("batch")
+        let parents=graphql.work_parents(s.plan,job,s.store_Post)
+        return .V5(straight([parent.owner for parent in parents],mut left,at)?)
+    }
+    Blog.read_job(s,job)
+}
+priv fn immediate(request:graphql.Request,limits:graphql.Limits) -> graphql.Response needs {Blog,Users,Audit} {
+    let api=Blog.compile(limits) ?? return graphql.Response.error(500,"Invalid schema","INTERNAL_SERVER_ERROR")
+    let frame=graphql.start(api.schema,request,api.limits,Blog.op_index)
+    let mask=(1u64<<Blog.op_index("Post.reviewers"))|(1u64<<Blog.op_index("Post.featured"))
+    graphql.set_word(mut frame,0,mask)
+    if !graphql.uses_reads(frame,Blog.op_index) {return api.execute(request)}
+    let s=Blog.RunState {plan:graphql.prepare_work(move frame,limits,0),store_Post:[]}
+    while graphql.next_tree(mut s.plan) {
+        loop {
+            let work=Blog.next_jobs(mut s)
+            if work.is_empty() {break}
+            let out:Vec<Option<Blog.Answer>>=[.None for _ in work]
+            let left=graphql.take_budget(mut s.plan)
+            let stop:Option<dataloader.Interrupted>=.None
+            for i in 0..work.len() {
+                if std.tasks.scope_cancelled() {stop=.Some(interrupted(i,.Cancelled));break}
+                let value=immediate_job(s,work[i],i,mut left) catch {e=>{stop=.Some(e);break}}
+                out[i]=.Some(value)
+                if std.tasks.scope_cancelled() {stop=.Some(interrupted(i,.Cancelled));break}
+            }
+            graphql.return_budget(mut s.plan,left)
+            let halted=stop.is_some()
+            Blog.commit_jobs(mut s,move out,api.schema,move stop)
+            if halted {break}
+        }
+    }
+    graphql.finish_frame(s.plan.frame)
+}

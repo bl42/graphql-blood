@@ -1,0 +1,75 @@
+// Compiler fixture: a two-stage typed continuation over an ordinary service.
+// A pending second read owns the saved values. Abandoning it drops both strings.
+priv enum ResumePair {
+    Begin(u64)
+    First {id:u64,slot:u64}
+    Second {slot:u64,%saved%:%saved_type%}
+    Finished(Result<str,UserError>)
+}
+priv fn step_pair(move state:ResumePair,mut store:%store%,mut credits:u64) -> ResumePair needs {Users} fails {dataloader.Stopped} {
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    match move state {
+        .Begin(id)=>{
+            let slot=Users.request_by_id(%first%,mut store,mut credits) catch {e=>return .Finished(.Err(e))}
+            if slot==std.u64.MAX {fail .Limit(.Keys)}
+            .First {id,slot}
+        },
+        .First {id,slot}=>{
+            let %left%=Users.complete_by_id(store,slot) catch {e=>return .Finished(.Err(e))}
+            %between%
+            let next=Users.request_by_id(%second%,mut store,mut credits) catch {e=>return .Finished(.Err(e))}
+            if next==std.u64.MAX {fail .Limit(.Keys)}
+            .Second {slot:next,%saved%}
+        },
+        .Second {slot,%saved%}=>{
+            let %right%=Users.complete_by_id(store,slot) catch {e=>return .Finished(.Err(e))}
+            .Finished(.Ok(%tail%))
+        },
+        .Finished(value)=>.Finished(value),
+    }
+}
+priv fn runnable(frame:ResumePair,store:%store%) -> bool {
+    match frame {
+        .Begin(_)=>true,
+        .First {slot,..} | .Second {slot,..}=>dataloader.ready(store,slot),
+        .Finished(_)=>false,
+    }
+}
+priv fn grouped_pair(items:Vec<u64>,limits:dataloader.Limits) -> Vec<Result<str,UserError>> needs {Users} fails {dataloader.Stopped} {
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    if limits.window==0 {fail .Limit(.Window)}
+    if items.len()>limits.max_items {fail .Limit(.Items)}
+    if items.is_empty() {return []}
+    let width=std.num.min(limits.window,limits.frame_bytes/std.mem.size_of<ResumePair>())
+    if width==0 {fail .Limit(.Frames)}
+    let store=dataloader.fresh<u64,User,UserError,StoreError>()
+    let credits=limits.max_keys
+    let values=Vec.with_capacity<Result<str,UserError>>(items.len())
+    let offset=0u64
+    while offset<items.len() {
+        let n=std.num.min(width,items.len()-offset)
+        let states=Vec.with_capacity<ResumePair>(n)
+        for i in 0..n {states.push(.Begin(items[offset+i]))}
+        let pending=n
+        while pending!=0 {
+            for i in 0..n {
+                while runnable(states[i],store) {
+                    let active=std.mem.replace(mut states[i],.Begin(0))
+                    states[i]=step_pair(move active,mut store,mut credits)?
+                    if std.tasks.scope_cancelled() {fail .Cancelled}
+                    if states[i] is .Finished {pending-=1}
+                }
+            }
+            if pending>0 {
+                Users.send_by_id(mut store)
+                if std.tasks.scope_cancelled() {fail .Cancelled}
+            }
+        }
+        for state in move states {
+            if move state is .Finished(answer) {values.push(answer)}
+        }
+        offset+=n
+    }
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    values
+}

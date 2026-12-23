@@ -1,0 +1,1 @@
+Package { name:"fixture",deps:[Dep {name:"domain"},Dep {name:"data"}] }

@@ -1,1 +1,3 @@
 * text=auto eol=lf
+# The checksums include the exact bytes emitted by the benchmark CSV writer.
+design/automatic-batching/**/*.csv -text

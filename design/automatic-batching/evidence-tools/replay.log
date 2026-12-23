@@ -1,0 +1,20 @@
+blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)
+first-query: 5/5 release + guarded; check, lint, build succeeded; opening example: ten checks, eight singleton calls and four located errors at 1/8 workers.
+application: 18/18 release + guarded; check, lint, build succeeded; web and CLI match at 1/8 workers; reproduced the broad fallback and missing wave selection failures.
+phase-model: 62/62 release + guarded; check, lint, build succeeded; hand-written model matches 42 mutations, 42 controls, 24 nested and two standalone outcomes at 1 and 8 workers.
+transaction: 4/4 release + guarded; check, lint, build succeeded; the same command commits and rolls back at 1/8 workers; reproduced the failure without a transaction.
+tx-auto: 4/11 in both modes; reproduced the seven grouping failures and ten stock SQLite transactions at 1 and 8 workers.
+key-check: 4/4 release + guarded; check, lint, build succeeded; both key comparators reconcile five signed references on stock Blood.
+owner-stop: 7/7 release + guarded; check, lint, build succeeded; matches all 14 stock batch-interruption outcomes at 1 and 8 workers.
+dispatch-owner: 4/7 in both modes; reproduced the singleton failures and 48 ungrouped cancellation traces at 1 and 8 workers.
+public-cost: 1/1 release + guarded; check, lint, build succeeded; public deferred API returned the expected 100 posts and both aliases.
+foreign-probe: 3/3 release + guarded; check, lint, build succeeded; ordinary code accepts pure Blood and libc abs, both in a fetch and without a load.
+foreign-input: 3/3 release + guarded; check, lint, build succeeded; precomputed snapshot returns 20,10,20 using three singleton calls.
+site-id: 5/6 in both modes; reproduced missing key accounting without grouping at 1 and 8 workers.
+sources: 5/7 and 6/8 with an installed helper in both modes; same-key controls at 1 and 8 workers.
+fetch-target: 4/7 in both modes; same and distinct named readers, both expression orders and combined credits at 1 and 8 workers.
+ergonomic: 7/7 release + guarded; check, lint, build succeeded; ordinary nested calls still use five singleton fetches (expected exit 4).
+joined-final: 16/16 release + guarded; check, lint, build succeeded; hand-written continuation matches all 24 recorded cases at 1 and 8 workers.
+checked-facts/array-gen: 8/8 release + guarded; check, lint, build succeeded; generated two-read fixture completed success, key rejection and cancellation.
+checked-facts/vector-gen: 8/8 release + guarded; check, lint, build succeeded; generated two-read fixture completed success, key rejection and cancellation.
+stop-stock: 167/171 in both modes; reproduced the four expected failures without grouping.

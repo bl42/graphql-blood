@@ -1,0 +1,10 @@
+query-v2 test scope=workspace guard=on
+people.current and archived balances cannot both fit one key credit (depth 0, Direct) guarded
+  fail cases=1: blood failure: assert failed in people:people.current and archived balances cannot both fit one key credit#5f1b60f50847 (people/sources_tests.blood:33)
+
+  rerun: blood test 'people.current and archived balances cannot both fit one key credit' --engine native --guard
+people.two independent stateless installations need two credits for account 42 (depth 0, Direct) guarded
+  fail cases=1: blood failure: assert failed in people:people.two independent stateless installations need two credits for account 42#b9e1a8651743 (people/sources_tests.blood:15)
+
+  rerun: blood test 'people.two independent stateless installations need two credits for account 42' --engine native --guard
+listed=0 picked=8 executed=8 passed=6 failed=2 skipped=0 refused=0

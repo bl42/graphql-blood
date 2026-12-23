@@ -1,0 +1,8 @@
+grouped: 64 of 104 modules
+path Feed.Compiled.execute mask=124
+path Feed.Compiled.execute mask=124
+group Feed.Compiled.execute: graphql.Feed.Compiled.execute graphql.Feed.read_job graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live
+  sources=3 suspensions=5 group=792 B state=96 B
+group Feed.Compiled.execute: graphql.Feed.Compiled.execute graphql.Feed.read_job graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live graphql.Feed.Test graphql.Writers.Live
+  sources=3 suspensions=5 group=792 B state=96 B
+direct: 34 objects; no selected entry

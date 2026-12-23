@@ -1,0 +1,236 @@
+namespace mixed
+
+test "two hundred independent checks finish before one write and see the saved value on reread" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(0)}
+    let t=result.trace
+    assert result.reply.status==200 && !result.reply.body.contains("errors")
+    assert result.reply.body.contains("v0:100,v0:101") && result.reply.body.contains("v0:299")
+    assert result.reply.body.contains(r#""after":"v1:100""#)
+    assert t.queries==[std.text.join(["$id" for id in 100u64..300],","),"100"]
+    assert count(t.events,"check:")==201 && count(t.events,"write:")==1 && balanced(t.events)
+}
+test "a local window can tighten the server bound and never widen it" {
+    for n in [1u64,2] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        let t=result.trace
+        assert result.reply.status==200 && !result.reply.body.contains("errors")
+        assert t.queries.len()==8 && t.queries[0].split(",").len()==32 && t.queries[6].split(",").len()==8
+        assert t.queries[7]=="100" && count(t.events,"write:")==1 && balanced(t.events)
+    }
+}
+test "preflight rejects unfit grouped reads or too many root writes before the first effect" {
+    for n in [3u64,4,5] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        assert result.reply.status==400 && result.reply.body.contains("OPERATION_LIMIT")
+        assert !result.reply.body.contains("path") && !result.reply.body.contains("data")
+        assert result.trace.events.is_empty() && result.trace.queries.is_empty()
+    }
+}
+test "a skipped validation phase allows a separate write with zero read capacity" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(6)}
+    assert result.reply.body==r#"{"data":{"last":1}}"#
+    assert result.trace.queries.is_empty() && count(result.trace.events,"write:")==1
+}
+test "a read set rejected by the operation never starts even when a private cap is smaller" {
+    for n in [7u64,32] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        assert result.reply.status==200 && result.reply.body.contains(r#""data":null"#)
+        assert result.reply.body.contains(r#""path":["first"],"extensions":{"code":"OPERATION_LIMIT"}"#)
+        assert !result.reply.body.contains("stopped")
+        assert result.trace.queries.is_empty() && count(result.trace.events,"check:")==0
+        assert count(result.trace.events,"write:")==0 && count(result.trace.events,"guard:")==1
+        assert count(result.trace.events,"caught:items")==1
+    }
+}
+test "operation key exhaustion preserves a mapped root failure and a retry cannot reset credits" {
+    for n in [9u64,33] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        assert result.reply.body.contains(r#""path":["first"],"extensions":{"code":"FORBIDDEN"}"#)
+        assert result.reply.body.contains(r#""extensions":{"stopped":"OPERATION_LIMIT"}"#)
+        assert std.json.Value.parse(result.reply.body)?.get("errors")?.len()==1
+        let t=result.trace
+        assert t.queries.is_empty() && count(t.events,"write:")==0 && count(t.events,"guard:")==1
+        assert count(t.events,"check:")==2 && count(t.events,"caught:keys")==2 && balanced(t.events)
+    }
+}
+test "cancellation during a grouped read reaches the command and prevents later roots and descendants" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(11)}
+    let t=result.trace
+    assert result.reply.body.contains(r#""path":["first"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+    assert count(t.events,"caught:cancel")==1 && t.queries==["1,2"] && count(t.events,"guard:")==1
+    assert count(t.events,"write:")==0 && count(t.events,"read:")==0 && balanced(t.events)
+}
+test "an admitted command can deliberately continue its own effects after handling a stop" {
+    for n in [12u64,13] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        let t=result.trace
+        assert result.reply.body.contains(r#""path":["first"]"#) && result.reply.body.contains(r#""data":null"#)
+        assert result.reply.body.contains(if n==12 {"OPERATION_CANCELLED"} else {"OPERATION_LIMIT"})
+        assert count(t.events,"write:")==1 && count(t.events,"guard:")==1 && count(t.events,"caught:")==1
+        assert t.queries==(if n==12 {["1,2","1"]} else {["1"]}) && balanced(t.events)
+    }
+}
+test "the first stop survives late cancellation while returning from a failed phase" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(14)}
+    assert result.reply.body.contains("OPERATION_LIMIT") && !result.reply.body.contains("OPERATION_CANCELLED")
+    assert count(result.trace.events,"caught:keys")==1 && count(result.trace.events,"late-cancel")==1
+    assert count(result.trace.events,"write:")==0 && result.trace.queries.is_empty()
+}
+test "separate read phases and result subtrees each see the version committed by the preceding write" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(15)}
+    assert result.reply.body==r#"{"data":{"first":{"before":"v0:1,v0:2,v0:1","after":"v1:1","a":{"name":"v1:1"},"b":{"name":"v1:1"}},"second":{"before":"v1:1,v1:2,v1:1","after":"v2:1","a":{"name":"v2:1"}}}}"#
+    let t=result.trace
+    assert t.queries==["1,2","1","1","1,2","1","1"] && count(t.events,"write:")==2
+    assert count(t.events,"check:")==13 && count(t.events,"guard:")==2 && balanced(t.events)
+}
+test "result completion spends keys left by the command and charges the descendant that cannot start" {
+    for n in [16u64,17] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        let t=result.trace
+        assert result.reply.body.contains(r#""path":["first","a"],"extensions":{"code":"OPERATION_LIMIT"}"#)
+        assert t.queries==["1,2","1"] && count(t.events,"guard:")==1 && count(t.events,"write:")==1
+        assert count(t.events,"check:")==(if n==16 {6u64} else {5u64}) && balanced(t.events)
+    }
+}
+test "a second phase cannot replenish items or keys spent before a write" {
+    for n in [18u64,19] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        let t=result.trace
+        assert result.reply.body.contains(r#""path":["first"],"extensions":{"code":"OPERATION_LIMIT"}"#)
+        assert t.queries==["1,2"] && count(t.events,"guard:")==1 && count(t.events,"write:")==1
+        assert count(t.events,"caught:")==1 && balanced(t.events)
+    }
+}
+test "a later root inherits depleted credits with a fresh cache" {
+    for n in [20u64,21] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        let t=result.trace
+        assert result.reply.body.contains(r#""path":["second"],"extensions":{"code":"OPERATION_LIMIT"}"#)
+        assert t.queries==["1,2","1","1"] && count(t.events,"guard:")==2 && count(t.events,"write:")==1
+        assert count(t.events,"caught:")==1 && balanced(t.events)
+    }
+}
+test "a missing user is an ordinary nullable failure and a later root still runs" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(22)}
+    assert result.reply.body.contains(r#""data":{"first":null,"last":1}"#) && result.reply.body.contains("NOT_FOUND")
+    let t=result.trace
+    assert t.queries==["1,9,2"] && count(t.events,"guard:")==2 && count(t.events,"write:")==1
+    assert count(t.events,"caught:")==0 && balanced(t.events)
+}
+test "a later hard stop keeps any earlier domain failure on a separate path" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(23)}
+    let body=result.reply.body
+    assert body.contains(r#""path":["broken"],"extensions":{"code":"NOT_FOUND"}"#)
+    assert body.contains(r#""path":["first"],"extensions":{"code":"OPERATION_LIMIT"}"#)
+    assert std.json.Value.parse(body)?.get("errors")?.len()==2 && !body.contains("stopped")
+    assert result.trace.queries==["9"] && count(result.trace.events,"write:")==0
+}
+test "a private item, width or frame refusal returns a nullable value and allows the next write" {
+    for n in [8u64,24,25] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        assert result.reply.status==200 && result.reply.body==r#"{"data":{"first":null,"last":1}}"#
+        assert result.trace.queries.is_empty()
+        assert count(result.trace.events,"guard:")==2 && count(result.trace.events,"check:")==0
+        assert count(result.trace.events,"caught:")==1 && count(result.trace.events,"write:")==1
+    }
+}
+test "cancellation observed when the source refuses a new key wins the simultaneous check" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(26)}
+    let t=result.trace
+    assert result.reply.body.contains("OPERATION_CANCELLED") && !result.reply.body.contains("OPERATION_LIMIT")
+    assert count(t.events,"caught:cancel")==1 && count(t.events,"check:")==2
+    assert t.queries.is_empty() && count(t.events,"write:")==0 && balanced(t.events)
+}
+test "a cancelled second phase reports its root after the first write and starts nothing else" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(27)}
+    let t=result.trace
+    assert result.reply.body.contains(r#""path":["first"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+    assert t.queries==["1,2","1"] && count(t.events,"write:")==1 && count(t.events,"guard:")==1
+    assert count(t.events,"caught:cancel")==1 && count(t.events,"read:")==3 && balanced(t.events)
+}
+test "the operation keeps credits that a locally limited phase never borrowed" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(28)}
+    let t=result.trace
+    assert result.reply.body==r#"{"data":{"first":{"before":"v0:1,v0:2,v0:1","after":"v1:1","a":{"name":"v1:1"}},"last":2}}"#
+    assert t.queries==["1,2","1","1"] && count(t.events,"write:")==2 && count(t.events,"guard:")==2
+    assert count(t.events,"check:")==6 && balanced(t.events)
+}
+test "an invalid operation takes precedence over zero capacity even when a phase is selected" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(29)}
+    assert result.reply.status==400 && result.reply.body.contains("GRAPHQL_VALIDATION_FAILED")
+    assert !result.reply.body.contains("OPERATION_LIMIT") && !result.reply.body.contains("data")
+    assert result.trace.events.is_empty() && result.trace.queries.is_empty()
+}
+test "after a private key refusal a new phase can run and a mapped error remains an ordinary field error" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(10)}
+    let t=result.trace
+    assert result.reply.body.contains(r#""data":{"first":null,"last":1}"#)
+    assert result.reply.body.contains("Try again later") && !result.reply.body.contains("stopped")
+    assert t.queries==["3"] && count(t.events,"caught:keys")==1
+    assert count(t.events,"check:")==3 && count(t.events,"write:")==1 && balanced(t.events)
+}
+test "a recovered private cap preserves an earlier write, its own receipt, fresh descendants and later roots" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(30)}
+    let t=result.trace
+    assert result.reply.body==r#"{"data":{"prior":1,"first":{"before":"no hints","after":"v2:1","a":{"name":"v2:1"}},"last":3}}"#
+    assert t.queries==["1","1"] && count(t.events,"write:")==3 && count(t.events,"guard:")==3
+    assert count(t.events,"caught:keys")==1 && count(t.events,"check:")==4 && balanced(t.events)
+}
+test "a shared key refusal wins a tie and the same fallback command refuses to write" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(31)}
+    let t=result.trace
+    assert result.reply.body.contains("Try again later") && result.reply.body.contains(r#""stopped":"OPERATION_LIMIT""#)
+    assert result.reply.body.contains(r#""path":["first"]"#) && result.reply.body.contains(r#""data":null"#)
+    assert count(t.events,"write:")==0 && t.queries.is_empty() && balanced(t.events)
+}
+test "a refused local phase charges its entire admitted map even when it stops at the second key" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(34)}
+    let t=result.trace
+    assert result.reply.body.contains(r#""stopped":"OPERATION_LIMIT""#) && result.reply.body.contains("FORBIDDEN")
+    assert count(t.events,"caught:keys")==1 && count(t.events,"caught:items")==1
+    assert t.queries.is_empty() && count(t.events,"check:")==2 && count(t.events,"write:")==0 && balanced(t.events)
+}
+test "later cancellation is visible after a private refusal and simultaneous cancellation beats it" {
+    for n in [35u64,36] {
+        let result=provide {std.tasks.PoolTasks} {mutation_example(n)}
+        let t=result.trace
+        assert result.reply.body.contains("OPERATION_CANCELLED") && !result.reply.body.contains("OPERATION_LIMIT")
+        assert count(t.events,"caught:keys")==if n==35 {1u64} else {0u64}
+        assert count(t.events,"caught:cancel")==if n==36 {1u64} else {0u64}
+        assert t.queries.is_empty() && count(t.events,"write:")==0 && balanced(t.events)
+    }
+}
+test "omitted phase limits inherit raised item, key and window budgets across seventy thousand checks" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(37)}
+    let t=result.trace
+    assert result.reply.body==r#"{"data":{"first":{"before":"70000 hints","after":"v1:100"},"last":2}}"#
+    assert count(t.events,"check:")==70001 && count(t.events,"read:")==70001
+    assert t.queries.len()==36 && t.queries[0].split(",").len()==2048 && t.queries[35]=="100"
+    assert count(t.events,"write:")==2
+}
+test "an explicit cap equal to the package default still applies under a larger server budget" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(38)}
+    assert result.reply.body==r#"{"data":{"first":null,"last":1}}"#
+    assert result.trace.queries.is_empty() && count(result.trace.events,"caught:items")==1
+    assert count(result.trace.events,"check:")==0 && count(result.trace.events,"write:")==1
+}
+test "an optional phase can tighten just its window and inherit both larger credit counts" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(39)}
+    let t=result.trace
+    assert result.reply.body==r#"{"data":{"first":{"before":"70000 hints","after":"v1:100"},"last":2}}"#
+    assert t.queries.len()==138 && t.queries[0].split(",").len()==512 && t.queries[137]=="100"
+    assert count(t.events,"write:")==2
+}
+test "a phase without overrides still obeys the server when the map exceeds its budget" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(40)}
+    assert result.reply.body.contains(r#""path":["first"],"extensions":{"code":"OPERATION_LIMIT"}"#)
+    assert result.trace.queries.is_empty() && count(result.trace.events,"caught:items")==1
+    assert count(result.trace.events,"write:")==0 && count(result.trace.events,"check:")==0
+}
+test "a private key stop consumes the admitted pending key even before any fetch" {
+    let result=provide {std.tasks.PoolTasks} {mutation_example(41)}
+    let t=result.trace
+    assert result.reply.body.contains(r#""stopped":"OPERATION_LIMIT""#) && result.reply.body.contains("FORBIDDEN")
+    assert count(t.events,"caught:keys")==2 && count(t.events,"check:")==4
+    assert t.queries.is_empty() && count(t.events,"write:")==0 && balanced(t.events)
+}

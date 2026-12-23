@@ -1,0 +1,45 @@
+namespace forum
+
+test "a cancelled archive fetch belongs to its own alias even when an author waits first" {
+    provide {std.tasks.PoolTasks} {
+        for mode in [2u64,4] {
+            let (r,t)=read_page(document(false,false),16,mode)?
+            assert r.status==200 && !t.groups.is_empty() && t.groups[t.groups.len()-1]=="old:a:1,2"
+            assert r.body.contains(r#""path":["p","list",3,"old"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+            assert r.body.contains(r#""path":["p","list",1,"by"],"extensions":{"code":"FORBIDDEN"}"#)
+            assert r.body.contains(r#""path":["p","list",1,"again"],"extensions":{"code":"FORBIDDEN"}"#)
+            assert std.json.Value.parse(r.body)?.get("errors")?.len()==3
+            assert !r.body.contains("private")
+        }
+    }
+}
+test "a cancelled author fetch keeps its own position when the archive is selected first" {
+    provide {std.tasks.PoolTasks} {
+        for mode in [1u64,3] {
+            let (r,t)=read_page(document(false,true),8,mode)?
+            assert !t.groups.is_empty() && t.groups[t.groups.len()-1]=="live:a:1,2"
+            assert r.body.contains(r#""path":["p","list",3,"by"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+            assert std.json.Value.parse(r.body)?.get("errors")?.len()==2
+            assert !r.body.contains("private")
+        }
+    }
+}
+test "a cached author cannot own the interruption of the first uncached author" {
+    provide {std.tasks.PoolTasks} {
+        for reverse in [true,false] {
+            let (r,t)=read_page(document(true,reverse),16,1)?
+            assert t.groups.len()>=2 && t.groups[0]=="live:a:1" && t.groups[t.groups.len()-1]=="live:a:2"
+            assert r.body.contains(r#""path":["p","list",4,"by"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+            assert !r.body.contains(r#""path":["p","list",3,"by"]"#)
+        }
+    }
+}
+test "a later window retains original list indices and earlier denials" {
+    provide {std.tasks.PoolTasks} {
+        let (r,t)=read_page(document(true,false),4,4)?
+        assert t.groups==["live:a:1","live:a:2","old:a:1,2"]
+        assert r.body.contains(r#""path":["p","list",3,"old"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+        assert r.body.contains(r#""path":["p","list",1,"by"],"extensions":{"code":"FORBIDDEN"}"#)
+        assert std.json.Value.parse(r.body)?.get("errors")?.len()==2
+    }
+}

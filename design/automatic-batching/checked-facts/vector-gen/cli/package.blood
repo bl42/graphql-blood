@@ -1,0 +1,1 @@
+Package {name:"cli",entry:"cli.main",deps:[Dep {name:"dataloader"}]}

@@ -1,0 +1,7 @@
+namespace people
+
+test "the account lookup reconciles signed and unsigned references in result order" {
+    provide {Accounts.Live} {
+        assert report([1,-2,-1,std.i32.MIN,2])==[1i64,2,1,2147483648,2]
+    }
+}

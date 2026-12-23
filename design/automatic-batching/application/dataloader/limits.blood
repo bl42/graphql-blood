@@ -1,0 +1,41 @@
+namespace dataloader
+
+@derive(Copy,Eq)
+pub enum Limit { Items, Keys, Frames, Window }
+@derive(Copy,Eq)
+pub enum Stopped { Cancelled, Limit(Limit), OuterLimit(Limit) }
+
+pub const DEFAULT_WINDOW:u64=1024
+pub const DEFAULT_MAX_ITEMS:u64=65536
+pub const DEFAULT_MAX_KEYS:u64=65536
+pub const DEFAULT_FRAME_BYTES:u64=2097152
+
+@derive(Copy)
+pub struct Limits {
+    pub window:Option<u64>=.None
+    pub max_items:Option<u64>=.None
+    pub max_keys:Option<u64>=.None
+    pub frame_bytes:Option<u64>=.None
+}
+
+// Concrete counts for the fixture's internal driver. These never appear
+// in a domain service, resolver or public group call.
+@derive(Copy)
+pub struct Capacity {
+    pub window:u64=DEFAULT_WINDOW
+    pub max_items:u64=DEFAULT_MAX_ITEMS
+    pub max_keys:u64=DEFAULT_MAX_KEYS
+    pub frame_bytes:u64=DEFAULT_FRAME_BYTES
+}
+
+pub fn standalone(limits:Limits) -> Capacity {
+    Capacity {
+        window:limits.window ?? DEFAULT_WINDOW,
+        max_items:limits.max_items ?? DEFAULT_MAX_ITEMS,
+        max_keys:limits.max_keys ?? DEFAULT_MAX_KEYS,
+        frame_bytes:limits.frame_bytes ?? DEFAULT_FRAME_BYTES,
+    }
+}
+
+@derive(Copy)
+pub struct Interrupted {pub at:u64,pub reason:Stopped}

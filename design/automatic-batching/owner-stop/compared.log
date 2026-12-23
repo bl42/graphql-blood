@@ -1,0 +1,7 @@
+../owner-stop/matched.tsv: cases=2048 threads=1 peak=1 fetches=20246 guards=8763 policies=21898
+GraphQL.js exact error sets=1594/2048; additional raised sibling errors=1479 in 454 documents
+../owner-stop/grouped-one.tsv: cases=2048 threads=1 peak=1 fetches=3655 guards=8763 policies=21898
+GraphQL.js exact error sets=1594/2048; additional raised sibling errors=1479 in 454 documents
+../owner-stop/grouped-eight.tsv: cases=2048 threads=8 peak=8 fetches=3655 guards=8763 policies=21898
+GraphQL.js exact error sets=1594/2048; additional raised sibling errors=1479 in 454 documents
+unexplained differences=0

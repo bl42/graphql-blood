@@ -1,0 +1,56 @@
+namespace cli
+
+// Deliberately violate the read stability law in a one-item group.
+// A source that implements read-your-writes must stay outside that scope.
+@derive(Copy)
+pub enum Problem {Down}
+pub struct Records { value:u64=10, calls:u64=0, writes:u64=0 }
+pub service Database {
+    fn rows(keys:Vec<u64>) -> Vec<(u64,Result<u64,Problem>)> fails {Problem}
+    fn rename(value:u64)
+    fn stats() -> Records
+}
+pub layer Database.Sample:Database {
+    let state:std.sync.Shared<std.sync.Mutex<Records>>=std.sync.Shared.new_mutex<Records>(Records {})
+    fn rows(keys:Vec<u64>) -> Vec<(u64,Result<u64,Problem>)> {
+        let value=std.sync.Shared.with_mutex(state,|mut s:Records| {s.calls+=1;s.value})
+        [(k,Result<u64,Problem>.Ok(value)) for k in keys]
+    }
+    fn rename(value:u64) {std.sync.Shared.with_mutex(state,|mut s:Records| {s.value=value;s.writes+=1})}
+    fn stats() -> Records {std.sync.Shared.with_mutex(state,|mut s:Records| {s.clone()})}
+}
+pub service Users { fn by_id(id:u64) -> u64 fails {Problem} }
+priv fn translate(move e:dataloader.Failure<Problem,Problem>) -> Problem {
+    match move e {.Item(p)=>p,_=>.Down}
+}
+pub layer Users.Live:Users needs {Database} {
+    fn by_id(id:u64) -> u64 fails {Problem} {
+        dataloader.load(id) {ids=>try Database.rows(ids)}.map_err(translate)?
+    }
+}
+priv fn change(id:u64) -> (u64,u64) needs {Users,Database} fails {Problem} {
+    let old=Users.by_id(id)?
+    Database.rename(20)
+    let new_value=Users.by_id(id)?
+    (old,new_value)
+}
+priv fn demonstrate(ids:Vec<u64>) -> u8 needs {Users,Database,std.sys.Stdio} {
+    let results=dataloader.map(ids) {id=>try change(id)} ?? return 1
+    let .Ok((a,b))=results[0] else {return 2}
+    let after=Users.by_id(1) ?? return 3
+    let s=Database.stats()
+    std.sys.Stdio.write_out("group: before=$a again=$b fresh=$after calls=${s.calls} writes=${s.writes}\n") ?? return 4
+    if a!=10 || b!=10 || after!=20 || s.calls!=2 || s.writes!=1 {return 5}
+    0
+}
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio} {
+        provide {Database.Sample,Users.Live} {
+            let (a,b)=change(1) ?? return 6
+            let t=Database.stats()
+            std.sys.Stdio.write_out("direct: before=$a again=$b calls=${t.calls} writes=${t.writes}\n") ?? return 7
+            if a!=10 || b!=20 || t.calls!=2 || t.writes!=1 {return 8}
+        }
+        provide {Database.Sample,Users.Live} {demonstrate([1])}
+    }
+}

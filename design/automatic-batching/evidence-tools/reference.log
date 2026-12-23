@@ -1,0 +1,11 @@
+Generated 2048 unique documents, GraphQL.js 17.1.0
+queries.txt: byte-identical (652,863 bytes)
+oracle.ndjson: byte-identical (2,187,790 bytes)
+raised.ndjson: byte-identical (729,084 bytes)
+matched.tsv: cases=2048 threads=1 peak=1 fetches=20246 guards=8763 policies=21898
+GraphQL.js exact error sets=1594/2048; additional raised sibling errors=1479 in 454 documents
+grouped-one.tsv: cases=2048 threads=1 peak=1 fetches=3655 guards=8763 policies=21898
+GraphQL.js exact error sets=1594/2048; additional raised sibling errors=1479 in 454 documents
+grouped-eight.tsv: cases=2048 threads=8 peak=8 fetches=3655 guards=8763 policies=21898
+GraphQL.js exact error sets=1594/2048; additional raised sibling errors=1479 in 454 documents
+unexplained differences=0

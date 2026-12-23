@@ -1,0 +1,53 @@
+namespace cli
+
+@derive(Eq,std.Ord)
+pub struct Key { pub tenant:str, pub id:i32, pub locale:str }
+@derive(Eq)
+pub struct User {pub name:str}
+@derive(Copy,Eq)
+pub enum Problem { Failed }
+pub enum Offline { Lost }
+pub struct Totals {pub calls:u64=0,pub keys:u64=0}
+pub service Names { fn get(key:Key) -> User fails {Problem} }
+pub service Database {
+    fn rows(keys:Vec<Key>) -> Vec<(Key,Result<User,Problem>)> fails {Offline}
+    fn counts() -> (u64,u64)
+}
+pub layer Database.Sample:Database {
+    let log:std.sync.Shared<std.sync.Mutex<Totals>>=std.sync.Shared.new_mutex<Totals>(Totals {})
+    fn counts() -> (u64,u64) {std.sync.Shared.with_mutex(log,|mut pair:Totals| {(pair.calls,pair.keys)})}
+    fn rows(keys:Vec<Key>) -> Vec<(Key,Result<User,Problem>)> {
+        std.sync.Shared.with_mutex(log,|mut pair:Totals| {pair.calls+=1;pair.keys+=keys.len()})
+        let out=[(key.clone(),Result<User,Problem>.Ok(User {name:"${key.tenant}:${key.id}:${key.locale}"})) for key in keys]
+        out.reverse()
+        out
+    }
+}
+priv fn convert(move e:dataloader.Failure<Problem,Offline>) -> Problem {.Failed}
+pub layer Names.Live:Names needs {Database} {
+    fn get(key:Key) -> User fails {Problem} {
+        dataloader.load(key) { ids => try Database.rows(ids) }.map_err(convert)?
+    }
+}
+priv fn report(keys:Vec<Key>,limits:dataloader.Limits) -> Vec<Result<User,Problem>> needs {Names} fails {dataloader.Stopped} {
+    dataloader.map(keys,limits) { key => try Names.get(key) }?
+}
+pub fn main() -> u8 {
+    provide {Database.Sample, Names.Live,std.sys.SystemStdio} {
+        let keys:Vec<Key>=[Key {tenant:"north",id:1,locale:"en"},
+            Key {tenant:"south-with-a-heap-allocated-identifier",id:1,locale:"en"},
+            Key {tenant:"north",id:1,locale:"es"},Key {tenant:"north",id:1,locale:"en"}]
+        let result=report(keys,dataloader.Limits {max_keys:3}) ?? return 1
+        if result.len()!=4 || result[0]!=result[3] {return 2}
+        for i in 0..keys.len() {
+            let k=keys[i]
+            if result[i]!=.Ok(User {name:"${k.tenant}:${k.id}:${k.locale}"}) {return 3}
+        }
+        let (calls,keys_sent)=Database.counts()
+        std.sys.Stdio.write_out("four rows: calls=$calls distinct keys=$keys_sent\n") ?? return 4
+        if calls!=1 || keys_sent!=3 {return 5}
+        let short=try report(keys,dataloader.Limits {max_keys:2})
+        if !(short is .Err(.Limit(.Keys))) || Database.counts()!=(1,3) {return 6}
+        0
+    }
+}

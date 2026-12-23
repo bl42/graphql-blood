@@ -1,0 +1,329 @@
+namespace graphql
+
+@derive(Api)
+priv service Feed {
+    @query
+    fn articles() -> Vec<Article>
+    @field
+    fn author(parent: Article) -> Option<Writer> fails { LookupError }
+    @field
+    fn reviewer(parent: Article) -> Option<Writer> fails { LookupError }
+    @field
+    fn label(parent: Article) -> str fails { LookupError }
+    @query
+    fn writer(id: str) -> Option<Writer> fails { LookupError }
+    @query
+    fn email(id: str) -> Option<Writer> fails { LookupError }
+    @mutation
+    fn update() -> Article
+}
+
+priv layer Feed.Test: Feed needs { Trace, Writers } {
+    fn articles() -> Vec<Article> {
+        [Article {title:"1",writer:"A"}, Article {title:"2",writer:"B"}, Article {title:"3",writer:"A"}]
+    }
+    fn author(parent: Article) -> Option<Writer> fails { LookupError } {
+        Writers.by_id(parent.writer)?
+    }
+    fn reviewer(parent: Article) -> Option<Writer> fails { LookupError } {
+        Trace.add(parent.title)
+        if parent.title == "1" { return .None }
+        if parent.title == "2" { fail .Denied }
+        Writers.by_id(parent.reviewer_id)?
+    }
+    fn label(parent: Article) -> str fails { LookupError } { Writers.label(parent.writer)? }
+    fn writer(id: str) -> Option<Writer> fails { LookupError } { Writers.by_id(id)? }
+    fn email(id: str) -> Option<Writer> fails { LookupError } { Writers.by_email(id)? }
+    fn update() -> Article { Article {title:"4",writer:"A"} }
+}
+priv service Writers {
+    fn by_id(id: str) -> Option<Writer> fails { LookupError }
+    fn by_email(address: str) -> Option<Writer> fails { LookupError }
+    fn label(id: str) -> Result<str,LookupError>
+}
+priv enum LostConnection { Offline }
+priv fn lookup_failure(move cause: dataloader.Failure<LookupError,LostConnection>) -> LookupError {
+    match move cause {
+        .Item(error) => error,
+        .Outage(_) => .Offline,
+        .Malformed(.Missing) => .Missing,
+        .Malformed(.Duplicate) => .Duplicate,
+    }
+}
+priv layer Writers.Live: Writers needs { Directory } {
+    fn by_id(id: str) -> Option<Writer> fails { LookupError } {
+        dataloader.load(id) { ids => try Directory.writers(ids) }.map_err(lookup_failure)?
+    }
+    fn by_email(address: str) -> Option<Writer> fails { LookupError } {
+        dataloader.load(address) { addresses => try Directory.emails(addresses) }.map_err(lookup_failure)?
+    }
+    fn label(id: str) -> Result<str,LookupError> {
+        dataloader.load(id) { ids => try Directory.labels(ids) }.map_err(lookup_failure)
+    }
+}
+priv service Directory {
+    fn writers(keys: Vec<str>) -> Vec<(str,Result<Option<Writer>,LookupError>)> fails { LostConnection }
+    fn emails(keys: Vec<str>) -> Vec<(str,Result<Option<Writer>,LookupError>)> fails { LostConnection }
+    fn labels(keys: Vec<str>) -> Vec<(str,Result<str,LookupError>)> fails { LostConnection }
+}
+priv layer Directory.Test: Directory needs { Trace } {
+    fn labels(keys: Vec<str>) -> Vec<(str,Result<str,LookupError>)> { [] }
+    fn emails(keys: Vec<str>) -> Vec<(str,Result<Option<Writer>,LookupError>)> {
+        [(key.clone(),Result<Option<Writer>,LookupError>.Ok(.Some(Writer {name:"email:$key"}))) for key in keys]
+    }
+    fn writers(keys: Vec<str>) -> Vec<(str,Result<Option<Writer>,LookupError>)> {
+        Trace.add(std.text.join(keys,","))
+        let rows: Vec<(str,Result<Option<Writer>,LookupError>)> = []
+        for key in keys {
+            if key == "missing" { continue }
+            if key == "denied" {
+                rows.push((key.clone(),.Err(.Denied)))
+                continue
+            }
+            rows.push((key.clone(),.Ok(.Some(Writer {name:key.clone()}))))
+            if key == "duplicate" { rows.push((key.clone(),.Ok(.None))) }
+        }
+        rows.reverse()
+        rows
+    }
+}
+priv layer Directory.Offline: Directory needs { Directory } {
+    fn writers(keys: Vec<str>) -> Vec<(str,Result<Option<Writer>,LookupError>)> fails { LostConnection } { fail .Offline }
+    ..
+}
+
+priv fn spec_1() -> u8 needs {std.sys.Stdio} {
+    provide { Context.Empty, Trace.Test, Directory.Test, Writers.Live, Feed.Test } {
+        let r = Feed.execute(Request {query:r#"{writer(id:"A"){name} email(id:"A"){name}}"#})
+        std.sys.Stdio.write_out("trace=${std.text.join(Trace.list(),"|")} ${r.body}\n") ?? return 245
+        if !(r.body == r#"{"data":{"writer":{"name":"A"},"email":{"name":"email:A"}}}"#) {return 98}
+    }
+    0
+}
+
+priv fn spec_2() -> u8 needs {std.sys.Stdio} {
+    provide { Context.Empty, Trace.Test, Directory.Test, Writers.Live, Feed.Test } {
+        let r = Feed.execute(Request {query:"{articles{label}}"})
+        std.sys.Stdio.write_out("trace=${std.text.join(Trace.list(),"|")} ${r.body}\n") ?? return 245
+        if !(r.body.contains(r#""data":null"#)) {return 105}
+        if !(((std.json.Value.parse(r.body) ?? return 106).get("errors") ?? return 106).len() == 3) {return 106}
+    }
+    0
+}
+
+priv fn spec_3() -> u8 needs {std.sys.Stdio} {
+    provide { Context.Empty, Trace.Test, Directory.Test, Writers.Live, Feed.Test } {
+        let r = Feed.execute(Request {query:"{articles{author{name} reviewer{name}}}"})
+        std.sys.Stdio.write_out("trace=${std.text.join(Trace.list(),"|")} ${r.body}\n") ?? return 245
+        if !(std.text.join(Trace.list(),":") == "1:2:3:A,B,C") {return 113}
+        if !(r.body.contains(r#""path":["articles",1,"reviewer"]"#)) {return 114}
+        if !(r.body.contains(r#""reviewer":{"name":"C"}"#)) {return 115}
+        if !(((std.json.Value.parse(r.body) ?? return 116).get("errors") ?? return 116).len() == 1) {return 116}
+        let dup = Feed.execute(Request {query:r#"{writer(id:"duplicate"){name}}"#})
+        if !(dup.body.contains("Duplicate loader result")) {return 118}
+    }
+    0
+}
+
+priv fn spec_4() -> u8 needs {std.sys.Stdio} {
+    provide { Context.Empty, Trace.Test, Directory.Test, Writers.Live, Feed.Test } {
+        for i in 1..3 {
+            let r = Feed.execute(Request {query:r#"{articles{author{name} by:author{name}} writer(id:"A"){name}}"#})
+        std.sys.Stdio.write_out("trace=${std.text.join(Trace.list(),"|")} ${r.body}\n") ?? return 245
+        if !(r.body == r#"{"data":{"articles":[{"author":{"name":"A"},"by":{"name":"A"}},{"author":{"name":"B"},"by":{"name":"B"}},{"author":{"name":"A"},"by":{"name":"A"}}],"writer":{"name":"A"}}}"#) {return 126}
+        if !(Trace.list().len() == i && Trace.list()[0] == "A,B") {return 127}
+        }
+    }
+    0
+}
+
+priv fn spec_5() -> u8 needs {std.sys.Stdio} {
+    provide { Context.Empty, Trace.Test, Directory.Test, Writers.Live, Feed.Test } {
+        let _ = Feed.execute(Request {query:"{articles{author @skip(if:true){name}}}"})
+        if !(Trace.list().is_empty()) {return 135}
+        let _ = Feed.execute(Request {query:"mutation{a:update{author{name}} b:update{author{name}}}"})
+        if !(std.text.join(Trace.list(),",") == "A,A") {return 137}
+    }
+    0
+}
+
+priv fn spec_6() -> u8 needs {std.sys.Stdio} {
+    provide { Context.Empty, Trace.Test, Directory.Test, Writers.Live, Feed.Test } {
+        let r = Feed.execute(Request {query:r#"{a:writer(id:"A"){name} articles{title} b:writer(id:"B"){name}}"#})
+        std.sys.Stdio.write_out("trace=${std.text.join(Trace.list(),"|")} ${r.body}\n") ?? return 245
+        if !(r.body == r#"{"data":{"a":{"name":"A"},"articles":[{"title":"1"},{"title":"2"},{"title":"3"}],"b":{"name":"B"}}}"#) {return 144}
+        if !(Trace.list().len() == 1 && Trace.list()[0] == "A,B") {return 145}
+    }
+    0
+}
+
+priv fn spec_7() -> u8 needs {std.sys.Stdio} {
+    provide { Context.Empty, Trace.Test, Directory.Test, Writers.Live, Feed.Test } {
+        let r = Feed.execute(Request {query:r#"{x:writer(id:"denied"){name} y:writer(id:"missing"){name} z:writer(id:"B"){name}}"#})
+        std.sys.Stdio.write_out("trace=${std.text.join(Trace.list(),"|")} ${r.body}\n") ?? return 245
+        if !(r.body.contains(r#""data":{"x":null,"y":null,"z":{"name":"B"}}"#)) {return 152}
+        if !(r.body.contains(r#""path":["x"]"#) && r.body.contains("FORBIDDEN") && r.body.contains(r#""path":["y"]"#)) {return 153}
+        let failed = provide { Directory.Offline, Writers.Live, Feed.Test } {
+            Feed.execute(Request {query:r#"{a:writer(id:"offline"){name} b:writer(id:"B"){name}}"#})
+        }
+        if !(failed.body.contains(r#""path":["a"]"#) && failed.body.contains(r#""path":["b"]"#)) {return 157}
+    }
+    0
+}
+
+@derive(Output)
+priv struct Article { pub title: str, priv writer: str, priv reviewer_id: str = "C" }
+@derive(Output)
+priv struct Writer { pub name: str }
+@derive(Output)
+priv struct Reply { pub text: str, priv writer: str }
+@derive(Output)
+priv struct Page { pub posts: Vec<Option<Article>> }
+
+priv struct Redacted { pub text: str }
+impl Output for Redacted {
+    fn project(value: Self) -> std.json.Value {
+        let object = std.json.object()
+        if !value.text.is_empty() { object.push("text", .Str("hidden")) }
+        object.finish()
+    }
+}
+
+@derive(Output)
+priv struct Summary { pub secret: Redacted, pub scores: Vec<Option<f64>>, pub rating: f64 }
+
+@derive(Copy)
+priv enum LookupError { Denied, Offline, Missing, Duplicate }
+impl Error for LookupError {
+    fn public_error(e: Self) -> FieldError {
+        if e is .Duplicate { return FieldError { message: "Duplicate loader result" } }
+        if e is .Missing { return FieldError { message: "Missing loader result" } }
+        FieldError { message: "Unavailable", code: "FORBIDDEN" }
+    }
+}
+
+priv service Trace {
+    fn add(event: str)
+    fn list() -> Vec<str>
+}
+priv layer Trace.Test: Trace {
+    let events: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn add(event: str) { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.push(event.clone()) }) }
+    fn list() -> Vec<str> { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.clone() }) }
+}
+
+priv fn long_lookup(limits:Limits) -> Response needs {Feed} {
+    let app=Feed.compile(limits) ?? return Response.error(500,"Invalid schema","INTERNAL_SERVER_ERROR")
+    app.execute(Request {
+        query:r#"query More($id:String!){articles{author{name}} late:writer(id:$id){name} same:writer(id:$id){name}}"#,
+        variables:std.json.Value.parse(r#"{"id":"writer-with-an-owned-key-beyond-the-inline-size"}"#) ?? .Null,
+    })
+}
+
+// One articles call, three authors and two aliases. The two aliases share
+// a heap-backed key. Admission of a deferred suffix must happen only once.
+priv fn spec_8() -> u8 needs {std.sys.Stdio} {
+    for i in 0u64..6 {
+        provide {Context.Empty,Trace.Test,Directory.Test,Writers.Live,Feed.Test} {
+            let limits=match i {
+                0=>Limits {max_items:6,max_keys:3},
+                1=>Limits {max_items:6,max_keys:3,window:2},
+                2=>Limits {max_items:5,max_keys:3},
+                3=>Limits {max_items:2,max_keys:3},
+                4=>Limits {max_items:6,max_keys:2},
+                _=>Limits {max_items:6,max_keys:2,window:2},
+            }
+            let reply=long_lookup(limits)
+            let groups=std.text.join(Trace.list(),"|")
+            std.sys.Stdio.write_out("budget $i: $groups ${reply.status} ${reply.body}\n") ?? return 200
+            if i<=1 {
+                let key="writer-with-an-owned-key-beyond-the-inline-size"
+                if reply.status!=200 || reply.body.contains("errors") {return 201}
+                if !reply.body.contains("\"late\":{\"name\":\"$key\"},\"same\":{\"name\":\"$key\"}") {return 202}
+                if groups!=(if i==0 {"A,B,$key"} else {"A,B|$key"}) {return 203}
+            } else if i==3 {
+                if reply.status!=400 || reply.body.contains("data") || reply.body.contains("path") || !groups.is_empty() {return 204}
+                if !reply.body.contains("OPERATION_LIMIT") {return 205}
+            } else {
+                if reply.status!=200 || !reply.body.contains(r#""data":null"#) || !reply.body.contains("OPERATION_LIMIT") {return 206}
+                let path=if i==2 {r#""path":["articles",2,"author"]"#} else {r#""path":["late"]"#}
+                if !reply.body.contains(path) || groups!=(if i==5 {"A,B"} else {""}) {return 207}
+            }
+        }
+    }
+    0
+}
+
+priv layer Feed.Cancel(token:std.tasks.CancelToken):Feed needs {Feed,std.tasks.Tasks} {
+    fn articles() -> Vec<Article> {
+        let result=Feed.articles()
+        token.cancel()
+        result
+    }
+    ..
+}
+priv layer Directory.Cancel(token:std.tasks.CancelToken):Directory needs {Directory,std.tasks.Tasks} {
+    fn writers(keys:Vec<str>) -> Vec<(str,Result<Option<Writer>,LookupError>)> fails { LostConnection } {
+        let result=Directory.writers(keys)?
+        if keys[0].len()>23 {token.cancel()}
+        result
+    }
+    ..
+}
+priv fn spec_9() -> u8 needs {std.sys.Stdio,std.tasks.Tasks} {
+    for i in 0u64..2 {
+        let rc=scope {
+            let token=std.tasks.scope_token()
+            provide {Context.Empty,Trace.Test,Directory.Test} {
+                let reply=if i==0 {
+                    provide {Writers.Live,Feed.Test,Feed.Cancel(token)} {long_lookup(Limits {})}
+                } else {
+                    provide {Directory.Cancel(token),Writers.Live,Feed.Test} {long_lookup(Limits {window:2})}
+                }
+                let groups=std.text.join(Trace.list(),"|")
+                std.sys.Stdio.write_out("cancel $i: $groups ${reply.status} ${reply.body}\n") ?? return 208
+                let path=if i==0 {r#""path":["articles"]"#} else {r#""path":["late"]"#}
+                let count=if i==0 {0u64} else {2u64}
+                if reply.status!=200 || !reply.body.contains(r#""data":null"#) || !reply.body.contains("OPERATION_CANCELLED") {209u8}
+                else if !reply.body.contains(path) || Trace.list().len()!=count {210u8}
+                else {0u8}
+            }
+        }
+        if rc!=0 {return rc}
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.tasks.PoolTasks} {
+        let failures=0u8
+        let rc1=spec_1()
+        std.sys.Stdio.write_out("case 1: $rc1 different loaders returning the same type isolate identical keys\n") ?? return 246
+        if rc1!=0 {failures+=1}
+        let rc2=spec_2()
+        std.sys.Stdio.write_out("case 2: $rc2 loader preserves all error paths when non-null completion bubbles\n") ?? return 246
+        if rc2!=0 {failures+=1}
+        let rc3=spec_3()
+        std.sys.Stdio.write_out("case 3: $rc3 loader combines siblings while preserving local decisions and resolver errors\n") ?? return 246
+        if rc3!=0 {failures+=1}
+        let rc4=spec_4()
+        std.sys.Stdio.write_out("case 4: $rc4 loader groups unique misses and restores parent order across aliases and roots\n") ?? return 246
+        if rc4!=0 {failures+=1}
+        let rc5=spec_5()
+        std.sys.Stdio.write_out("case 5: $rc5 loader respects skipped selections and mutation boundaries\n") ?? return 246
+        if rc5!=0 {failures+=1}
+        let rc6=spec_6()
+        std.sys.Stdio.write_out("case 6: $rc6 independent root aliases share a bulk lookup without changing response order\n") ?? return 246
+        if rc6!=0 {failures+=1}
+        let rc7=spec_7()
+        std.sys.Stdio.write_out("case 7: $rc7 loader failures stay on their own response paths\n") ?? return 246
+        if rc7!=0 {failures+=1}
+        let rc8=spec_8()
+        std.sys.Stdio.write_out("case 8: $rc8 long aliases share within the operation budget\n") ?? return 246
+        if rc8!=0 {failures+=1}
+        let rc9=spec_9()
+        std.sys.Stdio.write_out("case 9: $rc9 cancellation preserves ownership and the interrupted response path\n") ?? return 246
+        if rc9!=0 {failures+=1}
+        failures
+    }
+}

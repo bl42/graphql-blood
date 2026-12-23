@@ -1,0 +1,17 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=5 incoming=5 closed-inputs=true
+verified=574 leaves=0 linked=574 detailed=11
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_54c8142b474fc37e0d72ac80c357a0d3 1 0
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_54c8142b474fc37e0d72ac80c357a0d3 1 0
+refused people:people.accounts#5932205c sources=0 cuts=8
+    people/main.blood:24:22 (people:people.accounts#8ee9a895) live:
+    people/main.blood:11:34 (people:people.Saved.First#7a088bfe) live:
+    people/repository.blood:8:34 (people:people.Directory.Live#a81cf2cd) live:
+    people/repository.blood:5:5 (people:people.one#a96eab70) live:
+    people/main.blood:26:16 (people:people.accounts#8ee9a895) live:
+    people/main.blood:25:27 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:9:35 (people:people.Directory.Live#73c77b03) live:
+    people/repository.blood:5:5 (people:people.one#a96eab70) live:
+  ! people/repository.blood:5:5 (people:people.one#a96eab70): forwarded fetch has no installed read binding; move load into the repository layer
+  ! people/repository.blood:5:5 (people:people.one#a96eab70): forwarded fetch has no installed read binding; move load into the repository layer
+groups=1 refused=1

@@ -1,0 +1,24 @@
+namespace dataloader
+
+// Stock Blood needs a stand-in for the compiler's reachability result. Here
+// operations 2 and 3 on the query API, and 2 on the write API, can group.
+// This selects the real executor's waves; every read below is still a singleton.
+// This constant is specific to this demonstration and cannot be used as a
+// general compiler or as a substitute for application admission.
+pub fn groups_reads() -> u64 { (1u64 << 2) | (1u64 << 3) }
+pub fn required_frame() -> u64 { 0 }
+priv fn step<S,A,R>(s:S,item:A,run:|S,A| -> R,mut out:Option<R>) {
+    out=.Some(run(s,item))
+}
+pub fn waves<S,A,R,C>(mut s:S, ready:|mut S| -> Vec<A>, run:|S,A| -> R,
+    commit:|mut S,move Vec<Option<R>>,C,move Option<Interrupted>| -> (),context:C,limits:Capacity,mut credits:u64) {
+    let _=limits
+    let _=credits
+    loop {
+        let items=ready(mut s)
+        if items.is_empty() {break}
+        let slots:Vec<Option<R>>=[.None for _ in 0..items.len()]
+        for i in 0..items.len() {step(s,items[i],run,mut slots[i])}
+        commit(mut s,move slots,context,move .None)
+    }
+}

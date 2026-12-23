@@ -1,0 +1,5 @@
+[expand] rejected derive_attr: author: Remove @dataloader.using; call the selected repository method directly and put dataloader.load(key) { ids => ... } in its layer (Api_for_Feed) (in graphql/fields_tests.blood:3:1)
+  hint: from `@derive` on `graphql.Feed`
+[expand] rejected derive_attr: previous: Return T instead of dataloader.Load<T>; return ready values directly and move key lookups into dataloader.load(key) { ids => ... } in the repository layer (Api_for_Blog) (in mixed/app.blood:27:1)
+  hint: from `@derive` on `mixed.Blog`
+error: 2 definition(s) refused

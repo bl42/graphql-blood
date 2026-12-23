@@ -1,0 +1,10 @@
+namespace lab
+
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.sys.SystemEnv,Dictionary.Live} {
+        let mode=std.sys.Env.arg(0) ?? "both"
+        if mode=="same" {return provide {Labels.Live,Alias.Live} {by_alias(true)}}
+        if mode=="separate" {return provide {Labels.Live,Alias.Live} {provide {Labels.Live} {by_alias(false)}}}
+        installations()
+    }
+}

@@ -1,0 +1,129 @@
+namespace mixed
+
+// A checked, hand-lowered two-level traversal. Only a single installation
+// and a single load site are reachable in this fixture. Retained compiler
+// records are bounded independently of the caller's input and output values.
+priv enum ReturnTo { Report, Review(str), Author, Featured }
+priv struct Parent {
+    at:u64
+    resume:ReturnTo
+    ids:Vec<u64>
+    results:Vec<Result<User,Problem>>=[]
+}
+priv enum Stage { Ready(Result<User,Problem>), Waiting {slot:u64,receipt:Ticket} }
+priv struct Child {parent:u64,id:u64,stage:Stage}
+priv fn stride() -> u64 {std.mem.size_of<Parent>()+std.mem.size_of<Child>()}
+priv struct Group {
+    width:u64
+    items:u64
+    keys:u64
+    users:dataloader.Store<u64,User,Problem,Offline>
+}
+priv fn open_group(limits:dataloader.Limits) -> Group {
+    Group {width:std.num.min(limits.window,limits.frame_bytes/stride()),
+        items:limits.max_items,keys:limits.max_keys,users:dataloader.fresh()}
+}
+priv fn interrupted(at:u64,reason:dataloader.Stopped) -> dataloader.Interrupted {
+    dataloader.Interrupted {at,reason}
+}
+priv fn reserve(mut g:Group,at:u64,n:u64) fails {dataloader.Interrupted} {
+    if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+    if n>g.items {fail interrupted(at,.Limit(.Items))}
+    g.items-=n
+}
+priv fn close_note(label:str) needs {Audit} {
+    Audit.note("inner:$label")
+    Audit.note("outer:$label")
+}
+priv fn close_children(mut active:Vec<Child>) needs {Audit} {
+    while !active.is_empty() {
+        let item=active.pop() ?? break
+        if move item.stage is .Waiting {receipt,..} {close_note(receipt.label)}
+    }
+}
+priv fn next_read(mut g:Group,at:u64,id:u64) -> Stage needs {Users,Audit} fails {dataloader.Interrupted} {
+    if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+    let receipt=Audit.open("checking access to the requested account $id")
+    let slot=Users.begin(id,mut g.users,mut g.keys) catch {e=>{
+        close_note(receipt.label)
+        return .Ready(.Err(e))
+    }}
+    if slot==std.u64.MAX {close_note(receipt.label);fail interrupted(at,.Limit(.Keys))}
+    if dataloader.ready(g.users,slot) {
+        defer close_note(receipt.label)
+        return .Ready(try Users.finish(id,g.users,slot))
+    }
+    .Waiting {slot,receipt}
+}
+// Parents park at the join. They lend their lanes to children, but keep
+// their own frame bytes. Each child window spans all waiting parents.
+priv fn children(mut g:Group,mut waiting:Vec<Parent>) needs {Users,Audit} fails {dataloader.Interrupted} {
+    let p=0u64
+    let cursor=0u64
+    let total=0u64
+    for row in waiting {
+        total+=std.num.min(g.width-total,row.ids.len())
+        if total==g.width {break}
+    }
+    while p<waiting.len() {
+        let active=Vec.with_capacity<Child>(total)
+        defer close_children(mut active)
+        let first:Option<u64>=.None
+        while p<waiting.len() && active.len()<g.width {
+            if cursor==waiting[p].ids.len() {p+=1;cursor=0;continue}
+            let at=waiting[p].at
+            let id=waiting[p].ids[cursor]
+            let stage=next_read(mut g,at,id)?
+            if first.is_none() && stage is .Waiting {first=.Some(at)}
+            active.push(Child {parent:p,id,stage})
+            if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+            cursor+=1
+        }
+        if first is .Some(at) {
+            if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+            Users.send(mut g.users)
+            if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+        }
+        active.reverse()
+        while !active.is_empty() {
+            let at=waiting[active[active.len()-1].parent].at
+            if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+            let item=active.pop() ?? break
+            let Child {parent,id,stage}=move item
+            let result=match move stage {
+                .Ready(r)=>r,
+                .Waiting {slot,receipt}=>{
+                    defer close_note(receipt.label)
+                    try Users.finish(id,g.users,slot)
+                },
+            }
+            waiting[parent].results.push(move result)
+            if std.tasks.scope_cancelled() {fail interrupted(at,.Cancelled)}
+        }
+    }
+}
+// Lowering of the independent CLI operation in nested-stock/mixed/calls.blood.
+priv fn report(posts:Vec<Post>,limits:dataloader.Limits) -> Vec<Vec<Result<User,Problem>>>
+    needs {Users,Audit} fails {dataloader.Stopped} {
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    if limits.window==0 {fail .Limit(.Window)}
+    let g=open_group(limits)
+    reserve(mut g,0,posts.len()) catch {e=>fail e.reason}
+    if posts.is_empty() {return []}
+    if g.width==0 {fail .Limit(.Frames)}
+    let output:Vec<Vec<Result<User,Problem>>>=[]
+    let base=0u64
+    while base<posts.len() {
+        let n=std.num.min(g.width,posts.len()-base)
+        let pending=Vec.with_capacity<Parent>(n)
+        for i in base..base+n {
+            reserve(mut g,i,posts[i].reviewer_ids.len()) catch {e=>fail e.reason}
+            pending.push(Parent {at:i,resume:.Report,ids:posts[i].reviewer_ids.clone()})
+        }
+        children(mut g,mut pending) catch {e=>fail e.reason}
+        for row in move pending {output.push(move row.results)}
+        base+=n
+    }
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    output
+}

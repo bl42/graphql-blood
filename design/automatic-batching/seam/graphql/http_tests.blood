@@ -1,0 +1,118 @@
+namespace graphql
+
+priv layer HttpTestResolver: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } { .Null }
+}
+
+test "HTTP endpoint only allows GET and POST on /graphql" {
+    provide { HttpTestResolver } {
+        let schema = Schema.new([Definition { name: "name", type_name: "String" }])?
+        provide { HttpHandler.Standalone(schema), HttpHandler.App } {
+            assert http.call_req(http.TestReq.get("/other")).status == 404
+            let rejected = http.call_req(http.TestReq.delete("/graphql"))
+            assert rejected.status == 405
+            assert (rejected.header("Allow") ?? "") == "GET, POST"
+            assert http.call_req(http.TestReq.head("/graphql")).status == 405
+            assert http.call_req(http.TestReq.post("/graphql").body_text("{}")).status == 415
+            assert http.call_req(http.TestReq.post("/graphql").body_json("[]")).status == 400
+            assert http.call_req(http.TestReq.get("/graphql?query=x")).status == 400
+        }
+    }
+}
+
+priv layer FromHeader(req: http.Request): Context {
+    fn get(key: str) -> Option<std.json.Value> {
+        if key == "name" { return .Some(.Str(req.header("x-name") ?? "anonymous")) }
+        .None
+    }
+}
+
+@derive(Api)
+priv service Profile {
+    @query
+    fn name() -> str
+}
+
+priv layer Profile.Live: Profile needs { Context } {
+    fn name() -> str { (Context.get("name") ?? .Null).as_str() ?? "anonymous" }
+}
+
+priv layer Names: HttpHandler {
+    fn run(req: http.Request, operation: Request) -> Response {
+        provide { FromHeader(req), Profile.Live } { Profile.execute(operation) }
+    }
+}
+
+test "request context comes from the server even if a client supplies context" {
+    provide { Names, HttpHandler.App } {
+        let req = http.TestReq.post("/graphql").header("x-name", "Alice").body_json(r#"{"query":"{name}","context":{"name":"Bob"}}"#)
+        let response = http.call_req(req)
+        assert response.status == 200
+        assert response.body_text()? == r#"{"data":{"name":"Alice"}}"#
+        let next = http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{name}"}"#))
+        assert next.body_text()? == r#"{"data":{"name":"anonymous"}}"#
+        let rejected = http.call_req(http.TestReq.get("/graphql?query=mutation%7Bx%7D").header("apollo-require-preflight", "true"))
+        assert rejected.status == 405
+        assert (rejected.header("Allow") ?? "") == "POST"
+    }
+}
+
+test "HTTP and application rejections carry public error codes" {
+    let denied = Response.error(401, "Sign in", "UNAUTHENTICATED")
+    assert denied.status == 401
+    assert denied.body == r#"{"errors":[{"message":"Sign in","extensions":{"code":"UNAUTHENTICATED"}}]}"#
+    provide { Names, HttpHandler.App } {
+        assert http.call_req(http.TestReq.get("/graphql?query=x")).body_text()?.contains("BAD_REQUEST")
+    }
+}
+
+test "HTTP POST accepts JSON parameters and leaves context to the server" {
+    let .Ok(req) = try decode_post("Application/JSON; charset=utf-8", r#"{"query":"query Q { x }","operationName":"Q","variables":{"n":1},"context":"spoof"}"#) else { assert false; return }
+    assert req.query == "query Q { x }"
+    assert req.operation_name == "Q"
+    assert req.variables.encode() == r#"{"n":1}"#
+    assert !req.read_only
+}
+priv layer LimitedNames: HttpHandler {
+    fn run(req:http.Request, operation:Request) -> Response {
+        provide {FromHeader(req),Profile.Live} {
+            Profile.execute_with(operation, Limits {max_resolvers:1})
+        }
+    }
+}
+test "HTTP clients cannot raise or disable the policy chosen by the application" {
+    provide {LimitedNames, HttpHandler.App} {
+        let denied=http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{a:name b:name}","limits":{"max_resolvers":10},"extensions":{"read_limits":{"max_items":100}}}"#))
+        assert denied.status==400 && denied.body_text()?.contains("OPERATION_LIMIT") && !denied.body_text()?.contains("\"data\"")
+        let allowed=http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{name}","limits":{"max_resolvers":0}}"#))
+        assert allowed.status==200 && allowed.body_text()?==r#"{"data":{"name":"anonymous"}}"#
+        let get=http.call_req(http.TestReq.get("/graphql?query=%7Ba%3Aname%20b%3Aname%7D&max_resolvers=100").header("apollo-require-preflight","true"))
+        assert get.status==400 && get.body_text()?.contains("OPERATION_LIMIT")
+    }
+}
+test "a configured typed listener always applies its own limits" {
+    let schema=Profile.schema()?
+    provide {Context.Empty,Profile.Live,Profile.Runner,internal.TypedHandler(schema,Limits {max_resolvers:1}),HttpHandler.App} {
+        let r=http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{a:name b:name}","max_resolvers":999}"#))
+        assert r.status==400 && r.body_text()?.contains("OPERATION_LIMIT")
+    }
+}
+
+test "HTTP POST rejects unsupported media, batches and invalid envelopes" {
+    assert (try decode_post("text/plain", r#"{"query":"{x}"}"#)).is_err()
+    for body in ["{", "{}", r#"[{"query":"{x}"}]"#, r#"{"query":2}"#, r#"{"query":"{x}","variables":[]}"#, r#"{"query":"{x}","operationName":1}"#, r#"{"query":"{x}","extensions":false}"#] {
+        assert (try decode_post("application/json", body)).is_err()
+    }
+}
+
+test "HTTP GET requires preflight and decodes a read-only operation" {
+    let target = "query=query+Q+%7Bx%7D&operationName=Q&variables=%7B%22n%22%3A1%7D"
+    assert (try decode_get(" ", target)).is_err()
+    assert (try decode_get("true", "query=x&query=y")).is_err()
+    assert (try decode_get("true", "query=x&variables=[]")).is_err()
+    let .Ok(req) = try decode_get("true", target) else { assert false; return }
+    assert req.read_only
+    assert req.query == "query Q {x}"
+    assert req.operation_name == "Q"
+    assert req.variables.encode() == r#"{"n":1}"#
+}

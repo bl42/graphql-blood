@@ -1,0 +1,41 @@
+namespace people
+
+priv fn current_rows(ids: Vec<u64>) -> Result<Vec<(u64, Result<u64, ()>)>, ()> {
+    .Ok([(id, Result<u64, ()>.Ok(id + 10)) for id in ids])
+}
+
+priv fn archived_rows(ids: Vec<u64>) -> Result<Vec<(u64, Result<u64, ()>)>, ()> {
+    .Ok([(id, Result<u64, ()>.Ok(id + 210)) for id in ids])
+}
+
+pub service Balances {
+    fn one(id: u64, fetch: |Vec<u64>| -> Result<Vec<(u64, Result<u64, ()>)>, ()>) -> u64
+    fn at_site(id: u64, second: bool, fetch: |Vec<u64>| -> Result<Vec<(u64, Result<u64, ()>)>, ()>) -> u64
+}
+
+pub layer Balances.Read: Balances {
+    // The one expression sees both the current and the archived source.
+    fn one(id: u64, fetch: |Vec<u64>| -> Result<Vec<(u64, Result<u64, ()>)>, ()>) -> u64 {
+        dataloader.load(id, fetch).ok() ?? 0
+    }
+
+    // Both expressions receive the very same function value.
+    fn at_site(id: u64, second: bool, fetch: |Vec<u64>| -> Result<Vec<(u64, Result<u64, ()>)>, ()>) -> u64 {
+        if second { return dataloader.load(id, fetch).ok() ?? 0 }
+        dataloader.load(id, fetch).ok() ?? 0
+    }
+}
+
+pub service Directory {
+    fn current(id: u64) -> u64
+    fn alias(id: u64) -> u64
+    fn archived(id: u64) -> u64
+    fn independent(id: u64, second: bool) -> u64
+}
+
+pub layer Directory.Live: Directory needs { Balances } {
+    fn current(id: u64) -> u64 { Balances.one(id, current_rows) }
+    fn alias(id: u64) -> u64 { Balances.one(id, current_rows) }
+    fn archived(id: u64) -> u64 { Balances.one(id, archived_rows) }
+    fn independent(id: u64, second: bool) -> u64 { Balances.at_site(id, second, current_rows) }
+}

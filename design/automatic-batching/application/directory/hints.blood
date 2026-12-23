@@ -1,0 +1,17 @@
+namespace directory
+
+// The label list is optional. A missing user is still a domain failure.
+pub fn hints(ids: Vec<domain.UserId>) -> Vec<str>
+    needs { domain.Users } fails { domain.UserError } {
+    let limits = dataloader.Limits { max_keys: .Some(10) }
+    let checked = dataloader.group(limits) { try reviewers(ids) } catch {
+        dataloader.Stopped.Limit(.Keys) => return [],
+        _ => fail .Unavailable,
+    }
+    let people = checked?
+    let names: Vec<str> = []
+    for person in move people {
+        if move person is .Some(user) { names.push(user.name) }
+    }
+    names
+}

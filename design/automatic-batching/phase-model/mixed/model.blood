@@ -1,0 +1,137 @@
+namespace mixed
+
+@derive(graphql.Output,Eq)
+pub struct User {pub name:str}
+@derive(Copy,Eq)
+pub enum Problem {Denied,Missing,Unavailable}
+impl graphql.Error for Problem {
+    fn public_error(e:Self) -> graphql.FieldError {
+        match e {
+            .Denied=>graphql.FieldError {message:"Forbidden",code:"FORBIDDEN"},
+            .Missing=>graphql.FieldError {message:"User not found",code:"NOT_FOUND"},
+            .Unavailable=>graphql.FieldError {message:"Try again later"},
+        }
+    }
+}
+pub enum Offline {Down}
+// Hand-spelled versions of checked request/resume edges for the one installed
+// Users site. Compiler-internal in the proposed implementation.
+pub service Users {
+    fn by_id(id:u64) -> User fails {Problem}
+    fn begin(id:u64,mut store:dataloader.Store<u64,User,Problem,Offline>,mut credits:u64) -> u64 fails {Problem}
+    fn finish(id:u64,store:dataloader.Store<u64,User,Problem,Offline>,slot:u64) -> User fails {Problem}
+    fn send(mut store:dataloader.Store<u64,User,Problem,Offline>)
+}
+pub service Database {
+    fn many(ids:Vec<u64>) -> Vec<(u64,Result<User,Problem>)> fails {Offline}
+}
+priv fn translate(move why:dataloader.Failure<Problem,Offline>) -> Problem {
+    match move why {.Item(e)=>e,_=>.Unavailable}
+}
+pub layer Users.Live:Users needs {Database} {
+    fn by_id(id:u64) -> User fails {Problem} {
+        dataloader.load(id) {ids=>try Database.many(ids)}.map_err(translate)?
+    }
+    fn begin(id:u64,mut store:dataloader.Store<u64,User,Problem,Offline>,mut credits:u64) -> u64 {
+        dataloader.queue(mut store,id,mut credits)
+    }
+    fn finish(id:u64,store:dataloader.Store<u64,User,Problem,Offline>,slot:u64) -> User fails {Problem} {
+        dataloader.answer(store,slot).map_err(translate)?
+    }
+    fn send(mut store:dataloader.Store<u64,User,Problem,Offline>) {
+        dataloader.dispatch(mut store,|ids| try Database.many(ids),true)
+    }
+}
+pub layer Users.Policy:Users needs {Audit,Users} {
+    fn by_id(id:u64) -> User fails {Problem} {
+        let receipt=Audit.open("checking access to the requested account $id")
+        defer Audit.note("outer:${receipt.label}")
+        errdefer Audit.note("abandon:${receipt.label}")
+        defer Audit.note("inner:${receipt.label}")
+        Audit.note("check:$id")
+        if id==8 {fail .Denied}
+        let user=Users.by_id(id)?
+        Audit.note("read:$id")
+        user
+    }
+    fn begin(id:u64,mut store:dataloader.Store<u64,User,Problem,Offline>,mut credits:u64) -> u64 fails {Problem} {
+        Audit.note("check:$id")
+        if id==8 {fail .Denied}
+        Users.begin(id,mut store,mut credits)?
+    }
+    fn finish(id:u64,store:dataloader.Store<u64,User,Problem,Offline>,slot:u64) -> User fails {Problem} {
+        let user=Users.finish(id,store,slot)?
+        Audit.note("read:$id")
+        user
+    }
+    fn send(mut store:dataloader.Store<u64,User,Problem,Offline>) {Users.send(mut store)}
+}
+
+// One ordinary, multi-item read for both the CLI and the derived API.
+pub fn authors(ids:Vec<u64>) -> Vec<Result<User,Problem>> needs {Users} {
+    dataloader.map(ids) {id=>try Users.by_id(id)}
+}
+@derive(graphql.Output)
+pub struct Post {
+    pub title:str
+    priv reviewer_ids:Vec<u64>
+    priv owner:u64
+}
+priv fn post(n:u64,owner:u64,move ids:Vec<u64>) -> Post {
+    Post {title:"post $n with a heap-backed presentation name",reviewer_ids:ids,owner}
+}
+priv fn sample(set:i32) -> Vec<Post> {
+    match set {
+        1=>[post(0,100,move [id for id in 100u64..300])],
+        2=>[post(0,1,move [9,2]),post(1,9,move [7,9,8]),post(2,8,move [])],
+        3=>[post(i,1+i%4,move [1+i%4,1+(i+1)%4,8,1+i%4]) for i in 0u64..2000],
+        _=>[post(0,1,move [1,2,1,8]),post(1,3,move [2,3]),post(2,2,move [])],
+    }
+}
+priv fn start_list(p:Post) -> str needs {Audit} {
+    Audit.note("start")
+    let receipt=Audit.open("collecting independent users for ${p.title}")
+    receipt.label
+}
+// The application deliberately hides denials as null and raises missing users.
+priv fn present(note:str,move replies:Vec<Result<User,Problem>>) -> Vec<Option<User>> needs {Audit} fails {Problem} {
+    Audit.note("resume:$note")
+    let output:Vec<Option<User>>=[]
+    for reply in move replies {
+        match move reply {
+            .Ok(user)=>output.push(.Some(user.clone())),
+            .Err(.Denied)=>output.push(.None),
+            .Err(other)=>fail other,
+        }
+    }
+    output
+}
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts(set:i32) -> Vec<Option<Post>>
+    @graphql.field
+    fn reviewers(parent:Post) -> Vec<Option<User>> fails {Problem}
+    @graphql.field
+    fn author(parent:Post) -> User fails {Problem}
+    @graphql.field(name:"featured",batch:true)
+    fn featured(parents:Vec<Post>) -> Vec<Result<User,Problem>>
+}
+pub layer Blog.Live:Blog needs {Users,Audit} {
+    fn posts(set:i32) -> Vec<Option<Post>> {
+        Audit.note("posts")
+        [.Some(p.clone()) for p in sample(set)]
+    }
+    fn reviewers(parent:Post) -> Vec<Option<User>> fails {Problem} {
+        let note=start_list(parent)
+        defer Audit.note("outer:$note")
+        errdefer Audit.note("abandon:$note")
+        defer Audit.note("inner:$note")
+        present(note,move authors(parent.reviewer_ids))?
+    }
+    fn author(parent:Post) -> User fails {Problem} {Users.by_id(parent.owner)?}
+    fn featured(parents:Vec<Post>) -> Vec<Result<User,Problem>> {
+        Audit.note("batch")
+        authors([p.owner for p in parents])
+    }
+}

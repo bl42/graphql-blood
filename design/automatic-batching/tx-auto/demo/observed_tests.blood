@@ -1,0 +1,57 @@
+namespace demo
+
+test "one transaction shares the authorized pre-write reads and refreshes the saved user" {
+    let r=provide {std.tasks.PoolTasks} {run_case(0)?}
+    assert r.outcome=="east:2,east:2,inside -> saved:2"
+    assert r.trace.checks==5 && r.trace.queries==["2,1","2"]
+    assert r.trace.attempts==1 && r.east==[2i32,2,1] && r.west==[1i32]
+    assert r.first=="saved:1" && r.second=="saved:2"
+}
+
+test "missing and denied inputs cannot commit the earlier update" {
+    let missing=provide {std.tasks.PoolTasks} {run_case(1)?}
+    assert missing.outcome=="missing" && missing.trace.queries==["1,9,2"]
+    assert missing.trace.checks==3 && missing.trace.attempts==0 && original(missing)
+    let denied=provide {std.tasks.PoolTasks} {run_case(2)?}
+    assert denied.outcome=="denied" && denied.trace.queries.is_empty()
+    assert denied.trace.checks==1 && denied.trace.attempts==0 && original(denied)
+}
+
+test "a failed insertion or failed fresh read rolls the transaction back after grouped validation" {
+    let constraint=provide {std.tasks.PoolTasks} {run_case(3)?}
+    assert constraint.outcome=="unavailable" && constraint.trace.queries==["2,6"]
+    assert constraint.trace.attempts==1 && original(constraint)
+    let final_read=provide {std.tasks.PoolTasks} {run_case(5)?}
+    assert final_read.outcome=="unavailable" && final_read.trace.queries==["2,1","2"]
+    assert final_read.trace.attempts==1 && original(final_read)
+}
+
+test "a stop while checking the list rolls back the earlier SQL update and prevents replacement" {
+    for example in [4u64,7] {
+        let r=provide {std.tasks.PoolTasks} {run_case(example)?}
+        assert r.outcome=="unavailable" && r.trace.queries==["2,1"]
+        assert r.trace.checks==4 && r.trace.attempts==0 && original(r)
+    }
+}
+
+test "two hundred independent checks share one SELECT before the write and keep every position" {
+    let r=provide {std.tasks.PoolTasks} {run_case(6)?}
+    assert r.east==[i for i in 100i32..300] && r.west==[1i32]
+    assert r.trace.queries==[std.text.join(["$i" for i in 100i32..300],","),"100"]
+    assert r.trace.checks==201 && r.trace.attempts==1
+    assert r.outcome=="${std.text.join(["east:$i" for i in 100i32..300],",")} -> saved:100"
+}
+
+test "cancellation during the final synchronous read permits a successful transaction to commit" {
+    let r=provide {std.tasks.PoolTasks} {run_case(8)?}
+    assert r.outcome=="east:2,east:2,inside -> saved:2"
+    assert r.cancelled && r.east==[2i32,2,1] && r.trace.queries==["2,1","2"]
+    assert r.trace.attempts==1 && r.first=="saved:1" && r.second=="saved:2"
+}
+
+test "the same keys read through the other tenant stay isolated inside the transaction" {
+    let r=provide {std.tasks.PoolTasks} {run_case(9)?}
+    assert r.outcome=="west:2,west:2,inside -> saved:2"
+    assert r.trace.queries==["2,1","2"] && r.east==[3i32] && r.west==[2i32,2,1]
+    assert r.first=="east:1" && r.second=="east:2"
+}

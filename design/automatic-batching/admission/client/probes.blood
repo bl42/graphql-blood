@@ -1,0 +1,50 @@
+namespace client
+
+priv fn clean(ids:Vec<u64>) -> Vec<u64> {
+    dataloader.map(ids) {id=>graphql.external(id)} ?? []
+}
+priv fn locked(ids:Vec<u64>) -> Vec<u64> {
+    let mu=std.sync.Mutex.new<u64>(0)
+    let values=dataloader.map(ids) {id=>graphql.under_lock(id,mu)} ?? []
+    let _=std.sync.Mutex.into_inner(move mu)
+    values
+}
+priv fn retained(ids:Vec<u64>) -> Vec<str> {
+    dataloader.map(ids) {id=>
+        let saved="long user data that allocates a buffer for $id"
+        let next=graphql.external(id)
+        "$saved:$next"
+    } ?? []
+}
+priv fn nested(ids:Vec<u64>) -> Vec<u64> {
+    dataloader.map(ids) {id=>
+        let x=dataloader.load(id) {keys=>
+            Result<Vec<(u64,Result<u64,()>)>,()>.Ok([(i,Result<u64,()>.Ok(graphql.external(i))) for i in keys])
+        }
+        match x {.Ok(v)=>v, .Err(_)=>0}
+    } ?? []
+}
+priv fn via_fn(ids:Vec<u64>, user:|u64|->u64) -> Vec<u64> {
+    dataloader.map(ids) {id=>user(id)} ?? []
+}
+priv fn via_std(ids:Vec<u64>, user:|u64|->u64) -> Vec<u64> {
+    dataloader.map(ids) {id=>std_callback(id,user)} ?? []
+}
+priv fn std_callback(id:u64,user:|u64|->u64) -> u64 {
+    let once:Vec<u64>=[id]
+    let mapped=once.map(user)
+    mapped[0]
+}
+priv fn via_constructed(ids:Vec<u64>) -> Vec<u64> {
+    dataloader.map(ids) {id=>std_callback(id,graphql.external)} ?? []
+}
+priv fn via_apply(ids:Vec<u64>, user:|u64|->u64) -> Vec<u64> {
+    dataloader.map(ids) {id=>graphql.indirect(id,user)} ?? []
+}
+pub fn main() -> u8 {
+    let ids:Vec<u64>=[1,2]
+    let a=clean(ids)
+    if a!=[10,20] || locked(ids)!=a || retained(ids).len()!=2 || nested(ids)!=a {return 1}
+    if via_fn(ids,graphql.external)!=a || via_std(ids,graphql.external)!=a || via_constructed(ids)!=a || via_apply(ids,graphql.external)!=a {return 2}
+    0
+}

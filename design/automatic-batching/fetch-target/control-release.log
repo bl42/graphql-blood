@@ -1,0 +1,14 @@
+query-v2 test scope=workspace release=true
+people.a reader pays once for each of four independent account answers (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in people:people.a reader pays once for each of four independent account answers#27e1aff8375c (people/identity_tests.blood:34)
+
+  rerun: blood test 'people.a reader pays once for each of four independent account answers' --engine native --release
+people.account 42 has a different archived balance through the same installed helper (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in people:people.account 42 has a different archived balance through the same installed helper#f113e4dbdc07 (people/identity_tests.blood:9)
+
+  rerun: blood test 'people.account 42 has a different archived balance through the same installed helper' --engine native --release
+people.two independent reads with one forwarded callback still spend two credits (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in people:people.two independent reads with one forwarded callback still spend two credits#80987c59f775 (people/identity_tests.blood:25)
+
+  rerun: blood test 'people.two independent reads with one forwarded callback still spend two credits' --engine native --release
+listed=0 picked=7 executed=7 passed=4 failed=3 skipped=0 refused=0

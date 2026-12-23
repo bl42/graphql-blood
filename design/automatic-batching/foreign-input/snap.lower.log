@@ -1,0 +1,2 @@
+group safe_fetch: client.safe_fetch client.Names.Live
+  sources=1 suspensions=1 group=264 B state=16 B

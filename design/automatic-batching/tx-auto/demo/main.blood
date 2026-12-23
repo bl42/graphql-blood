@@ -1,0 +1,39 @@
+namespace demo
+
+priv fn seed() needs {sql.Db} fails {sql.Error} {
+    sql.exec_script("""
+        CREATE TABLE people(tenant TEXT NOT NULL, id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(tenant,id));
+        CREATE TABLE chosen(tenant TEXT NOT NULL, position INTEGER NOT NULL, person INTEGER NOT NULL CHECK(person <> 6), PRIMARY KEY(tenant,position));
+        INSERT INTO people VALUES ('east',1,'east:1'), ('east',2,'east:2'), ('east',3,'east:3'), ('east',6,'east:6'), ('east',7,'east:7'), ('west',1,'west:1'), ('west',2,'west:2');
+        INSERT INTO chosen VALUES ('east',0,3), ('west',0,1);
+    """)?
+}
+
+@derive(sql.Row)
+priv struct Member {person:i32}
+
+priv fn assigned(tenant:str) -> Vec<i32> needs {sql.Db} fails {sql.Error} {
+    let rows=sql.query_as<Member>("SELECT person FROM chosen WHERE tenant = ? ORDER BY position",[sql.text(tenant)])?
+    [row.person for row in rows]
+}
+
+priv fn run() -> u8 needs {sql.Db,std.sys.Stdio} {
+    seed() ?? return 1
+    let saved=assign("east",[2,7,2,1]) ?? return 2
+    let failure=try assign("east",[1,6])
+    if !(failure is .Err(.Unavailable)) {return 3}
+    let east=assigned("east") ?? return 4
+    let west=assigned("west") ?? return 5
+    if east!=[2i32,2,1] || west!=[1i32] {return 6}
+    let order=std.text.join(["$id" for id in east],",")
+    std.sys.Stdio.write_out("committed: $saved; after rollback: east=$order west=${west[0]}\n") ?? return 7
+    0
+}
+
+priv fn example() -> u8 needs {std.sys.Stdio} fails {sql.Error} {
+    provide {sql.sqlite.Memory} {run()}
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.tasks.PoolTasks} {observed()}
+}

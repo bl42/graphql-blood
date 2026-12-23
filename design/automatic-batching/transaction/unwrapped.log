@@ -1,0 +1,6 @@
+query-v2 test scope=workspace release=true
+demo.a constraint failure after deleting old rows and inserting a new row rolls back both writes (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.a constraint failure after deleting old rows and inserting a new row rolls back both writes#cce8a21a05c1 (demo/transaction_tests.blood:29)
+
+  rerun: blood test 'demo.a constraint failure after deleting old rows and inserting a new row rolls back both writes' --engine native --release
+listed=0 picked=4 executed=4 passed=3 failed=1 skipped=0 refused=0

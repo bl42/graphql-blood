@@ -1,0 +1,36 @@
+namespace people
+
+test "a forwarded current account consumes just one key across both routes" {
+    provide { Directory.Live, Saved.First } {
+        assert accounts([false,true,false,true], false, 1)? == [52u64,52,52,52]
+    }
+}
+
+test "two independent stateless installations need two credits for account 42" {
+    provide { Directory.Live, Saved.First } {
+        provide { Directory.Live } {
+            for first in [true,false] {
+                let keys: Vec<bool> = [first,!first,first,!first]
+                let one = try accounts(keys, false, 1)
+                assert one is .Err(.Limit(.Keys))
+                assert accounts(keys, false, 2)? == [52u64,52,52,52]
+            }
+        }
+    }
+}
+
+test "the current and archived balances for one account stay distinct in either order" {
+    provide { Directory.Live, Saved.First } {
+        assert accounts([false,true,false,true], true, 2)? == [52u64,252,52,252]
+        assert accounts([true,false,true,false], true, 2)? == [252u64,52,252,52]
+    }
+}
+
+test "current and archived balances cannot both fit one key credit" {
+    provide { Directory.Live, Saved.First } {
+        for first in [true,false] {
+            let one = try accounts([first,!first,first,!first], true, 1)
+            assert one is .Err(.Limit(.Keys))
+        }
+    }
+}

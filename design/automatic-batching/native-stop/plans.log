@@ -1,0 +1,8 @@
+graphql:graphql.different loaders returning the same type isolate identical keys
+graphql:graphql.loader preserves all error paths when non-null completion bubbles
+graphql:graphql.loader combines siblings while preserving local decisions and resolver errors
+graphql:graphql.loader groups unique misses and restores parent order across aliases and roots
+graphql:graphql.loader respects skipped selections and mutation boundaries
+graphql:graphql.independent root aliases share a bulk lookup without changing response order
+graphql:graphql.loader failures stay on their own response paths
+specializations: 2

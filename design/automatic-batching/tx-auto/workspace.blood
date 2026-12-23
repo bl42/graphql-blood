@@ -1,0 +1,6 @@
+Workspace {
+    members:["dataloader","domain","data","directory","demo"]
+    grants:[
+        Grant {via:["sql.sqlite","bsqlite"],caps:[.Clock,.Fs,.Stdio]}
+    ]
+}

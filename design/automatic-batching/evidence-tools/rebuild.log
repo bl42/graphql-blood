@@ -1,0 +1,99 @@
+Building the Blood frontend, independent inspector and LLVM experiment
+Built experimental tools from 2d107f137191b2c89b36998034017627a48fbf34
+Resumed staged build; independent cases run concurrently.
+native: starting
+stop-stock check ok: check
+stop-stock lint graphql.LostConnection: advice lint[unmarked_copy] (graphql.LostConnection): `enum` holds only values that copy, and is not declared `@
+stop-stock release listed=0 picked=171 executed=171 passed=167 failed=4 skipped=0 refused=0
+stop-stock guarded listed=0 picked=171 executed=171 passed=167 failed=4 skipped=0 refused=0
+native-stop check ok: check
+native-stop lint graphql.LostConnection: advice lint[unmarked_copy] (graphql.LostConnection): `enum` holds only values that copy, and is not declared `@
+native-stop plans specializations: 2
+native-stop release ok listed=0 picked=171 executed=171 passed=171 failed=0 skipped=0 refused=0
+native-stop guarded ok listed=0 picked=171 executed=171 passed=171 failed=0 skipped=0 refused=0
+native: 167/171 ungrouped and 171/171 grouped in release and guarded modes
+owners: starting
+owners: raw refusal, two byte-identical typed emissions and an unsupported layout refusal
+foreign-probe: starting
+foreign-probe: opaque C call refused, with and without a load
+callbacks: starting
+callbacks: 36 safety, dependency and callback decisions reproduced, including all 28 refusals
+first-query: starting
+first-query check ok: check
+first-query lint tls.X509Link: advice lint[large_copy_struct] (tls.X509Link): `@derive(Copy)` struct `tls.X509Link` is 128 bytes (limit 64 bytes) | fix:
+first-query plans specializations: 1
+first-query release ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0
+first-query guarded ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0
+first-query: matched and grouped outcomes at 1 and 8 workers; 5/5 in both modes; unchanged example, eight calls to one
+sources: starting
+sources check ok: check
+sources lint dataloader.Failure: advice lint[unmarked_copy] (dataloader.Failure): `enum` holds only values that copy, and is not declared `@derive(C
+sources plans specializations: 1
+sources release ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
+sources guarded ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
+sources-installed check ok: check
+sources-installed lint dataloader.Failure: advice lint[unmarked_copy] (dataloader.Failure): `enum` holds only values that copy, and is not declared `@derive(C
+sources-installed plans specializations: 1
+sources-installed release ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+sources-installed guarded ok listed=0 picked=8 executed=8 passed=8 failed=0 skipped=0 refused=0
+sources: matched and grouped outcomes at 1 and 8 workers; 7/7 and 8/8 in both modes; forwarded, rewrapped and reinstalled sources; two reader refusals; absent and unrelated direct-read reports refused
+fetch-target: starting
+fetch-target check ok: check
+fetch-target lint dataloader.Failure: advice lint[unmarked_copy] (dataloader.Failure): `enum` holds only values that copy, and is not declared `@derive(C
+fetch-target plans specializations: 1
+fetch-target release ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
+fetch-target guarded ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
+fetch-target: matched and grouped outcomes at 1 and 8 workers; 7/7 in both modes; four sources, three unsafe or unresolved callbacks and five incomplete or inconsistent reports refused
+owner-stop: starting
+owner-stop: 28 fixed, 36 controls, 14 batch stops; all 2,048 responses, effects and dispatch traces at 1 and 8 workers
+dispatch-owner: starting
+dispatch-before check ok: check
+dispatch-before lint tls.X509Link: advice lint[large_copy_struct] (tls.X509Link): `@derive(Copy)` struct `tls.X509Link` is 128 bytes (limit 64 bytes) | fix:
+dispatch-before plans specializations: 1
+dispatch-before release listed=0 picked=7 executed=7 passed=4 failed=3 skipped=0 refused=0
+dispatch-before guarded listed=0 picked=7 executed=7 passed=4 failed=3 skipped=0 refused=0
+dispatch-owner check ok: check
+dispatch-owner lint tls.X509Link: advice lint[large_copy_struct] (tls.X509Link): `@derive(Copy)` struct `tls.X509Link` is 128 bytes (limit 64 bytes) | fix:
+dispatch-owner plans specializations: 1
+dispatch-owner release ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
+dispatch-owner guarded ok listed=0 picked=7 executed=7 passed=7 failed=0 skipped=0 refused=0
+dispatch-stop-stock check ok: check
+dispatch-stop-stock lint graphql.LostConnection: advice lint[unmarked_copy] (graphql.LostConnection): `enum` holds only values that copy, and is not declared `@
+dispatch-stop-stock release listed=0 picked=171 executed=171 passed=167 failed=4 skipped=0 refused=0
+dispatch-stop-stock guarded listed=0 picked=171 executed=171 passed=167 failed=4 skipped=0 refused=0
+dispatch-native-stop check ok: check
+dispatch-native-stop lint graphql.LostConnection: advice lint[unmarked_copy] (graphql.LostConnection): `enum` holds only values that copy, and is not declared `@
+dispatch-native-stop plans specializations: 2
+dispatch-native-stop release ok listed=0 picked=171 executed=171 passed=171 failed=0 skipped=0 refused=0
+dispatch-native-stop guarded ok listed=0 picked=171 executed=171 passed=171 failed=0 skipped=0 refused=0
+dispatch-owner: 48 dispatch cancellations at 1 and 8 workers; 4/7 before and 7/7 after in release and guarded modes; modified driver refused; 2,048 documents, 171 tests and benchmark smoke checks repeated
+http-stop: starting
+http-stop: three HTTP listeners
+sqlite-stop: starting
+sqlite-stop: same responses and dispatches at 1 and 8 workers
+tx-auto: starting
+tx-auto check ok: check
+tx-auto lint demo.Member: advice lint[unmarked_copy] (demo.Member): `struct` holds only values that copy, and is not declared `@derive(Copy)` | fix:
+tx-auto plans specializations: 2
+tx-auto release ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+tx-auto guarded ok listed=0 picked=14 executed=14 passed=14 failed=0 skipped=0 refused=0
+tx-auto: ten SQLite transactions with matched and grouped reads at 1 and 8 workers; 14/14 transaction and cache tests in release and guarded modes
+key-check: starting
+key-check: reentrant comparison refused, scalar comparison passed with five references and three keys
+foreign-input: starting
+foreign-input: same responses and dispatches at 1 and 8 workers
+site-id: starting
+site-id check ok: check
+site-id lint dataloader.Failure: advice lint[unmarked_copy] (dataloader.Failure): `enum` holds only values that copy, and is not declared `@derive(C
+site-id plans specializations: 2
+site-id release ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
+site-id guarded ok listed=0 picked=6 executed=6 passed=6 failed=0 skipped=0 refused=0
+site-id: same responses and dispatches at 1 and 8 workers; 6/6 source-identity and cache tests in release and guarded modes; named callbacks across methods and branches
+owner-cost: starting
+owner-cost: direct and grouped benchmark smoke checks
+final-wide: starting
+final-wide: same responses and dispatches at 1 and 8 workers
+final-root: starting
+final-root: same responses and dispatches at 1 and 8 workers
+public-cost: starting
+public-cost: matched build of the public deferred benchmark

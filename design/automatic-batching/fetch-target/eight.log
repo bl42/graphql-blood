@@ -1,0 +1,5 @@
+current credits=1 values=52,52,52 one-less=limited
+archive-last credits=2 values=52,52,252 one-less=limited
+archive-first credits=2 values=252,52,52 one-less=limited
+two-expressions credits=2 values=52,52,52 one-less=limited
+combined credits=4 values=52,52,52,52,252,52 one-less=limited

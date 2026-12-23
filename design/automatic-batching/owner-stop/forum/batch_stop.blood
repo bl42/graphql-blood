@@ -1,0 +1,41 @@
+namespace forum
+
+// The live parents are picks[1] and picks[3]. The first *returned* item
+// owns a simultaneous stop, even when a different item failed.
+priv layer Blog.CancelBatch(token:std.tasks.CancelToken):Blog needs {Blog,std.tasks.Tasks} {
+    fn page() -> Page {Page {picks:[.None,.Some(post(1)),.None,.Some(post(2))]}}
+    fn badges(parents:Vec<Post>,mode:i32) -> Vec<Result<Option<str>,UserError>> fails {UserError} {
+        if parents.len()!=2 {fail .BadRows}
+        token.cancel()
+        match mode {
+            0=>[.Ok(.Some("first")),.Err(.Denied)],
+            1=>[.Err(.Denied),.Ok(.Some("second"))],
+            2=>[.Ok(.None),.Err(.Missing)],
+            3=>[.Err(.Denied),.Err(.Missing)],
+            4=>[.Ok(.Some("first"))],
+            5=>fail .Unavailable,
+            _=>[.Ok(.None),.Ok(.Some("second"))],
+        }
+    }
+    ..
+}
+priv fn interrupted_batch(mode:i32,read:bool) -> graphql.Response needs {std.tasks.Tasks} {
+    let query="{p:page{list:picks{value:badge(mode:$mode)"
+    if read {query.push(" next:author{name}")}
+    query.push("}}}")
+    scope {
+        let token=std.tasks.scope_token()
+        provide {Audit.Example("a"),Database.Example,Users.Live,Users.Policy,Blog.Live,Blog.Guard,Blog.CancelBatch(token)} {
+            Blog.execute(graphql.Request {query:query.clone()})
+        }
+    }
+}
+priv fn batch_controls() -> u8 needs {std.tasks.Tasks,std.sys.Stdio} {
+    for read in [false,true] {
+        for mode in 0i32..7 {
+            let reply=interrupted_batch(mode,read)
+            std.sys.Stdio.write_out("$read\t$mode\t${reply.status}\t${reply.body}\n") ?? return 41
+        }
+    }
+    0
+}

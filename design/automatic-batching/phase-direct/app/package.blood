@@ -1,0 +1,10 @@
+Package {
+    name:"app"
+    entry:"app.main"
+    deps:[
+        Dep {name:"domain"},Dep {name:"data"},Dep {name:"fixture"},
+        Dep {name:"http",source:.Blood,caps:[.Clock,.Fs,.Net,.Process,.Random,.Scheduler]},
+        Dep {name:"web",caps:[.Clock,.Fs,.Net,.Process,.Random,.Scheduler]},
+        Dep {name:"graphql",caps:[.Clock,.Fs,.Net,.Process,.Random,.Scheduler]}
+    ]
+}

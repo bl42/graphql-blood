@@ -1,0 +1,104 @@
+namespace lab
+
+// A single installation reached through several need parameters. Forwarders
+// intentionally reorder the needs on the way to the same group.
+@inline(never)
+priv fn forward(a:str,b:str,share:bool,first:bool) -> u8 needs {Audit,Users,Blog,std.sys.Stdio} {
+    routes(a,b,share,first)
+}
+@inline(never)
+priv fn next(a:str,b:str,share:bool,first:bool) -> u8 needs {Users,std.sys.Stdio,Audit,Blog} {
+    forward(a,b,share,first)
+}
+@inline(never)
+priv fn deep(a:str,b:str,share:bool,first:bool) -> u8 needs {Blog,Users,Audit,std.sys.Stdio} {
+    next(a,b,share,first)
+}
+// Two active installations at exactly the same lexical source location. The
+// older binding stays reachable through Blog, the newer via Users.
+@inline(never)
+priv fn again(outer:bool,first:bool) -> u8 needs {Blog,Database,Audit,std.sys.Stdio} {
+    provide {Users.Live,Users.Policy} {
+        if outer {
+            return provide {Blog.Live,Blog.Guard} {again(false,first)}
+        }
+        deep("abc","abc",false,first)
+    }
+}
+priv fn forwarded(first:bool) -> u8 needs {std.sys.Stdio} {
+    let a="abc"
+    let b="xyz"
+    let together=provide {Audit.Example, Database.Example(a), Users.Live, Users.Policy,Blog.Live,Blog.Guard} {
+        deep(a,a,true,first)
+    }
+    let apart=provide {Audit.Example,Database.Example(a),Users.Live,Users.Policy,Blog.Live,Blog.Guard} {
+        provide {Database.Example(b),Users.Live,Users.Policy} {deep(a,b,false,first)}
+    }
+    let downstream=provide {Audit.Example, Database.Example(a),Users.Live,Users.Policy,Blog.Live,Blog.Guard} {
+        provide {Users.Live,Users.Policy} {deep(a,a,false,first)}
+    }
+    let shadow=provide {Audit.Example, Database.Example(a),Users.Live,Users.Policy,Blog.Live,Blog.Guard} {
+        provide {Database.Example(b),Users.Live,Users.Policy} {
+            provide {Database.Example(a),Users.Live,Users.Policy} {deep(a,a,false,first)}
+        }
+    }
+    let wrapped=provide {Audit.Example,Database.Example(a),Users.Live,Users.Policy,Blog.Live,Blog.Guard} {
+        provide {Users.Pass} {deep(a,a,true,first)}
+    }
+    let twice=provide {Audit.Example,Database.Example(a),Users.Live,Users.Policy,Blog.Live,Blog.Guard} {
+        again(true,first)
+    }
+    if together!=0 {return 31}
+    if apart!=0 {return 32}
+    if downstream!=0 {return 33}
+    if shadow!=0 {return 34}
+    if wrapped!=0 {return 35}
+    if twice!=0 {return 37}
+    0
+}
+pub layer Users.Pass:Users needs {Users} {
+    fn by_id(id:UserId) -> User fails {Problem} {Users.by_id(id)?}
+}
+
+// A stateless repository with no captured service payload. Only the trace
+// observes the batch size; the value of a key is independent of its peers.
+pub service Labels {fn label(id:UserId) -> User fails {Problem}}
+@inline(never)
+priv fn labels(ids:Vec<UserId>) -> Vec<(UserId,Result<User,Problem>)> {
+    [(id,Result<User,Problem>.Ok(User {name:"${id.value}",manager:.None})) for id in ids]
+}
+pub service Dictionary {fn find(ids:Vec<UserId>) -> Vec<(UserId,Result<User,Problem>)> fails {StoreError}}
+pub layer Dictionary.Live:Dictionary {
+    fn find(ids:Vec<UserId>) -> Vec<(UserId,Result<User,Problem>)> {labels(ids)}
+}
+pub layer Labels.Live:Labels needs {Dictionary} {
+    fn label(id:UserId) -> User fails {Problem} {
+        dataloader.load(id) {ids=>try Dictionary.find(ids)}.map_err(Problem.from_read)?
+    }
+}
+pub service Alias {fn label(id:UserId) -> User fails {Problem}}
+pub layer Alias.Live:Alias needs {Labels} {
+    fn label(id:UserId) -> User fails {Problem} {Labels.label(id)?}
+}
+@inline(never)
+priv fn compare(shared:bool) -> u8 needs {Alias,Labels,std.sys.Stdio} {
+    let keys:Vec<u64>=[1,2,1,2]
+    let results=dataloader.map(keys) {i=>
+        let id=UserId {value:i}
+        if i==1 {try Alias.label(id)} else {try Labels.label(id)}
+    } ?? return 40
+    let text=std.text.join([match r {.Ok(v)=>v.name.clone(),_=>"!"} for r in results],",")
+    std.sys.Stdio.write_out("stateless shared=$shared $text\n") ?? return 39
+    if text!="1,2,1,2" {return 36}
+    0
+}
+@inline(never)
+priv fn by_alias(same:bool) -> u8 needs {Labels,Alias,std.sys.Stdio} {compare(same)}
+pub fn installations() -> u8 needs {std.sys.Stdio,Dictionary} {
+        let x=forwarded(false)
+        let y=forwarded(true)
+        let shared=provide {Labels.Live,Alias.Live} {by_alias(true)}
+        let independent=provide {Labels.Live,Alias.Live} {provide {Labels.Live} {by_alias(false)}}
+        for rc in [x,y,shared,independent] {if rc!=0 {return rc}}
+        0
+}

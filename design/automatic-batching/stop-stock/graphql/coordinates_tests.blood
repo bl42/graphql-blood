@@ -1,0 +1,30 @@
+namespace graphql
+
+test "schema coordinates resolve all seven element kinds and built-ins" {
+    let s = Schema.parse(r#"
+        directive @private(scope:String = "self") on FIELD_DEFINITION
+        enum Mode { OPEN CLOSED }
+        input Filter { mode:Mode }
+        type Query { search(filter:Filter!): [String!]! @private }
+    "#)?
+    assert s.coordinate("Query")? is .Some(t) && t.kind == "OBJECT" && t.name == "Query"
+    assert s.coordinate("Query.search")? is .Some(f) && f.kind == "FIELD" && f.type_name == "[String!]!" && f.directives.len() == 1
+    assert s.coordinate("Query.search(filter:)")? is .Some(a) && a.kind == "ARGUMENT" && a.type_name == "Filter!"
+    assert s.coordinate("Filter.mode")? is .Some(i) && i.kind == "INPUT_FIELD" && i.type_name == "Mode"
+    assert s.coordinate("Mode.OPEN")? is .Some(e) && e.kind == "ENUM_VALUE"
+    assert s.coordinate("@private")? is .Some(d) && d.kind == "DIRECTIVE"
+    assert s.coordinate("@private(scope:)")? is .Some(p) && p.kind == "DIRECTIVE_ARGUMENT" && p.default_value == .Some(.Str("self"))
+    assert s.coordinate("String")? is .Some(b) && b.kind == "SCALAR"
+    assert s.coordinate("@deprecated(reason:)")? is .Some(reason) && reason.type_name == "String!"
+}
+
+test "schema coordinates distinguish missing elements from invalid paths" {
+    let s = Schema.parse("type Query{x:Int} enum E {V} union U=Query")?
+    for key in ["Missing", "Query.missing", "Query.x(none:)", "@missing", "@skip(none:)", "E.MISSING"] {
+        assert s.coordinate(key)?.is_none()
+    }
+    for key in ["", "Query ", "Query. x", "Query..x", "@", "Query.x(v)", "Query.x(v: )", "Query.x(v:)extra",
+        "Missing.x", "Query.missing(arg:)", "E.V(arg:)", "Int.x", "U.Query", "@missing(arg:)", "@skip.if", "Query(x:)"] {
+        assert (try s.coordinate(key)).is_err()
+    }
+}

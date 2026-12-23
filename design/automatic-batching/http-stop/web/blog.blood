@@ -1,0 +1,40 @@
+namespace web
+
+@derive(graphql.Output)
+pub struct User { pub name: str }
+pub struct LookupError { priv reason: domain.UserError }
+impl graphql.Error for LookupError {
+    fn public_error(e: Self) -> graphql.FieldError {
+        match e.reason {
+            .Denied => graphql.FieldError { message: "Forbidden", code: "FORBIDDEN" },
+            .Missing => graphql.FieldError { message: "User not found", code: "NOT_FOUND" },
+            _ => graphql.FieldError { message: "Users unavailable" },
+        }
+    }
+}
+priv fn present(move reply: Result<domain.User,domain.UserError>) -> User fails { LookupError } {
+    match move reply {
+        .Ok(user) => User {name:user.name},
+        .Err(reason) => fail LookupError {reason},
+    }
+}
+
+@derive(graphql.Output)
+pub struct Post { pub title: str, priv author_id: domain.UserId }
+
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts() -> Vec<Option<Post>>
+    @graphql.field
+    fn author(parent: Post) -> User fails { LookupError }
+}
+
+pub layer Live: Blog needs { domain.Users } {
+    fn posts() -> Vec<Option<Post>> {
+        [.Some(Post { title: "Post $id", author_id: domain.UserId { value: id } }) for id in [1i32,2,1,7,9]]
+    }
+    fn author(parent: Post) -> User fails { LookupError } {
+        present(move try domain.Users.by_id(parent.author_id))?
+    }
+}

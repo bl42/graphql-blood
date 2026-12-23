@@ -1,0 +1,1985 @@
+selected=44 linked=1412
+fn cli:cli.main#2c5ddcfa arena=false ownership=true blocks=47 params=0
+  s0 local str 
+  s1 local str 
+  s2 local struct:3: 
+  s3 temp struct:13: 
+  s4 local struct:13: 
+  s5 temp struct:13: 
+  s6 local struct:14: linear 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local struct:15: 
+  s10 temp struct:13: 
+  s11 local struct:17: 
+  s12 local struct:14: linear 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local struct:15: 
+  s16 local struct:17: 
+  s17 temp str 
+  s18 temp scalar 
+  s19 temp scalar 
+  s20 temp other 
+  s21 temp other 
+  s22 temp scalar 
+  s23 temp scalar 
+  s24 temp other 
+  s25 temp scalar 
+  s26 temp other 
+  s27 temp scalar 
+  s28 temp scalar 
+  s29 temp other 
+  s30 temp scalar 
+  s31 temp scalar 
+  s32 temp enum:19: 
+  s33 temp struct:13: 
+  s34 temp enum:5: 
+  s35 temp enum:19: 
+  s36 temp enum:19: 
+  b0.1 expr=6 r1 std:std.sys.SystemEnv#187aa4dc(r0)
+  b1.1 expr=9 s17=r2
+  b2.1 expr=5 s0=r227
+  b2.3 expr=5 s17=r4
+  b3.1 expr=5 s1=r3
+  b3.3 expr=13 r6=s1/0
+  b4.1 expr=27 s21=r76
+  b5.2 expr=16 s32=r8
+  b5.3 expr=16 r9 std:std.tasks.PoolTasks#ae5ff140(s32/0)
+  b5.5 expr=16 s33=r9
+  b5.6 expr=16 s34=r10
+  b5.7 expr=16 r11 std:std.tasks.PoolTasks#1a0fb047(s33/0,s34/0)
+  b5.8 expr=16 s2=r11
+  b5.9 expr=16 r16 std:std.tasks.PoolTasks#e8c45a53(s2/0)
+  b5.10 expr=16 s3=r16
+  b5.11 expr=16 r17=s3/0
+  b5.13 expr=16 s35=r18
+  b5.14 expr=16 r19 std:std.tasks.PoolTasks#ae5ff140(s35/0)
+  b5.15 expr=16 s4=r19
+  b5.16 expr=18 r25 std:std.tasks.PoolTasks#e8c45a53(s2/0)
+  b5.17 expr=18 s5=r25
+  b5.23 expr=19 r31 std:std.sync.Shared.new_mutex#4dc9dc3b(take r30)
+  b5.24 expr=19 s6=r31
+  b5.25 expr=22 r67=s5/0
+  b5.26 expr=22 s10=r67
+  b5.27 expr=19 r68 dataloader:dataloader.bind#2b4af60f()
+  b5.28 expr=19 s11=r68
+  b5.30 expr=25 r75 cli:cli.probe#b8a29541(r69,s6/0,s11/0,s10/0,s6/0,s6/0)
+  b7.0 expr=25 UnwindBegin
+  b9.0 expr=25 UnwindBegin
+  b11.0 expr=25 UnwindBegin
+  b13.6 expr=28 r83 std:std.sync.Shared.new_mutex#4dc9dc3b(take r82)
+  b13.7 expr=28 s12=r83
+  b13.8 expr=28 r119 dataloader:dataloader.bind#2b4af60f()
+  b13.9 expr=28 s16=r119
+  b13.11 expr=36 r121=s1/0
+  b14.1 expr=39 s25=r124
+  b15.1 expr=38 s25=r123
+  b17.1 expr=33 r130 cli:cli.probe#e42afc60(r125,s12/0,s16/0,s12/0,s12/0)
+  b18.0 expr=33 UnwindBegin
+  b20.2 expr=28 s13=r132
+  b20.5 expr=28 r135=s13/0
+  b21.4 expr=28 s14=r141
+  b21.6 expr=28 r143=s14/0
+  b22.1 expr=28 s26=r145
+  b23.0 expr=28 r146=s14/0
+  b23.1 expr=28 s27=r146
+  b24.1 expr=28 s27=r147
+  b26.1 expr=28 r149=s13/0
+  b26.5 expr=28 s15=r152
+  b26.7 expr=28 r154=s14/0
+  b27.1 expr=28 r158=s13/0
+  b27.5 expr=28 s28=r161
+  b28.0 expr=28 r162=s13/0
+  b28.1 expr=28 s28=r162
+  b29.3 expr=28 s26=r163
+  b30.0 expr=33 UnwindEnd
+  b31.2 expr=19 s7=r168
+  b31.5 expr=19 r171=s7/0
+  b32.4 expr=19 s8=r177
+  b32.6 expr=19 r179=s8/0
+  b33.1 expr=19 s29=r181
+  b34.0 expr=19 r182=s8/0
+  b34.1 expr=19 s30=r182
+  b35.1 expr=19 s30=r183
+  b37.1 expr=19 r185=s7/0
+  b37.5 expr=19 s9=r188
+  b37.7 expr=19 r190=s8/0
+  b38.1 expr=19 r194=s7/0
+  b38.5 expr=19 s31=r197
+  b39.0 expr=19 r198=s7/0
+  b39.1 expr=19 s31=r198
+  b40.3 expr=19 s29=r199
+  b41.0 expr=25 UnwindEnd
+  b42.0 expr=16 r203=s4/0
+  b42.3 expr=16 s36=r204
+  b42.4 expr=16 r205 std:std.tasks.PoolTasks#ae5ff140(s36/0)
+  b43.0 expr=25 UnwindEnd
+  b44.0 expr=16 r209 std:std.tasks.PoolTasks#355d2ef6(s2/0)
+  b45.0 expr=25 UnwindEnd
+fn dataloader:dataloader.bind#2b4af60f arena=false ownership=true blocks=1 params=0
+  b0.1 expr=1 r1 std:std.sync.Atomic.new#d97b66dc(take r0)
+fn cli:cli.probe#b8a29541 arena=false ownership=true blocks=83 params=6
+  s0 val scalar 
+  s1 read struct:1: linear 
+  s2 read struct:2: 
+  s3 read struct:4: 
+  s4 read struct:1: linear 
+  s5 read struct:1: linear 
+  s6 local enum:5: 
+  s7 local enum:7: 
+  s8 local struct:15: 
+  s9 temp enum:7: 
+  s10 local str 
+  s11 local str 
+  s12 local str 
+  s13 local struct:16: 
+  s14 local enum:7: 
+  s15 local struct:8: 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local scalar 
+  s22 local scalar 
+  s23 local str 
+  s24 temp scalar 
+  s25 temp enum:7: 
+  s26 temp str 
+  s27 temp other 
+  s28 temp other 
+  s29 temp other 
+  s30 temp other 
+  s31 temp other 
+  s32 temp other 
+  s33 temp other 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp other 
+  s38 temp other 
+  s39 temp struct:18: 
+  s40 temp slice view 
+  s41 temp struct:19: 
+  s42 temp struct:19: 
+  s43 temp enum:11: 
+  s44 temp enum:7: 
+  s45 temp enum:7: 
+  b0.5 expr=3 s38=r188
+  b0.13 expr=10 r6=s0/0
+  b1.1 expr=13 s24=r9
+  b2.1 expr=12 s24=r8
+  b4.1 expr=2 s39=r4
+  b4.2 expr=2 r185 cli:cli.summarise#55ac637e(s39/0,r10,s2/0,s3/0,s4/0,s5/0)
+  b5.2 expr=1 s25=r13
+  b6.1 expr=2 s6=r12
+  b7.0 expr=1 r14=s6/0
+  b7.2 expr=1 s25=r15
+  b8.1 expr=1 s7=r16
+  b8.2 expr=15 r17 cli:cli.Audit.Here#8e967247(s1/0)
+  b8.3 expr=15 s8=r17
+  b8.4 expr=19 r18=s7/0
+  b8.5 expr=19 s9=r18
+  b8.6 expr=18 r22=s9/0
+  b9.1 expr=20 s26=r19
+  b10.1 expr=21 s26=r20
+  b11.1 expr=22 s26=r21
+  b13.0 expr=18 r23=s9/1
+  b16.1 expr=18 s10=r24
+  b16.3 expr=28 s11=r25
+  b16.4 expr=31 r26=s0/0
+  b16.5 expr=30 r28 std:std.Show_for_u64#0c737556(r26,mut s11/0)
+  b16.9 expr=36 r33 std:std.Show_for_str#393b2e2c(s10/0,mut s11/0)
+  b16.14 expr=43 r36=s8/1
+  b16.15 expr=42 r38 std:std.Show_for_u64#0c737556(r36,mut s11/0)
+  b16.19 expr=50 r41=s8/1
+  b16.20 expr=49 r43 std:std.Show_for_u64#0c737556(r41,mut s11/0)
+  b16.24 expr=57 r46=s8/1
+  b16.25 expr=56 r48 std:std.Show_for_u64#0c737556(r46,mut s11/0)
+  b16.30 expr=29 s12=r51
+  b16.31 expr=27 r52=s12/0
+  b16.35 expr=25 s40=r53
+  b16.36 expr=25 r186 std:std.sys.SystemStdio#6e445238(s40/0)
+  b17.2 expr=25 s27=r54
+  b18.3 expr=25 s13=r55
+  b21.2 expr=68 r59=s0/0
+  b22.1 expr=136 r128=s0/0
+  b23.1 expr=71 s14=r61
+  b26.0 expr=79 r63=s15/1
+  b27.1 expr=92 s29=r77
+  b28.1 expr=76 s28=r74
+  b30.1 expr=83 r68=s8/1
+  b32.1 expr=87 r71=s8/1
+  b34.1 expr=76 s28=r73
+  b38.2 expr=94 s16=r79
+  b38.4 expr=95 s17=r80
+  b38.5 expr=94 r81=s16/0
+  b38.6 expr=93 s18=r81
+  b39.0 expr=93 r82=s18/0
+  b39.1 expr=93 r83=s17/0
+  b40.1 expr=93 r86=s18/0
+  b40.3 expr=93 s19=r87
+  b40.4 expr=93 r89=s18/0
+  b40.5 expr=93 s21=r89
+  b40.6 expr=93 r123=s21/0
+  b40.7 expr=93 s20=r123
+  b41.2 expr=93 s31=r124
+  b42.0 expr=93 r88=s19/0
+  b42.1 expr=93 s18=r88
+  b43.1 expr=98 r91=s20/0
+  b43.3 expr=97 s22=r92
+  b43.5 expr=107 s23=r93
+  b43.6 expr=112 r94=s22/0
+  b43.7 expr=111 r95 cli:cli.name#70fd5dc4(r94)
+  b43.9 expr=109 s41=r95
+  b43.10 expr=109 r98 std:std.Show_for_str#393b2e2c(s41/1,mut s23/0)
+  b43.15 expr=118 r101=s22/0
+  b43.16 expr=117 r103 std:std.Show_for_u64#0c737556(r101,mut s23/0)
+  b43.21 expr=127 r107=s22/0
+  b43.23 expr=125 r109 cli:cli.name#70fd5dc4(r108)
+  b43.25 expr=123 s42=r109
+  b43.26 expr=123 r112 std:std.Show_for_str#393b2e2c(s42/1,mut s23/0)
+  b43.30 expr=104 r115=s20/0
+  b43.31 expr=104 r116=s15/2
+  b43.32 expr=101 s43=r114
+  b43.33 expr=101 r117 std:std.Eq_for_Result#523c2acf(s15/2,s43/0)
+  b44.1 expr=133 s30=r120
+  b48.1 expr=93 s37=r125
+  b49.1 expr=70 s15=r187
+  b51.2 expr=165 s45=r152
+  b51.3 expr=165 r154 std:std.Eq_for_Result#ef74f148(s7/0,s45/0)
+  b52.3 expr=142 s44=r132
+  b52.4 expr=142 r134 std:std.Eq_for_Result#ef74f148(s7/0,s44/0)
+  b54.1 expr=161 s33=r149
+  b55.1 expr=139 s32=r146
+  b57.1 expr=148 r137=s8/1
+  b59.1 expr=152 r140=s8/1
+  b61.1 expr=156 r143=s8/1
+  b63.1 expr=139 s32=r145
+  b67.1 expr=138 s36=r150
+  b68.1 expr=179 s35=r166
+  b69.1 expr=163 s34=r163
+  b71.1 expr=170 r157=s8/1
+  b73.1 expr=174 r160=s8/1
+  b75.1 expr=163 s34=r162
+  b79.1 expr=162 s36=r167
+  b80.1 expr=134 s37=r168
+fn cli:cli.probe#e42afc60 arena=false ownership=true blocks=83 params=5
+  s0 val scalar 
+  s1 read struct:1: linear 
+  s2 read struct:2: 
+  s3 read struct:1: linear 
+  s4 read struct:1: linear 
+  s5 local enum:4: 
+  s6 local enum:6: 
+  s7 local struct:14: 
+  s8 temp enum:6: 
+  s9 local str 
+  s10 local str 
+  s11 local str 
+  s12 local struct:15: 
+  s13 local enum:6: 
+  s14 local struct:7: 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local scalar 
+  s22 local str 
+  s23 temp scalar 
+  s24 temp enum:6: 
+  s25 temp str 
+  s26 temp other 
+  s27 temp other 
+  s28 temp other 
+  s29 temp other 
+  s30 temp other 
+  s31 temp other 
+  s32 temp other 
+  s33 temp other 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp other 
+  s38 temp struct:17: 
+  s39 temp slice view 
+  s40 temp struct:18: 
+  s41 temp struct:18: 
+  s42 temp enum:10: 
+  s43 temp enum:6: 
+  s44 temp enum:6: 
+  b0.5 expr=3 s37=r188
+  b0.13 expr=10 r6=s0/0
+  b1.1 expr=13 s23=r9
+  b2.1 expr=12 s23=r8
+  b4.1 expr=2 s38=r4
+  b4.2 expr=2 r185 cli:cli.summarise#364d2d39(s38/0,r10,s2/0,s3/0,s4/0)
+  b5.2 expr=1 s24=r13
+  b6.1 expr=2 s5=r12
+  b7.0 expr=1 r14=s5/0
+  b7.2 expr=1 s24=r15
+  b8.1 expr=1 s6=r16
+  b8.2 expr=15 r17 cli:cli.Audit.Here#8e967247(s1/0)
+  b8.3 expr=15 s7=r17
+  b8.4 expr=19 r18=s6/0
+  b8.5 expr=19 s8=r18
+  b8.6 expr=18 r22=s8/0
+  b9.1 expr=20 s25=r19
+  b10.1 expr=21 s25=r20
+  b11.1 expr=22 s25=r21
+  b13.0 expr=18 r23=s8/1
+  b16.1 expr=18 s9=r24
+  b16.3 expr=28 s10=r25
+  b16.4 expr=31 r26=s0/0
+  b16.5 expr=30 r28 std:std.Show_for_u64#0c737556(r26,mut s10/0)
+  b16.9 expr=36 r33 std:std.Show_for_str#393b2e2c(s9/0,mut s10/0)
+  b16.14 expr=43 r36=s7/1
+  b16.15 expr=42 r38 std:std.Show_for_u64#0c737556(r36,mut s10/0)
+  b16.19 expr=50 r41=s7/1
+  b16.20 expr=49 r43 std:std.Show_for_u64#0c737556(r41,mut s10/0)
+  b16.24 expr=57 r46=s7/1
+  b16.25 expr=56 r48 std:std.Show_for_u64#0c737556(r46,mut s10/0)
+  b16.30 expr=29 s11=r51
+  b16.31 expr=27 r52=s11/0
+  b16.35 expr=25 s39=r53
+  b16.36 expr=25 r186 std:std.sys.SystemStdio#6e445238(s39/0)
+  b17.2 expr=25 s26=r54
+  b18.3 expr=25 s12=r55
+  b21.2 expr=68 r59=s0/0
+  b22.1 expr=136 r128=s0/0
+  b23.1 expr=71 s13=r61
+  b26.0 expr=79 r63=s14/1
+  b27.1 expr=92 s28=r77
+  b28.1 expr=76 s27=r74
+  b30.1 expr=83 r68=s7/1
+  b32.1 expr=87 r71=s7/1
+  b34.1 expr=76 s27=r73
+  b38.2 expr=94 s15=r79
+  b38.4 expr=95 s16=r80
+  b38.5 expr=94 r81=s15/0
+  b38.6 expr=93 s17=r81
+  b39.0 expr=93 r82=s17/0
+  b39.1 expr=93 r83=s16/0
+  b40.1 expr=93 r86=s17/0
+  b40.3 expr=93 s18=r87
+  b40.4 expr=93 r89=s17/0
+  b40.5 expr=93 s20=r89
+  b40.6 expr=93 r123=s20/0
+  b40.7 expr=93 s19=r123
+  b41.2 expr=93 s30=r124
+  b42.0 expr=93 r88=s18/0
+  b42.1 expr=93 s17=r88
+  b43.1 expr=98 r91=s19/0
+  b43.3 expr=97 s21=r92
+  b43.5 expr=107 s22=r93
+  b43.6 expr=112 r94=s21/0
+  b43.7 expr=111 r95 cli:cli.name#70fd5dc4(r94)
+  b43.9 expr=109 s40=r95
+  b43.10 expr=109 r98 std:std.Show_for_str#393b2e2c(s40/1,mut s22/0)
+  b43.15 expr=118 r101=s21/0
+  b43.16 expr=117 r103 std:std.Show_for_u64#0c737556(r101,mut s22/0)
+  b43.21 expr=127 r107=s21/0
+  b43.23 expr=125 r109 cli:cli.name#70fd5dc4(r108)
+  b43.25 expr=123 s41=r109
+  b43.26 expr=123 r112 std:std.Show_for_str#393b2e2c(s41/1,mut s22/0)
+  b43.30 expr=104 r115=s19/0
+  b43.31 expr=104 r116=s14/2
+  b43.32 expr=101 s42=r114
+  b43.33 expr=101 r117 std:std.Eq_for_Result#523c2acf(s14/2,s42/0)
+  b44.1 expr=133 s29=r120
+  b48.1 expr=93 s36=r125
+  b49.1 expr=70 s14=r187
+  b51.2 expr=165 s44=r152
+  b51.3 expr=165 r154 std:std.Eq_for_Result#ef74f148(s6/0,s44/0)
+  b52.3 expr=142 s43=r132
+  b52.4 expr=142 r134 std:std.Eq_for_Result#ef74f148(s6/0,s43/0)
+  b54.1 expr=161 s32=r149
+  b55.1 expr=139 s31=r146
+  b57.1 expr=148 r137=s7/1
+  b59.1 expr=152 r140=s7/1
+  b61.1 expr=156 r143=s7/1
+  b63.1 expr=139 s31=r145
+  b67.1 expr=138 s35=r150
+  b68.1 expr=179 s34=r166
+  b69.1 expr=163 s33=r163
+  b71.1 expr=170 r157=s7/1
+  b73.1 expr=174 r160=s7/1
+  b75.1 expr=163 s33=r162
+  b79.1 expr=162 s35=r167
+  b80.1 expr=134 s36=r168
+fn cli:cli.summarise#55ac637e arena=false ownership=true blocks=3 params=6
+  s0 read struct:11: 
+  s1 val scalar 
+  s2 read struct:12: 
+  s3 read struct:14: 
+  s4 read struct:15: linear 
+  s5 read struct:15: linear 
+  s6 temp struct:16: 
+  b0.3 expr=4 r3=s1/0
+  b0.5 expr=1 s6=r4
+  b0.6 expr=1 r8 cli:cli.grouped_pair#4f87c98f(s0/0,s6/0,s2/0,s3/0,s4/0,s5/0)
+fn cli:cli.Audit.Here#8e967247 arena=false ownership=true blocks=22 params=1
+  s0 read struct:2: linear 
+  s1 local struct:1: 
+  s2 temp view view 
+  s3 local view view 
+  s4 local other 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local struct:8: 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local struct:1: 
+  s13 temp struct:1: 
+  s14 temp scalar 
+  s15 temp struct:1: 
+  s16 temp view view 
+  b0.1 expr=40 s2=r1
+  b2.1 expr=40 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=40 r7=s2/0
+  b2.3 expr=40 s16=r7
+  b2.4 expr=40 r8=s16/2
+  b2.7 expr=40 s3=r10
+  b2.8 expr=40 r11=s3/0
+  b2.9 expr=40 r12 std:std.sync.mutex_addrs_id#c2a79473(s3/2)
+  b2.11 expr=40 s4=r12
+  b2.12 expr=40 r48=s4/1
+  b2.13 expr=40 s5=r48
+  b2.14 expr=40 r49=s4/1
+  b2.15 expr=40 s6=r49
+  b2.16 expr=40 r50=s4/1
+  b2.17 expr=40 s7=r50
+  b2.18 expr=40 r51=s4/1
+  b2.19 expr=40 s8=r51
+  b3.0 expr=40 r14=s5/0
+  b3.1 expr=40 r15=s6/0
+  b3.2 expr=40 r16=s8/0
+  b3.4 expr=40 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=40 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=40 s9=r23
+  b3.7 expr=40 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=40 s10=r24
+  b3.10 expr=40 r26=s10/0
+  b4.1 expr=40 s14=r34
+  b5.1 expr=40 r30=s5/0
+  b5.2 expr=40 r31=s6/0
+  b5.3 expr=40 r32=s10/0
+  b5.4 expr=40 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=40 s14=r33
+  b7.1 expr=40 s11=r35
+  b7.2 expr=40 r39=s7/0
+  b7.4 expr=40 s12=r40
+  b9.0 expr=40 UnwindBegin
+  b11.0 expr=40 UnwindBegin
+  b13.0 expr=40 UnwindBegin
+  b14.0 expr=40 s13=r46
+  b15.0 expr=40 r62=s7/0
+  b16.0 expr=40 UnwindEnd
+  b17.0 expr=40 r75=s11/0
+  b17.1 expr=40 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=40 UnwindEnd
+  b19.0 expr=40 r91=s5/0
+  b19.1 expr=40 r92=s6/0
+  b19.2 expr=40 r93=s8/0
+  b19.3 expr=40 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=40 UnwindEnd
+  b21.0 expr=43 r99=s12/0
+  b21.1 expr=40 s15=r99
+fn cli:cli.name#70fd5dc4 arena=false ownership=true blocks=1 params=1
+  s0 val scalar 
+  s1 local str 
+  b0.1 expr=2 s1=r0
+  b0.2 expr=5 r1=s0/0
+  b0.3 expr=4 r3 std:std.Show_for_u64#0c737556(r1,mut s1/0)
+fn cli:cli.summarise#364d2d39 arena=false ownership=true blocks=3 params=5
+  s0 read struct:11: 
+  s1 val scalar 
+  s2 read struct:12: 
+  s3 read struct:14: linear 
+  s4 read struct:14: linear 
+  s5 temp struct:15: 
+  b0.3 expr=4 r3=s1/0
+  b0.5 expr=1 s5=r4
+  b0.6 expr=1 r8 cli:cli.grouped_pair#72f82c12(s0/0,s5/0,s2/0,s3/0,s4/0)
+fn std:std.rt.fibers_active#0e2160cc arena=false ownership=true blocks=5 params=0
+  s0 local scalar 
+  s1 temp other 
+  s2 temp closure view 
+  b1.1 expr=7 s1=r4
+  b4.1 expr=11 r6 closure std:std.rt.fibers_active#7d25fbd4()
+  b4.2 expr=9 s2=r6
+  b4.3 expr=9 r7 std:std.tasks.fiber_spawn#8a2ef096(s2/0)
+  b4.4 expr=9 s0=r7
+  b4.5 expr=14 r8=s0/0
+  b4.6 expr=13 r9 std:std.tasks.fiber_join#d4f8ef59(r8)
+  b4.8 expr=16 r11=s0/0
+fn cli:cli.grouped_pair#4f87c98f arena=false ownership=true blocks=92 params=6
+  s0 read struct:11: 
+  s1 read struct:12: 
+  s2 read struct:13: 
+  s3 read struct:15: 
+  s4 read struct:16: linear 
+  s5 read struct:16: linear 
+  s6 local scalar 
+  s7 local struct:17: 
+  s8 local scalar 
+  s9 local struct:2: 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local struct:27: 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local scalar 
+  s22 local scalar 
+  s23 local scalar 
+  s24 local scalar 
+  s25 local scalar 
+  s26 local enum:28: 
+  s27 temp enum:28: 
+  s28 local struct:27: 
+  s29 local scalar 
+  s30 local scalar 
+  s31 local scalar 
+  s32 local scalar 
+  s33 local enum:28: 
+  s34 local enum:28: 
+  s35 local enum:5: 
+  s36 local enum:28: 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp other 
+  s45 temp other 
+  s46 temp other 
+  s47 temp other 
+  s48 temp other 
+  s49 temp other 
+  s50 temp other 
+  s51 temp other 
+  s52 temp other 
+  s53 temp other 
+  s54 temp scalar 
+  s55 temp scalar 
+  s56 temp other 
+  s57 temp struct:27: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=5 s37=r2
+  b4.2 expr=8 r5=s1/1
+  b5.1 expr=14 s38=r9
+  b8.1 expr=17 r11=s0/1
+  b8.3 expr=19 r13=s1/1
+  b9.1 expr=24 s39=r17
+  b12.1 expr=26 r20 std:std.Vec.is_empty#2879515d(s0/0)
+  b13.1 expr=30 s40=r22
+  b14.1 expr=29 s56=r220
+  b16.1 expr=33 r27=s1/1
+  b16.3 expr=36 r25=s1/1
+  b17.1 expr=47 s41=r34
+  b20.1 expr=49 r36 dataloader:dataloader.fresh#8bc0791f()
+  b20.2 expr=49 s7=r36
+  b20.3 expr=51 r37=s1/1
+  b20.4 expr=51 s8=r37
+  b20.5 expr=55 r38=s0/1
+  b20.7 expr=54 r40 std:std.Vec.with_capacity#a14f3c21(r39)
+  b20.8 expr=54 s9=r40
+  b20.10 expr=58 s10=r41
+  b21.0 expr=64 r42=s0/1
+  b21.2 expr=63 r44=s10/0
+  b22.1 expr=176 s52=r175
+  b23.0 expr=68 r50=s6/0
+  b23.1 expr=70 r46=s0/1
+  b23.3 expr=72 r48=s10/0
+  b25.0 expr=77 r57=s15/0
+  b25.1 expr=77 r58=s13/0
+  b26.1 expr=77 r61=s15/0
+  b26.3 expr=77 s16=r62
+  b26.4 expr=77 r64=s15/0
+  b26.5 expr=77 s18=r64
+  b26.6 expr=77 r73=s18/0
+  b26.7 expr=77 s17=r73
+  b27.1 expr=77 s42=r74
+  b28.0 expr=77 r63=s16/0
+  b28.1 expr=77 s15=r63
+  b29.0 expr=86 r65=s10/0
+  b29.1 expr=87 r66=s17/0
+  b29.3 expr=83 r68=s0/1
+  b30.1 expr=89 r76=s11/0
+  b30.2 expr=89 s19=r76
+  b31.1 expr=94 r78=s19/0
+  b32.1 expr=158 s49=r139
+  b33.0 expr=99 r80=s11/0
+  b33.1 expr=99 s20=r80
+  b33.3 expr=98 s21=r81
+  b33.4 expr=98 r82=s21/0
+  b33.5 expr=97 s22=r82
+  b35.0 expr=97 r83=s22/0
+  b35.1 expr=97 r84=s20/0
+  b36.1 expr=97 r87=s22/0
+  b36.3 expr=97 s23=r88
+  b36.4 expr=97 r90=s22/0
+  b36.5 expr=97 s25=r90
+  b36.6 expr=97 r125=s25/0
+  b36.7 expr=97 s24=r125
+  b37.1 expr=97 s46=r126
+  b38.0 expr=97 r89=s23/0
+  b38.1 expr=97 s22=r89
+  b40.0 expr=105 r91=s24/0
+  b40.1 expr=105 r92=s12/2
+  b40.2 expr=102 r94 cli:cli.runnable#ba3c1a3e(s12/2,s7/0)
+  b41.1 expr=141 s45=r122
+  b42.0 expr=111 r97=s24/0
+  b42.1 expr=111 r98=s12/2
+  b42.4 expr=108 r99 std:std.mem.replace#c262ab4f(mut s12/2,take r96)
+  b42.5 expr=108 s26=r99
+  b42.6 expr=118 r100=s24/0
+  b42.8 expr=120 r213 cli:cli.step_pair#c38ba9a1(take r101,mut s7/0,mut s8/0,s2/0,s3/0,s4/0,s5/0)
+  b44.1 expr=116 r106=s12/1
+  b44.4 expr=125 r108 std:std.tasks.scope_cancelled#4c8b848f()
+  b46.1 expr=128 s43=r110
+  b49.1 expr=131 r112=s12/1
+  b49.2 expr=133 r113=s24/0
+  b49.3 expr=131 r114=s12/2
+  b49.4 expr=131 s27=r114
+  b49.5 expr=130 r115=s27/0
+  b50.1 expr=139 s44=r120
+  b51.1 expr=137 r117=s19/0
+  b51.3 expr=134 s19=r118
+  b51.5 expr=134 s44=r119
+  b56.2 expr=145 r129=s19/0
+  b57.1 expr=156 s48=r137
+  b58.0 expr=148 r132 cli:cli.Users.Policy#a43d0396(mut s7/0,s2/0,s3/0,s4/0,s5/0)
+  b58.1 expr=152 r133 std:std.tasks.scope_cancelled#4c8b848f()
+  b60.1 expr=155 s47=r135
+  b63.1 expr=151 s48=r136
+  b65.2 expr=161 s28=r141
+  b65.3 expr=160 r142=s28/1
+  b65.5 expr=160 s30=r143
+  b65.8 expr=161 s31=r145
+  b65.9 expr=160 s29=r144
+  b66.0 expr=160 r150=s29/0
+  b66.1 expr=160 r151=s30/0
+  b67.1 expr=160 r154=s29/0
+  b67.3 expr=160 s32=r155
+  b67.4 expr=160 r156=s28/1
+  b67.5 expr=160 r157=s29/0
+  b67.7 expr=160 r159=s32/0
+  b67.8 expr=160 s31=r159
+  b67.9 expr=160 s34=r158
+  b67.11 expr=160 s33=r168
+  b68.1 expr=160 s51=r169
+  b69.0 expr=160 r160=s32/0
+  b69.1 expr=160 s29=r160
+  b70.1 expr=165 s36=r161
+  b71.1 expr=169 s50=r165
+  b72.3 expr=166 s50=r164
+  b73.1 expr=163 s35=r219
+  b77.0 expr=160 UnwindBegin
+  b78.0 expr=173 r171=s10/0
+  b78.1 expr=174 r172=s11/0
+  b78.3 expr=170 s10=r173
+  b79.1 expr=179 r177 std:std.tasks.scope_cancelled#4c8b848f()
+  b80.1 expr=182 s53=r179
+  b84.1 expr=161 r183=s31/0
+  b84.2 expr=161 s57=r182
+  b85.0 expr=160 UnwindEnd
+  b86.0 expr=32 s54=r26
+  b87.0 expr=32 s54=r27
+  b88.1 expr=32 s6=r28
+  b88.3 expr=42 r30=s6/0
+  b89.0 expr=67 s55=r49
+  b90.0 expr=67 s55=r50
+  b91.1 expr=67 s11=r51
+  b91.2 expr=75 r52=s11/0
+  b91.3 expr=74 r53 std:std.Vec.with_capacity#b323964b(r52)
+  b91.4 expr=74 s12=r53
+  b91.5 expr=79 r54=s11/0
+  b91.6 expr=79 s13=r54
+  b91.8 expr=78 s14=r55
+  b91.9 expr=78 r56=s14/0
+  b91.10 expr=77 s15=r56
+fn cli:cli.Eq_for_UserError#992c674d arena=false ownership=true blocks=1 params=2
+  s0 val enum:1: 
+  s1 val enum:1: 
+  s2 local enum:1: 
+  s3 local scalar 
+  s4 local enum:1: 
+  s5 local scalar 
+  s6 temp scalar 
+  s7 temp scalar 
+  b0.0 expr=2 r0=s0/0
+  b0.1 expr=2 s2=r0
+  b0.2 expr=1 r5=s2/0
+  b0.4 expr=? s6=r19
+  b0.6 expr=1 s3=r6
+  b0.7 expr=9 r7=s1/0
+  b0.8 expr=9 s4=r7
+  b0.9 expr=8 r12=s4/0
+  b0.11 expr=? s7=r20
+  b0.13 expr=8 s5=r13
+  b0.14 expr=15 r14=s3/0
+  b0.15 expr=16 r15=s5/0
+fn dataloader:dataloader.Eq_for_Stopped#c442a614 arena=false ownership=true blocks=15 params=2
+  s0 read enum:1: 
+  s1 read enum:1: 
+  s2 local enum:1: 
+  s3 local scalar 
+  s4 local enum:1: 
+  s5 local scalar 
+  s6 local enum:1: 
+  s7 local enum:2: 
+  s8 local enum:1: 
+  s9 local enum:2: 
+  s10 temp scalar 
+  s11 temp scalar 
+  s12 temp other 
+  s13 temp other 
+  s14 temp other 
+  b0.0 expr=2 r0=s0/0
+  b0.1 expr=2 s2=r0
+  b0.2 expr=1 r3=s2/0
+  b0.4 expr=? s10=r35
+  b0.6 expr=1 s3=r4
+  b0.7 expr=7 r5=s1/0
+  b0.8 expr=7 s4=r5
+  b0.9 expr=6 r8=s4/0
+  b0.11 expr=? s11=r36
+  b0.13 expr=6 s5=r9
+  b0.14 expr=12 r10=s3/0
+  b0.15 expr=13 r11=s5/0
+  b1.0 expr=16 r14=s0/0
+  b1.1 expr=16 s6=r14
+  b1.2 expr=15 r23=s6/0
+  b2.1 expr=14 s14=r13
+  b4.0 expr=18 r15=s1/0
+  b4.1 expr=18 s8=r15
+  b4.2 expr=17 r20=s8/0
+  b5.0 expr=19 r33=s7/0
+  b5.1 expr=19 r34=s9/0
+  b5.2 expr=19 r18 dataloader:dataloader.Eq_for_Limit#191646a2(r33,r34)
+  b5.3 expr=19 s12=r18
+  b6.1 expr=22 s12=r19
+  b7.1 expr=17 s9=r31
+  b9.1 expr=17 s13=r21
+  b10.1 expr=23 s13=r22
+  b11.1 expr=15 s7=r32
+  b13.1 expr=15 s14=r24
+fn cli:cli.grouped_pair#72f82c12 arena=false ownership=true blocks=92 params=5
+  s0 read struct:11: 
+  s1 read struct:12: 
+  s2 read struct:13: 
+  s3 read struct:15: linear 
+  s4 read struct:15: linear 
+  s5 local scalar 
+  s6 local struct:16: 
+  s7 local scalar 
+  s8 local struct:2: 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local struct:26: 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local scalar 
+  s22 local scalar 
+  s23 local scalar 
+  s24 local scalar 
+  s25 local enum:27: 
+  s26 temp enum:27: 
+  s27 local struct:26: 
+  s28 local scalar 
+  s29 local scalar 
+  s30 local scalar 
+  s31 local scalar 
+  s32 local enum:27: 
+  s33 local enum:27: 
+  s34 local enum:5: 
+  s35 local enum:27: 
+  s36 temp other 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp other 
+  s45 temp other 
+  s46 temp other 
+  s47 temp other 
+  s48 temp other 
+  s49 temp other 
+  s50 temp other 
+  s51 temp other 
+  s52 temp other 
+  s53 temp scalar 
+  s54 temp scalar 
+  s55 temp other 
+  s56 temp struct:26: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=5 s36=r2
+  b4.2 expr=8 r5=s1/1
+  b5.1 expr=14 s37=r9
+  b8.1 expr=17 r11=s0/1
+  b8.3 expr=19 r13=s1/1
+  b9.1 expr=24 s38=r17
+  b12.1 expr=26 r20 std:std.Vec.is_empty#2879515d(s0/0)
+  b13.1 expr=30 s39=r22
+  b14.1 expr=29 s55=r220
+  b16.1 expr=33 r27=s1/1
+  b16.3 expr=36 r25=s1/1
+  b17.1 expr=47 s40=r34
+  b20.1 expr=49 r36 dataloader:dataloader.fresh#8bc0791f()
+  b20.2 expr=49 s6=r36
+  b20.3 expr=51 r37=s1/1
+  b20.4 expr=51 s7=r37
+  b20.5 expr=55 r38=s0/1
+  b20.7 expr=54 r40 std:std.Vec.with_capacity#a14f3c21(r39)
+  b20.8 expr=54 s8=r40
+  b20.10 expr=58 s9=r41
+  b21.0 expr=64 r42=s0/1
+  b21.2 expr=63 r44=s9/0
+  b22.1 expr=176 s51=r175
+  b23.0 expr=68 r50=s5/0
+  b23.1 expr=70 r46=s0/1
+  b23.3 expr=72 r48=s9/0
+  b25.0 expr=77 r57=s14/0
+  b25.1 expr=77 r58=s12/0
+  b26.1 expr=77 r61=s14/0
+  b26.3 expr=77 s15=r62
+  b26.4 expr=77 r64=s14/0
+  b26.5 expr=77 s17=r64
+  b26.6 expr=77 r73=s17/0
+  b26.7 expr=77 s16=r73
+  b27.1 expr=77 s41=r74
+  b28.0 expr=77 r63=s15/0
+  b28.1 expr=77 s14=r63
+  b29.0 expr=86 r65=s9/0
+  b29.1 expr=87 r66=s16/0
+  b29.3 expr=83 r68=s0/1
+  b30.1 expr=89 r76=s10/0
+  b30.2 expr=89 s18=r76
+  b31.1 expr=94 r78=s18/0
+  b32.1 expr=158 s48=r139
+  b33.0 expr=99 r80=s10/0
+  b33.1 expr=99 s19=r80
+  b33.3 expr=98 s20=r81
+  b33.4 expr=98 r82=s20/0
+  b33.5 expr=97 s21=r82
+  b35.0 expr=97 r83=s21/0
+  b35.1 expr=97 r84=s19/0
+  b36.1 expr=97 r87=s21/0
+  b36.3 expr=97 s22=r88
+  b36.4 expr=97 r90=s21/0
+  b36.5 expr=97 s24=r90
+  b36.6 expr=97 r125=s24/0
+  b36.7 expr=97 s23=r125
+  b37.1 expr=97 s45=r126
+  b38.0 expr=97 r89=s22/0
+  b38.1 expr=97 s21=r89
+  b40.0 expr=105 r91=s23/0
+  b40.1 expr=105 r92=s11/2
+  b40.2 expr=102 r94 cli:cli.runnable#ba3c1a3e(s11/2,s6/0)
+  b41.1 expr=141 s44=r122
+  b42.0 expr=111 r97=s23/0
+  b42.1 expr=111 r98=s11/2
+  b42.4 expr=108 r99 std:std.mem.replace#c262ab4f(mut s11/2,take r96)
+  b42.5 expr=108 s25=r99
+  b42.6 expr=118 r100=s23/0
+  b42.8 expr=120 r213 cli:cli.step_pair#3eec58e2(take r101,mut s6/0,mut s7/0,s2/0,s3/0,s4/0)
+  b44.1 expr=116 r106=s11/1
+  b44.4 expr=125 r108 std:std.tasks.scope_cancelled#4c8b848f()
+  b46.1 expr=128 s42=r110
+  b49.1 expr=131 r112=s11/1
+  b49.2 expr=133 r113=s23/0
+  b49.3 expr=131 r114=s11/2
+  b49.4 expr=131 s26=r114
+  b49.5 expr=130 r115=s26/0
+  b50.1 expr=139 s43=r120
+  b51.1 expr=137 r117=s18/0
+  b51.3 expr=134 s18=r118
+  b51.5 expr=134 s43=r119
+  b56.2 expr=145 r129=s18/0
+  b57.1 expr=156 s47=r137
+  b58.0 expr=148 r132 cli:cli.Users.Policy#c56cce85(mut s6/0,s2/0,s3/0,s4/0)
+  b58.1 expr=152 r133 std:std.tasks.scope_cancelled#4c8b848f()
+  b60.1 expr=155 s46=r135
+  b63.1 expr=151 s47=r136
+  b65.2 expr=161 s27=r141
+  b65.3 expr=160 r142=s27/1
+  b65.5 expr=160 s29=r143
+  b65.8 expr=161 s30=r145
+  b65.9 expr=160 s28=r144
+  b66.0 expr=160 r150=s28/0
+  b66.1 expr=160 r151=s29/0
+  b67.1 expr=160 r154=s28/0
+  b67.3 expr=160 s31=r155
+  b67.4 expr=160 r156=s27/1
+  b67.5 expr=160 r157=s28/0
+  b67.7 expr=160 r159=s31/0
+  b67.8 expr=160 s30=r159
+  b67.9 expr=160 s33=r158
+  b67.11 expr=160 s32=r168
+  b68.1 expr=160 s50=r169
+  b69.0 expr=160 r160=s31/0
+  b69.1 expr=160 s28=r160
+  b70.1 expr=165 s35=r161
+  b71.1 expr=169 s49=r165
+  b72.3 expr=166 s49=r164
+  b73.1 expr=163 s34=r219
+  b77.0 expr=160 UnwindBegin
+  b78.0 expr=173 r171=s9/0
+  b78.1 expr=174 r172=s10/0
+  b78.3 expr=170 s9=r173
+  b79.1 expr=179 r177 std:std.tasks.scope_cancelled#4c8b848f()
+  b80.1 expr=182 s52=r179
+  b84.1 expr=161 r183=s30/0
+  b84.2 expr=161 s56=r182
+  b85.0 expr=160 UnwindEnd
+  b86.0 expr=32 s53=r26
+  b87.0 expr=32 s53=r27
+  b88.1 expr=32 s5=r28
+  b88.3 expr=42 r30=s5/0
+  b89.0 expr=67 s54=r49
+  b90.0 expr=67 s54=r50
+  b91.1 expr=67 s10=r51
+  b91.2 expr=75 r52=s10/0
+  b91.3 expr=74 r53 std:std.Vec.with_capacity#b323964b(r52)
+  b91.4 expr=74 s11=r53
+  b91.5 expr=79 r54=s10/0
+  b91.6 expr=79 s12=r54
+  b91.8 expr=78 s13=r55
+  b91.9 expr=78 r56=s13/0
+  b91.10 expr=77 s14=r56
+fn std:std.tasks.fiber_spawn#8a2ef096 arena=false ownership=true blocks=1 params=1
+  s0 read closure view 
+  b0.0 expr=1 r2=s0/0
+  b0.1 expr=1 indirect r2()
+fn std:std.rt.fibers_active#7d25fbd4 arena=false ownership=true blocks=1 params=0
+fn dataloader:dataloader.fresh#8bc0791f arena=false ownership=true blocks=1 params=0
+  s0 temp other 
+  s1 temp other 
+  b0.0 expr=1 r0 std:std.BTreeMap.new#7d042d8d()
+  b0.2 expr=0 s0=r4
+  b0.6 expr=0 s1=r6
+fn cli:cli.runnable#ba3c1a3e arena=false ownership=true blocks=10 params=2
+  s0 read enum:1: 
+  s1 read struct:6: 
+  s2 temp enum:1: 
+  s3 temp scalar 
+  s4 temp other 
+  b0.0 expr=1 r0=s0/0
+  b0.1 expr=1 s2=r0
+  b0.2 expr=0 r6=s2/0
+  b1.1 expr=2 s4=r1
+  b2.0 expr=5 r3=s3/0
+  b2.1 expr=3 r4 dataloader:dataloader.ready#9d4714b9(s1/0,r3)
+  b2.2 expr=3 s4=r4
+  b3.1 expr=6 s4=r5
+  b5.0 expr=0 r9=s2/1
+  b5.1 expr=0 s3=r9
+  b6.0 expr=0 r10=s2/1
+  b6.1 expr=0 s3=r10
+fn cli:cli.step_pair#c38ba9a1 arena=false ownership=true blocks=47 params=7
+  s0 move enum:2: 
+  s1 mut struct:9: 
+  s2 mut scalar 
+  s3 read struct:22: 
+  s4 read struct:24: 
+  s5 read struct:25: linear 
+  s6 read struct:25: linear 
+  s7 local enum:2: 
+  s8 local scalar 
+  s9 local enum:6: 
+  s10 local enum:6: 
+  s11 local enum:6: 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local enum:6: 
+  s16 local enum:6: 
+  s17 local enum:6: 
+  s18 local struct:17: 
+  s19 local str 
+  s20 local str 
+  s21 local [str;2] 
+  s22 local enum:6: 
+  s23 local enum:6: 
+  s24 local enum:6: 
+  s25 local scalar 
+  s26 local scalar 
+  s27 local [str;2] 
+  s28 local enum:6: 
+  s29 local enum:6: 
+  s30 local enum:6: 
+  s31 local struct:17: 
+  s32 local str 
+  s33 local enum:5: 
+  s34 temp other 
+  s35 temp scalar 
+  s36 temp other 
+  s37 temp struct:17: 
+  s38 temp scalar 
+  s39 temp other 
+  s40 temp struct:17: 
+  s41 temp enum:2: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=5 s34=r2
+  b4.2 expr=8 s7=r4
+  b4.3 expr=6 r100=s7/0
+  b5.0 expr=14 r5=s8/0
+  b5.1 expr=12 r117 cli:cli.Users.Policy#ec74a6e6(r5,mut s1/0,mut s2/0,s3/0,s4/0,s5/0,s6/0)
+  b6.1 expr=12 s35=r8
+  b7.1 expr=12 s9=r9
+  b8.1 expr=12 s10=r10
+  b9.0 expr=10 r14=s10/0
+  b9.1 expr=10 s11=r14
+  b10.0 expr=20 r11=s11/0
+  b11.1 expr=10 s12=r15
+  b11.3 expr=24 r17=s12/0
+  b12.1 expr=29 s36=r21
+  b15.1 expr=31 r23=s8/0
+  b15.2 expr=32 r24=s12/0
+  b15.4 expr=30 s41=r25
+  b16.0 expr=39 r27=s14/0
+  b16.1 expr=36 r120 cli:cli.Users.Policy#bb4f521e(s1/0,r27,s3/0,s4/0,s5/0,s6/0)
+  b17.1 expr=36 s37=r28
+  b18.1 expr=36 s15=r29
+  b19.1 expr=36 s16=r30
+  b20.0 expr=34 r34=s16/0
+  b20.1 expr=34 s17=r34
+  b21.0 expr=43 r31=s17/0
+  b22.1 expr=34 s18=r35
+  b22.3 expr=46 s19=r36
+  b22.4 expr=49 r37=s13/0
+  b22.5 expr=48 r39 std:std.Show_for_u64#0c737556(r37,mut s19/0)
+  b22.10 expr=47 s20=r42
+  b22.11 expr=57 r43=s18/1
+  b22.15 expr=56 s21=r45
+  b22.17 expr=67 r47=s13/0
+  b22.19 expr=64 r122 cli:cli.Users.Policy#ec74a6e6(r48,mut s1/0,mut s2/0,s3/0,s4/0,s5/0,s6/0)
+  b23.1 expr=64 s38=r51
+  b24.2 expr=64 s22=r52
+  b25.1 expr=64 s23=r53
+  b26.0 expr=62 r57=s23/0
+  b26.1 expr=62 s24=r57
+  b27.0 expr=74 r54=s24/0
+  b28.1 expr=62 s25=r58
+  b28.3 expr=78 r60=s25/0
+  b29.1 expr=83 s39=r64
+  b32.1 expr=86 r66=s25/0
+  b32.4 expr=84 s41=r68
+  b33.0 expr=93 r70=s26/0
+  b33.1 expr=90 r125 cli:cli.Users.Policy#bb4f521e(s1/0,r70,s3/0,s4/0,s5/0,s6/0)
+  b34.1 expr=90 s40=r71
+  b35.2 expr=90 s28=r72
+  b36.1 expr=90 s29=r73
+  b37.0 expr=88 r77=s29/0
+  b37.1 expr=88 s30=r77
+  b38.0 expr=97 r74=s30/0
+  b39.1 expr=88 s31=r78
+  b39.3 expr=101 s32=r79
+  b39.5 expr=104 r81=s27/1
+  b39.6 expr=103 r83 std:std.Show_for_str#393b2e2c(s27/1,mut s32/0)
+  b39.11 expr=112 r87=s27/1
+  b39.12 expr=111 r89 std:std.Show_for_str#393b2e2c(s27/1,mut s32/0)
+  b39.17 expr=120 r92=s31/1
+  b39.18 expr=119 r94 std:std.Show_for_str#393b2e2c(s31/1,mut s32/0)
+  b39.23 expr=98 s41=r97
+  b40.2 expr=124 s41=r99
+  b41.0 expr=6 r101=s7/1
+  b41.1 expr=6 s8=r101
+  b42.0 expr=6 r102=s7/1
+  b42.1 expr=6 s13=r102
+  b42.2 expr=6 r103=s7/1
+  b42.3 expr=6 s14=r103
+  b43.0 expr=6 r104=s7/1
+  b43.1 expr=6 s26=r104
+  b43.2 expr=6 r105=s7/1
+  b43.3 expr=6 s27=r105
+  b44.0 expr=6 r106=s7/1
+  b44.1 expr=6 s33=r106
+fn cli:cli.Users.Policy#a43d0396 arena=false ownership=true blocks=1 params=5
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: 
+  s3 read struct:20: linear 
+  s4 read struct:20: linear 
+  b0.0 expr=45 r1 cli:cli.Users.Live#a513f480(mut s0/0,s1/0,s2/0,s3/0)
+fn dataloader:dataloader.Eq_for_Limit#191646a2 arena=false ownership=true blocks=1 params=2
+  s0 val enum:1: 
+  s1 val enum:1: 
+  s2 local enum:1: 
+  s3 local scalar 
+  s4 local enum:1: 
+  s5 local scalar 
+  s6 temp scalar 
+  s7 temp scalar 
+  b0.0 expr=2 r0=s0/0
+  b0.1 expr=2 s2=r0
+  b0.2 expr=1 r5=s2/0
+  b0.4 expr=? s6=r19
+  b0.6 expr=1 s3=r6
+  b0.7 expr=9 r7=s1/0
+  b0.8 expr=9 s4=r7
+  b0.9 expr=8 r12=s4/0
+  b0.11 expr=? s7=r20
+  b0.13 expr=8 s5=r13
+  b0.14 expr=15 r14=s3/0
+  b0.15 expr=16 r15=s5/0
+fn cli:cli.step_pair#3eec58e2 arena=false ownership=true blocks=47 params=6
+  s0 move enum:2: 
+  s1 mut struct:9: 
+  s2 mut scalar 
+  s3 read struct:22: 
+  s4 read struct:24: linear 
+  s5 read struct:24: linear 
+  s6 local enum:2: 
+  s7 local scalar 
+  s8 local enum:6: 
+  s9 local enum:6: 
+  s10 local enum:6: 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local enum:6: 
+  s15 local enum:6: 
+  s16 local enum:6: 
+  s17 local struct:17: 
+  s18 local str 
+  s19 local str 
+  s20 local [str;2] 
+  s21 local enum:6: 
+  s22 local enum:6: 
+  s23 local enum:6: 
+  s24 local scalar 
+  s25 local scalar 
+  s26 local [str;2] 
+  s27 local enum:6: 
+  s28 local enum:6: 
+  s29 local enum:6: 
+  s30 local struct:17: 
+  s31 local str 
+  s32 local enum:5: 
+  s33 temp other 
+  s34 temp scalar 
+  s35 temp other 
+  s36 temp struct:17: 
+  s37 temp scalar 
+  s38 temp other 
+  s39 temp struct:17: 
+  s40 temp enum:2: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=5 s33=r2
+  b4.2 expr=8 s6=r4
+  b4.3 expr=6 r100=s6/0
+  b5.0 expr=14 r5=s7/0
+  b5.1 expr=12 r117 cli:cli.Users.Policy#a08e26ad(r5,mut s1/0,mut s2/0,s3/0,s4/0,s5/0)
+  b6.1 expr=12 s34=r8
+  b7.1 expr=12 s8=r9
+  b8.1 expr=12 s9=r10
+  b9.0 expr=10 r14=s9/0
+  b9.1 expr=10 s10=r14
+  b10.0 expr=20 r11=s10/0
+  b11.1 expr=10 s11=r15
+  b11.3 expr=24 r17=s11/0
+  b12.1 expr=29 s35=r21
+  b15.1 expr=31 r23=s7/0
+  b15.2 expr=32 r24=s11/0
+  b15.4 expr=30 s40=r25
+  b16.0 expr=39 r27=s13/0
+  b16.1 expr=36 r120 cli:cli.Users.Policy#3567da66(s1/0,r27,s3/0,s4/0,s5/0)
+  b17.1 expr=36 s36=r28
+  b18.1 expr=36 s14=r29
+  b19.1 expr=36 s15=r30
+  b20.0 expr=34 r34=s15/0
+  b20.1 expr=34 s16=r34
+  b21.0 expr=43 r31=s16/0
+  b22.1 expr=34 s17=r35
+  b22.3 expr=46 s18=r36
+  b22.4 expr=49 r37=s12/0
+  b22.5 expr=48 r39 std:std.Show_for_u64#0c737556(r37,mut s18/0)
+  b22.10 expr=47 s19=r42
+  b22.11 expr=57 r43=s17/1
+  b22.15 expr=56 s20=r45
+  b22.17 expr=67 r47=s12/0
+  b22.19 expr=64 r122 cli:cli.Users.Policy#a08e26ad(r48,mut s1/0,mut s2/0,s3/0,s4/0,s5/0)
+  b23.1 expr=64 s37=r51
+  b24.2 expr=64 s21=r52
+  b25.1 expr=64 s22=r53
+  b26.0 expr=62 r57=s22/0
+  b26.1 expr=62 s23=r57
+  b27.0 expr=74 r54=s23/0
+  b28.1 expr=62 s24=r58
+  b28.3 expr=78 r60=s24/0
+  b29.1 expr=83 s38=r64
+  b32.1 expr=86 r66=s24/0
+  b32.4 expr=84 s40=r68
+  b33.0 expr=93 r70=s25/0
+  b33.1 expr=90 r125 cli:cli.Users.Policy#3567da66(s1/0,r70,s3/0,s4/0,s5/0)
+  b34.1 expr=90 s39=r71
+  b35.2 expr=90 s27=r72
+  b36.1 expr=90 s28=r73
+  b37.0 expr=88 r77=s28/0
+  b37.1 expr=88 s29=r77
+  b38.0 expr=97 r74=s29/0
+  b39.1 expr=88 s30=r78
+  b39.3 expr=101 s31=r79
+  b39.5 expr=104 r81=s26/1
+  b39.6 expr=103 r83 std:std.Show_for_str#393b2e2c(s26/1,mut s31/0)
+  b39.11 expr=112 r87=s26/1
+  b39.12 expr=111 r89 std:std.Show_for_str#393b2e2c(s26/1,mut s31/0)
+  b39.17 expr=120 r92=s30/1
+  b39.18 expr=119 r94 std:std.Show_for_str#393b2e2c(s30/1,mut s31/0)
+  b39.23 expr=98 s40=r97
+  b40.2 expr=124 s40=r99
+  b41.0 expr=6 r101=s6/1
+  b41.1 expr=6 s7=r101
+  b42.0 expr=6 r102=s6/1
+  b42.1 expr=6 s12=r102
+  b42.2 expr=6 r103=s6/1
+  b42.3 expr=6 s13=r103
+  b43.0 expr=6 r104=s6/1
+  b43.1 expr=6 s25=r104
+  b43.2 expr=6 r105=s6/1
+  b43.3 expr=6 s26=r105
+  b44.0 expr=6 r106=s6/1
+  b44.1 expr=6 s32=r106
+fn cli:cli.Users.Policy#c56cce85 arena=false ownership=true blocks=1 params=4
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: linear 
+  s3 read struct:19: linear 
+  b0.0 expr=45 r1 cli:cli.Users.Live#3c9c0390(mut s0/0,s1/0,s2/0)
+fn dataloader:dataloader.ready#9d4714b9 arena=false ownership=true blocks=6 params=2
+  s0 read struct:1: 
+  s1 val scalar 
+  s2 temp enum:7: 
+  s3 temp other 
+  b0.0 expr=1 r0=s0/2
+  b0.1 expr=4 r1=s1/0
+  b0.2 expr=1 r2=s0/3
+  b0.3 expr=1 s2=r2
+  b0.4 expr=0 r3=s2/0
+  b1.1 expr=0 s3=r5
+  b2.1 expr=0 s3=r4
+fn cli:cli.Users.Policy#ec74a6e6 arena=false ownership=true blocks=7 params=7
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: 
+  s5 read struct:21: linear 
+  s6 read struct:21: linear 
+  s7 temp other 
+  b0.0 expr=30 r0 cli:cli.Audit.Here#fa76ac30(s6/0)
+  b0.2 expr=34 r2=s0/0
+  b1.1 expr=38 s7=r5
+  b4.1 expr=42 r7=s0/0
+  b4.2 expr=40 r14 cli:cli.Users.Live#0b5b070e(r7,mut s1/0,mut s2/0,s3/0,s4/0,s5/0)
+fn cli:cli.Users.Policy#bb4f521e arena=false ownership=true blocks=3 params=6
+  s0 read struct:6: 
+  s1 val scalar 
+  s2 read struct:18: 
+  s3 read struct:20: 
+  s4 read struct:21: linear 
+  s5 read struct:21: linear 
+  s6 local struct:2: 
+  b0.0 expr=24 r1=s1/0
+  b0.1 expr=21 r6 cli:cli.Users.Live#757d859d(s0/0,r1,s2/0,s3/0,s4/0)
+  b1.1 expr=21 s6=r2
+  b1.2 expr=26 r4 cli:cli.Audit.Here#6dd24b73(s5/0)
+fn cli:cli.Users.Live#a513f480 arena=false ownership=true blocks=1 params=4
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: 
+  s3 read struct:20: linear 
+  s4 local struct:16: 
+  s5 local enum:15: 
+  s6 temp closure view 
+  b0.0 expr=25 r0 closure cli:cli.Users.Live#5fbd29fe(s2/0,s3/0)
+  b0.2 expr=22 s6=r0
+  b0.3 expr=22 r2 dataloader:dataloader.dispatch#0589bc03(mut s0/0,s6/0,r1)
+fn cli:cli.Users.Policy#a08e26ad arena=false ownership=true blocks=7 params=6
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: linear 
+  s5 read struct:20: linear 
+  s6 temp other 
+  b0.0 expr=30 r0 cli:cli.Audit.Here#fa76ac30(s5/0)
+  b0.2 expr=34 r2=s0/0
+  b1.1 expr=38 s6=r5
+  b4.1 expr=42 r7=s0/0
+  b4.2 expr=40 r14 cli:cli.Users.Live#74d31315(r7,mut s1/0,mut s2/0,s3/0,s4/0)
+fn cli:cli.Users.Policy#3567da66 arena=false ownership=true blocks=3 params=5
+  s0 read struct:6: 
+  s1 val scalar 
+  s2 read struct:18: 
+  s3 read struct:20: linear 
+  s4 read struct:20: linear 
+  s5 local struct:2: 
+  b0.0 expr=24 r1=s1/0
+  b0.1 expr=21 r6 cli:cli.Users.Live#598fc700(s0/0,r1,s2/0,s3/0)
+  b1.1 expr=21 s5=r2
+  b1.2 expr=26 r4 cli:cli.Audit.Here#6dd24b73(s4/0)
+fn cli:cli.Users.Live#3c9c0390 arena=false ownership=true blocks=1 params=3
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: linear 
+  s3 local struct:16: 
+  s4 local enum:15: 
+  s5 temp closure view 
+  b0.0 expr=25 r0 closure cli:cli.Users.Live#8c6da0c6(s2/0)
+  b0.2 expr=22 s5=r0
+  b0.3 expr=22 r2 dataloader:dataloader.dispatch#0589bc03(mut s0/0,s5/0,r1)
+fn cli:cli.Audit.Here#fa76ac30 arena=false ownership=true blocks=22 params=1
+  s0 read struct:1: linear 
+  s1 local struct:2: 
+  s2 temp view view 
+  s3 local view view 
+  s4 local other 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local struct:8: 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local struct:2: 
+  s13 temp other 
+  s14 temp scalar 
+  s15 temp other 
+  s16 temp view view 
+  b0.1 expr=2 s2=r1
+  b2.1 expr=2 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=2 r7=s2/0
+  b2.3 expr=2 s16=r7
+  b2.4 expr=2 r8=s16/2
+  b2.7 expr=2 s3=r10
+  b2.8 expr=2 r11=s3/0
+  b2.9 expr=2 r12 std:std.sync.mutex_addrs_id#c2a79473(s3/2)
+  b2.11 expr=2 s4=r12
+  b2.12 expr=2 r48=s4/1
+  b2.13 expr=2 s5=r48
+  b2.14 expr=2 r49=s4/1
+  b2.15 expr=2 s6=r49
+  b2.16 expr=2 r50=s4/1
+  b2.17 expr=2 s7=r50
+  b2.18 expr=2 r51=s4/1
+  b2.19 expr=2 s8=r51
+  b3.0 expr=2 r14=s5/0
+  b3.1 expr=2 r15=s6/0
+  b3.2 expr=2 r16=s8/0
+  b3.4 expr=2 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=2 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=2 s9=r23
+  b3.7 expr=2 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=2 s10=r24
+  b3.10 expr=2 r26=s10/0
+  b4.1 expr=2 s14=r34
+  b5.1 expr=2 r30=s5/0
+  b5.2 expr=2 r31=s6/0
+  b5.3 expr=2 r32=s10/0
+  b5.4 expr=2 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=2 s14=r33
+  b7.1 expr=2 s11=r35
+  b7.2 expr=2 r39=s7/0
+  b7.4 expr=2 s12=r40
+  b9.0 expr=2 UnwindBegin
+  b11.0 expr=2 UnwindBegin
+  b13.0 expr=2 UnwindBegin
+  b14.0 expr=2 s13=r46
+  b15.0 expr=2 r62=s7/0
+  b16.0 expr=2 UnwindEnd
+  b17.0 expr=2 r75=s11/0
+  b17.1 expr=2 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=2 UnwindEnd
+  b19.0 expr=2 r91=s5/0
+  b19.1 expr=2 r92=s6/0
+  b19.2 expr=2 r93=s8/0
+  b19.3 expr=2 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=2 UnwindEnd
+  b21.1 expr=9 r100=s12/1
+  b21.3 expr=5 s12=r101
+  b21.5 expr=2 s15=r102
+fn cli:cli.Users.Live#0b5b070e arena=false ownership=true blocks=1 params=6
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: 
+  s5 read struct:21: linear 
+  b0.0 expr=20 r0=s0/0
+  b0.1 expr=18 r2 dataloader:dataloader.queue#e53d268e(mut s1/0,r0,mut s2/0)
+fn cli:cli.Users.Live#757d859d arena=false ownership=true blocks=13 params=5
+  s0 read struct:6: 
+  s1 val scalar 
+  s2 read struct:18: 
+  s3 read struct:20: 
+  s4 read struct:21: linear 
+  s5 local enum:14: 
+  s6 local enum:5: 
+  s7 local struct:2: 
+  s8 local enum:13: 
+  s9 local enum:13: 
+  s10 local struct:2: 
+  s11 local enum:14: 
+  s12 temp enum:22: 
+  s13 temp enum:22: 
+  s14 temp enum:5: 
+  b0.0 expr=16 r1=s1/0
+  b0.1 expr=14 r2 dataloader:dataloader.answer#e97ceded(s0/0,r1)
+  b0.2 expr=13 s8=r2
+  b1.1 expr=12 s6=r24
+  b1.2 expr=12 r5=s6/0
+  b2.1 expr=12 s7=r25
+  b4.1 expr=13 s9=r9
+  b5.2 expr=13 s13=r11
+  b6.1 expr=13 s5=r12
+  b7.2 expr=13 s13=r15
+  b8.1 expr=13 s10=r26
+  b9.1 expr=13 s11=r27
+  b10.1 expr=13 s12=r17
+  b11.1 expr=17 r21 cli:cli.UserError.from_read#065adb27(take r20)
+  b11.2 expr=13 s14=r21
+fn cli:cli.Audit.Here#6dd24b73 arena=false ownership=true blocks=22 params=1
+  s0 read struct:1: linear 
+  s1 local struct:2: 
+  s2 temp view view 
+  s3 local view view 
+  s4 local other 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local struct:8: 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local struct:2: 
+  s13 temp other 
+  s14 temp scalar 
+  s15 temp other 
+  s16 temp view view 
+  b0.1 expr=12 s2=r1
+  b2.1 expr=12 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=12 r7=s2/0
+  b2.3 expr=12 s16=r7
+  b2.4 expr=12 r8=s16/2
+  b2.7 expr=12 s3=r10
+  b2.8 expr=12 r11=s3/0
+  b2.9 expr=12 r12 std:std.sync.mutex_addrs_id#c2a79473(s3/2)
+  b2.11 expr=12 s4=r12
+  b2.12 expr=12 r48=s4/1
+  b2.13 expr=12 s5=r48
+  b2.14 expr=12 r49=s4/1
+  b2.15 expr=12 s6=r49
+  b2.16 expr=12 r50=s4/1
+  b2.17 expr=12 s7=r50
+  b2.18 expr=12 r51=s4/1
+  b2.19 expr=12 s8=r51
+  b3.0 expr=12 r14=s5/0
+  b3.1 expr=12 r15=s6/0
+  b3.2 expr=12 r16=s8/0
+  b3.4 expr=12 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=12 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=12 s9=r23
+  b3.7 expr=12 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=12 s10=r24
+  b3.10 expr=12 r26=s10/0
+  b4.1 expr=12 s14=r34
+  b5.1 expr=12 r30=s5/0
+  b5.2 expr=12 r31=s6/0
+  b5.3 expr=12 r32=s10/0
+  b5.4 expr=12 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=12 s14=r33
+  b7.1 expr=12 s11=r35
+  b7.2 expr=12 r39=s7/0
+  b7.4 expr=12 s12=r40
+  b9.0 expr=12 UnwindBegin
+  b11.0 expr=12 UnwindBegin
+  b13.0 expr=12 UnwindBegin
+  b14.0 expr=12 s13=r46
+  b15.0 expr=12 r62=s7/0
+  b16.0 expr=12 UnwindEnd
+  b17.0 expr=12 r75=s11/0
+  b17.1 expr=12 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=12 UnwindEnd
+  b19.0 expr=12 r91=s5/0
+  b19.1 expr=12 r92=s6/0
+  b19.2 expr=12 r93=s8/0
+  b19.3 expr=12 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=12 UnwindEnd
+  b21.1 expr=19 r100=s12/1
+  b21.3 expr=15 s12=r101
+  b21.5 expr=12 s15=r102
+fn dataloader:dataloader.dispatch#0589bc03 arena=false ownership=true blocks=75 params=3
+  s0 mut struct:1: 
+  s1 read closure view 
+  s2 val other 
+  s3 local scalar 
+  s4 local enum:17: 
+  s5 local enum:17: 
+  s6 local struct:18: 
+  s7 local enum:15: 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local struct:18: 
+  s15 local struct:18: 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local other 
+  s21 local other 
+  s22 local other 
+  s23 local scalar 
+  s24 local enum:19: 
+  s25 local enum:20: 
+  s26 local scalar 
+  s27 temp enum:7: 
+  s28 local enum:19: 
+  s29 local struct:9: 
+  s30 local enum:13: 
+  s31 local scalar 
+  s32 local scalar 
+  s33 local scalar 
+  s34 local scalar 
+  s35 local scalar 
+  s36 local scalar 
+  s37 temp enum:7: 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp struct:18: 
+  s44 temp other 
+  s45 temp enum:7: 
+  s46 temp other 
+  s47 temp other 
+  s48 temp other 
+  s49 temp other 
+  s50 temp struct:18: 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r1 std:std.Vec.is_empty#2879515d(s0/1)
+  b1.1 expr=11 s40=r11
+  b2.1 expr=2 s39=r8
+  b4.0 expr=7 r2=s2/0
+  b5.1 expr=6 s38=r5
+  b6.0 expr=8 r3 std:std.tasks.scope_cancelled#4c8b848f()
+  b8.1 expr=6 s38=r4
+  b12.1 expr=2 s39=r7
+  b16.1 expr=14 r13=s0/2
+  b16.3 expr=17 r15=s0/2
+  b16.6 expr=13 s3=r17
+  b16.7 expr=22 r18=s0/1
+  b16.8 expr=21 r169=s1/0
+  b16.9 expr=21 indirect r169(s0/1)
+  b16.10 expr=21 s4=r19
+  b16.11 expr=27 r20=s2/0
+  b17.1 expr=31 s41=r23
+  b18.0 expr=28 r21 std:std.tasks.scope_cancelled#4c8b848f()
+  b22.2 expr=35 s5=r25
+  b23.1 expr=36 s43=r53
+  b24.0 expr=39 r26=s3/0
+  b24.1 expr=39 s8=r26
+  b24.2 expr=40 r27=s0/2
+  b24.4 expr=40 s9=r28
+  b24.5 expr=39 r29=s8/0
+  b24.6 expr=38 s10=r29
+  b25.0 expr=38 r30=s10/0
+  b25.1 expr=38 r31=s9/0
+  b26.1 expr=38 r34=s10/0
+  b26.3 expr=38 s11=r35
+  b26.4 expr=38 r37=s10/0
+  b26.5 expr=38 s13=r37
+  b26.6 expr=38 r46=s13/0
+  b26.7 expr=38 s12=r46
+  b27.1 expr=38 s42=r47
+  b28.0 expr=38 r36=s11/0
+  b28.1 expr=38 s10=r36
+  b29.0 expr=47 r38=s12/0
+  b29.1 expr=51 r39=s7/0
+  b29.5 expr=44 r43=s0/2
+  b30.1 expr=54 r49=s0/1
+  b30.2 expr=53 r50 std:std.Vec.clear#227c0b16(mut s0/1)
+  b31.1 expr=33 s6=r164
+  b32.1 expr=33 s7=r165
+  b33.1 expr=33 s14=r54
+  b33.3 expr=60 s15=r55
+  b33.4 expr=59 r56=s15/1
+  b33.6 expr=59 s17=r57
+  b33.9 expr=60 s18=r59
+  b33.10 expr=59 s16=r58
+  b34.0 expr=59 r64=s16/0
+  b34.1 expr=59 r65=s17/0
+  b35.1 expr=59 r68=s16/0
+  b35.3 expr=59 s19=r69
+  b35.4 expr=59 r70=s15/1
+  b35.5 expr=59 r71=s16/0
+  b35.7 expr=59 r73=s19/0
+  b35.8 expr=59 s18=r73
+  b35.9 expr=59 s21=r72
+  b35.11 expr=59 s20=r113
+  b36.1 expr=59 s47=r114
+  b37.0 expr=59 r74=s19/0
+  b37.1 expr=59 s16=r74
+  b38.1 expr=63 s22=r75
+  b38.2 expr=61 r110=s22/1
+  b38.3 expr=61 s23=r110
+  b38.4 expr=61 r111=s22/1
+  b38.5 expr=61 s24=r111
+  b39.0 expr=66 r76=s0/1
+  b39.1 expr=65 r170=s23/0
+  b39.2 expr=65 r78 std:std.BTreeMap.get_cloned#30acb0c8(s0/1,r170)
+  b39.3 expr=65 s25=r78
+  b39.4 expr=64 r109=s25/0
+  b41.0 expr=73 r79=s26/0
+  b41.1 expr=74 r80=s3/0
+  b42.1 expr=76 s44=r82
+  b45.1 expr=79 r84=s0/2
+  b45.2 expr=82 r85=s26/0
+  b45.3 expr=79 r86=s0/3
+  b45.4 expr=79 s27=r86
+  b45.5 expr=78 r87=s27/0
+  b46.0 expr=102 r101=s26/0
+  b46.5 expr=99 r106=s0/2
+  b46.8 expr=98 s46=r107
+  b47.0 expr=87 r88=s26/0
+  b47.2 expr=90 s28=r89
+  b50.3 expr=91 s45=r92
+  b51.0 expr=97 r93=s30/0
+  b51.4 expr=94 s45=r96
+  b52.1 expr=88 s29=r166
+  b53.1 expr=88 s30=r167
+  b54.1 expr=84 r99=s0/2
+  b54.4 expr=83 s46=r100
+  b56.1 expr=64 s26=r168
+  b59.0 expr=59 UnwindBegin
+  b60.0 expr=108 r116=s3/0
+  b60.1 expr=108 s31=r116
+  b60.2 expr=109 r117=s0/2
+  b60.4 expr=109 s32=r118
+  b60.5 expr=108 r119=s31/0
+  b60.6 expr=107 s33=r119
+  b61.0 expr=107 r120=s33/0
+  b61.1 expr=107 r121=s32/0
+  b62.1 expr=107 r124=s33/0
+  b62.3 expr=107 s34=r125
+  b62.4 expr=107 r127=s33/0
+  b62.5 expr=107 s36=r127
+  b62.6 expr=107 r142=s36/0
+  b62.7 expr=107 s35=r142
+  b63.1 expr=107 s49=r143
+  b64.0 expr=107 r126=s34/0
+  b64.1 expr=107 s33=r126
+  b65.0 expr=114 r128=s0/2
+  b65.1 expr=117 r129=s35/0
+  b65.2 expr=114 r130=s0/3
+  b65.3 expr=114 s37=r130
+  b65.4 expr=113 r131=s37/0
+  b66.1 expr=127 s48=r139
+  b67.0 expr=122 r132=s35/0
+  b67.5 expr=119 r137=s0/2
+  b67.8 expr=118 s48=r138
+  b71.1 expr=129 r145=s0/1
+  b71.2 expr=128 r146 std:std.Vec.clear#227c0b16(mut s0/1)
+  b72.1 expr=60 r148=s18/0
+  b72.2 expr=60 s50=r147
+  b73.0 expr=59 UnwindEnd
+fn cli:cli.Users.Live#5fbd29fe arena=false ownership=true blocks=5 params=3
+  s0 read struct:11: 
+  s1 read struct:12: 
+  s2 read struct:13: linear 
+  s3 local enum:10: 
+  s4 temp enum:1: 
+  b0.0 expr=26 r8 cli:cli.Database.Cancel#95c4907a(s0/0,s1/0,s2/0)
+  b1.2 expr=25 s4=r3
+  b2.1 expr=26 s3=r2
+  b3.0 expr=25 r4=s3/0
+  b3.2 expr=25 s4=r5
+fn cli:cli.Users.Live#74d31315 arena=false ownership=true blocks=1 params=5
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: linear 
+  b0.0 expr=20 r0=s0/0
+  b0.1 expr=18 r2 dataloader:dataloader.queue#e53d268e(mut s1/0,r0,mut s2/0)
+fn cli:cli.Users.Live#598fc700 arena=false ownership=true blocks=13 params=4
+  s0 read struct:6: 
+  s1 val scalar 
+  s2 read struct:18: 
+  s3 read struct:20: linear 
+  s4 local enum:14: 
+  s5 local enum:5: 
+  s6 local struct:2: 
+  s7 local enum:13: 
+  s8 local enum:13: 
+  s9 local struct:2: 
+  s10 local enum:14: 
+  s11 temp enum:21: 
+  s12 temp enum:21: 
+  s13 temp enum:5: 
+  b0.0 expr=16 r1=s1/0
+  b0.1 expr=14 r2 dataloader:dataloader.answer#e97ceded(s0/0,r1)
+  b0.2 expr=13 s7=r2
+  b1.1 expr=12 s5=r24
+  b1.2 expr=12 r5=s5/0
+  b2.1 expr=12 s6=r25
+  b4.1 expr=13 s8=r9
+  b5.2 expr=13 s12=r11
+  b6.1 expr=13 s4=r12
+  b7.2 expr=13 s12=r15
+  b8.1 expr=13 s9=r26
+  b9.1 expr=13 s10=r27
+  b10.1 expr=13 s11=r17
+  b11.1 expr=17 r21 cli:cli.UserError.from_read#065adb27(take r20)
+  b11.2 expr=13 s13=r21
+fn cli:cli.Users.Live#8c6da0c6 arena=false ownership=true blocks=5 params=2
+  s0 read struct:11: 
+  s1 read struct:12: linear 
+  s2 local enum:10: 
+  s3 temp enum:1: 
+  b0.0 expr=26 r8 cli:cli.Database.Local#6f6d186d(s0/0,s1/0)
+  b1.2 expr=25 s3=r3
+  b2.1 expr=26 s2=r2
+  b3.0 expr=25 r4=s2/0
+  b3.2 expr=25 s3=r5
+fn dataloader:dataloader.queue#e53d268e arena=false ownership=true blocks=10 params=3
+  s0 mut struct:1: 
+  s1 val scalar 
+  s2 mut scalar 
+  s3 local scalar 
+  s4 local enum:17: 
+  s5 local scalar 
+  s6 temp other 
+  s7 temp other 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r30=s1/0
+  b0.2 expr=3 r2 std:std.BTreeMap.get_cloned#30acb0c8(s0/1,r30)
+  b0.3 expr=3 s4=r2
+  b0.4 expr=2 r3=s4/0
+  b1.1 expr=9 s6=r5
+  b2.0 expr=8 r4=s3/0
+  b3.1 expr=2 s3=r29
+  b5.2 expr=12 r8=s2/0
+  b6.1 expr=16 s7=r11
+  b9.2 expr=20 r14=s2/0
+  b9.4 expr=17 s2=r15
+  b9.6 expr=23 r17=s0/2
+  b9.8 expr=23 s5=r18
+  b9.9 expr=30 r19=s1/0
+  b9.10 expr=32 r20=s5/0
+  b9.11 expr=27 r21 std:std.BTreeMap.insert#88a1f79e(mut s0/1,take r19,take r20)
+  b9.13 expr=33 r23 std:std.Vec.push#818797d2(mut s0/1,take r22)
+  b9.14 expr=40 r24=s1/0
+  b9.15 expr=37 r25 std:std.Vec.push#d7d753bb(mut s0/1,take r24)
+  b9.16 expr=42 r26=s5/0
+fn dataloader:dataloader.answer#e97ceded arena=false ownership=true blocks=5 params=2
+  s0 read struct:9: 
+  s1 val scalar 
+  s2 temp enum:15: 
+  s3 temp enum:1: 
+  b0.0 expr=1 r0=s0/2
+  b0.1 expr=4 r1=s1/0
+  b0.2 expr=1 r2=s0/3
+  b0.3 expr=1 s2=r2
+  b0.4 expr=0 r6=s2/0
+  b2.0 expr=9 r7=s3/0
+  b3.0 expr=0 r8=s2/1
+  b3.1 expr=0 s3=r8
+fn cli:cli.UserError.from_read#065adb27 arena=false ownership=true blocks=9 params=1
+  s0 move enum:2: 
+  s1 local enum:2: 
+  s2 local enum:1: 
+  s3 temp enum:1: 
+  b0.1 expr=2 s1=r0
+  b1.0 expr=3 r4=s2/0
+  b1.1 expr=3 s3=r4
+  b2.1 expr=4 s3=r1
+  b3.1 expr=5 s3=r2
+  b4.1 expr=0 s2=r7
+fn cli:cli.Database.Cancel#95c4907a arena=false ownership=true blocks=11 params=3
+  s0 read struct:11: 
+  s1 read struct:12: 
+  s2 read struct:13: linear 
+  s3 local struct:2: 
+  s4 temp slice view 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 temp other 
+  s11 temp other 
+  b0.0 expr=3 r0=s0/1
+  b0.2 expr=1 r2 cli:cli.Audit.Here#8fe930f9(r1,s2/0)
+  b0.5 expr=7 r5=s0/1
+  b1.1 expr=13 s10=r10
+  b2.0 expr=11 r9 std:std.tasks.CancelToken.cancel#e62b9772(s1/0)
+  b2.1 expr=11 s10=r9
+  b4.1 expr=15 r12 std:std.Vec.new#48fae041()
+  b4.2 expr=15 s3=r12
+  b4.3 expr=17 r13=s0/1
+  b4.6 expr=17 r16=s0/1
+  b4.8 expr=17 s4=r17
+  b4.9 expr=17 s6=r14
+  b4.11 expr=17 s5=r18
+  b5.0 expr=17 r19=s5/0
+  b5.1 expr=17 r20=s6/0
+  b6.1 expr=17 r23=s5/0
+  b6.3 expr=17 s7=r24
+  b6.4 expr=17 r26=s5/0
+  b6.5 expr=18 r27=s4/1
+  b6.6 expr=18 s9=r27
+  b6.7 expr=17 r35=s9/0
+  b6.8 expr=17 s8=r35
+  b7.1 expr=17 s11=r36
+  b8.0 expr=17 r25=s7/0
+  b8.1 expr=17 s5=r25
+  b9.0 expr=25 r28=s8/0
+  b9.1 expr=24 r29 cli:cli.name#70fd5dc4(r28)
+  b9.3 expr=22 r31=s8/0
+fn cli:cli.Database.Local#6f6d186d arena=false ownership=true blocks=11 params=2
+  s0 read struct:11: 
+  s1 read struct:12: linear 
+  s2 local struct:2: 
+  s3 temp slice view 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 temp other 
+  s10 temp other 
+  s11 temp other 
+  b0.0 expr=3 r0=s0/1
+  b0.2 expr=1 r2 cli:cli.Audit.Here#8fe930f9(r1,s1/0)
+  b0.4 expr=6 s11=r44
+  b0.7 expr=6 s2=r3
+  b0.8 expr=8 r4=s0/1
+  b0.11 expr=8 r7=s0/1
+  b0.13 expr=8 s3=r8
+  b0.14 expr=8 s5=r5
+  b0.16 expr=8 s4=r9
+  b1.0 expr=8 r10=s4/0
+  b1.1 expr=8 r11=s5/0
+  b2.1 expr=8 r14=s4/0
+  b2.3 expr=8 s6=r15
+  b2.4 expr=8 r17=s4/0
+  b2.5 expr=9 r18=s3/1
+  b2.6 expr=9 s8=r18
+  b2.7 expr=8 r35=s8/0
+  b2.8 expr=8 s7=r35
+  b3.1 expr=8 s10=r36
+  b4.0 expr=8 r16=s6/0
+  b4.1 expr=8 s4=r16
+  b5.1 expr=12 r20=s7/0
+  b6.0 expr=26 r27=s7/0
+  b6.1 expr=25 r28 cli:cli.name#70fd5dc4(r27)
+  b6.3 expr=23 r30=s7/0
+  b6.7 expr=20 s9=r32
+  b7.2 expr=17 r24=s7/0
+  b7.6 expr=14 s9=r26
+  b10.1 expr=27 r39 std:std.Vec.reverse#ec81e06b(mut s2/0)
+fn cli:cli.Audit.Here#8fe930f9 arena=false ownership=true blocks=22 params=2
+  s0 val scalar 
+  s1 read struct:1: linear 
+  s2 local struct:2: 
+  s3 temp view view 
+  s4 local view view 
+  s5 local other 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local struct:8: 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local struct:2: 
+  s14 temp other 
+  s15 temp scalar 
+  s16 temp other 
+  s17 temp view view 
+  b0.1 expr=22 s3=r1
+  b2.1 expr=22 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=22 r7=s3/0
+  b2.3 expr=22 s17=r7
+  b2.4 expr=22 r8=s17/2
+  b2.7 expr=22 s4=r10
+  b2.8 expr=22 r11=s4/0
+  b2.9 expr=22 r12 std:std.sync.mutex_addrs_id#c2a79473(s4/2)
+  b2.11 expr=22 s5=r12
+  b2.12 expr=22 r48=s5/1
+  b2.13 expr=22 s6=r48
+  b2.14 expr=22 r49=s5/1
+  b2.15 expr=22 s7=r49
+  b2.16 expr=22 r50=s5/1
+  b2.17 expr=22 s8=r50
+  b2.18 expr=22 r51=s5/1
+  b2.19 expr=22 s9=r51
+  b3.0 expr=22 r14=s6/0
+  b3.1 expr=22 r15=s7/0
+  b3.2 expr=22 r16=s9/0
+  b3.4 expr=22 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=22 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=22 s10=r23
+  b3.7 expr=22 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=22 s11=r24
+  b3.10 expr=22 r26=s11/0
+  b4.1 expr=22 s15=r34
+  b5.1 expr=22 r30=s6/0
+  b5.2 expr=22 r31=s7/0
+  b5.3 expr=22 r32=s11/0
+  b5.4 expr=22 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=22 s15=r33
+  b7.1 expr=22 s12=r35
+  b7.2 expr=22 r39=s8/0
+  b7.4 expr=22 s13=r40
+  b9.0 expr=22 UnwindBegin
+  b11.0 expr=22 UnwindBegin
+  b13.0 expr=22 UnwindBegin
+  b14.0 expr=22 s14=r46
+  b15.0 expr=22 r62=s8/0
+  b16.0 expr=22 UnwindEnd
+  b17.0 expr=22 r75=s12/0
+  b17.1 expr=22 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=22 UnwindEnd
+  b19.0 expr=22 r91=s6/0
+  b19.1 expr=22 r92=s7/0
+  b19.2 expr=22 r93=s9/0
+  b19.3 expr=22 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=22 UnwindEnd
+  b21.1 expr=30 r100=s13/1
+  b21.3 expr=26 s13=r101
+  b21.5 expr=37 r103=s13/1
+  b21.6 expr=39 r104=s0/0
+  b21.8 expr=33 s13=r105
+  b21.10 expr=22 s16=r106

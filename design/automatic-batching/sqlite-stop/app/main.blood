@@ -1,0 +1,35 @@
+namespace app
+
+priv fn read(name:str,api:web.Blog.Compiled) -> u8 needs {web.Blog,fixture.Stats,std.sys.Stdio} {
+    let query="{feed:posts{by:author{name} again:author{name}}}"
+    let reply=api.execute(graphql.Request {query})
+    let stats=fixture.Stats.result()
+    let calls=std.text.join(stats.queries,"|")
+    std.sys.Stdio.write_out("checks=${stats.checked} groups=$calls ${reply.body}\n") ?? return 1
+    if reply.status!=200 || stats.checked!=10 {return 2}
+    if !reply.body.contains("\"by\":{\"name\":\"$name:1\"}") || !reply.body.contains("\"again\":{\"name\":\"$name:2\"}") {return 3}
+    for alias in ["by","again"] {
+        if !reply.body.contains("\"path\":[\"feed\",3,\"$alias\"]") || !reply.body.contains("\"path\":[\"feed\",4,\"$alias\"]") {return 4}
+    }
+    let skipped=api.execute(graphql.Request {query:"{posts{title author @skip(if:true){name}}}"})
+    if skipped.status!=200 || fixture.Stats.result().checked!=10 {return 6}
+    0
+}
+pub fn main() -> u8 {
+    let api=web.Blog.compile(graphql.Limits {max_keys:3,max_items:11}) ?? return 8
+    provide {std.sys.SystemStdio,std.sys.SystemFs} {
+        for name in ["north","south-tenant-with-a-long-owned-name"] {
+            let rc=provide {fixture.Tenant(name,"people.db"),data.Live,domain.Authorize,web.Live} {read(name,api)}
+            if rc!=0 {return rc}
+        }
+        provide {fixture.Tenant("north","absent.db"),data.Live,domain.Authorize,web.Live} {
+            let reply=api.execute(graphql.Request {query:"{posts{by:author{name} again:author{name}}}"})
+            let t=fixture.Stats.result()
+            if t.checked!=10 || reply.status!=200 {return 9}
+            if reply.body.contains("private diagnostic") || !reply.body.contains("Users unavailable") || !reply.body.contains("FORBIDDEN") {return 10}
+            let calls=std.text.join(t.queries,"|")
+            std.sys.Stdio.write_out("checks=${t.checked} groups=$calls ${reply.body}\n") ?? return 11
+        }
+        0
+    }
+}

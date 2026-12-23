@@ -1,0 +1,36 @@
+namespace cli
+
+@derive(Copy,Eq)
+pub enum Problem { Failed }
+pub enum Offline { Lost }
+pub service Names { fn by_id(id:str) -> Result<str,Problem> }
+pub service Database {
+    fn rows(ids:Vec<str>) -> Vec<(str,Result<str,Problem>)> fails {Offline}
+    fn calls() -> u64
+}
+pub layer Database.Sample:Database {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn calls() -> u64 {std.sync.Shared.with_mutex(count,|mut n:u64| {n})}
+    fn rows(ids:Vec<str>) -> Vec<(str,Result<str,Problem>)> {
+        std.sync.Shared.with_mutex(count,|mut n:u64| {n+=1})
+        [(id.clone(),Result<str,Problem>.Ok("full name for account number $id")) for id in ids]
+    }
+}
+priv fn convert(move e:dataloader.Failure<Problem,Offline>) -> Problem {.Failed}
+pub layer Names.Live:Names needs {Database} {
+    fn by_id(id:str) -> Result<str,Problem> {
+        dataloader.load(id) { ids => try Database.rows(ids) }.map_err(convert)
+    }
+}
+priv fn display_name(id:str) -> str needs {Names} fails {Problem} {
+    Names.by_id(id)?
+}
+pub fn main() -> u8 {
+    provide {Database.Sample, Names.Live} {
+        let ids:Vec<str>=["4","5","4"]
+        let result=dataloader.map(ids) { id => try display_name(id) } ?? return 1
+        if result.len()!=3 || result[0]!=result[2] || result[1]!=.Ok("full name for account number 5") {return 2}
+        if Database.calls()!=1 {return 3}
+        0
+    }
+}

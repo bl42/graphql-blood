@@ -1,0 +1,8 @@
+Package {
+    name: "forum"
+    entry: "forum.main"
+    deps: [
+        Dep { name:"dataloader" }
+        Dep { name:"graphql", caps:[.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
+    ]
+}

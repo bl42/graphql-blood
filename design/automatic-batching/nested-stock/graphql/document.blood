@@ -1,0 +1,430 @@
+namespace graphql
+
+priv struct SyntaxError { pub message: str, location: Location }
+
+@derive(Copy)
+priv struct Location { line: u64 = 1, column: u64 = 1 }
+
+priv struct Document {
+    operations: Vec<Operation> = []
+    fragments: Vec<Fragment> = []
+}
+
+priv struct Fragment { location: Location, name_at: Location, name: str, condition: str, fields: Vec<Field>, directives: Vec<Directive> }
+priv enum Spread { Named(str), Inline(str) }
+
+priv struct Operation {
+    location: Location
+    name_at: Location
+    directives: Vec<Directive>
+    pub kind: str,
+    pub name: str,
+    pub fields: Vec<Field>,
+    pub variables: Vec<Variable>,
+}
+
+priv struct Variable {
+    location: Location
+    name_at: Location
+    directives: Vec<Directive>
+    pub name: str,
+    pub type_name: str,
+    pub fallback: Option<Input>,
+}
+
+priv struct Field {
+    selected: bool = false
+    location: Location,
+    pub spread: Option<Spread> = .None,
+    pub name: str = "",
+    pub alias: str = "",
+    pub arguments: Vec<Argument> = [],
+    pub children: Vec<Field> = [],
+    pub directives: Vec<Directive>,
+}
+
+priv struct Argument { location: Location, value_at: Location, pub name: str, pub value: Input }
+priv struct Directive { location: Location = Location {}, pub name: str, pub arguments: Vec<Argument> }
+priv enum Input { Literal(std.json.Value), Variable(str), Symbol(str), List(Vec<Input>), Object(Vec<Argument>) }
+
+pub struct Parser { priv source: str, priv at: u64, priv fields: u64 = 0, priv scanned: u64 = 0, priv position: Location = Location {} }
+
+priv fn position(p: Parser) -> Location {
+    let loc = p.position
+    for i in p.scanned..p.at {
+        let c = p.source.byte(i)
+        if c == '\r' || c == '\n' {
+            if c == '\r' || i == 0 || p.source.byte(i - 1) != '\r' { loc.line += 1 }
+            loc.column = 1
+        } else if c < 128 || c >= 192 { loc.column += 1 }
+    }
+    loc
+}
+
+priv fn mark(mut p: Parser) -> Location {
+    p.position = position(p)
+    p.scanned = p.at
+    p.position
+}
+
+pub fn Parser.error(p: Parser, message: str) -> SyntaxError {
+    SyntaxError { message: "$message at byte ${p.at}", location: position(p) }
+}
+
+pub fn Parser.peek(p: Parser) -> u8 {
+    if p.at < p.source.len() { p.source.byte(p.at) } else { 0 }
+}
+
+pub fn Parser.ignore(mut p: Parser) {
+    while p.at < p.source.len() {
+        let c = p.peek()
+        if c == '#' {
+            while p.at < p.source.len() && p.peek() != '\n' && p.peek() != '\r' { p.at += 1 }
+        } else if c == ' ' || c == ',' || c == '\t' || c == '\n' || c == '\r' {
+            p.at += 1
+        } else if c == 0xef && p.source.len() - p.at >= 3 &&
+            p.source.byte(p.at + 1) == 0xbb && p.source.byte(p.at + 2) == 0xbf {
+            // GraphQL treats the UTF-8 byte order mark as whitespace.
+            p.at += 3
+        } else { break }
+    }
+}
+
+pub fn Parser.take(mut p: Parser, c: u8) -> bool {
+    if p.peek() != c { return false }
+    p.at += 1
+    p.ignore()
+    true
+}
+
+pub fn Parser.expect(mut p: Parser, token: str) fails { SyntaxError } {
+    if !p.take(token.byte(0)) { fail p.error("Expected '$token'") }
+}
+
+priv fn name_start(c: u8) -> bool {
+    c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+pub fn Parser.name(mut p: Parser) -> str fails { SyntaxError } {
+    if !name_start(p.peek()) { fail p.error("Expected a name") }
+    let start = p.at
+    while name_start(p.peek()) || digit(p.peek()) { p.at += 1 }
+    let text = p.source[start..p.at].clone()
+    p.ignore()
+    text
+}
+
+priv fn block_value(raw: str) -> str {
+    let lines = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    let indent = std.u64.MAX
+    let start = lines.len()
+    let end: u64 = 0
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let n: u64 = 0
+        while n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '\t') { n += 1 }
+        if n == line.len() { continue }
+        if i > 0 { indent = std.num.min(indent, n) }
+        start = std.num.min(start, i)
+        end = i + 1
+    }
+    let result: Vec<str> = []
+    if start >= end { return "" }
+    for i in start..end {
+        let line = lines[i]
+        let offset = if i == 0 { 0u64 } else { std.num.min(indent, line.len()) }
+        result.push(line[offset..line.len()].clone())
+    }
+    std.text.join(result, "\n").replace("\\\"\"\"", "\"\"\"")
+}
+
+priv fn hex_digit(mut p: Parser) -> u32 fails { SyntaxError } {
+    let c = p.peek()
+    let value = if digit(c) { (c - '0').to_u32() }
+    else if c >= 'a' && c <= 'f' { (c - 'a').to_u32() + 10 }
+    else if c >= 'A' && c <= 'F' { (c - 'A').to_u32() + 10 }
+    else { fail p.error("Invalid Unicode escape") }
+    p.at += 1
+    value
+}
+
+priv fn fixed_unit(mut p: Parser) -> u32 fails { SyntaxError } {
+    p.at += 2
+    let n: u32 = 0
+    for _ in 0..4 { n = n * 16 + hex_digit(mut p)? }
+    n
+}
+
+/// Validate before JSON decoding, which can replace unpaired surrogates.
+priv fn fixed_escape(mut p: Parser) fails { SyntaxError } {
+    let high = fixed_unit(mut p)?
+    if high < 0xd800 || high > 0xdfff { return }
+    if high > 0xdbff || !p.source[p.at..p.source.len()].starts_with("\\u") {
+        fail p.error("Unpaired Unicode surrogate")
+    }
+    let low = fixed_unit(mut p)?
+    if low < 0xdc00 || low > 0xdfff { fail p.error("Expected trailing Unicode surrogate") }
+}
+
+priv fn braced_escape(mut p: Parser) -> str fails { SyntaxError } {
+    p.at += 3
+    let start = p.at
+    let n: u32 = 0
+    while p.peek() != '}' {
+        if n > 0x10fff { fail p.error("Invalid Unicode scalar") }
+        n = n * 16 + hex_digit(mut p)?
+    }
+    if start == p.at || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) { fail p.error("Invalid Unicode scalar") }
+    p.at += 1
+    let text = ""
+    std.text.push_scalar(mut text, n)
+    let quoted = std.json.encode(text)
+    quoted[1..quoted.len()-1].clone()
+}
+
+pub fn Parser.literal(mut p: Parser) -> std.json.Value fails { SyntaxError } {
+    let start = p.at
+    if p.peek() == '"' {
+        if p.source[start..p.source.len()].starts_with("\"\"\"") {
+            p.at += 3
+            while p.at + 3 <= p.source.len() {
+                if p.peek() == '\\' && p.source[p.at..p.source.len()].starts_with("\\\"\"\"") { p.at += 4; continue }
+                if p.peek() == '"' && p.source[p.at..p.source.len()].starts_with("\"\"\"") {
+                    let text = block_value(p.source[start+3..p.at].clone())
+                    p.at += 3
+                    p.ignore()
+                    return .Str(text)
+                }
+                p.at += 1
+            }
+            fail p.error("Unterminated block string")
+        }
+        p.at += 1
+        let part = start
+        let normalized = ""
+        while p.at < p.source.len() && p.peek() != '"' {
+            if p.peek() < 32 {
+                if p.peek() == '\n' || p.peek() == '\r' { fail p.error("Line terminator in string") }
+                let encoded = std.json.encode(p.source[p.at..p.at+1].clone())
+                normalized.push(p.source[part..p.at])
+                normalized.push(encoded[1..encoded.len()-1])
+                p.at += 1
+                part = p.at
+                continue
+            }
+            if p.peek() == '\\' && p.source[p.at..p.source.len()].starts_with("\\u") {
+                if !p.source[p.at..p.source.len()].starts_with("\\u{") {
+                    fixed_escape(mut p)?
+                    continue
+                }
+                normalized.push(p.source[part..p.at])
+                normalized.push(braced_escape(mut p)?)
+                part = p.at
+                continue
+            }
+            if p.peek() == '\\' { p.at += 1 }
+            if p.at < p.source.len() { p.at += 1 }
+        }
+        if p.at == p.source.len() { fail p.error("Unterminated string") }
+        p.at += 1
+        if part != start {
+            normalized.push(p.source[part..p.at])
+            p.ignore()
+            return std.json.Value.parse(normalized) catch { std.json.Bad { .. } => fail p.error("Invalid string") }
+        }
+    } else {
+        if p.peek() == '-' { p.at += 1 }
+        if !digit(p.peek()) { fail p.error("Expected a digit") }
+        if p.peek() == '0' { p.at += 1 }
+        else { while digit(p.peek()) { p.at += 1 } }
+        if p.peek() == '.' {
+            p.at += 1
+            if !digit(p.peek()) { fail p.error("Expected a fraction") }
+            while digit(p.peek()) { p.at += 1 }
+        }
+        if p.peek() == 'e' || p.peek() == 'E' {
+            p.at += 1
+            if p.peek() == '-' || p.peek() == '+' { p.at += 1 }
+            if !digit(p.peek()) { fail p.error("Expected an exponent") }
+            while digit(p.peek()) { p.at += 1 }
+        }
+        if digit(p.peek()) || p.peek() == '.' || name_start(p.peek()) { fail p.error("Invalid number") }
+    }
+    let value = std.json.Value.parse(p.source[start..p.at]) catch {
+        std.json.Bad { .. } => fail p.error("Invalid scalar"),
+    }
+    p.ignore()
+    value
+}
+
+pub fn Parser.input(mut p: Parser, depth: u64 = 0, constant: bool = false) -> Input fails { SyntaxError } {
+    if depth > 16 { fail p.error("Input nesting exceeds 16") }
+    if !constant && p.take('$') { return .Variable(p.name()?) }
+    if p.take('[') {
+        let items: Vec<Input> = []
+        while !p.take(']') { items.push(p.input(depth + 1, constant)?) }
+        return .List(items)
+    }
+    if p.take('{') {
+        let fields: Vec<Argument> = []
+        while !p.take('}') {
+            let location = mark(mut p)
+            let name = p.name()?
+            p.expect(":")?
+            let value_at = mark(mut p)
+            fields.push(Argument { location, value_at, name, value: p.input(depth + 1, constant)? })
+        }
+        return .Object(fields)
+    }
+    if name_start(p.peek()) {
+        let word = p.name()?
+        if word == "true" { return .Literal(.Bool(true)) }
+        if word == "false" { return .Literal(.Bool(false)) }
+        if word == "null" { return .Literal(.Null) }
+        return .Symbol(word)
+    }
+    .Literal(p.literal()?)
+}
+
+pub fn Parser.type_ref(mut p: Parser, depth: u64) -> str fails { SyntaxError } {
+    if depth > 16 { fail p.error("Type nesting exceeds 16") }
+    let name = if p.take('[') {
+        let item = p.type_ref(depth + 1)?
+        p.expect("]")?
+        "[$item]"
+    } else { p.name()? }
+    if p.take('!') { name.push("!") }
+    name
+}
+
+priv fn Parser.variables(mut p: Parser) -> Vec<Variable> fails { SyntaxError } {
+    let vars: Vec<Variable> = []
+    if !p.take('(') { return vars }
+    loop {
+        if p.peek() == '"' { let _ = p.description()? }
+        let location = mark(mut p)
+        p.expect("$")?
+        let name_at = mark(mut p)
+        let name = p.name()?
+        p.expect(":")?
+        let type_name = p.type_ref(0)?
+        let fallback: Option<Input> = if p.take('=') { .Some(p.input(0, true)?) } else { .None }
+        let directives = p.directives(true)?
+        vars.push(Variable { name, type_name, fallback, directives, location, name_at })
+        if p.take(')') { break }
+    }
+    vars
+}
+
+pub fn Parser.arguments(mut p: Parser, constant: bool = false) -> Vec<Argument> fails { SyntaxError } {
+    let args: Vec<Argument> = []
+    if !p.take('(') { return args }
+    loop {
+        let location = mark(mut p)
+        let name = p.name()?
+        p.expect(":")?
+        let value_at = mark(mut p)
+        args.push(Argument { location, value_at, name, value: p.input(0, constant)? })
+        if p.take(')') { break }
+    }
+    args
+}
+
+priv fn Parser.directives(mut p: Parser, constant: bool = false) -> Vec<Directive> fails { SyntaxError } {
+    let items: Vec<Directive> = []
+    while p.peek() == '@' {
+        let location = mark(mut p)
+        p.expect("@")?
+        let name = p.name()?
+        items.push(Directive { location, name, arguments: p.arguments(constant)? })
+    }
+    items
+}
+
+priv fn Parser.spread(mut p: Parser, depth: u64) -> Field fails { SyntaxError } {
+    let location = p.position
+    if p.source.len() - p.at < 3 || p.source.byte(p.at + 1) != '.' || p.source.byte(p.at + 2) != '.' {
+        fail p.error("Expected '...'")
+    }
+    p.at += 3
+    p.ignore()
+    let condition = ""
+    if name_start(p.peek()) {
+        let name = p.name()?
+        if name != "on" {
+            return Field { spread: .Some(.Named(name)), directives: p.directives()?, location }
+        }
+        condition = p.name()?
+    }
+    let directives = p.directives()?
+    let children = p.selections(depth + 1)?
+    Field { spread: .Some(.Inline(condition)), directives, children, location }
+}
+
+priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { SyntaxError } {
+    if depth > 64 { fail p.error("Selection depth exceeds 64") }
+    p.expect("{")?
+    let fields: Vec<Field> = []
+    if p.take('}') { return fields }
+    loop {
+        p.fields += 1
+        let location = mark(mut p)
+        if p.fields > 512 { fail p.error("Document exceeds 512 selections") }
+        if p.peek() == '.' {
+            fields.push(p.spread(depth)?)
+            if p.take('}') { break }
+            continue
+        }
+        let alias = p.name()?
+        let name = if p.take(':') { p.name()? } else { alias.clone() }
+        let arguments = p.arguments()?
+        let directives = p.directives()?
+        let selected = p.peek() == '{'
+        let children: Vec<Field> = if selected { p.selections(depth + 1)? } else { [] }
+        fields.push(Field { name, alias, arguments, children, directives, location, selected })
+        if p.take('}') { break }
+    }
+    fields
+}
+
+priv fn parse(source: str) -> Document fails { SyntaxError } {
+    let p = Parser { source: source.clone(), at: 0 }
+    p.ignore()
+    let doc = Document {}
+    loop {
+        let location = mark(mut p)
+        let name_at = location
+        let kind = "Query"
+        let name = ""
+        let variables: Vec<Variable> = []
+        let directives: Vec<Directive> = []
+        if p.peek() != '{' {
+            if p.peek() == '"' { let _ = p.description()? }
+            let keyword = p.name()?
+            name_at = mark(mut p)
+            if keyword == "fragment" {
+                let fragment = p.name()?
+                if fragment == "on" { fail p.error("Invalid fragment name") }
+                if p.name()? != "on" { fail p.error("Expected 'on'") }
+                let condition = p.name()?
+                let annotations = p.directives()?
+                let fields = p.selections(1)?
+                doc.fragments.push(Fragment { location, name_at, name: fragment, condition, fields, directives: annotations })
+                if p.at == source.len() { break }
+                continue
+            }
+            if keyword == "mutation" { kind = "Mutation" }
+            else if keyword == "subscription" { kind = "Subscription" }
+            else if keyword != "query" { fail p.error("Expected query or mutation") }
+            if name_start(p.peek()) { name = p.name()? }
+            variables = p.variables()?
+            directives = p.directives()?
+        }
+        let fields = p.selections(1)?
+        doc.operations.push(Operation { location, name_at, kind, name, fields, variables, directives })
+        if p.at == source.len() { break }
+    }
+    doc
+}

@@ -1,0 +1,20 @@
+namespace data
+
+pub enum StoreError { Offline(str) }
+pub service Database {
+    fn find_users(ids: Vec<domain.UserId>) -> Vec<(domain.UserId, Result<domain.User, domain.UserError>)> fails { StoreError }
+}
+
+priv fn translate(move reason: dataloader.Failure<domain.UserError, StoreError>) -> domain.UserError {
+    match move reason {
+        .Item(e) => e,
+        .Malformed(_) => .InvalidRows,
+        .Outage(_) => .Unavailable,
+    }
+}
+
+pub layer Live: domain.Users needs { Database } {
+    fn by_id(id: domain.UserId) -> domain.User fails { domain.UserError } {
+        dataloader.load(id) { ids => try Database.find_users(ids) }.map_err(translate)?
+    }
+}

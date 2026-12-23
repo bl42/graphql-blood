@@ -1,0 +1,6 @@
+cc-stage kept $BUILD/record-stop/.k2-cohort.blood-tmp-2968333-15061416088365669566/tmp-2968333-5825901539179152087
+cc-stage kept $BUILD/record-stop/.k2-cohort.blood-tmp-2968333-3184472128422245304/tmp-2968333-16979882873314580572
+query-v2 test scope=workspace guard=on
+graphql.arbitrary variable contents round trip as data (depth 0, Direct) guarded
+  pass cases=8
+ok listed=0 picked=171 executed=171 passed=171 failed=0 skipped=0 refused=0

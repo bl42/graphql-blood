@@ -1,0 +1,134 @@
+namespace cli
+
+@derive(Copy,Eq)
+pub enum UserError { Missing, Denied, Unavailable, BadRows }
+@derive(Copy)
+pub enum StoreError { Down }
+@derive(Eq)
+pub struct User {pub name:str}
+pub struct Totals {pub calls:u64=0,pub keys:u64=0,pub checks:u64=0,pub after:u64=0}
+pub service Audit {
+    fn begin()
+    fn finish()
+    fn sent(n:u64)
+    fn totals() -> Totals
+}
+pub layer Audit.Here:Audit {
+    let state:std.sync.Shared<std.sync.Mutex<Totals>>=std.sync.Shared.new_mutex<Totals>(Totals {})
+    fn begin() {std.sync.Shared.with_mutex(state,|mut x:Totals| {x.checks+=1})}
+    fn finish() {std.sync.Shared.with_mutex(state,|mut x:Totals| {x.after+=1})}
+    fn sent(n:u64) {std.sync.Shared.with_mutex(state,|mut x:Totals| {x.calls+=1;x.keys+=n})}
+    fn totals()->Totals {std.sync.Shared.with_mutex(state,|mut x:Totals| {x.clone()})}
+}
+pub service Database {
+    fn get(ids:Vec<u64>) -> Vec<(u64,Result<User,UserError>)> fails {StoreError}
+}
+priv fn name(id:u64) -> User {User {name:"somebody-with-a-heap-backed-name-$id"}}
+pub layer Database.Local: Database needs {Audit} {
+    fn get(ids:Vec<u64>) -> Vec<(u64,Result<User,UserError>)> {
+        Audit.sent(ids.len())
+        let out:Vec<(u64,Result<User,UserError>)>=[]
+        for id in ids {
+            if id==9 {out.push((id,.Err(.Missing)))}
+            else {out.push((id,.Ok(name(id))))}
+        }
+        out.reverse()
+        out
+    }
+}
+pub layer Database.Slow: Database needs {Audit} {
+    fn get(ids:Vec<u64>) -> Vec<(u64,Result<User,UserError>)> fails {StoreError} {
+        Audit.sent(ids.len())
+        let wake=std.sync.WaitFlag.new()
+        let _=wake.wait_cancel(.Some(300000000))
+        wake.close()
+        fail .Down
+    }
+}
+priv fn UserError.from_read(move why:dataloader.Failure<UserError,StoreError>) -> UserError {
+    match move why { .Item(e)=>e,.Outage(_)=>.Unavailable,.Malformed(_)=>.BadRows }
+}
+pub service Users {fn by_id(id:u64) -> User fails {UserError}}
+pub layer Users.Live:Users needs {Database} {
+    fn by_id(id:u64) -> User fails {UserError} {
+        dataloader.load(id) { ids=>try Database.get(ids) }.map_err(UserError.from_read)?
+    }
+}
+pub layer Users.Policy:Users needs {Users,Audit} {
+    fn by_id(id:u64) -> User fails {UserError} {
+        Audit.begin()
+        if id==8 {fail .Denied}
+        let user=Users.by_id(id)?
+        Audit.finish()
+        user
+    }
+}
+priv fn report(ids:Vec<u64>) -> Vec<Result<User,UserError>> needs {Users} fails {dataloader.Stopped} {
+    dataloader.map(ids) {id=>try Users.by_id(id)}?
+}
+priv fn apply(ids:Vec<u64>,limits:dataloader.Limits) -> Vec<Result<User,UserError>> needs {Users} fails {dataloader.Stopped} {
+    dataloader.map(ids,limits) {id=>try Users.by_id(id)}?
+}
+priv fn exercise(which:u64) -> u8 needs {Users,Audit,std.sys.Stdio,std.tasks.Tasks} {
+    let n=if which==0 || which==1 || which==2 {10000u64} else if which==3 {0u64} else {10u64}
+    let ids=[if which==2 {100+i} else {[1u64,2,9,8,1][i%5]} for i in 0..n]
+    let limits=match which {
+        1=>dataloader.Limits {window:32,max_keys:3},
+        2=>dataloader.Limits {window:32},
+        4=>dataloader.Limits {window:0},
+        5=>dataloader.Limits {frame_bytes:1},
+        6=>dataloader.Limits {max_items:9},
+        7=>dataloader.Limits {max_keys:2},
+        8=>dataloader.Limits {window:1,max_keys:2},
+        _=>dataloader.Limits {},
+    }
+    let start=std.perf.now_ns()
+    let outcome=if which==0 {try report(ids)}
+        else if which==9 {scope {let token=std.tasks.scope_token();token.cancel();try apply(ids,limits)}}
+        else if which==10 {
+            with_timeout(std.time.millis(20)) {try apply(ids,limits)} catch {
+                std.tasks.Timeout {}=>.Err(.Cancelled),
+            }
+        } else {try apply(ids,limits)}
+    let elapsed=(std.perf.now_ns()-start)/1000000
+    let t=Audit.totals()
+    std.sys.Stdio.write_out("case=$which n=$n batches=${t.calls} keys=${t.keys} checked=${t.checks} finished=${t.after} elapsed=${elapsed}ms\n") ?? return 1
+    if which>=4 {
+        let .Err(e)=outcome else {return 2}
+        let reason:dataloader.Stopped=match which {
+            4=>.Limit(.Window),5=>.Limit(.Frames),6=>.Limit(.Items),7 | 8=>.Limit(.Keys),_=>.Cancelled,
+        }
+        if e!=reason {return 3}
+        if which==7 {if t.checks!=3 || t.calls!=0 || t.after!=0 {return 4}}
+        else if which==8 {if t.checks!=3 || t.calls!=2 || t.after!=2 {return 5}}
+        else if which==10 {if t.calls!=1 || t.after!=0 || t.keys!=3 {return 6}}
+        else if t.checks!=0 || t.calls!=0 {return 7}
+        return 0
+    }
+    let .Ok(out)=outcome else {return 8}
+    if out.len()!=n || t.checks!=n {return 9}
+    for i in 0..n {
+        let expected:Result<User,UserError>=match ids[i] {
+            9=>.Err(.Missing),8=>.Err(.Denied),other=>.Ok(name(other)),
+        }
+        if out[i]!=expected {return 10}
+    }
+    if which==2 {if t.calls!=313 || t.keys!=10000 || t.after!=10000 {return 11}}
+    else if which==3 {if t.calls!=0 || t.keys!=0 {return 12}}
+    else if t.calls!=1 || t.keys!=3 || t.after!=6000 {return 13}
+    0
+}
+pub fn baseline() -> u8 needs {std.sys.Stdio,std.tasks.Tasks} {
+    provide {std.sys.SystemStdio,std.tasks.PoolTasks} {
+        let result=0u8
+        for i in 0u64..11 {
+            let rc=if i==10 {
+                provide {Audit.Here,Database.Slow,Users.Live,Users.Policy} {exercise(i)}
+            } else {
+                provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {exercise(i)}
+            }
+            if rc!=0 {std.sys.Stdio.write_out("failed $i: $rc\n") ?? return 14;result=rc}
+        }
+        result
+    }
+}

@@ -1,0 +1,140 @@
+namespace mixed
+
+// The test database has read-your-writes semantics. Policy is still installed
+// around the same ordinary repository, including calls made after a write.
+priv service Versions {
+    fn publish() -> i32
+}
+priv layer Changed(token:std.tasks.CancelToken,example:u64):Database,Versions needs {Audit,std.tasks.Tasks} {
+    let version:Atomic<u64>=Atomic.new(0u64)
+    fn publish() -> i32 {
+        let n=version.fetch_add(1,.Relaxed)+1
+        Audit.note("write:$n")
+        n.to_i32()
+    }
+    fn many(ids:Vec<u64>) -> Vec<(u64,Result<User,Problem>)> {
+        Audit.sent(ids)
+        let v=version.load(.Relaxed)
+        let rows:Vec<(u64,Result<User,Problem>)>=[]
+        for id in ids {
+            if id==9 {rows.push((id,.Err(.Missing)))}
+            else {rows.push((id,.Ok(User {name:"v$v:$id"})))}
+        }
+        if (example==11 || example==12) && v==0 {token.cancel()}
+        if example==27 && v==1 {token.cancel()}
+        rows.reverse()
+        rows
+    }
+}
+priv layer InterruptAtKey(example:u64,token:std.tasks.CancelToken):Users needs {Users,std.tasks.Tasks} {
+    fn begin(id:u64,mut store:dataloader.Store<u64,User,Problem,Offline>,mut credits:u64) -> u64 fails {Problem} {
+        let value=Users.begin(id,mut store,mut credits)?
+        if (example==26 || example==36) && id==2 {token.cancel()}
+        value
+    }
+    ..
+}
+
+@derive(graphql.Output)
+pub struct Receipt {pub before:str,pub after:str,priv id:u64}
+@derive(graphql.Api)
+pub service Changes {
+    @graphql.query
+    fn ready() -> bool
+    @graphql.mutation
+    fn assign(ids:Vec<i32>) -> Option<Receipt> fails {Problem}
+    @graphql.mutation
+    fn touch() -> i32
+    @graphql.field
+    fn current(parent:Receipt) -> User fails {Problem}
+}
+priv layer CommandGuard:Changes needs {Audit,Changes} {
+    fn assign(ids:Vec<i32>) -> Option<Receipt> fails {Problem} {
+        Audit.note("guard:assign")
+        Changes.assign(ids)?
+    }
+    fn touch() -> i32 {
+        Audit.note("guard:touch")
+        Changes.touch()
+    }
+    ..
+}
+priv fn reason(why:dataloader.Stopped) -> str {
+    match why {
+        .Cancelled=>"cancel",
+        .Limit(.Window) | .OuterLimit(.Window)=>"window",
+        .Limit(.Items) | .OuterLimit(.Items)=>"items",
+        .Limit(.Keys) | .OuterLimit(.Keys)=>"keys",
+        .Limit(.Frames) | .OuterLimit(.Frames)=>"frames",
+    }
+}
+// This service stands in for the compiler-owned invocation of group { authors(ids) }.
+// It keeps the generated write_job and the installed guard on the real call path.
+priv service ReadPhase {
+    fn run(ids:Vec<u64>,limits:dataloader.Limits) -> Vec<Result<User,Problem>> fails {dataloader.Stopped}
+}
+priv layer DirectReads:ReadPhase needs {Users} {
+    fn run(ids:Vec<u64>,limits:dataloader.Limits) -> Vec<Result<User,Problem>> fails {dataloader.Stopped} {
+        dataloader.group(limits) {authors(ids)}?
+    }
+}
+// Only the stored names are optional. Catch this command's own key cap;
+// reject cancellation or refusal by the enclosing caller before writing.
+priv fn save_with_hints(wanted:Vec<u64>,requested:dataloader.Limits) -> Receipt
+    needs {Users,Audit,Versions,ReadPhase} fails {Problem} {
+    let hints=ReadPhase.run(wanted,requested) catch {why=>{
+        Audit.note("caught:${reason(why)}")
+        if why==.Limit(.Keys) {[]}
+        else {fail .Unavailable}
+    }}
+    let _=Versions.publish()
+    let fresh=Users.by_id(wanted[0])?
+    Receipt {before:if hints.is_empty() {"no hints"} else {"${hints.len()} hints"},after:fresh.name,id:wanted[0]}
+}
+priv layer Assignments(example:u64,requested:dataloader.Limits,token:std.tasks.CancelToken):Changes
+    needs {Users,Audit,Versions,ReadPhase,std.tasks.Tasks} {
+    fn ready() -> bool {true}
+    fn touch() -> i32 {Versions.publish()}
+    fn current(parent:Receipt) -> User fails {Problem} {Users.by_id(parent.id)?}
+    fn assign(ids:Vec<i32>) -> Option<Receipt> fails {Problem} {
+        if ids.is_empty() {fail .Denied}
+        let large=example>=37 && example<=40
+        let wanted=if large {[id for id in 100u64..70100]} else {[id.to_u64() for id in ids]}
+        if example==30 || example==31 {return .Some(save_with_hints(wanted,requested)?)}
+        let first=wanted[0]
+        let checked=ReadPhase.run(wanted,requested) catch {why=>{
+            Audit.note("caught:${reason(why)}")
+            if example==9 || example==10 || example==33 || example==34 || example==41 {
+                let again:Vec<u64>=if example==41 {[1,2]} else {[3]}
+                let _=ReadPhase.run(again,dataloader.Limits {}) catch {second=>{
+                    Audit.note("caught:${reason(second)}")
+                    fail .Denied
+                }}
+                fail .Unavailable
+            }
+            if example==14 || example==35 {token.cancel();Audit.note("late-cancel")}
+            // Deliberately ignore a stop in two cases to prove that continued
+            // user effects stand, even though execution is latched to stop.
+            if example!=12 && example!=13 {return .None}
+            []
+        }}
+        let names:Vec<str>=[]
+        for r in move checked {
+            match move r {
+                .Ok(user)=>names.push(user.name.clone()),
+                .Err(.Denied)=>{},
+                .Err(e)=>fail e,
+            }
+        }
+        let _=Versions.publish()
+        let saved=if example==15 || example==18 || example==19 || example==27 || example==28 {
+            let reread=ReadPhase.run([first],requested) catch {why=>{
+                Audit.note("caught:${reason(why)}")
+                return .None
+            }}
+            reread[0].clone()?
+        } else {Users.by_id(first)?}
+        let before=if large {"${names.len()} hints"} else {std.text.join(names,",")}
+        .Some(Receipt {before,after:saved.name,id:first})
+    }
+}

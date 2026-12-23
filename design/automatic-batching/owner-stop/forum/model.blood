@@ -1,0 +1,144 @@
+namespace forum
+
+@derive(Copy,Eq,std.Ord)
+pub struct UserId { pub value:i32 }
+@derive(graphql.Output)
+pub struct User { pub name:str }
+@derive(graphql.Output)
+pub struct Post { pub title:str, priv author_id:UserId, priv visible:bool }
+@derive(graphql.Output)
+pub struct Comment { pub body:str, priv author_id:UserId }
+
+@derive(Copy,Eq)
+pub enum UserError { Denied, Missing, BadRows, Unavailable }
+pub enum StoreError { TimedOut(str) }
+priv fn UserError.from_read(move reason:dataloader.Failure<UserError,StoreError>) -> UserError {
+    match move reason {
+        .Item(e)=>e,
+        .Malformed(_)=>.BadRows,
+        .Outage(_)=>.Unavailable,
+    }
+}
+impl graphql.Error for UserError {
+    fn public_error(e:Self) -> graphql.FieldError {
+        match e {
+            .Denied => graphql.FieldError {message:"Forbidden",code:"FORBIDDEN"},
+            .Missing => graphql.FieldError {message:"User not found",code:"NOT_FOUND"},
+            _ => graphql.FieldError {message:"Unable to read users"},
+        }
+    }
+}
+
+pub service Users {
+    fn by_id(id:UserId) -> User fails {UserError}
+    fn archived(id:UserId) -> User fails {UserError}
+}
+pub service Database {
+    fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> fails {StoreError}
+    fn archived_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> fails {StoreError}
+}
+pub layer Users.Live:Users needs {Database} {
+    fn by_id(id:UserId) -> User fails {UserError} {
+        dataloader.load(id) { ids => try Database.find_users(ids) }.map_err(UserError.from_read)?
+    }
+    fn archived(id:UserId) -> User fails {UserError} {
+        dataloader.load(id) { ids => try Database.archived_users(ids) }.map_err(UserError.from_read)?
+    }
+}
+pub layer Users.Policy:Users needs {Users,Audit} {
+    fn by_id(id:UserId) -> User fails {UserError} {
+        Audit.note("policy:${id.value}")
+        if id.value==8 {fail .Denied}
+        Users.by_id(id)?
+    }
+    fn archived(id:UserId) -> User fails {UserError} {
+        Audit.note("old-policy:${id.value}")
+        if id.value==8 {fail .Denied}
+        Users.archived(id)?
+    }
+}
+
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts() -> Vec<Option<Post>>
+    @graphql.query
+    fn strict() -> Vec<Post>
+    @graphql.query
+    fn user(id:i32) -> Option<User> fails {UserError}
+    @graphql.query
+    fn lookup(id:i32) -> str fails {UserError}
+    @graphql.field
+    fn author(parent:Post) -> User fails {UserError}
+    @graphql.field
+    fn reviewer(parent:Post) -> Option<User> fails {UserError}
+    @graphql.field
+    fn comments(parent:Post,limit:Option<i32>) -> Vec<Comment>
+    @graphql.field(name:"author")
+    fn comment_author(parent:Comment) -> User fails {UserError}
+    @graphql.field(name:"badge",batch:true)
+    fn badges(parents:Vec<Post>,mode:i32) -> Vec<Result<Option<str>,UserError>> fails {UserError}
+    @graphql.query
+    fn catalog() -> Vec<Hit>
+    @graphql.query
+    fn page() -> Page
+    @graphql.mutation
+    fn rename(label:str) -> Post fails {UserError}
+}
+@derive(graphql.Output)
+pub struct Tag {pub code:str}
+@derive(graphql.Output)
+pub enum Hit {User(User),Tag(Tag)}
+@derive(graphql.Output)
+pub struct Page {pub picks:Vec<Option<Post>>}
+priv fn post(id:i32) -> Post { Post {title:"Post $id",author_id:UserId {value:id},visible:id!=3} }
+pub layer Blog.Live:Blog needs {Users,Audit} {
+    fn posts() -> Vec<Option<Post>> {
+        [ .Some(post(1)),.Some(post(2)),.None,.Some(post(1)),.Some(post(3)),.Some(post(8)),.Some(post(9)) ]
+    }
+    fn strict() -> Vec<Post> { [post(8),post(4),post(9),post(9)] }
+    fn user(id:i32) -> Option<User> fails {UserError} { .Some(Users.by_id(UserId {value:id})?) }
+    fn lookup(id:i32) -> str fails {UserError} {Users.by_id(UserId {value:id})?.name}
+    fn author(parent:Post) -> User fails {UserError} { Users.by_id(parent.author_id)? }
+    fn reviewer(parent:Post) -> Option<User> fails {UserError} {
+        if parent.author_id.value>2 {return .None}
+        .Some(Users.archived(parent.author_id)?)
+    }
+    fn comments(parent:Post,limit:Option<i32>) -> Vec<Comment> {
+        if parent.author_id.value>2 {return []}
+        let rows:Vec<Comment>=[Comment {body:"one",author_id:parent.author_id}]
+        if (limit??2)>1 { rows.push(Comment {body:"two",author_id:UserId {value:4}}) }
+        rows
+    }
+    fn comment_author(parent:Comment) -> User fails {UserError} { Users.by_id(parent.author_id)? }
+    fn badges(parents:Vec<Post>,mode:i32) -> Vec<Result<Option<str>,UserError>> fails {UserError} {
+        Audit.note("batch:$mode:${parents.len()}")
+        if mode==1 {return []}
+        if mode==2 {fail .Unavailable}
+        let badges:Vec<Result<Option<str>,UserError>>=[]
+        for p in parents {
+            if p.author_id.value==2 {badges.push(.Err(.Denied))}
+            else if p.visible {badges.push(.Ok(.Some("badge:${p.author_id.value}")))}
+            else {badges.push(.Ok(.None))}
+        }
+        badges
+    }
+    fn catalog() -> Vec<Hit> {[.User(User {name:"Reader"}),.Tag(Tag {code:"news"})]}
+    fn page() -> Page {Page {picks:[.Some(post(1)),.None,.Some(post(2)),.Some(post(1))]}}
+    fn rename(label:str) -> Post fails {UserError} {
+        let id=UserId {value:1}
+        let before=Users.by_id(id)?
+        Audit.write(label)
+        if label=="stop" {fail .Denied}
+        let after=Users.by_id(id)?
+        Post {title:"${before.name}->${after.name}",author_id:id,visible:true}
+    }
+}
+pub layer Blog.Guard:Blog needs {Blog,Audit} {
+    fn author(parent:Post) -> User fails {UserError} {
+        Audit.note("guard:${parent.author_id.value}")
+        if !parent.visible {fail .Denied}
+        Blog.author(parent)?
+    }
+    ..
+}

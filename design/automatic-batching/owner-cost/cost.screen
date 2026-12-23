@@ -1,0 +1,12 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=24 incoming=26 closed-inputs=true
+verified=1935 leaves=0 linked=1935 detailed=47
+binding fn_252d673fd369c5930a3efc632b900c63 fn_0641fdc5ac4c4b48ab16501acade5351 fn_b2b3e53cf708a5c86ca33897ef34e111 2,3,4,5,6,7,8,9,10,11,12 0,1,2,3,4,5,6,7,8,9,5
+screened timing:timing.Blog.Compiled.execute#252d673f sources=1 cuts=4
+    timing:timing.Blog.Compiled.execute#0641fdc5 expr 52 live:
+    timing:timing.Blog.read_job#1c881fef expr 12 live:
+    timing/app.blood:70:53 (timing:timing.Blog.Live#a3d5d30e) live:
+    timing/app.blood:52:9 (timing:timing.Users.Live#59a97240) live:
+binding fn_e0144267c36a00b4093382271d7e2178 fn_fd99982d8e5fa9419f27d6c1be36fb0d fn_fcd0cca4180cc01adf98a592bebaf259 2,3,4,5,6,7,8,9,10,11 0,1,2,3,4,5,6,7,8,4
+screened timing:timing.Blog.Compiled.execute#e0144267 sources=0 cuts=0
+groups=2 refused=0

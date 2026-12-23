@@ -1,0 +1,133 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=17 incoming=21 closed-inputs=true
+verified=2395 leaves=0 linked=2395 detailed=147
+binding fn_5507815b2a0c04afb82964ce2840a005 fn_e254c21598e3e34c284005641791a0c9 fn_bc3a49896b602192a58ca384786b28d9 2,3,4,5,6,7,8,9,10,11,12,13 0,1,2,3,4,5,6,7,8,9,10,11
+screened forum:forum.Blog.Compiled.execute#5507815b sources=2 cuts=16
+    forum:forum.Blog.Compiled.execute#e254c215 expr 55 live:
+    forum:forum.Blog.read_job#fb3e07cf expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#2c2a5e80) live:
+    forum/model.blood:52:9 (forum:forum.Users.Policy#deff30d9) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#7a979858) live:
+    forum:forum.Blog.read_job#fb3e07cf expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#84f859df) live:
+    forum:forum.Blog.read_job#fb3e07cf expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#53bd9263) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#304423af) live:
+    forum:forum.Blog.read_job#fb3e07cf expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#d30dc223) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#b49d817e) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#13edd791) live:
+    forum:forum.Blog.read_job#fb3e07cf expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#0ae0dbfc) live:
+binding fn_fad1367dd50f8efacdf4ad52d54607fe fn_cc14e5d1cd5fd56487388a3642a9d715 fn_9ba8ac70f912002eb82f3bdea64af353 2,3,4,5,6,7,8,9,10,11 0,1,2,3,4,5,6,7,8,9
+screened forum:forum.Blog.Compiled.execute#fad1367d sources=2 cuts=16
+    forum:forum.Blog.Compiled.execute#cc14e5d1 expr 55 live:
+    forum:forum.Blog.read_job#8ad05066 expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#8d4147f1) live:
+    forum/model.blood:52:9 (forum:forum.Users.Policy#d8cb0ac2) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#4d79ba4b) live:
+    forum:forum.Blog.read_job#8ad05066 expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#b8de2d29) live:
+    forum:forum.Blog.read_job#8ad05066 expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#505807d0) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#24cb68ea) live:
+    forum:forum.Blog.read_job#8ad05066 expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#6b750d0e) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#8038feb0) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#e6b96c0f) live:
+    forum:forum.Blog.read_job#8ad05066 expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#daa2cec9) live:
+binding fn_06855602547505681e0318eb353ddea9 fn_157cd9531e0b1dab7a36ac860b25907d fn_a1196ee96fdec46b848d4b57e58c90e0 2,3,4,5,6,7,8,9,10,11 0,1,2,3,4,5,6,7,8,9
+screened forum:forum.Blog.Compiled.execute#06855602 sources=2 cuts=17
+    forum:forum.Blog.Compiled.execute#157cd953 expr 55 live:
+    forum:forum.Blog.read_job#61888d6c expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#a1786b15) live:
+    forum/control.blood:167:24 (forum:forum.Users.Stop#2d602907) live: s0:owned s1:scope
+    forum/model.blood:52:9 (forum:forum.Users.Policy#1677db77) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#cc50a8b5) live:
+    forum:forum.Blog.read_job#61888d6c expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#6e3b6986) live:
+    forum:forum.Blog.read_job#61888d6c expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#cb65f975) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#af166833) live:
+    forum:forum.Blog.read_job#61888d6c expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#158f2aa0) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#8a2a11b7) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#e37d5dd5) live:
+    forum:forum.Blog.read_job#61888d6c expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#a4df6892) live:
+binding fn_5df2c06f2744b6f37c1d97187153a5d6 fn_61bb199511c61c1abc2ce9a1509db157 fn_172204d91b6926ff289ef4b363f9032a 2,3,4,5,6,7,8,9,10,11 0,1,2,3,4,5,6,7,8,9
+screened forum:forum.Blog.Compiled.execute#5df2c06f sources=2 cuts=16
+    forum:forum.Blog.Compiled.execute#61bb1995 expr 55 live:
+    forum:forum.Blog.read_job#aa5cb2e4 expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#1669f9d0) live:
+    forum/model.blood:52:9 (forum:forum.Users.Policy#1677db77) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#cc50a8b5) live:
+    forum:forum.Blog.read_job#aa5cb2e4 expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#94431ab8) live:
+    forum:forum.Blog.read_job#aa5cb2e4 expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#db89da5c) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#9584d664) live:
+    forum:forum.Blog.read_job#aa5cb2e4 expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#94dd26a9) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#8a2a11b7) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#e37d5dd5) live:
+    forum:forum.Blog.read_job#aa5cb2e4 expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#54521421) live:
+binding fn_190273e30c8a6c90073e2c8cf1f895b6 fn_ac5a9ae80997c0a5b4734fa5c3e13c86 fn_08b41f12e9e227d09e5fe214eb159b6c 2,3,4,5,6,7,8,9,10 0,1,2,3,4,5,6,7,8
+binding fn_190273e30c8a6c90073e2c8cf1f895b6 fn_ac5a9ae80997c0a5b4734fa5c3e13c86 fn_278b4e5fe040983368dcb1ed48a21970 2,3,4,5,6,7,8,9,10 0,1,2,3,4,5,6,7,8
+binding fn_190273e30c8a6c90073e2c8cf1f895b6 fn_ac5a9ae80997c0a5b4734fa5c3e13c86 fn_7eeb2f0afba45427954a73ec7c93fa1d 2,3,4,5,6,7,8,9,10 0,1,2,1,2,1,2,1,2
+screened forum:forum.Blog.Compiled.execute#190273e3 sources=2 cuts=16
+    forum:forum.Blog.Compiled.execute#ac5a9ae8 expr 55 live:
+    forum:forum.Blog.read_job#7189dbf5 expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#1669f9d0) live:
+    forum/model.blood:52:9 (forum:forum.Users.Policy#1677db77) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#cc50a8b5) live:
+    forum:forum.Blog.read_job#7189dbf5 expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#94431ab8) live:
+    forum:forum.Blog.read_job#7189dbf5 expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#db89da5c) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#9584d664) live:
+    forum:forum.Blog.read_job#7189dbf5 expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#94dd26a9) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#8a2a11b7) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#e37d5dd5) live:
+    forum:forum.Blog.read_job#7189dbf5 expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#54521421) live:
+binding fn_5c412f538c366d69d492dfb0863ba18d fn_a790216a09eb364e9098bb35ec794132 fn_335f289703ab39490e4da2ba4a825aaf 2,3,4,5,6,7,8,9,10 0,1,2,3,4,5,6,7,8
+screened forum:forum.Blog.Compiled.execute#5c412f53 sources=2 cuts=16
+    forum:forum.Blog.Compiled.execute#a790216a expr 55 live:
+    forum:forum.Blog.read_job#dc557565 expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#46b064a6) live:
+    forum/model.blood:52:9 (forum:forum.Users.Policy#cc2ef49b) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#c0cd31b8) live:
+    forum:forum.Blog.read_job#dc557565 expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#228e53f3) live:
+    forum:forum.Blog.read_job#dc557565 expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#ae104077) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#e8db6883) live:
+    forum:forum.Blog.read_job#dc557565 expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#5248c18c) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#a48120b5) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#d0911528) live:
+    forum:forum.Blog.read_job#dc557565 expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#fae0d691) live:
+binding fn_f6c926caa6dd1ed5a7c12789a8100736 fn_c3ec0d8400e3e567322df895391d054f fn_ddc537336ab326d4f574b9860faa3ab3 2,3,4,5,6,7,8,9,10,11 0,1,2,3,4,5,6,7,8,9
+screened forum:forum.Blog.Compiled.execute#f6c926ca sources=2 cuts=16
+    forum:forum.Blog.Compiled.execute#c3ec0d84 expr 55 live:
+    forum:forum.Blog.read_job#6336516e expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#1669f9d0) live:
+    forum/model.blood:52:9 (forum:forum.Users.Policy#1677db77) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#cc50a8b5) live:
+    forum:forum.Blog.read_job#6336516e expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#94431ab8) live:
+    forum:forum.Blog.read_job#6336516e expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#db89da5c) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#9584d664) live:
+    forum:forum.Blog.read_job#6336516e expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#94dd26a9) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#8a2a11b7) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#e37d5dd5) live:
+    forum:forum.Blog.read_job#6336516e expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#54521421) live:
+groups=7 refused=0

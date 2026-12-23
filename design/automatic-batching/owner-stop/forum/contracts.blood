@@ -1,0 +1,149 @@
+namespace forum
+
+priv fn count_of(notes:Vec<str>,prefix:str) -> u64 {
+    let count=0u64
+    for n in notes {if n.starts_with(prefix) {count+=1}}
+    count
+}
+priv fn outage(account:str) -> u8 needs {Blog,Audit,std.sys.Stdio} {
+    let query="{a:user(id:1){name} b:user(id:2){name} c:user(id:1){name} posts{same:author{name}} history:posts{reviewer{name}}}"
+    let reply=Blog.execute(graphql.Request {query})
+    let t=Audit.snapshot()
+    let groups=std.text.join(t.groups,"|")
+    std.sys.Stdio.write_out("outage [$account] calls=$groups ${reply.body}\n") ?? return 71
+    if reply.status!=200 || !reply.body.starts_with("{\"data\":{\"a\":null,\"b\":null,\"c\":null,") {return 72}
+    if reply.body.contains("SQL") || reply.body.contains("TimedOut") {return 73}
+    if !reply.body.contains("\"reviewer\":{\"name\":\"old-$account:1\"}") {return 74}
+    for key in ["a","b","c"] {
+        if !reply.body.contains("\"path\":[\"$key\"]") {return 75}
+    }
+    if count_of(t.notes,"policy:")!=8 || count_of(t.notes,"guard:")!=6 {return 76}
+    if t.groups.len()!=3 || !t.groups.contains("live:$account:1,2") || !t.groups.contains("old:$account:1,2") || !t.groups.contains("live:$account:9") {return 77}
+    0
+}
+priv fn run_case(i:u64,account:str) -> u8 needs {Blog,Audit,std.sys.Stdio} {
+    let query=match i {
+        0=>"{a:user(id:1){name} b:user(id:4){name} c:user(id:1){name}}",
+        1=>"{feed:posts{title by:author{name} also:author{name} reviewer{name} comments{author{name}} other:comments(limit:1){author{name}}}}",
+        2=>"{strict{who:author{name}}}",
+        3=>"{posts{title author @skip(if:true){name}}}",
+        4=>"{user(id:1){name} posts{author_id}}",
+        5=>"{a:user(id:10){name} b:user(id:11){name} c:user(id:12){name} d:user(id:4){name}}",
+        6=>r#"mutation {a:rename(label:"x"){title author{name}} b:rename(label:"y"){title author{name}}}"#,
+        7=>r#"mutation {a:rename(label:"stop"){title author{name}} b:rename(label:"bad"){title author{name}}}"#,
+        8=>"{a:posts{comments{a:author{name}}} b:posts{comments{b:author{name}}}}",
+        _=>"{root:user(id:1){name} posts{reviewer{name} author{name} comments{author{name}}}}",
+    }
+    let result=Blog.execute(graphql.Request {query})
+    let t=Audit.snapshot()
+    let groups=std.text.join(t.groups,"|")
+    let guards=count_of(t.notes,"guard:")
+    let policies=count_of(t.notes,"policy:")
+    let body=result.body
+    let _=std.sys.Stdio.write_out("case $i [$account] calls=$groups g=$guards p=$policies status=${result.status} $body\n") ?? ()
+    if i!=4 && result.status!=200 {return 10}
+    match i {
+        0=>{
+            if body!="{\"data\":{\"a\":{\"name\":\"$account:1\"},\"b\":{\"name\":\"$account:4\"},\"c\":{\"name\":\"$account:1\"}}}" {return 11}
+            if policies!=3 || groups!="live:$account:1,4" {return 41}
+        },
+        1=>{
+            if !body.contains("\"by\":{\"name\":\"$account:1\"},\"also\":{\"name\":\"$account:1\"},\"reviewer\":{\"name\":\"old-$account:1\"}") || !body.contains("\"name\":\"$account:4\"") {return 12}
+            for idx in [4u64,5,6] {
+                for alias in ["by","also"] {
+                    if !body.contains("\"path\":[\"feed\",$idx,\"$alias\"]") {return 13}
+                }
+            }
+            if guards!=12 || policies!=19 || count_of(t.notes,"old-policy:")!=3 {return 14}
+            if !t.groups.contains("live:$account:1,2,9") || !t.groups.contains("old:$account:1,2") || !t.groups.contains("live:$account:4") || t.groups.len()!=3 {return 42}
+        },
+        2=>{
+            if !body.starts_with("{\"data\":null") || !body.contains("FORBIDDEN") {return 15}
+            for idx in [0u64,2,3] {if !body.contains("\"path\":[\"strict\",$idx,\"who\"]") {return 16}}
+            if guards!=4 || policies!=4 || groups!="live:$account:4,9" {return 43}
+        },
+        3=>{if !t.notes.is_empty() || !body.contains("Post 1") || body.contains("author") {return 17}},
+        4=>{if !t.notes.is_empty() || result.status!=400 || !body.contains("GRAPHQL_VALIDATION_FAILED") {return 18}},
+        5=>{
+            if !body.contains("\"a\":null,\"b\":null,\"c\":null,\"d\":{\"name\":\"$account:4\"}") || body.contains("extra") || body.contains("FORBIDDEN") {return 19}
+            for alias in ["a","b","c"] {if !body.contains("\"path\":[\"$alias\"]") {return 20}}
+            if groups!="live:$account:10,11,12,4" {return 44}
+        },
+        6=>{
+            if body!="{\"data\":{\"a\":{\"title\":\"$account:1->x:1\",\"author\":{\"name\":\"x:1\"}},\"b\":{\"title\":\"x:1->y:1\",\"author\":{\"name\":\"y:1\"}}}}" {return 21}
+            if groups!="live:$account:1|live:x:1|live:x:1|live:x:1|live:y:1|live:y:1" {return 22}
+        },
+        7=>{if !body.contains("\"data\":null") || !body.contains("\"path\":[\"a\"]") || t.version!="stop" || guards!=0 || groups!="live:$account:1" {return 23}},
+        8=>{
+            if !body.contains("\"a\":{\"name\":\"$account:1\"}") || !body.contains("\"b\":{\"name\":\"$account:4\"}") || policies!=12 {return 24}
+            if groups!="live:$account:1,4,2" {return 45}
+        },
+        _=>{
+            if !body.contains("\"root\":{\"name\":\"$account:1\"}") || guards!=6 || policies!=12 {return 25}
+            if t.groups.len()!=4 || !t.groups.contains("live:$account:1") || !t.groups.contains("live:$account:2,9") || !t.groups.contains("live:$account:4") || !t.groups.contains("old:$account:1,2") {return 46}
+        },
+    }
+    0
+}
+
+priv fn mixed(mode:i32,account:str) -> u8 needs {Blog,Audit,std.sys.Stdio} {
+    let query=r#"{__typename info:__schema{queryType{name}} inspect:__type(name:"Post"){kind name} page{picks{a:badge(mode:"#
+    query.push("$mode) by:author{name} b:badge(mode:0)}} catalog{__typename ... on User{label:name} ... on Tag{label:code}}}")
+    let reply=Blog.execute(graphql.Request {query})
+    let t=Audit.snapshot()
+    let body=reply.body
+    let groups=std.text.join(t.groups,"|")
+    std.sys.Stdio.write_out("mixed $mode [$account] calls=$groups status=${reply.status} $body\n") ?? return 81
+    if reply.status!=200 || !body.contains(r#""info":{"queryType":{"name":"Query"}},"inspect":{"kind":"OBJECT","name":"Post"}"#) {return 82}
+    if !body.contains(r#""catalog":[{"__typename":"User","label":"Reader"},{"__typename":"Tag","label":"news"}]"#) {return 83}
+    if !body.contains("\"by\":{\"name\":\"$account:2\"}") || !body.contains("\"by\":{\"name\":\"$account:1\"}") {return 84}
+    if !body.contains(r#""path":["page","picks",2,"a"]"#) || !body.contains(r#""path":["page","picks",2,"b"]"#) {return 85}
+    if mode==0 {
+        if !body.contains(r#""a":"badge:1""#) || body.contains(r#""path":["page","picks",0,"a"]"#) {return 86}
+    } else {
+        for i in [0u64,3] {if !body.contains("\"path\":[\"page\",\"picks\",$i,\"a\"]") {return 87}}
+    }
+    if count_of(t.notes,"batch:")!=2 || !t.notes.contains("batch:$mode:3") || !t.notes.contains("batch:0:3") {return 88}
+    if count_of(t.notes,"guard:")!=3 || count_of(t.notes,"policy:")!=3 {return 89}
+    if groups!="live:$account:1,2" {return 90}
+    0
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.sys.SystemEnv,std.sys.SystemFs,std.tasks.PoolTasks} {
+        if std.sys.Env.arg(0) is .Some(path) {
+            if path=="batches" {return batch_controls()}
+            if path=="controls" {return controls()}
+            return many(path)
+        }
+        let err=0u8
+        for name in ["a","another-viewer-with-a-long-name"] {
+            for i in 0u64..10 {
+                let rc=provide {Audit.Example(name), Database.Example, Users.Live, Users.Policy, Blog.Live, Blog.Guard} {
+                    run_case(i,name)
+                }
+                if rc!=0 {
+                    let _=std.sys.Stdio.write_out("failed $i: $rc\n") ?? ()
+                    if err==0 || rc<err {err=rc}
+                }
+            }
+            let rc=provide {Audit.Example(name), Database.Offline, Users.Live, Users.Policy, Blog.Live, Blog.Guard} {
+                outage(name)
+            }
+            if rc!=0 {
+                let _=std.sys.Stdio.write_out("failed outage: $rc\n") ?? ()
+                if err==0 || rc<err {err=rc}
+            }
+            for mode in [0i32,1,2] {
+                let other=provide {Audit.Example(name), Database.Example, Users.Live, Users.Policy, Blog.Live, Blog.Guard} {
+                    mixed(mode,name)
+                }
+                if other!=0 {
+                    let _=std.sys.Stdio.write_out("failed mixed $mode: $other\n") ?? ()
+                    if err==0 || other<err {err=other}
+                }
+            }
+        }
+        err
+    }
+}

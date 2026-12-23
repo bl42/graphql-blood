@@ -1,0 +1,132 @@
+namespace mixed
+
+priv struct Outcome {reply:graphql.Response,trace:Trace}
+priv fn document(n:u64) -> str {
+    if n<=2 {
+        let ids=std.text.join(["$id" for id in 100u64..300],",")
+        return "mutation{first:assign(ids:[$ids]){before after}}"
+    }
+    match n {
+        6=>"mutation{first:assign(ids:[1]) @skip(if:true){current{name}} last:touch}",
+        15=>"mutation{first:assign(ids:[1,2,1,8]){before after a:current{name} b:current{name}} second:assign(ids:[1,2,1,8]){before after a:current{name}}}",
+        20 | 21=>"mutation{first:assign(ids:[1,2,1,8]){a:current{name}} second:assign(ids:[1,2,1,8]){a:current{name}}}",
+        22=>"mutation{first:assign(ids:[1,9,2]){a:current{name}} last:touch}",
+        23=>"mutation{broken:assign(ids:[9]){before} first:assign(ids:[1]){before} last:touch}",
+        29=>"mutation{first:assign(ids:[1]){unknown}}",
+        30=>"mutation{prior:touch first:assign(ids:[1,2,1,8]){before after a:current{name}} last:touch}",
+        37 | 38 | 39 | 40=>"mutation{first:assign(ids:[100]){before after} last:touch}",
+        _=>"mutation{first:assign(ids:[1,2,1,8]){before after a:current{name}} last:touch}",
+    }
+}
+priv fn policy(n:u64) -> graphql.Limits {
+    match n {
+        0 | 1=>graphql.Limits {max_items:201,max_keys:200},
+        2=>graphql.Limits {window:32,max_items:201,max_keys:200},
+        3=>graphql.Limits {max_items:1},
+        4=>graphql.Limits {window:0},
+        5=>graphql.Limits {frame_bytes:stride()-1},
+        6=>graphql.Limits {window:0,max_items:1,frame_bytes:0,max_keys:0},
+        7 | 32=>graphql.Limits {max_items:4},
+        9 | 13 | 14 | 23 | 26 | 31 | 33=>graphql.Limits {max_keys:1},
+        15=>graphql.Limits {max_items:15,max_keys:8},
+        16 | 18 | 41=>graphql.Limits {max_keys:2},
+        17 | 19 | 34=>graphql.Limits {max_items:5},
+        20=>graphql.Limits {max_items:10},
+        21=>graphql.Limits {max_keys:4},
+        28=>graphql.Limits {max_items:8,max_keys:4},
+        29=>graphql.Limits {max_items:0,window:0,frame_bytes:0,max_keys:0},
+        30=>graphql.Limits {max_items:8,max_keys:2},
+        37 | 38 | 39=>graphql.Limits {window:2048,max_items:100000,max_keys:100000},
+        _=>graphql.Limits {},
+    }
+}
+priv fn requested_limit(n:u64) -> dataloader.Limits {
+    match n {
+        1=>dataloader.Limits {window:.Some(32)},
+        2 | 7 | 9=>dataloader.Limits {window:.Some(std.u64.MAX),max_items:.Some(std.u64.MAX),max_keys:.Some(std.u64.MAX),frame_bytes:.Some(std.u64.MAX)},
+        8=>dataloader.Limits {max_items:.Some(3)},
+        10 | 30 | 31 | 33 | 34 | 35 | 36 | 41=>dataloader.Limits {max_keys:.Some(1)},
+        24=>dataloader.Limits {window:.Some(0)},
+        25=>dataloader.Limits {frame_bytes:.Some(stride()-1)},
+        28=>dataloader.Limits {max_keys:.Some(2),max_items:.Some(4)},
+        32=>dataloader.Limits {max_items:.Some(2)},
+        38=>dataloader.Limits {max_items:.Some(dataloader.DEFAULT_MAX_ITEMS)},
+        39=>dataloader.Limits {window:.Some(512)},
+        _=>dataloader.Limits {},
+    }
+}
+priv fn ordinary(request:graphql.Request,limits:graphql.Limits,n:u64,token:std.tasks.CancelToken) -> graphql.Response
+    needs {Users,Audit,Versions,std.tasks.Tasks} {
+    let api=Changes.compile(limits) ?? return graphql.Response.error(500,"Bad schema","INTERNAL_SERVER_ERROR")
+    let requested=requested_limit(n)
+    provide {DirectReads} {
+        provide {Assignments(n,requested,token),CommandGuard} {api.execute(request)}
+    }
+}
+priv fn mutation_example(n:u64,control:bool=false) -> Outcome needs {std.tasks.Tasks} {
+    scope {
+        let token=std.tasks.scope_token()
+        provide {Audit.Here,Changed(token,n),Users.Live,Users.Policy,InterruptAtKey(n,token)} {
+            let query=document(n)
+            let request=graphql.Request {query}
+            let reply=if control {ordinary(request,policy(n),n,token)} else {run_mutation(request,policy(n),n,token)}
+            Outcome {reply,trace:Audit.trace()}
+        }
+    }
+}
+// Check the entire ordered 70,000-ID run before reducing its trace to a
+// compact summary. The singleton after the last read window is post-write.
+priv fn valid_large(t:Trace,n:u64,control:bool) -> bool {
+    if !control && (n==38 || n==40) {return t.queries.is_empty() && count(t.events,"check:")==0}
+    let width=if control {1u64} else if n==37 {2048u64} else {512u64}
+    let next=100u64
+    let call=0u64
+    while next<70100 {
+        if call>=t.queries.len() {return false}
+        let end=std.num.min(next+width,70100)
+        if t.queries[call]!=std.text.join(["$id" for id in next..end],",") {return false}
+        next=end
+        call+=1
+    }
+    t.queries.len()==call+1 && t.queries[call]=="100"
+}
+priv fn mutation_trace(control:bool) -> u8 needs {std.tasks.Tasks,std.sys.Stdio} {
+    for n in 0u64..42 {
+        let result=mutation_example(n,control)
+        let t=result.trace
+        if !balanced(t.events) {return 75}
+        let sent=if n>=37 && n<=40 {
+            if !valid_large(t,n,control) {return 77}
+            let length=if t.queries.is_empty() {0u64} else {t.queries[0].split(",").len()}
+            "summary:${t.queries.len()}:$length"
+        } else {std.text.join(t.queries,"|")}
+        let notes=std.text.join([e.clone() for e in t.events if e.starts_with("guard:") || e.starts_with("write:") || e.starts_with("caught:") || e=="late-cancel"],"|")
+        let checks=count(t.events,"check:")
+        let reads=count(t.events,"read:")
+        std.sys.Stdio.write_out("$n\t${result.reply.status}\t$checks\t$reads\t$sent\t$notes\t${result.reply.body}\n") ?? return 76
+    }
+    0
+}
+
+priv fn standalone_trace() -> u8 needs {std.tasks.Tasks,std.sys.Stdio} {
+    for n in [30u64,11] {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Changed(token,n),Users.Live,Users.Policy,StandaloneReads} {
+                let result=try save_with_hints([1,2,1,8],requested_limit(n))
+                let t=Audit.trace()
+                if !balanced(t.events) {return 81}
+                let status=match result {
+                    .Ok(receipt)=>"${receipt.before} -> ${receipt.after}",
+                    .Err(.Unavailable)=>"unavailable",
+                    _=>return 82,
+                }
+                let calls=std.text.join(t.queries,"|")
+                let writes=count(t.events,"write:")
+                let checks=count(t.events,"check:")
+                std.sys.Stdio.write_out("$status; calls=$calls checks=$checks writes=$writes\n") ?? return 83
+            }
+        }
+    }
+    0
+}

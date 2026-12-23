@@ -1,0 +1,156 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=12 incoming=14 closed-inputs=true
+verified=1888 leaves=0 linked=1888 detailed=50
+binding fn_bdbc3a08844610bcf10c52beabc7eee2 fn_818882e4b0cc1eee1a40b7cb24940625 fn_b47bebd01a0a126028d3762ab65f40a9 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#bdbc3a08 sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#818882e4 expr 54 live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e879e157) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#0be3709f) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#d8c1a984) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#e8db28e4) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#3d3223aa) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#7b2408e6) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#800eff7e) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#6db643af) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=12 incoming=14 closed-inputs=true
+verified=1889 leaves=0 linked=1889 detailed=50
+binding fn_bdbc3a08844610bcf10c52beabc7eee2 fn_818882e4b0cc1eee1a40b7cb24940625 fn_b47bebd01a0a126028d3762ab65f40a9 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#bdbc3a08 sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#818882e4 expr 54 live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e879e157) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#0be3709f) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#d8c1a984) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#e8db28e4) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#3d3223aa) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#7b2408e6) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#800eff7e) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#6db643af) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=12 incoming=14 closed-inputs=true
+verified=1889 leaves=0 linked=1889 detailed=50
+binding fn_bdbc3a08844610bcf10c52beabc7eee2 fn_818882e4b0cc1eee1a40b7cb24940625 fn_b47bebd01a0a126028d3762ab65f40a9 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#bdbc3a08 sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#818882e4 expr 54 live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e879e157) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#0be3709f) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#d8c1a984) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#e8db28e4) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#3d3223aa) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#7b2408e6) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#800eff7e) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#6db643af) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=12 incoming=14 closed-inputs=true
+verified=1912 leaves=0 linked=1912 detailed=63
+binding fn_bdbc3a08844610bcf10c52beabc7eee2 fn_818882e4b0cc1eee1a40b7cb24940625 fn_b47bebd01a0a126028d3762ab65f40a9 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#bdbc3a08 sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#818882e4 expr 54 live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e879e157) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#0be3709f) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#d8c1a984) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#e8db28e4) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#3d3223aa) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#7b2408e6) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#800eff7e) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#6db643af) live:
+binding fn_4490aa3c0cb8903dae94fc802fb62224 fn_fe2bc0ff17647151b3e076ea8e38da9a fn_602d27b2fadf847c5da302ddeeb7f3c6 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#4490aa3c sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#fe2bc0ff expr 54 live:
+    graphql:graphql.Feed.read_job#31860dfe expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e2b65ede) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#82f0239b) live:
+    graphql:graphql.Feed.read_job#31860dfe expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#e9419a1b) live:
+    graphql:graphql.Feed.read_job#31860dfe expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#402d02c8) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#10cd434a) live:
+    graphql:graphql.Feed.read_job#31860dfe expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#d3a7269f) live:
+    graphql:graphql.Feed.read_job#31860dfe expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#30e6a391) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#d994a880) live:
+groups=2 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=12 incoming=14 closed-inputs=true
+verified=1889 leaves=0 linked=1889 detailed=50
+binding fn_bdbc3a08844610bcf10c52beabc7eee2 fn_818882e4b0cc1eee1a40b7cb24940625 fn_b47bebd01a0a126028d3762ab65f40a9 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#bdbc3a08 sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#818882e4 expr 54 live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e879e157) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#0be3709f) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#d8c1a984) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#e8db28e4) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#3d3223aa) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#7b2408e6) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#800eff7e) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#6db643af) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=12 incoming=14 closed-inputs=true
+verified=1888 leaves=0 linked=1888 detailed=50
+binding fn_bdbc3a08844610bcf10c52beabc7eee2 fn_818882e4b0cc1eee1a40b7cb24940625 fn_b47bebd01a0a126028d3762ab65f40a9 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#bdbc3a08 sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#818882e4 expr 54 live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e879e157) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#0be3709f) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#d8c1a984) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#e8db28e4) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#3d3223aa) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#7b2408e6) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#800eff7e) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#6db643af) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=12 incoming=14 closed-inputs=true
+verified=1889 leaves=0 linked=1889 detailed=50
+binding fn_bdbc3a08844610bcf10c52beabc7eee2 fn_818882e4b0cc1eee1a40b7cb24940625 fn_b47bebd01a0a126028d3762ab65f40a9 2,3,4 0,1,2
+screened graphql:graphql.Feed.Compiled.execute#bdbc3a08 sources=3 cuts=14
+    graphql:graphql.Feed.Compiled.execute#818882e4 expr 54 live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 12 live:
+    graphql/fields_tests.blood:26:9 (graphql:graphql.Feed.Test#e879e157) live:
+    graphql/fields_tests.blood:55:9 (graphql:graphql.Writers.Live#0be3709f) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 24 live:
+    graphql/fields_tests.blood:32:9 (graphql:graphql.Feed.Test#d8c1a984) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 36 live:
+    graphql/fields_tests.blood:34:62 (graphql:graphql.Feed.Test#e8db28e4) live:
+    graphql/fields_tests.blood:61:9 (graphql:graphql.Writers.Live#3d3223aa) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 48 live:
+    graphql/fields_tests.blood:35:66 (graphql:graphql.Feed.Test#7b2408e6) live:
+    graphql:graphql.Feed.read_job#b7c21cd2 expr 65 live:
+    graphql/fields_tests.blood:36:65 (graphql:graphql.Feed.Test#800eff7e) live:
+    graphql/fields_tests.blood:58:9 (graphql:graphql.Writers.Live#6db643af) live:
+groups=1 refused=0

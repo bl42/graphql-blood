@@ -1,0 +1,30 @@
+query-v2 test scope=workspace release=true
+demo.a failed insertion or failed fresh read rolls the transaction back after grouped validation (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.a failed insertion or failed fresh read rolls the transaction back after grouped validation#85b4c2db4201 (demo/observed_tests.blood:22)
+
+  rerun: blood test 'demo.a failed insertion or failed fresh read rolls the transaction back after grouped validation' --engine native --release
+demo.a stop while checking the list rolls back the earlier SQL update and prevents replacement (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.a stop while checking the list rolls back the earlier SQL update and prevents replacement#63e7c5e031dc (demo/observed_tests.blood:32)
+
+  rerun: blood test 'demo.a stop while checking the list rolls back the earlier SQL update and prevents replacement' --engine native --release
+demo.cancellation during the final synchronous read permits a successful transaction to commit (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.cancellation during the final synchronous read permits a successful transaction to commit#e3b46113a70d (demo/observed_tests.blood:48)
+
+  rerun: blood test 'demo.cancellation during the final synchronous read permits a successful transaction to commit' --engine native --release
+demo.missing and denied inputs cannot commit the earlier update (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.missing and denied inputs cannot commit the earlier update#89e0f60429e7 (demo/observed_tests.blood:13)
+
+  rerun: blood test 'demo.missing and denied inputs cannot commit the earlier update' --engine native --release
+demo.one transaction shares the authorized pre-write reads and refreshes the saved user (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.one transaction shares the authorized pre-write reads and refreshes the saved user#90722a1afcdc (demo/observed_tests.blood:6)
+
+  rerun: blood test 'demo.one transaction shares the authorized pre-write reads and refreshes the saved user' --engine native --release
+demo.the same keys read through the other tenant stay isolated inside the transaction (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.the same keys read through the other tenant stay isolated inside the transaction#494817483e72 (demo/observed_tests.blood:55)
+
+  rerun: blood test 'demo.the same keys read through the other tenant stay isolated inside the transaction' --engine native --release
+demo.two hundred independent checks share one SELECT before the write and keep every position (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in demo:demo.two hundred independent checks share one SELECT before the write and keep every position#dc78056852b3 (demo/observed_tests.blood:40)
+
+  rerun: blood test 'demo.two hundred independent checks share one SELECT before the write and keep every position' --engine native --release
+listed=0 picked=11 executed=11 passed=4 failed=7 skipped=0 refused=0

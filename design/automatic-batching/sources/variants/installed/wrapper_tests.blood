@@ -1,0 +1,11 @@
+namespace people
+
+test "a second directory over the original balance reader still costs one credit" {
+    provide { Balances.Read, Directory.Live, Saved.First } {
+        provide { Directory.Live } {
+            for first in [false, true] {
+                assert accounts([first,!first,first,!first], false, 1)? == [52u64,52,52,52]
+            }
+        }
+    }
+}

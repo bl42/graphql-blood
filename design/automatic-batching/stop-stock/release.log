@@ -1,0 +1,24 @@
+query-v2 test scope=workspace release=true
+graphql.arbitrary variable contents round trip as data (depth 0, Direct) release
+  pass cases=8
+graphql.independent root aliases share a bulk lookup without changing response order (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in graphql:graphql.independent root aliases share a bulk lookup without changing response order#0e5623c938ef (graphql/fields_tests.blood:145)
+2 != 1
+
+  rerun: blood test 'graphql.independent root aliases share a bulk lookup without changing response order' --engine native --release
+graphql.loader combines siblings while preserving local decisions and resolver errors (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in graphql:graphql.loader combines siblings while preserving local decisions and resolver errors#0b294009d7c4 (graphql/fields_tests.blood:113)
+"A:B:A:1:2:3:C" != "1:2:3:A,B,C"
+
+  rerun: blood test 'graphql.loader combines siblings while preserving local decisions and resolver errors' --engine native --release
+graphql.loader groups unique misses and restores parent order across aliases and roots (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in graphql:graphql.loader groups unique misses and restores parent order across aliases and roots#9d24a5aa6f6f (graphql/fields_tests.blood:127)
+7 != 1
+
+  rerun: blood test 'graphql.loader groups unique misses and restores parent order across aliases and roots' --engine native --release
+graphql.loader preserves all error paths when non-null completion bubbles (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in graphql:graphql.loader preserves all error paths when non-null completion bubbles#db649abdad92 (graphql/fields_tests.blood:106)
+1 != 3
+
+  rerun: blood test 'graphql.loader preserves all error paths when non-null completion bubbles' --engine native --release
+listed=0 picked=171 executed=171 passed=167 failed=4 skipped=0 refused=0

@@ -1,0 +1,2 @@
+direct: before=10 again=20 calls=2 writes=1
+group: before=10 again=10 fresh=20 calls=2 writes=1

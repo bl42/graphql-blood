@@ -1,0 +1,64 @@
+namespace mixed
+
+test "a normal lookup and a denied lookup both release their receipts" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let posts=sample(0)
+        let resolved=Blog.reviewers(posts[0])?
+        assert resolved.len()==4 && resolved[3].is_none()
+        let t=Audit.trace()
+        assert balanced(t.events) && count(t.events,"open:")==5
+    }
+}
+test "an empty list and a failed list each complete their owning resolver once" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let reply=execute(graphql.Request {query:"{posts(set:2){r:reviewers{name}}}"},graphql.Limits {})
+        let t=Audit.trace()
+        assert reply.body.contains("NOT_FOUND") && reply.body.contains(r#""r":[]"#)
+        assert balanced(t.events) && count(t.events,"open:")==8
+        assert count(t.events,"resume:")==3 && t.queries==["9,2,7"]
+    }
+}
+test "declining a nested map closes its caller and pending siblings before any child starts" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let reply=execute(graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"},graphql.Limits {max_items:9})
+        let t=Audit.trace()
+        assert reply.body.contains(r#""path":["posts",1,"r"]"#)
+        assert balanced(t.events) && count(t.events,"open:")==2
+        assert count(t.events,"resume:")==0 && t.queries.is_empty()
+    }
+}
+test "a key refusal cleans every pending child without completing the blocked lists" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let reply=execute(graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"},graphql.Limits {max_keys:2})
+        let t=Audit.trace()
+        assert reply.body.contains("OPERATION_LIMIT") && t.queries.is_empty()
+        assert balanced(t.events) && count(t.events,"open:")==9
+        assert count(t.events,"read:")==0 && count(t.events,"resume:")==1
+    }
+}
+test "cancellation discards a returned batch and closes children before the waiting parent" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Database.Sample,Database.Cancel(token),Users.Live,Users.Policy,Blog.Live} {
+                let reply=execute(graphql.Request {query:"{posts(set:1){reviewers{name}}}"},graphql.Limits {})
+                let t=Audit.trace()
+                assert reply.body.contains("OPERATION_CANCELLED") && t.queries.len()==1
+                assert balanced(t.events) && count(t.events,"open:")==201
+                assert t.events[t.events.len()-1].contains("collecting independent users")
+                assert count(t.events,"read:")==0 && count(t.events,"resume:")==0
+            }
+        }
+    }
+}
+test "one complete lane suffices and a byte short rejects before a resolver runs" {
+    let request=graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"}
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let rejected=execute(request,graphql.Limits {frame_bytes:stride()-1})
+        assert rejected.status==400 && Audit.trace().events.is_empty()
+        let reply=execute(request,graphql.Limits {frame_bytes:stride(),max_keys:3,max_items:10})
+        let t=Audit.trace()
+        assert reply.status==200 && !reply.body.contains("errors")
+        assert balanced(t.events) && t.queries==["1","2","3"]
+    }
+}

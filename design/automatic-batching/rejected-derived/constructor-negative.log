@@ -1,0 +1,5 @@
+[check] rejected privacy_violation: priv struct literal (app.a consuming package cannot construct a generated executor with a replacement schema) at app/construct_tests.blood:7:15 (expr 14)
+ --> app/construct_tests.blood:7:15
+  |
+7 |     let state=web.Blog.RunState {plan:graphql.prepare_work(move frame,policy,0),store_Post:[]}
+error: 1 definition(s) refused

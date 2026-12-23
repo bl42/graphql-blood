@@ -1,0 +1,98 @@
+diff --git a/compiler/ingest/bind.blood b/compiler/ingest/bind.blood
+index bea1580..84bacb4 100644
+--- a/compiler/ingest/bind.blood
++++ b/compiler/ingest/bind.blood
+@@ -572,6 +572,10 @@ pub fn collect_surface_refs(s: blood.Surface) -> SurfaceRefs {
+         if it.kind is blood.SurfaceItemKind.Impl { has_impl = true }
+         surface_attr_refs(it, mut seen_p, mut paths, mut needs_full_dots)
+     }
++    if seen_p.contains("dataloader.load") {
++        bd_push_unique_str(mut seen_p, mut paths, "dataloader.Binding")
++        bd_push_unique_str(mut seen_p, mut paths, "dataloader.bind")
++    }
+     if (has_impl && has_self_pat) || (has_priv_dotted && has_pub_generic_default) { needs_full_dots = true }
+     SurfaceRefs { paths, namespaces: surface_namespaces(s), dot_members, has_quote, needs_full_dots }
+ }
+diff --git a/compiler/resolve/call.blood b/compiler/resolve/call.blood
+index a1a08ab..8d5758c 100644
+--- a/compiler/resolve/call.blood
++++ b/compiler/resolve/call.blood
+@@ -138,6 +138,25 @@ priv fn finish_direct_call(mut c: Ctx, scope: Scope, id: std.meta.Expr, span: bl
+         }
+     }
+     let type_args = expr_types(mut c, id, tw)?
++    let is_read = member == "" && c.d.refs[callee.id] is .External { slot } &&
++        c.names.bindings.get_cloned_str("dataloader.load") is .Some(target) &&
++        hash_eq(c.d.slots[slot.to_u64()].target, target)
++    if is_read && call_args_len(args) != 2 {
++        fail word_reject(blood.Code.TypeMismatch, span, "use `dataloader.load(key) { ids => ... }`; the compiler supplies the source identity")
++    }
++    if is_read && level_of(c, scope, "#readBinding") is .Some(level) {
++        let first = call_arg_at(args, 0)
++        let last = call_arg_at(args, 1)
++        let key = expr(mut c, scope, first.value)?
++        let binding = reserve_expr_at(mut c, span.lo, span.hi)
++        fill_expr(mut c, binding, .Local { name: level_name(level) })
++        let fetch = expr(mut c, scope, last.value)?
++        return .Call { callee, type_args, has_member: false, member: "", args: [
++            std.meta.CallArg { convention: control_access(first.binder), value: key },
++            std.meta.CallArg { convention: .Read, value: binding },
++            std.meta.CallArg { convention: control_access(last.binder), value: fetch },
++        ] }
++    }
+     std.meta.ExprNode.Call { callee, type_args, has_member: member != "", member, args: expr_args(mut c, scope, args)? }
+ }
+ 
+diff --git a/compiler/resolve/items_more.blood b/compiler/resolve/items_more.blood
+index b3004a5..4b2bbea 100644
+--- a/compiler/resolve/items_more.blood
++++ b/compiler/resolve/items_more.blood
+@@ -503,6 +503,7 @@ pub fn item_more_layer(mut c: Ctx, it: blood.SurfaceItem, params: Vec<blood.Surf
+         }
+     }
+     mids.sort_by(|a: u64, b: u64| -> Ordering { c.s.members[a].name.cmp(c.s.members[b].name) })
++    install_read_binding(mut c, mids, mut captured, mut steps)?
+     let ops: Vec<blood.DefOp> = Vec.with_capacity<blood.DefOp>(mids.len())
+     for mid in mids {
+         let m = c.s.members[mid].clone()
+@@ -511,6 +512,40 @@ pub fn item_more_layer(mut c: Ctx, it: blood.SurfaceItem, params: Vec<blood.Surf
+     blood.DefKind.Layer { targets, self_type: Option.None, params: ps, steps, services: needs, ops, fails, rest }
+ }
+ 
++// Probe resolved operations, so an unrelated method named load cannot create
++// an installation. The expensive scratch copy is specific to this experiment.
++priv fn install_read_binding(mut c: Ctx, mids: Vec<u64>, mut captured: Scope, mut steps: Vec<blood.LayerStep>) fails { blood.Rejected, blood.Unsupported } {
++    let .Some(target) = c.names.bindings.get_cloned_str("dataloader.load") else { return }
++    let probe = c.clone()
++    probe.suppress_refs = true
++    let first = probe.d.exprs.len()
++    for mid in mids {
++        let item = probe.s.members[mid].clone()
++        let _ = layer_op(mut probe, item, captured)?
++    }
++    let at: Option<blood.TextSpan> = for i in first..probe.d.exprs.len() {
++        let .Call {callee,has_member:false,..} = probe.d.exprs[i] else { continue }
++        let .External {slot} = probe.d.refs[callee.id] else { continue }
++        if hash_eq(probe.d.slots[slot.to_u64()].target, target) {
++            break Option.Some(blood.TextSpan {lo:probe.expr_offsets[i],hi:probe.expr_ends[i]})
++        }
++    } else { Option<blood.TextSpan>.None }
++    let .Some(site) = at else {return}
++    let binding = c.names.bindings.get_cloned_str("dataloader.Binding") ?? fail unbound(site, "dataloader.Binding")
++    let constructor = c.names.bindings.get_cloned_str("dataloader.bind") ?? fail unbound(site, "dataloader.bind")
++    let value = reserve_expr_at(mut c, site.lo, site.hi)
++    let callee = def_ref(mut c, constructor)
++    add_open(mut c, blood.Open.TypeArgs { expr: value.id.to_u32() })
++    fill_expr(mut c, value, .Call { callee, type_args: [], has_member: false, member: "", args: [] })
++    let hidden = "__read_identity"
++    while level_of(c, captured, hidden).is_some() {hidden.push("_")}
++    c.binders.push(hidden.clone())
++    bind(mut c, mut captured, "#readBinding")
++    let def = def_ref(mut c, binding)
++    let ty = push_ty(mut c, .Named { def, args: [] })
++    steps.push(.Let { state: blood.StateLet { name: hidden, ty, value } })
++}
++
+ /// The header's services, comma-joined as written: `A, B` for the refusal texts that name them.
+ priv fn layer_services_text(c: Ctx, services: Vec<blood.SurfaceTyId>) -> str {
+     let out = ""

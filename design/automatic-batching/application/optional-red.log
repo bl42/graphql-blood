@@ -1,0 +1,7 @@
+query-v2 test scope=reaching release=true
+report.an omitted report window starts the normal command and an explicit zero leaves its work untouched (depth 0, Direct) unprepared
+refused report.an omitted report window starts the normal command and an explicit zero leaves its work untouched: [check] rejected dot_call: Some (report.an omitted report window starts the normal command and an explicit zero leaves its work untouched) at report/limit_tests.blood:6:61 (expr 15)
+ --> report/limit_tests.blood:6:61
+  |
+6 |         let rows=reviewers(ids,dataloader.Limits {max_items:.Some(2)})?
+listed=0 picked=1 executed=0 passed=0 failed=0 skipped=0 refused=1

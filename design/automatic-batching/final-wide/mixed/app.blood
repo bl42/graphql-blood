@@ -1,0 +1,451 @@
+namespace mixed
+
+@derive(Copy)
+pub enum Problem { Failed }
+impl graphql.Error for Problem {
+    fn public_error(e:Self) -> graphql.FieldError { graphql.FieldError {message:"Unavailable"} }
+}
+
+@derive(graphql.Output)
+pub struct User {pub name:str}
+pub service Names {fn get(id:i32) -> User fails {Problem}}
+pub enum Offline { Lost }
+pub service Database {
+    fn get_many(ids:Vec<i32>) -> Vec<(i32,Result<User,Problem>)> fails {Offline}
+    fn batches() -> u64
+}
+pub layer Database.Sample:Database {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn batches() -> u64 {std.sync.Shared.with_mutex(count,|mut n:u64| {n})}
+    fn get_many(ids:Vec<i32>) -> Vec<(i32,Result<User,Problem>)> {
+        std.sync.Shared.with_mutex(count,|mut n:u64| {n+=1})
+        [(id,Result<User,Problem>.Ok(User {name:"user:$id"})) for id in ids]
+    }
+}
+pub layer Names.Live:Names needs {Database} {
+    fn get(id:i32) -> User fails {Problem} {
+        dataloader.load(id) {ids=>try Database.get_many(ids)}.map_err(public_failure)?
+    }
+}
+priv fn public_failure(move e:dataloader.Failure<Problem,Offline>) -> Problem {.Failed}
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn profile1(id:i32) -> User fails {Problem}
+    @graphql.query
+    fn count2() -> i32
+    @graphql.query
+    fn count3() -> i32
+    @graphql.query
+    fn count4() -> i32
+    @graphql.query
+    fn count5() -> i32
+    @graphql.query
+    fn count6() -> i32
+    @graphql.query
+    fn count7() -> i32
+    @graphql.query
+    fn count8() -> i32
+    @graphql.query
+    fn count9() -> i32
+    @graphql.query
+    fn count10() -> i32
+    @graphql.query
+    fn count11() -> i32
+    @graphql.query
+    fn count12() -> i32
+    @graphql.query
+    fn count13() -> i32
+    @graphql.query
+    fn count14() -> i32
+    @graphql.query
+    fn count15() -> i32
+    @graphql.query
+    fn count16() -> i32
+    @graphql.query
+    fn count17() -> i32
+    @graphql.query
+    fn count18() -> i32
+    @graphql.query
+    fn count19() -> i32
+    @graphql.query
+    fn count20() -> i32
+    @graphql.query
+    fn count21() -> i32
+    @graphql.query
+    fn count22() -> i32
+    @graphql.query
+    fn count23() -> i32
+    @graphql.query
+    fn count24() -> i32
+    @graphql.query
+    fn count25() -> i32
+    @graphql.query
+    fn count26() -> i32
+    @graphql.query
+    fn count27() -> i32
+    @graphql.query
+    fn count28() -> i32
+    @graphql.query
+    fn count29() -> i32
+    @graphql.query
+    fn count30() -> i32
+    @graphql.query
+    fn count31() -> i32
+    @graphql.query
+    fn count32() -> i32
+    @graphql.query
+    fn count33() -> i32
+    @graphql.query
+    fn count34() -> i32
+    @graphql.query
+    fn count35() -> i32
+    @graphql.query
+    fn count36() -> i32
+    @graphql.query
+    fn count37() -> i32
+    @graphql.query
+    fn count38() -> i32
+    @graphql.query
+    fn count39() -> i32
+    @graphql.query
+    fn count40() -> i32
+    @graphql.query
+    fn count41() -> i32
+    @graphql.query
+    fn count42() -> i32
+    @graphql.query
+    fn count43() -> i32
+    @graphql.query
+    fn count44() -> i32
+    @graphql.query
+    fn count45() -> i32
+    @graphql.query
+    fn count46() -> i32
+    @graphql.query
+    fn count47() -> i32
+    @graphql.query
+    fn count48() -> i32
+    @graphql.query
+    fn count49() -> i32
+    @graphql.query
+    fn count50() -> i32
+    @graphql.query
+    fn count51() -> i32
+    @graphql.query
+    fn count52() -> i32
+    @graphql.query
+    fn count53() -> i32
+    @graphql.query
+    fn count54() -> i32
+    @graphql.query
+    fn count55() -> i32
+    @graphql.query
+    fn count56() -> i32
+    @graphql.query
+    fn count57() -> i32
+    @graphql.query
+    fn count58() -> i32
+    @graphql.query
+    fn count59() -> i32
+    @graphql.query
+    fn count60() -> i32
+    @graphql.query
+    fn count61() -> i32
+    @graphql.query
+    fn count62() -> i32
+    @graphql.query
+    fn count63() -> i32
+    @graphql.query
+    fn profile64(id:i32) -> User fails {Problem}
+    @graphql.query
+    fn count65() -> i32
+    @graphql.query
+    fn count66() -> i32
+    @graphql.query
+    fn count67() -> i32
+    @graphql.query
+    fn count68() -> i32
+    @graphql.query
+    fn count69() -> i32
+    @graphql.query
+    fn count70() -> i32
+    @graphql.query
+    fn count71() -> i32
+    @graphql.query
+    fn count72() -> i32
+    @graphql.query
+    fn count73() -> i32
+    @graphql.query
+    fn count74() -> i32
+    @graphql.query
+    fn count75() -> i32
+    @graphql.query
+    fn count76() -> i32
+    @graphql.query
+    fn count77() -> i32
+    @graphql.query
+    fn count78() -> i32
+    @graphql.query
+    fn count79() -> i32
+    @graphql.query
+    fn count80() -> i32
+    @graphql.query
+    fn count81() -> i32
+    @graphql.query
+    fn count82() -> i32
+    @graphql.query
+    fn count83() -> i32
+    @graphql.query
+    fn count84() -> i32
+    @graphql.query
+    fn count85() -> i32
+    @graphql.query
+    fn count86() -> i32
+    @graphql.query
+    fn count87() -> i32
+    @graphql.query
+    fn count88() -> i32
+    @graphql.query
+    fn count89() -> i32
+    @graphql.query
+    fn count90() -> i32
+    @graphql.query
+    fn count91() -> i32
+    @graphql.query
+    fn count92() -> i32
+    @graphql.query
+    fn count93() -> i32
+    @graphql.query
+    fn count94() -> i32
+    @graphql.query
+    fn count95() -> i32
+    @graphql.query
+    fn count96() -> i32
+    @graphql.query
+    fn count97() -> i32
+    @graphql.query
+    fn count98() -> i32
+    @graphql.query
+    fn count99() -> i32
+    @graphql.query
+    fn count100() -> i32
+    @graphql.query
+    fn count101() -> i32
+    @graphql.query
+    fn count102() -> i32
+    @graphql.query
+    fn count103() -> i32
+    @graphql.query
+    fn count104() -> i32
+    @graphql.query
+    fn count105() -> i32
+    @graphql.query
+    fn count106() -> i32
+    @graphql.query
+    fn count107() -> i32
+    @graphql.query
+    fn count108() -> i32
+    @graphql.query
+    fn count109() -> i32
+    @graphql.query
+    fn count110() -> i32
+    @graphql.query
+    fn count111() -> i32
+    @graphql.query
+    fn count112() -> i32
+    @graphql.query
+    fn count113() -> i32
+    @graphql.query
+    fn count114() -> i32
+    @graphql.query
+    fn count115() -> i32
+    @graphql.query
+    fn count116() -> i32
+    @graphql.query
+    fn count117() -> i32
+    @graphql.query
+    fn count118() -> i32
+    @graphql.query
+    fn count119() -> i32
+    @graphql.query
+    fn count120() -> i32
+    @graphql.query
+    fn count121() -> i32
+    @graphql.query
+    fn count122() -> i32
+    @graphql.query
+    fn count123() -> i32
+    @graphql.query
+    fn count124() -> i32
+    @graphql.query
+    fn count125() -> i32
+    @graphql.query
+    fn count126() -> i32
+    @graphql.query
+    fn count127() -> i32
+    @graphql.query
+    fn count128() -> i32
+    @graphql.query
+    fn profile129(id:i32) -> User fails {Problem}
+    @graphql.query
+    fn count130() -> i32
+}
+pub layer Blog.Live:Blog needs {Names} {
+    fn profile1(id:i32) -> User fails {Problem} {Names.get(id)?}
+    fn count2() -> i32 {2}
+    fn count3() -> i32 {3}
+    fn count4() -> i32 {4}
+    fn count5() -> i32 {5}
+    fn count6() -> i32 {6}
+    fn count7() -> i32 {7}
+    fn count8() -> i32 {8}
+    fn count9() -> i32 {9}
+    fn count10() -> i32 {10}
+    fn count11() -> i32 {11}
+    fn count12() -> i32 {12}
+    fn count13() -> i32 {13}
+    fn count14() -> i32 {14}
+    fn count15() -> i32 {15}
+    fn count16() -> i32 {16}
+    fn count17() -> i32 {17}
+    fn count18() -> i32 {18}
+    fn count19() -> i32 {19}
+    fn count20() -> i32 {20}
+    fn count21() -> i32 {21}
+    fn count22() -> i32 {22}
+    fn count23() -> i32 {23}
+    fn count24() -> i32 {24}
+    fn count25() -> i32 {25}
+    fn count26() -> i32 {26}
+    fn count27() -> i32 {27}
+    fn count28() -> i32 {28}
+    fn count29() -> i32 {29}
+    fn count30() -> i32 {30}
+    fn count31() -> i32 {31}
+    fn count32() -> i32 {32}
+    fn count33() -> i32 {33}
+    fn count34() -> i32 {34}
+    fn count35() -> i32 {35}
+    fn count36() -> i32 {36}
+    fn count37() -> i32 {37}
+    fn count38() -> i32 {38}
+    fn count39() -> i32 {39}
+    fn count40() -> i32 {40}
+    fn count41() -> i32 {41}
+    fn count42() -> i32 {42}
+    fn count43() -> i32 {43}
+    fn count44() -> i32 {44}
+    fn count45() -> i32 {45}
+    fn count46() -> i32 {46}
+    fn count47() -> i32 {47}
+    fn count48() -> i32 {48}
+    fn count49() -> i32 {49}
+    fn count50() -> i32 {50}
+    fn count51() -> i32 {51}
+    fn count52() -> i32 {52}
+    fn count53() -> i32 {53}
+    fn count54() -> i32 {54}
+    fn count55() -> i32 {55}
+    fn count56() -> i32 {56}
+    fn count57() -> i32 {57}
+    fn count58() -> i32 {58}
+    fn count59() -> i32 {59}
+    fn count60() -> i32 {60}
+    fn count61() -> i32 {61}
+    fn count62() -> i32 {62}
+    fn count63() -> i32 {63}
+    fn profile64(id:i32) -> User fails {Problem} {Names.get(id)?}
+    fn count65() -> i32 {65}
+    fn count66() -> i32 {66}
+    fn count67() -> i32 {67}
+    fn count68() -> i32 {68}
+    fn count69() -> i32 {69}
+    fn count70() -> i32 {70}
+    fn count71() -> i32 {71}
+    fn count72() -> i32 {72}
+    fn count73() -> i32 {73}
+    fn count74() -> i32 {74}
+    fn count75() -> i32 {75}
+    fn count76() -> i32 {76}
+    fn count77() -> i32 {77}
+    fn count78() -> i32 {78}
+    fn count79() -> i32 {79}
+    fn count80() -> i32 {80}
+    fn count81() -> i32 {81}
+    fn count82() -> i32 {82}
+    fn count83() -> i32 {83}
+    fn count84() -> i32 {84}
+    fn count85() -> i32 {85}
+    fn count86() -> i32 {86}
+    fn count87() -> i32 {87}
+    fn count88() -> i32 {88}
+    fn count89() -> i32 {89}
+    fn count90() -> i32 {90}
+    fn count91() -> i32 {91}
+    fn count92() -> i32 {92}
+    fn count93() -> i32 {93}
+    fn count94() -> i32 {94}
+    fn count95() -> i32 {95}
+    fn count96() -> i32 {96}
+    fn count97() -> i32 {97}
+    fn count98() -> i32 {98}
+    fn count99() -> i32 {99}
+    fn count100() -> i32 {100}
+    fn count101() -> i32 {101}
+    fn count102() -> i32 {102}
+    fn count103() -> i32 {103}
+    fn count104() -> i32 {104}
+    fn count105() -> i32 {105}
+    fn count106() -> i32 {106}
+    fn count107() -> i32 {107}
+    fn count108() -> i32 {108}
+    fn count109() -> i32 {109}
+    fn count110() -> i32 {110}
+    fn count111() -> i32 {111}
+    fn count112() -> i32 {112}
+    fn count113() -> i32 {113}
+    fn count114() -> i32 {114}
+    fn count115() -> i32 {115}
+    fn count116() -> i32 {116}
+    fn count117() -> i32 {117}
+    fn count118() -> i32 {118}
+    fn count119() -> i32 {119}
+    fn count120() -> i32 {120}
+    fn count121() -> i32 {121}
+    fn count122() -> i32 {122}
+    fn count123() -> i32 {123}
+    fn count124() -> i32 {124}
+    fn count125() -> i32 {125}
+    fn count126() -> i32 {126}
+    fn count127() -> i32 {127}
+    fn count128() -> i32 {128}
+    fn profile129(id:i32) -> User fails {Problem} {Names.get(id)?}
+    fn count130() -> i32 {130}
+}
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,Database.Sample,Names.Live,Blog.Live} {
+        let no_group=graphql.Limits {frame_bytes:0,window:0,max_keys:0}
+        let plain=Blog.compile(no_group) ?? return 8
+        let simple=plain.execute(graphql.Request {query:"{count2 count63 count130}"})
+        let skipped=plain.execute(graphql.Request {query:"{count130 profile64(id:1) @skip(if:true){name}}"})
+        let selected=plain.execute(graphql.Request {query:"{count2 profile64(id:1){name}}"})
+        let request=graphql.Request {query:"{a:profile1(id:1){name} b:profile64(id:1){name} c:profile129(id:2){name} count130}"}
+        let none=Blog.compile(graphql.Limits {max_keys:0}) ?? return 9
+        let empty=none.execute(request)
+        let calls=Database.batches()
+        let api=Blog.compile(graphql.Limits {max_keys:2,max_items:4}) ?? return 10
+        let regular=api.execute(request)
+        let groups=Database.batches()
+        for response in [simple.clone(),skipped.clone(),selected.clone(),empty.clone(),regular.clone()] {
+            std.sys.Stdio.write_out("${response.status} ${response.body}\n") ?? return 1
+        }
+        std.sys.Stdio.write_out("before=$calls after=$groups\n") ?? return 2
+        if simple.body!=r#"{"data":{"count2":2,"count63":63,"count130":130}}"# {return 3}
+        if skipped.body!=r#"{"data":{"count130":130}}"# {return 4}
+        if selected.status!=400 || !selected.body.contains("OPERATION_LIMIT") {return 5}
+        if empty.status!=200 || !empty.body.contains("OPERATION_LIMIT") || !empty.body.contains(r#""path":["a"]"#) || calls!=0 {return 6}
+        if regular.body!=r#"{"data":{"a":{"name":"user:1"},"b":{"name":"user:1"},"c":{"name":"user:2"},"count130":130}}"# || groups!=1 {return 7}
+        0
+    }
+}

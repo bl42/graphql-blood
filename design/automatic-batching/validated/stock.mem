@@ -1,0 +1,132 @@
+==2843908== Memcheck, a memory error detector
+==2843908== Copyright (C) 2002-2026, and GNU GPL'd, by Julian Seward et al.
+==2843908== Using Valgrind-3.27.1 and LibVEX; rerun with -h for copyright info
+==2843908== Command: ./bounded-ir/blood0
+==2843908== Parent PID: 2843900
+==2843908== 
+==2843908== 
+==2843908== HEAP SUMMARY:
+==2843908==     in use at exit: 152,424 bytes in 8 blocks
+==2843908==   total heap usage: 276,928 allocs, 276,920 frees, 26,108,248 bytes allocated
+==2843908== 
+==2843908== 72 bytes in 1 blocks are still reachable in loss record 1 of 8
+==2843908==    at 0x48E67D0: malloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x4008B67: blood$std.rt.block_new$1b1ae0cafe8b51fe90596ae7e6c25f57 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x407A2B5: blood$std.rt.buf_alloc_checked_aligned$2c2d630a4516f7f4d2d98027f62c7d5f (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x407C08F: blood$std.rt.str_alloc$9c55c54132ccf693c9d917a4034b8c89 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4029F6E: blood$std.rt.str_join_alloc$68d3f29975fb40ac5ed80060b02eb917 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x402A323: blood$std.rt.str_push_slow_place$1b074a23330149ab4e1bcf8ca9f25c8c (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x401C273: blood$std.Show_for_str_1c7f3b7647bbb0af08c62e6df9b3f4938c42535c97aa472$393b2e2cbc838b7bc086ad71bd12ab9b (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4054A83: blood$std.sys.telemetry_cgroup_dir$8c23e0c922428f11e0bc925a3a56bd86 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x405564C: blood$std.sys.telemetry_sample_linux$ca4d622b0576a2ac64876826843ffe4d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x405557A: blood$std.sys.telemetry_sample_host$117a7dee7660e495df27dc86e8246207 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x401CF4D: blood$std.sys.HostTelemetry.Live_6402fa7695ff3dac842d47d3f3a8e98b4627b$1bd96a2017a3f5a859ab3f693a2e7f3e (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4023B64: blood$std.rt.pool_rescue_loop_9fe06a50841ede5c5df83e44adec543425573c1e$eb985faf5242b10ba59c354cf4a13b5d (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== 104 bytes in 1 blocks are still reachable in loss record 2 of 8
+==2843908==    at 0x48E67D0: malloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x4008B67: blood$std.rt.block_new$1b1ae0cafe8b51fe90596ae7e6c25f57 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x407A2B5: blood$std.rt.buf_alloc_checked_aligned$2c2d630a4516f7f4d2d98027f62c7d5f (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x407C08F: blood$std.rt.str_alloc$9c55c54132ccf693c9d917a4034b8c89 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4029F6E: blood$std.rt.str_join_alloc$68d3f29975fb40ac5ed80060b02eb917 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x402A323: blood$std.rt.str_push_slow_place$1b074a23330149ab4e1bcf8ca9f25c8c (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4056587: blood$std.sys.telemetry_sample_linux$ca4d622b0576a2ac64876826843ffe4d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x405557A: blood$std.sys.telemetry_sample_host$117a7dee7660e495df27dc86e8246207 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x401CF4D: blood$std.sys.HostTelemetry.Live_6402fa7695ff3dac842d47d3f3a8e98b4627b$1bd96a2017a3f5a859ab3f693a2e7f3e (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4023B64: blood$std.rt.pool_rescue_loop_9fe06a50841ede5c5df83e44adec543425573c1e$eb985faf5242b10ba59c354cf4a13b5d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4027524: blood$std.rt.rt_try_run$eedcd57a1d4dffc19eb42128cfdedb3a (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== 112 bytes in 1 blocks are still reachable in loss record 3 of 8
+==2843908==    at 0x48E67D0: malloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x4036088: blood$std.rt.rt_alloc$0680afee181dbaf0e1f215e5c74829da (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4023B32: blood$std.rt.pool_rescue_loop_72c2dd49853f66a81e2bbbc5b71602dfa74841aa$eac76068abc4b9f3e565af3c923e8797 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4027524: blood$std.rt.rt_try_run$eedcd57a1d4dffc19eb42128cfdedb3a (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4022910: blood$std.rt.pool_rescue_loop$04ab8d2c6be9b5641abf0741f40129b2 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4023F68: blood$std.rt.pool_rescue_main_750baeb913f8e7225cc8cedee106cfe94920bcbf$86a9d7663cca4df026628d84cb1456ee (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4027524: blood$std.rt.rt_try_run$eedcd57a1d4dffc19eb42128cfdedb3a (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4023C49: blood$std.rt.pool_rescue_main$8d1d4158711a0d7df47bcca0f1f2fa25 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x402FDCC: blood$std.rt.pool_thread_entry$92c509831381f1122101c2d31a512d5d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4032D1E: blood_rt_pool_entry (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== 288 bytes in 1 blocks are possibly lost in loss record 4 of 8
+==2843908==    at 0x48EE52D: calloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x40ADD9F: allocate_dtv (in $STORE/glibc-2.44-79/lib/ld-linux-x86-64.so.2)
+==2843908==    by 0x40AE9B5: _dl_allocate_tls (in $STORE/glibc-2.44-79/lib/ld-linux-x86-64.so.2)
+==2843908==    by 0x4ABF4D6: pthread_create@@GLIBC_2.34 (in $STORE/glibc-2.44-79/lib/libc.so.6)
+==2843908==    by 0x4012A5B: blood$std.rt.pool_posix_create_and_commit$8c46aff7f24f28288eb2ad3362b6866b (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4063CA8: blood$std.rt.spawn_worker_raw_publish$057ba069028719555627b4c2a8f97da2 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4041642: blood$std.rt.pool_ensure_first_worker_on$83c463cf04d04bab0d8537e9563a80d9 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x405044E: blood$std.rt.pool_fork_prepare_with_801f90d50b32c2f05ffaf4090db2915265$6820dd9e087af5214c4f88b493f29a86 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4027524: blood$std.rt.rt_try_run$eedcd57a1d4dffc19eb42128cfdedb3a (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x400C3FA: blood$std.rt.pool_fork_prepare_with$ba0221e60d706f0a74f0fbdf66390611 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x40509D5: blood$std.rt.pool_fork_with$64d76034181131eac884f9b5d6f4dcb5 (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== 288 bytes in 1 blocks are possibly lost in loss record 5 of 8
+==2843908==    at 0x48EE52D: calloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x40ADD9F: allocate_dtv (in $STORE/glibc-2.44-79/lib/ld-linux-x86-64.so.2)
+==2843908==    by 0x40AE9B5: _dl_allocate_tls (in $STORE/glibc-2.44-79/lib/ld-linux-x86-64.so.2)
+==2843908==    by 0x4ABF4D6: pthread_create@@GLIBC_2.34 (in $STORE/glibc-2.44-79/lib/libc.so.6)
+==2843908==    by 0x4012A5B: blood$std.rt.pool_posix_create_and_commit$8c46aff7f24f28288eb2ad3362b6866b (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4063CA8: blood$std.rt.spawn_worker_raw_publish$057ba069028719555627b4c2a8f97da2 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x404502C: blood$std.rt.pool_rescue_start_commit_3f451d5241670a078b4768113849250f$e9b185a032b51228cda3d5e4f87a4996 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x400BE69: blood$std.rt.pool_rescue_start_commit$25c705aaf9b00c1f5e967a720febb7d6 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4044FE3: blood$std.rt.pool_rescue_start$c0fd925fa35e8f1738fe2cb11bf45ecd (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4041682: blood$std.rt.pool_ensure_first_worker_on$83c463cf04d04bab0d8537e9563a80d9 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x405044E: blood$std.rt.pool_fork_prepare_with_801f90d50b32c2f05ffaf4090db2915265$6820dd9e087af5214c4f88b493f29a86 (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== 4,104 bytes in 1 blocks are still reachable in loss record 6 of 8
+==2843908==    at 0x48E67D0: malloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x4008B67: blood$std.rt.block_new$1b1ae0cafe8b51fe90596ae7e6c25f57 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4070783: blood$std.rt.buf_alloc_zeroed_buf_aligned$eea9a4797dd5c90289ffa60689e7aedc (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x40552A9: blood$std.sys.telemetry_read_small$e0f0d352d98ef666cd252ff2fd45f2f1 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4056619: blood$std.sys.telemetry_sample_linux$ca4d622b0576a2ac64876826843ffe4d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x405557A: blood$std.sys.telemetry_sample_host$117a7dee7660e495df27dc86e8246207 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x401CF4D: blood$std.sys.HostTelemetry.Live_6402fa7695ff3dac842d47d3f3a8e98b4627b$1bd96a2017a3f5a859ab3f693a2e7f3e (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4023B64: blood$std.rt.pool_rescue_loop_9fe06a50841ede5c5df83e44adec543425573c1e$eb985faf5242b10ba59c354cf4a13b5d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4027524: blood$std.rt.rt_try_run$eedcd57a1d4dffc19eb42128cfdedb3a (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x402315D: blood$std.rt.pool_rescue_loop$04ab8d2c6be9b5641abf0741f40129b2 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4023F68: blood$std.rt.pool_rescue_main_750baeb913f8e7225cc8cedee106cfe94920bcbf$86a9d7663cca4df026628d84cb1456ee (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== 73,728 bytes in 1 blocks are still reachable in loss record 7 of 8
+==2843908==    at 0x48EF30E: posix_memalign (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x407BAAF: blood$std.rt.rt_host_alloc_aligned$84fd9c3dc8cf589c4480b8d05bce8f2d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4051C54: blood$std.rt.pool_start_init_body$261bce7e92bb5688d0dd630bcb2e911f (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4051708: blood$std.rt.pool_start_commit_with_b0527ff7aa72c54fb2434cab048320955f$9fe3fd66f8d0b380715ddc6ab4221972 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x400C5D9: blood$std.rt.pool_start_commit_with$c9a20b25654b4392fba21997b8aa08d7 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x40516C4: blood$std.rt.pool_start$797f78eb91a2e9bd29d06466c1a58c4e (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4050414: blood$std.rt.pool_fork_prepare_with_801f90d50b32c2f05ffaf4090db2915265$6820dd9e087af5214c4f88b493f29a86 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4027524: blood$std.rt.rt_try_run$eedcd57a1d4dffc19eb42128cfdedb3a (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x400C3FA: blood$std.rt.pool_fork_prepare_with$ba0221e60d706f0a74f0fbdf66390611 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x40509D5: blood$std.rt.pool_fork_with$64d76034181131eac884f9b5d6f4dcb5 (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== 73,728 bytes in 1 blocks are still reachable in loss record 8 of 8
+==2843908==    at 0x48EF30E: posix_memalign (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2843908==    by 0x407BAAF: blood$std.rt.rt_host_alloc_aligned$84fd9c3dc8cf589c4480b8d05bce8f2d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x400B4AE: blood$std.rt.pool_init_slot_with$3a739b6128be5be3c092a6e1f023f7c4 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x404159A: blood$std.rt.pool_ensure_first_worker_on$83c463cf04d04bab0d8537e9563a80d9 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x405044E: blood$std.rt.pool_fork_prepare_with_801f90d50b32c2f05ffaf4090db2915265$6820dd9e087af5214c4f88b493f29a86 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4015769: blood_rt_run_job (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4027524: blood$std.rt.rt_try_run$eedcd57a1d4dffc19eb42128cfdedb3a (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x400C3FA: blood$std.rt.pool_fork_prepare_with$ba0221e60d706f0a74f0fbdf66390611 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x40509D5: blood$std.rt.pool_fork_with$64d76034181131eac884f9b5d6f4dcb5 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x4066947: blood$std.tasks.pool_fork_id$87990e2e8b345fb57030f9023313a789 (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x401D6DC: blood$std.tasks.PoolTasks_2ce71489e9ce0d69e1000b46382827cd4f0ff6296a0a$ebe9162c13fd9b02761442394953d73d (in $BUILD/validated/bounded-ir/blood0)
+==2843908==    by 0x401787A: blood$cli_cli.main$2c5ddcfa37f6eac66f0225817ed6c96b (in $BUILD/validated/bounded-ir/blood0)
+==2843908== 
+==2843908== LEAK SUMMARY:
+==2843908==    definitely lost: 0 bytes in 0 blocks
+==2843908==    indirectly lost: 0 bytes in 0 blocks
+==2843908==      possibly lost: 576 bytes in 2 blocks
+==2843908==    still reachable: 151,848 bytes in 6 blocks
+==2843908==         suppressed: 0 bytes in 0 blocks
+==2843908== 
+==2843908== For lists of detected and suppressed errors, rerun with: -s
+==2843908== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

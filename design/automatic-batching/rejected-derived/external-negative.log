@@ -1,0 +1,4 @@
+[load] rejected unbound_name: graphql.run_projected (app/access_tests.blood) at app/access_tests.blood:9:34
+ --> app/access_tests.blood:9:34
+  |
+9 |     let answer=provide {Manual} {graphql.run_projected(mut frame,schema,web.Blog.op_index)}

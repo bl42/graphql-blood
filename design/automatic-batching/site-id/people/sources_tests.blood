@@ -1,0 +1,21 @@
+namespace people
+
+test "two names for the same account join one read when the key budget is one" {
+    provide {Directory.Live} {
+        assert names([1,1,1],1,false)?==[22u64,22,22]
+    }
+}
+
+test "two independent directories with the same provider and fetch must both spend a key" {
+    provide {Directory.Live} {
+        let outcome=try names([1,1,1],1,true)
+        assert outcome is .Err(.Limit(.Keys))
+        assert names([1,1,1],2,true)?==[22u64,22,22]
+    }
+}
+
+test "an independently configured source must retain its own answers" {
+    provide {Directory.Live} {
+        assert compare([2,1,2],4)?==[224u64,222,224]
+    }
+}

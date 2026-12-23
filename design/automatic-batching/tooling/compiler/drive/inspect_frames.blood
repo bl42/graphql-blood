@@ -1,0 +1,170 @@
+namespace blood.drive
+
+// This isolated compiler experiment targets the two-read fixture. It emits
+// *ordinary Blood* so its generated states go through ownership checking.
+priv fn frame_text(src:str,span:blood.TextSpan) -> str {
+    src[span.lo.to_u64()..span.hi.to_u64()].clone()
+}
+priv fn frame_show(src:str,s:blood.Surface,i:blood.SurfaceExprId,depth:u64) needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let expr=s.exprs[blood.Ordinal.index(i)]
+    let frag=frame_text(src,expr.span)
+    let prefix=if frag.len()>85 {frag[0..85].clone()} else {frag.clone()}
+    let tag=match expr.kind {
+        .Let {name,..}=>"let $name",.Block=>"block",.DotCall {member,..}=>"call $member",
+        .Propagate=>"propagate",.LetPat=>"letpat",.Closure=>"closure",.Call=>"call",_=>"end",
+    }
+    std.sys.Stdio.write_out("  $depth $tag ${expr.span.lo}-${expr.span.hi}: ${prefix.replace("\n"," ")}\n")?
+    match expr.kind {
+        .Let {value,body,..} | .LetPat {value,body,..}=>{
+            frame_show(src,s,value,depth+1)?
+            frame_show(src,s,body,depth+1)?
+        },
+        .Block {stmts,tail}=>{
+            for item in stmts {frame_show(src,s,item,depth+1)?}
+            if tail is .Some(t) {frame_show(src,s,t,depth+1)?}
+        },
+        .Propagate {operand}=>frame_show(src,s,operand,depth+1)?,
+        .DotCall {recv,args,..}=>{
+            frame_show(src,s,recv,depth+1)?
+            for arg in args {frame_show(src,s,arg.value,depth+1)?}
+        },
+        _=>(),
+    }
+}
+pub fn frames_main() -> u8 {
+    provide {std.sys.SystemFs,std.sys.SystemStdio} {
+        for path in ["cli/main.blood","cli/cancel.blood"] {
+            let src=std.sys.Fs.read_text(path) ?? return 1
+            let s=blood.parse(src) ?? return 2
+            for item in s.items {
+                if item.name!="Users.Live" && item.name!="Users.Policy" && item.name!="pair" && item.name!="summarise" {continue}
+                std.sys.Stdio.write_out("${item.name}\n") ?? return 3
+                if item.kind is .Layer {members,..} {
+                    for member in members {
+                        if s.members[blood.Ordinal.index(member)].kind is .Fn {body,..} {
+                            frame_show(src,s,body,0) ?? return 4
+                        }
+                    }
+                } else if item.kind is .Fn {body,..} {frame_show(src,s,body,0) ?? return 5}
+            }
+        }
+        0
+    }
+}
+
+priv fn frame_slice(src:str,s:blood.Surface,i:blood.SurfaceExprId) -> str {
+    frame_text(src,s.exprs[blood.Ordinal.index(i)].span)
+}
+priv fn frame_tail(s:blood.Surface,i:blood.SurfaceExprId) -> blood.SurfaceExprId fails {NotFound} {
+    let .Block {stmts,tail:.Some(t)}=s.exprs[blood.Ordinal.index(i)].kind else {fail NotFound {}}
+    if !stmts.is_empty() {fail NotFound {}}
+    t
+}
+priv fn read_key(src:str,s:blood.Surface,i:blood.SurfaceExprId) -> str fails {NotFound} {
+    let .Propagate {operand}=s.exprs[blood.Ordinal.index(i)].kind else {fail NotFound {}}
+    let .DotCall {recv,member:"by_id",args,..}=s.exprs[blood.Ordinal.index(operand)].kind else {fail NotFound {}}
+    if frame_slice(src,s,recv)!="Users" || args.len()!=1 {fail NotFound {}}
+    frame_slice(src,s,args[0].value)
+}
+priv fn emit_pair(src:str,s:blood.Surface,i:blood.SurfaceExprId,template:str,fact:PairFact) -> str fails {NotFound} {
+    let first=frame_tail(s,i)?
+    let .Let {name:left,value:read1,body:before,..}=s.exprs[blood.Ordinal.index(first)].kind else {fail NotFound {}}
+    let .Let {value:local,body:binding,..}=s.exprs[blood.Ordinal.index(before)].kind else {fail NotFound {}}
+    if !(s.exprs[blood.Ordinal.index(local)].kind is .Format) {fail NotFound {}}
+    let .Let {name:saved,value:list,body:cut,..}=s.exprs[blood.Ordinal.index(binding)].kind else {fail NotFound {}}
+    if saved!=fact.local || !(s.exprs[blood.Ordinal.index(list)].kind is .List) {fail NotFound {}}
+    let ty_name=fact.ty
+    let .Let {name:right,value:read2,body:tail,..}=s.exprs[blood.Ordinal.index(cut)].kind else {fail NotFound {}}
+    if !(s.exprs[blood.Ordinal.index(tail)].kind is .Format) {fail NotFound {}}
+    let a=s.exprs[blood.Ordinal.index(before)].span.lo.to_u64()
+    let b=s.exprs[blood.Ordinal.index(cut)].span.lo.to_u64()
+    let text=template.replace("%first%",read_key(src,s,read1)?).replace("%second%",read_key(src,s,read2)?)
+    text.replace("%left%",left).replace("%right%",right).replace("%saved%",saved).replace("%saved_type%",ty_name).replace("%between%",src[a..b].trim()).replace("%tail%",frame_slice(src,s,tail))
+}
+priv fn emit_policy(src:str,s:blood.Surface,i:blood.SurfaceExprId) -> str fails {NotFound} {
+    let .Block {stmts,tail:.Some(t)}=s.exprs[blood.Ordinal.index(i)].kind else {fail NotFound {}}
+    let .Let {name:user,value,body,..}=s.exprs[blood.Ordinal.index(t)].kind else {fail NotFound {}}
+    let statements=[frame_slice(src,s,x) for x in stmts]
+    let prefix=std.text.join(statements,"\n        ")
+    let key=read_key(src,s,value)?
+    let done=frame_slice(src,s,body)
+    "\n    fn request_by_id(id:u64,mut store:%store%,mut credits:u64) -> u64 fails {UserError} {\n        $prefix\n        Users.request_by_id($key,mut store,mut credits)?\n    }\n    fn complete_by_id(store:%store%,slot:u64) -> User fails {UserError} {\n        let $user=Users.complete_by_id(store,slot)?\n        $done\n    }\n    fn send_by_id(mut store:%store%) {Users.send_by_id(mut store)}\n"
+}
+priv fn emit_source(src:str,s:blood.Surface,i:blood.SurfaceExprId) -> str fails {NotFound} {
+    let first=frame_tail(s,i)?
+    let .Propagate {operand}=s.exprs[blood.Ordinal.index(first)].kind else {fail NotFound {}}
+    let .DotCall {recv:item,member:"map_err",args:handlers,..}=s.exprs[blood.Ordinal.index(operand)].kind else {fail NotFound {}}
+    let .DotCall {recv,member:"load",args,..}=s.exprs[blood.Ordinal.index(item)].kind else {fail NotFound {}}
+    if frame_slice(src,s,recv)!="dataloader" || args.len()!=2 || handlers.len()!=1 {fail NotFound {}}
+    let .Closure {params,body,..}=s.exprs[blood.Ordinal.index(args[1].value)].kind else {fail NotFound {}}
+    if params.len()!=1 {fail NotFound {}}
+    let fetch=frame_slice(src,s,frame_tail(s,body)?)
+    let key=frame_slice(src,s,args[0].value)
+    let convert=frame_slice(src,s,handlers[0].value)
+    "\n    fn request_by_id(id:u64,mut store:%store%,mut credits:u64) -> u64 {dataloader.queue(mut store,$key,mut credits)}\n    fn complete_by_id(store:%store%,slot:u64) -> User fails {UserError} {dataloader.answer(store,slot).map_err($convert)?}\n    fn send_by_id(mut store:%store%) {dataloader.dispatch(mut store,|${params[0].name}| $fetch,true)}\n"
+}
+priv fn emit_service(src:str,s:blood.Surface) -> str fails {NotFound} {
+    let result=""
+    let last=0u64
+    let count=0u64
+    for it in s.items {
+        let insert=if it.name=="Users" && it.kind is .Service {
+            "\n    fn request_by_id(id:u64,mut store:%store%,mut credits:u64) -> u64 fails {UserError}\n    fn complete_by_id(store:%store%,slot:u64) -> User fails {UserError}\n    fn send_by_id(mut store:%store%)\n"
+        } else if (it.name=="Users.Live" || it.name=="Users.Policy") && it.kind is .Layer {members,..} {
+            if members.len()!=1 {fail NotFound {}}
+            let op=s.members[blood.Ordinal.index(members[0])]
+            let .Fn {body,..}=op.kind else {fail NotFound {}}
+            if op.name!="by_id" {fail NotFound {}}
+            if it.name=="Users.Live" {emit_source(src,s,body)?} else {emit_policy(src,s,body)?}
+        } else {continue}
+        let at=it.span.hi.to_u64()-1
+        if src.byte(at)!='}' {fail NotFound {}}
+        result.push(src[last..at])
+        result.push(insert)
+        last=at
+        count+=1
+    }
+    if count!=3 {fail NotFound {}}
+    result.push(src[last..src.len()])
+    result
+}
+priv fn emit_application(src:str,s:blood.Surface,template:str,fact:PairFact) -> str fails {NotFound} {
+    let tail=""
+    let cut:Option<blood.TextSpan>=.None
+    let use=""
+    for it in s.items {
+        let .Fn {body,..}=it.kind else {continue}
+        if it.name=="pair" {tail=emit_pair(src,s,body,template,fact)?}
+        if it.name!="summarise" {continue}
+        let expr=frame_tail(s,body)?
+        let .Propagate {operand}=s.exprs[blood.Ordinal.index(expr)].kind else {fail NotFound {}}
+        let .DotCall {recv,member:"map",args,..}=s.exprs[blood.Ordinal.index(operand)].kind else {fail NotFound {}}
+        if frame_slice(src,s,recv)!="dataloader" || args.len()!=3 || frame_slice(src,s,args[2].value)!="{id=>try pair(id)}" {fail NotFound {}}
+        cut=.Some(s.exprs[blood.Ordinal.index(operand)].span)
+        use="grouped_pair(${frame_slice(src,s,args[0].value)},${frame_slice(src,s,args[1].value)})"
+    }
+    let span=cut ?? fail NotFound {}
+    if tail.is_empty() {fail NotFound {}}
+    let result=src[0..span.lo.to_u64()].clone()
+    result.push(use)
+    result.push(src[span.hi.to_u64()..src.len()])
+    result.push("\n")
+    result.push(tail)
+    result
+}
+priv fn write_checked_pair(frames:FrameExperiment,out:str) -> bool needs {std.sys.Fs, std.sys.Stdio} {
+    let fact=frames.fact ?? return false
+    if frames.proved==0 {return false}
+    let source=frames.api
+    let program=frames.application
+    let model=std.sys.Fs.read_text("pair.fragment") ?? return false
+    let api=blood.parse(source) ?? return false
+    let app=blood.parse(program) ?? return false
+    let service=emit_service(source,api) ?? return false
+    let consumer=emit_application(program,app,model,fact) ?? return false
+    let store="dataloader.Store<u64,User,UserError,StoreError>"
+    std.sys.write_text("$out/main.blood",service.replace("%store%",store)) ?? return false
+    std.sys.write_text("$out/cancel.blood",consumer.replace("%store%",store)) ?? return false
+    std.sys.Stdio.write_out("typed cases=${frames.proved} emitted local=${fact.local} type=${fact.ty}\n") ?? return false
+    true
+}

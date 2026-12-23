@@ -1,0 +1,16 @@
+query-v2 test scope=workspace guard=on
+forum.a cancelled archive fetch belongs to its own alias even when an author waits first (depth 0, Direct) guarded
+  fail cases=1: blood failure: assert failed in forum:forum.a cancelled archive fetch belongs to its own alias even when an author waits first#b2da6222bf7d (forum/cancel_tests.blood:7)
+"old:a:1" != "old:a:1,2"
+
+  rerun: blood test 'forum.a cancelled archive fetch belongs to its own alias even when an author waits first' --engine native --guard
+forum.a cancelled author fetch keeps its own position when the archive is selected first (depth 0, Direct) guarded
+  fail cases=1: blood failure: assert failed in forum:forum.a cancelled author fetch keeps its own position when the archive is selected first#df1a56712d76 (forum/cancel_tests.blood:20)
+"live:a:2" != "live:a:1,2"
+
+  rerun: blood test 'forum.a cancelled author fetch keeps its own position when the archive is selected first' --engine native --guard
+forum.a later window retains original list indices and earlier denials (depth 0, Direct) guarded
+  fail cases=1: blood failure: assert failed in forum:forum.a later window retains original list indices and earlier denials#e7d1330495b0 (forum/cancel_tests.blood:40)
+
+  rerun: blood test 'forum.a later window retains original list indices and earlier denials' --engine native --guard
+listed=0 picked=7 executed=7 passed=4 failed=3 skipped=0 refused=0

@@ -1,0 +1,50 @@
+namespace forum
+
+test "a later denial cannot hide cancellation of the first live batch position" {
+    provide {std.tasks.PoolTasks} {
+        for grouped in [false,true] {
+            let r=interrupted_batch(0,grouped)
+            assert r.status==200 && r.body.starts_with(r#"{"data":null,"errors":"#)
+            assert r.body.contains(r#""path":["p","list",1,"value"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+            assert r.body.contains(r#""path":["p","list",3,"value"],"extensions":{"code":"FORBIDDEN"}"#)
+            assert !r.body.contains("stopped")
+            assert std.json.Value.parse(r.body)?.get("errors")?.len()==2
+        }
+    }
+}
+test "a denial at the stop owner keeps its path and exposes cancellation once" {
+    provide {std.tasks.PoolTasks} {
+        for grouped in [false,true] {
+            let r=interrupted_batch(1,grouped)
+            assert r.status==200 && r.body.starts_with(r#"{"data":null,"errors":"#)
+            assert r.body.contains(r#""path":["p","list",1,"value"],"extensions":{"code":"FORBIDDEN"}"#)
+            assert r.body.contains(r#""extensions":{"stopped":"OPERATION_CANCELLED"}"#)
+            assert std.json.Value.parse(r.body)?.get("errors")?.len()==1
+        }
+    }
+}
+test "a successful null at the owner still receives the stop when another parent is missing" {
+    provide {std.tasks.PoolTasks} {
+        for grouped in [false,true] {
+            let r=interrupted_batch(2,grouped)
+            assert r.body.contains(r#""path":["p","list",1,"value"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+            assert r.body.contains(r#""path":["p","list",3,"value"],"extensions":{"code":"NOT_FOUND"}"#)
+            assert std.json.Value.parse(r.body)?.get("errors")?.len()==2 && !r.body.contains("stopped")
+        }
+    }
+}
+test "a cancelled batch retains both individual or whole-batch failures" {
+    provide {std.tasks.PoolTasks} {
+        for grouped in [false,true] {
+            for mode in [3i32,4,5] {
+                let r=interrupted_batch(mode,grouped)
+                assert std.json.Value.parse(r.body)?.get("errors")?.len()==2
+                assert r.body.contains(r#""path":["p","list",1,"value"]"#) && r.body.contains(r#""path":["p","list",3,"value"]"#)
+                assert r.body.contains(r#""extensions":{"stopped":"OPERATION_CANCELLED"}"#)
+            }
+            let ok=interrupted_batch(6,grouped)
+            assert ok.body.contains(r#""path":["p","list",1,"value"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+            assert std.json.Value.parse(ok.body)?.get("errors")?.len()==1 && !ok.body.contains("stopped")
+        }
+    }
+}

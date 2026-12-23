@@ -1,0 +1,115 @@
+namespace forum
+
+@derive(Copy, Eq, std.Ord)
+pub struct UserId { pub value: i32 }
+
+@derive(graphql.Output)
+pub struct Post { pub title: str, priv author_id: UserId }
+
+@derive(graphql.Output)
+pub struct User { pub name: str }
+
+pub service Users {
+    fn by_id(id: UserId) -> User fails { UserError }
+}
+
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts() -> Vec<Option<Post>>
+
+    @graphql.field
+    fn author(parent: Post) -> User fails { UserError }
+}
+
+@derive(Copy)
+pub enum UserError { Denied, Missing, BadRows, Unavailable }
+pub enum StoreError { Offline }
+impl graphql.Error for UserError {
+    fn public_error(e: Self) -> graphql.FieldError {
+        match e {
+            .Denied => graphql.FieldError { message: "Forbidden", code: "FORBIDDEN" },
+            .Missing => graphql.FieldError { message: "User not found", code: "NOT_FOUND" },
+            _ => graphql.FieldError { message: "Users unavailable" },
+        }
+    }
+}
+
+pub service Database {
+    fn find_users(ids: Vec<UserId>) -> Vec<(UserId, Result<User, UserError>)>
+        fails { StoreError }
+}
+
+pub layer Users.Live: Users needs { Database } {
+    fn by_id(id: UserId) -> User fails { UserError } {
+        dataloader.load(id) { ids => try Database.find_users(ids) }
+            .map_err(UserError.from_read)?
+    }
+}
+
+priv fn UserError.from_read(
+    move reason: dataloader.Failure<UserError, StoreError>
+) -> UserError {
+    match move reason {
+        .Item(e) => e,
+        .Malformed(_) => .BadRows,
+        .Outage(_) => .Unavailable,
+    }
+}
+
+pub layer Blog.Live: Blog needs { Users } {
+    fn posts() -> Vec<Option<Post>> {
+        [.Some(Post { title: "Post $i", author_id: UserId { value: i } }) for i in [1i32,2,1,7,9]]
+    }
+    fn author(parent: Post) -> User fails { UserError } {
+        Users.by_id(parent.author_id)?
+    }
+}
+
+pub layer Users.Policy: Users needs { Users, Counts } {
+    fn by_id(id: UserId) -> User fails { UserError } {
+        Counts.check()
+        if id.value == 7 { fail .Denied }
+        Users.by_id(id)?
+    }
+}
+
+// This in-memory database returns rows in reverse order. Count every policy
+// decision and record every call so the difference is visible when run.
+priv service Counts {
+    fn check()
+    fn checks() -> u64
+    fn reads() -> Vec<str>
+}
+priv layer Sample: Database, Counts {
+    let calls: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    let count: Atomic<u64> = Atomic.new(0u64)
+    fn check() { let _ = count.fetch_add(1, .Relaxed) }
+    fn checks() -> u64 { count.load(.Relaxed) }
+    fn reads() -> Vec<str> { std.sync.Shared.with_mutex(calls, |mut r: Vec<str>| { r.clone() }) }
+    fn find_users(ids: Vec<UserId>) -> Vec<(UserId, Result<User, UserError>)> {
+        std.sync.Shared.with_mutex(calls, |mut r: Vec<str>| {
+            r.push(std.text.join(["${id.value}" for id in ids], ","))
+        })
+        let rows: Vec<(UserId, Result<User, UserError>)> = []
+        for id in ids {
+            if id.value == 9 { rows.push((id, .Err(.Missing))) }
+            else { rows.push((id, .Ok(User { name: "east:${id.value}" }))) }
+        }
+        rows.reverse()
+        rows
+    }
+}
+
+priv fn feed() -> graphql.Response needs { Blog } fails { graphql.SchemaError } {
+    let api = Blog.compile(graphql.Limits { max_items: 11, max_keys: 3 })?
+    api.execute(graphql.Request { query: "{ feed: posts { by: author { name } again: author { name } } }" })
+}
+
+pub fn main() needs { std.sys.Stdio } fails { graphql.SchemaError, std.sys.IoError } {
+    provide { Sample, Users.Live, Users.Policy, Blog.Live } {
+        let reply = feed()?
+        let reads = std.text.join(Counts.reads(), "|")
+        std.sys.Stdio.write_out("checks=${Counts.checks()} groups=$reads ${reply.body}\n")?
+    }
+}

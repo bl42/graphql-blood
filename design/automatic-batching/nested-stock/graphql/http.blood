@@ -1,0 +1,117 @@
+namespace graphql
+
+priv struct HttpError {
+    pub status: u16 = 400,
+    pub message: str = "Invalid GraphQL request",
+}
+
+priv fn validate_http_request(req: Request, extensions: std.json.Value) fails { HttpError } {
+    if req.query.trim().is_empty() || (!req.variables.is_null() && !req.variables.is_object()) ||
+        (!extensions.is_null() && !extensions.is_object()) {
+        fail HttpError {}
+    }
+}
+
+priv fn decode_post(content_type: str, body: [u8]) -> Request fails { HttpError } {
+    let parts = content_type.split(";")
+    if std.text.ascii_lower_str(parts[0].trim()) != "application/json" {
+        fail HttpError { status: 415, message: "Expected application/json" }
+    }
+    let .Ok(obj) = try std.json.Value.parse_bytes(body) else { fail HttpError {} }
+    if !obj.is_object() { fail HttpError {} }
+    let .Some(query) = obj.get_view("query") else { fail HttpError {} }
+    let req = Request { query: query.as_str() ?? "" }
+    if obj.get_view("operationName") is .Some(name) && !name.is_null() {
+        let .Some(text) = name.as_str() else { fail HttpError {} }
+        req.operation_name = move text
+    }
+    if obj.get_view("variables") is .Some(vars) { req.variables = vars.to_owned() }
+    let extensions: std.json.Value = .Null
+    if obj.get_view("extensions") is .Some(ext) { extensions = ext.to_owned() }
+    validate_http_request(req, extensions)?
+    req
+}
+
+priv fn decode_get(preflight: str, raw: str) -> Request fails { HttpError } {
+    if preflight.trim().is_empty() {
+        fail HttpError { message: "Apollo-Require-Preflight header required" }
+    }
+    let .Ok(pairs) = try http.parse_query_pairs(raw.replace("+", "%20")) else { fail HttpError {} }
+    let req = Request { query: "", read_only: true }
+    let extensions: std.json.Value = .Null
+    let seen: Set<str> = Set.new()
+    for (key, value) in pairs {
+        if key != "query" && key != "operationName" && key != "variables" && key != "extensions" { continue }
+        if !seen.insert(move key.clone()) { fail HttpError {} }
+        if key == "query" {
+            req.query = value.clone()
+        } else if key == "operationName" {
+            req.operation_name = value.clone()
+        } else {
+            let .Ok(json) = try std.json.Value.parse(value) else { fail HttpError {} }
+            if key == "variables" { req.variables = move json } else { extensions = move json }
+        }
+    }
+    validate_http_request(req, extensions)?
+    req
+}
+
+priv fn http_json(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, move body).with_content_type("application/json")
+}
+
+/// Bind request-specific services and their dependent layers together in run.
+pub service HttpHandler {
+    fn run(req: http.Request, operation: Request) -> Response
+}
+
+pub layer HttpHandler.Standalone(schema: Schema): HttpHandler needs { Resolver } {
+    fn run(req: http.Request, operation: Request) -> Response {
+        execute(schema, operation)
+    }
+}
+
+pub layer HttpHandler.App: http.App needs { HttpHandler } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/graphql", 0)?
+        b.add(.Post, "/graphql", 1)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        // The router advertises implicit HEAD for GET; this endpoint rejects HEAD.
+        if req.match_status == 405 { return http.Response.wrong_method("GET, POST") }
+        if http.unmatched_response(req) is .Some(res) { return res }
+        let decoded = match req.method() {
+            .Post => try decode_post(req.header("content-type") ?? "", req.body_bytes()),
+            .Get => try decode_get(req.header("apollo-require-preflight") ?? "", std.bytes.to_str(req.query()) ?? ""),
+            _ => return http.Response.wrong_method("GET, POST"),
+        }
+        match decoded {
+            .Err(err) => {
+                let response = Response.error(err.status, err.message, "BAD_REQUEST")
+                http_json(response.status, move response.body)
+            },
+            .Ok(request) => {
+                let response = HttpHandler.run(req, request)
+                if response.status == 405 {
+                    return http_json(405, move response.body).with_header("Allow", "POST")
+                }
+                http_json(response.status, move response.body)
+            },
+        }
+    }
+}
+
+/// Serve /graphql on loopback with the caller's resolver.
+pub fn serve(schema: Schema, port: u16)
+    needs { Resolver, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, SchemaError } {
+    if schema.typed { fail SchemaError { message: "Use the generated API to serve a derived schema" } }
+    provide { HttpHandler.Standalone(schema), HttpHandler.App } { http.serve(port)? }
+}
+
+pub fn serve_typed(schema: Schema, port: u16, limits:Limits)
+    needs { internal.Runner, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    provide { internal.TypedHandler(schema,limits), HttpHandler.App } { http.serve(port)? }
+}

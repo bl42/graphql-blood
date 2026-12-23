@@ -1,0 +1,11 @@
+query-v2 test scope=reaching release=true
+app.a consuming package cannot construct a generated executor with a replacement schema (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in app:app.a consuming package cannot construct a generated executor with a replacement schema#a8266786d5df (app/access_tests.blood:18)
+
+  rerun: blood test 'app.a consuming package cannot construct a generated executor with a replacement schema' --engine native --release
+app.the inspection schema cannot be executed through a manual projected callback (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in app:app.the inspection schema cannot be executed through a manual projected callback#199a0b521bd9 (app/access_tests.blood:10)
+200 != 500
+
+  rerun: blood test 'app.the inspection schema cannot be executed through a manual projected callback' --engine native --release
+listed=0 picked=2 executed=2 passed=0 failed=2 skipped=0 refused=0

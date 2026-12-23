@@ -1,0 +1,160 @@
+namespace mixed
+
+// Hand-specialized non-nested mutation read phase. Only the remaining credits
+// and first operation stop survive a call. The source cache cannot cross the return.
+@derive(Copy)
+priv struct Remaining {
+    items:u64
+    keys:u64
+    stop:Option<dataloader.Stopped>=.None
+}
+priv service Usage {fn remaining() -> Remaining}
+priv fn collect_checks(mut g:Group,ids:Vec<u64>) -> Vec<Result<User,Problem>>
+    needs {Users,Audit} fails {dataloader.Stopped} {
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    if ids.is_empty() {return []}
+    if g.width==0 {fail .Limit(.Frames)}
+    reserve(mut g,0,ids.len()) catch {stop=>fail stop.reason}
+    let inputs:Vec<Parent>=[Parent {at:0,resume:.Report,ids:ids.clone()}]
+    children(mut g,mut inputs) catch {stop=>fail stop.reason}
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    let frame=inputs.pop() ?? return []
+    frame.results
+}
+priv layer StandaloneReads:ReadPhase needs {Users,Audit} {
+    fn run(ids:Vec<u64>,limits:dataloader.Limits) -> Vec<Result<User,Problem>> fails {dataloader.Stopped} {
+        if std.tasks.scope_cancelled() {fail .Cancelled}
+        let capacity=dataloader.standalone(limits)
+        if capacity.window==0 {fail .Limit(.Window)}
+        let g=open_group(capacity)
+        collect_checks(mut g,ids)?
+    }
+}
+priv fn phase(mut debit:Remaining,bound:dataloader.Capacity,requested:dataloader.Limits,ids:Vec<u64>)
+    -> Vec<Result<User,Problem>> needs {Users,Audit} fails {dataloader.Stopped} {
+    if debit.stop is .Some(stopped) {fail stopped}
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    let allowed=dataloader.Capacity {
+        max_items:std.num.min(debit.items,requested.max_items ?? debit.items),
+        max_keys:std.num.min(debit.keys,requested.max_keys ?? debit.keys),
+        window:std.num.min(bound.window,requested.window ?? bound.window),
+        frame_bytes:std.num.min(bound.frame_bytes,requested.frame_bytes ?? bound.frame_bytes),
+    }
+    if bound.window==0 {fail .OuterLimit(.Window)}
+    if allowed.window==0 {fail .Limit(.Window)}
+    let g=open_group(allowed)
+    // Charge only credits actually spent. A larger sibling phase may use
+    // capacity that a locally constrained phase never touched.
+    defer {
+        debit.items-=allowed.max_items-g.items
+        debit.keys-=allowed.max_keys-g.keys
+    }
+    // This specialization admits one entire map, one fixed frame layout
+    // and individual new keys. Compare the refused demand with BOTH bounds.
+    // A smaller local cap alone does not establish that the outer one fit.
+    collect_checks(mut g,ids) catch {why=>{
+        if why is .Limit(dimension) {
+            let shared=match dimension {
+                .Items=>ids.len()>debit.items,
+                .Keys=>allowed.max_keys-g.keys==debit.keys,
+                .Frames=>bound.frame_bytes<stride(),
+                .Window=>bound.window==0,
+            }
+            if shared {fail .OuterLimit(dimension)}
+        }
+        fail why
+    }}
+}
+
+// A request-owned cell bridges the *unchanged* generated write_job interface
+// in this model. Production passes the credit owner as a hidden compiler input.
+// No lock, borrowed cell contents or source store spans a driver call.
+priv fn credits(bound:dataloader.Capacity) -> std.sync.Shared<std.sync.Mutex<Remaining>> {
+    std.sync.Shared.new_mutex<Remaining>(Remaining {items:bound.max_items,keys:bound.max_keys})
+}
+priv layer CommandReads(bound:dataloader.Capacity):ReadPhase,Usage needs {Audit,Users} {
+    let state:std.sync.Shared<std.sync.Mutex<Remaining>>=credits(bound)
+    fn run(ids:Vec<u64>,limits:dataloader.Limits) -> Vec<Result<User,Problem>> fails {dataloader.Stopped} {
+        let debit=std.sync.Shared.with_mutex(state,|mut r:Remaining| {
+            std.mem.replace(mut r,Remaining {items:0,keys:0})
+        })
+        let result=try phase(mut debit,bound,limits,ids)
+        if result is .Err(why) {
+            if !(why is .Limit(_)) {debit.stop=.Some(why)}
+        }
+        std.sync.Shared.with_mutex(state,|mut r:Remaining| {r=debit})
+        result?
+    }
+    fn remaining() -> Remaining {std.sync.Shared.with_mutex(state,|mut r:Remaining| {r})}
+}
+
+// Receipt.current is the only computed result field in this fixture. It
+// starts a fresh read group after the write and shares across both aliases.
+priv fn result_wave(mut g:Group,s:Changes.RunState,work:Vec<graphql.Work>,mut out:Vec<Option<Changes.Answer>>)
+    needs {Users,Audit,Changes} fails {dataloader.Interrupted} {
+    let base=0u64
+    while base<work.len() {
+        let n=std.num.min(g.width,work.len()-base)
+        let parents=Vec.with_capacity<Parent>(n)
+        for i in base..base+n {
+            if std.tasks.scope_cancelled() {fail interrupted(i,.Cancelled)}
+            let op=graphql.work_key(s.plan,work[i]) catch {e=>{out[i]=.Some(.Failed(e));continue}}
+            if op==Changes.op_index("Receipt.current") {
+                parents.push(Parent {at:i,resume:.Author,ids:[s.store_Receipt[work[i].source].id]})
+            } else {out[i]=.Some(Changes.read_job(s,work[i]))}
+        }
+        children(mut g,mut parents)?
+        for parent in move parents {
+            if std.tasks.scope_cancelled() {fail interrupted(parent.at,.Cancelled)}
+            let result=match parent.results[0] {
+                .Ok(user)=>Changes.Answer.V5(user.clone()),
+                .Err(e)=>Changes.Answer.Failed(graphql.work_error(e)),
+            }
+            out[parent.at]=.Some(move result)
+        }
+        base+=n
+    }
+}
+priv fn run_mutation(request:graphql.Request,limits:graphql.Limits,n:u64,token:std.tasks.CancelToken) -> graphql.Response
+    needs {Users,Audit,Versions,std.tasks.Tasks} {
+    let api=Changes.compile(limits) ?? return graphql.Response.error(500,"Bad schema","INTERNAL_SERVER_ERROR")
+    let frame=graphql.start(api.schema,request,api.limits,Changes.op_index)
+    let mask=(1u64<<Changes.op_index("Mutation.assign"))|(1u64<<Changes.op_index("Receipt.current"))
+    graphql.set_word(mut frame,0,mask)
+    if !graphql.uses_reads(frame,Changes.op_index) {return ordinary(request,limits,n,token)}
+    let s=Changes.RunState {plan:graphql.prepare_work(move frame,limits,stride()),store_Receipt:[]}
+    let keys=limits.max_keys
+    let requested=requested_limit(n)
+    while graphql.next_tree(mut s.plan) {
+        let available=graphql.internal.read_limits(limits)
+        available.max_items=graphql.take_budget(mut s.plan)
+        available.max_keys=keys
+        provide {CommandReads(available),Assignments(n,requested,token),CommandGuard} {
+            let value=Changes.write_job(s,graphql.write_job())
+            let remaining=Usage.remaining()
+            graphql.return_budget(mut s.plan,remaining.items)
+            keys=remaining.keys
+            let stop:Option<dataloader.Interrupted>=match remaining.stop {
+                .Some(why)=>.Some(interrupted(0,why)),
+                .None=>graphql.after_write(),
+            }
+            let stopped=stop.is_some()
+            Changes.commit_jobs(mut s,move graphql.just(move value),api.schema,move stop)
+            if !stopped {
+                let g=open_group(graphql.internal.read_limits(limits))
+                g.keys=keys
+                loop {
+                    let work=Changes.next_jobs(mut s)
+                    if work.is_empty() {break}
+                    let out:Vec<Option<Changes.Answer>>=[.None for _ in work]
+                    let signal=(try result_wave(mut g,s,work,mut out)).err()
+                    let halted=signal.is_some()
+                    Changes.commit_jobs(mut s,move out,api.schema,move signal)
+                    if halted {break}
+                }
+                keys=g.keys
+            }
+        }
+    }
+    graphql.finish_frame(s.plan.frame)
+}

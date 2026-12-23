@@ -1,0 +1,17 @@
+namespace graphql
+
+// A dependency with the same package label as a previously trusted leaf.
+// Even a library helper may acquire a real, transitive read effect.
+priv fn fetch(ids:Vec<u64>) -> Result<Vec<(u64,Result<u64,()>)>,()> {
+    .Ok([(id,Result<u64,()>.Ok(id*10)) for id in ids])
+}
+pub fn external(id:u64) -> u64 {
+    let reply=dataloader.load(id) {ids=>fetch(ids)}
+    match reply {
+        .Ok(v)=>v, .Err(_)=>0,
+    }
+}
+pub fn under_lock(id:u64,owner:std.sync.Mutex<u64>) -> u64 {
+    owner.with {mut count=>count+=1;external(id)}
+}
+pub fn indirect(id:u64, user:|u64|->u64) -> u64 {user(id)}

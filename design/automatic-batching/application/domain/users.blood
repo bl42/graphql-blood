@@ -1,0 +1,28 @@
+namespace domain
+
+@derive(Copy, Eq, std.Ord)
+pub struct UserId { pub value: i32 }
+@derive(Eq)
+pub struct User { pub name: str }
+@derive(Copy, Eq)
+pub enum UserError { Denied, Missing, InvalidRows, Unavailable }
+
+pub service Users {
+    fn by_id(id: UserId) -> User fails { UserError }
+}
+
+pub service Assignments {
+    fn replace(ids: Vec<UserId>) fails { UserError }
+}
+
+pub service Viewer {
+    fn tenant() -> str
+    fn allows(id: UserId) -> bool
+}
+
+pub layer Authorize: Users needs { Viewer, Users } {
+    fn by_id(id: UserId) -> User fails { UserError } {
+        if !Viewer.allows(id) { fail .Denied }
+        Users.by_id(id)?
+    }
+}

@@ -1,0 +1,62 @@
+namespace forum
+
+pub struct Trace { pub notes:Vec<str>=[], pub groups:Vec<str>=[], pub version:str }
+pub service Audit {
+    fn note(text:str)
+    fn fetched(ids:Vec<UserId>,source:str) -> str
+    fn write(label:str)
+    fn snapshot()->Trace
+}
+pub layer Audit.Example(account:str):Audit {
+    let data:std.sync.Shared<std.sync.Mutex<Trace>>=std.sync.Shared.new_mutex<Trace>(Trace {version:""})
+    fn note(text:str) {std.sync.Shared.with_mutex(data,|mut t:Trace| {t.notes.push(text.clone())})}
+    fn fetched(ids:Vec<UserId>,source:str) -> str {
+        std.sync.Shared.with_mutex(data,|mut t:Trace| {
+            if t.version.is_empty() {t.version=account.clone()}
+            let keys=std.text.join(["${i.value}" for i in ids],",")
+            t.groups.push("$source:${t.version}:$keys")
+            t.notes.push("$source:${t.version}:$keys")
+            t.version.clone()
+        })
+    }
+    fn write(label:str) {
+        std.sync.Shared.with_mutex(data,|mut t:Trace| {
+            t.notes.push("write:$label")
+            t.version=label.clone()
+        })
+    }
+    fn snapshot()->Trace {std.sync.Shared.with_mutex(data,|mut t:Trace| { t.clone() })}
+}
+pub layer Database.Example:Database needs {Audit} {
+    fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> {
+        let version=Audit.fetched(ids,"live")
+        let rows:Vec<(UserId,Result<User,UserError>)>=[]
+        for id in ids {
+            if id.value==11 {continue}
+            if id.value==9 {rows.push((id,.Err(.Missing)));continue}
+            if id.value==12 {rows.push((id,.Err(.Unavailable)));continue}
+            rows.push((id,.Ok(User {name:"$version:${id.value}"})))
+            if id.value==10 {rows.push((id,.Err(.Denied)))}
+        }
+        rows.push((UserId {value:9999},.Ok(User {name:"extra"})))
+        rows.reverse()
+        rows
+    }
+    fn archived_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> {
+        let version=Audit.fetched(ids,"old")
+        let rows:Vec<(UserId,Result<User,UserError>)>=[]
+        for id in ids {rows.push((id,.Ok(User {name:"old-$version:${id.value}"})))}
+        rows.reverse()
+        rows
+    }
+}
+pub layer Database.Offline:Database needs {Audit} {
+    fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> fails {StoreError} {
+        let _=Audit.fetched(ids,"live")
+        fail .TimedOut("SQL server not reachable; private details")
+    }
+    fn archived_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> {
+        let version=Audit.fetched(ids,"old")
+        [(id,Result<User,UserError>.Ok(User {name:"old-$version:${id.value}"})) for id in ids]
+    }
+}

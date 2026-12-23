@@ -1,0 +1,7 @@
+query-v2 test scope=workspace release=true
+app.a feed preserves alias order and reports each failed lookup at the original post (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in app:app.a feed preserves alias order and reports each failed lookup at the original post#7a94afaca4a7 (app/operation_tests.blood:16)
+2 != 4
+
+  rerun: blood test 'app.a feed preserves alias order and reports each failed lookup at the original post' --engine native --release
+listed=0 picked=18 executed=18 passed=17 failed=1 skipped=0 refused=0

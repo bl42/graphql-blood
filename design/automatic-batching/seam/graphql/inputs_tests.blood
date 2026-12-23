@@ -1,0 +1,124 @@
+namespace graphql
+
+@derive(Output)
+priv struct Novel { pub title: str }
+@derive(Output)
+priv struct Person { pub name: str }
+@derive(Output)
+priv enum Hit { Novel(Novel), Person(Person) }
+@derive(Api)
+priv service Catalog {
+    @query
+    fn results() -> Vec<Hit>
+}
+priv layer Catalog.Test: Catalog {
+    fn results() -> Vec<Hit> { [.Novel(Novel { title: "Ink" }), .Person(Person { name: "Ada" })] }
+}
+
+test "typed unions project payloads and select concrete fragments" {
+    provide { Catalog.Test } {
+        let r = Catalog.execute(Request { query: "{results{__typename ... on Novel {label:title} ... on Person {label:name}}}" })
+        assert r.body == r#"{"data":{"results":[{"__typename":"Novel","label":"Ink"},{"__typename":"Person","label":"Ada"}]}}"#
+        assert Catalog.schema()?.sdl().contains("union Hit = Novel | Person")
+    }
+}
+
+@derive(Copy, Output)
+priv struct Shelf { pub number: i32 }
+@derive(Api)
+priv service Shelves {
+    @query
+    fn shelf() -> Shelf
+    @field
+    fn contents(parent: Shelf) -> Vec<Hit>
+}
+priv layer Shelves.Test: Shelves {
+    fn shelf() -> Shelf { Shelf { number: 1 } }
+    fn contents(parent: Shelf) -> Vec<Hit> { [.Person(Person { name: "Ada" }), .Novel(Novel { title: "Ink" })] }
+}
+
+test "computed list fields dispatch typed union selections per item in source order" {
+    provide { Shelves.Test } {
+        let res = Shelves.execute(Request { query: "{shelf{contents{... on Novel{title} ... on Person{name}}}}" })
+        assert res.body == r#"{"data":{"shelf":{"contents":[{"name":"Ada"},{"title":"Ink"}]}}}"#
+    }
+}
+
+@derive(Api)
+priv service Identity {
+    @query
+    fn echoID(id: ID) -> ID
+}
+priv layer Identity.Test: Identity {
+    fn echoID(id: ID) -> ID { id.clone() }
+}
+
+test "typed ID accepts integer literals and strings and always serializes a string" {
+    provide { Identity.Test } {
+        let res = Identity.execute(Request { query: r#"{a:echoID(id:123) b:echoID(id:"001")}"# })
+        assert res.body == r#"{"data":{"a":"123","b":"001"}}"#
+        assert Identity.execute(Request { query: "{echoID(id:2.5)}" }).status == 400
+    }
+}
+
+@derive(Copy, std.Json, Output)
+priv enum Access { Reader, Editor }
+
+@derive(std.Json)
+priv struct Filter { pub term: str, pub roles: Vec<Access>, pub limit: Option<i32> }
+
+@derive(Api)
+priv service Search {
+    @query
+    fn find(filter: Filter) -> str
+    @query
+    fn role(value: Access) -> Access
+}
+
+priv layer Search.Test: Search {
+    fn find(filter: Filter) -> str { "${filter.term}:${filter.roles.len()}:${filter.limit ?? 0}" }
+    fn role(value: Access) -> Access { value }
+}
+
+test "derived schema prints SDL that can be used by a manual server" {
+    let s = Search.schema()?.sdl()
+    assert s.contains("input Filter") && s.contains("enum Access") && s.contains("roles: [Access!]!")
+    let _ = Schema.parse(s)?
+}
+
+test "introspection exposes enum and input types with exact list wrappers" {
+    provide { Search.Test } {
+        let res = Search.execute(Request { query: r#"{__schema{queryType{name} mutationType{name}}
+            f:__type(name:"Filter"){kind inputFields{name type{kind ofType{kind ofType{kind ofType{name}}}}}}
+            r:__type(name:"Access"){enumValues{name}} missing:__type(name:"NotAType"){name}}"# })
+        let data = std.json.Value.parse(res.body)?.get("data")?
+        assert data.get("__schema")?.encode() == r#"{"queryType":{"name":"Query"},"mutationType":null}"#
+        assert data.get("f")?.get("kind")?.as_str() == .Some("INPUT_OBJECT")
+        assert data.get("f")?.get("inputFields")?.at(1)?.get("type")?.encode() == r#"{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"name":"Access"}}}}"#
+        assert data.get("r")?.get("enumValues")?.encode() == r#"[{"name":"Reader"},{"name":"Editor"}]"#
+        assert data.get("missing")?.is_null()
+    }
+}
+
+test "input objects accept nested variables and enum lists with singleton coercion" {
+    provide { Search.Test } {
+        for q in [r#"query($r:Access!=Editor){find(filter:{roles:[$r,Reader], term:"tea"})}"#,
+            r#"query($f:Filter!={term:"tea",roles:[Editor,Reader]}){find(filter:$f)}"#] {
+            assert Search.execute(Request { query: q.clone() }).body == r#"{"data":{"find":"tea:2:0"}}"#
+        }
+        let vars = std.json.Value.parse(r#"{"f":{"term":"books","roles":"Reader","limit":2}}"#)?
+        let r = Search.execute(Request { query: r"query($f:Filter!){find(filter:$f) role(value:Editor)}", variables: vars })
+        assert r.body == r#"{"data":{"find":"books:1:2","role":"Editor"}}"#
+    }
+}
+
+test "input objects reject missing unknown duplicate and mistyped fields before execution" {
+    provide { Search.Test } {
+        for q in [r#"{find(filter:{roles:[]})}"#, r#"{find(filter:{term:"t",roles:[],bad:true})}"#,
+            r#"{find(filter:{term:"t",term:"a",roles:[]})}"#, r#"{role(value:"Reader")}"#,
+            "{role(value:Unknown)}", r#"{find(filter:{term:"t",roles:[null]})}"#] {
+            let res = Search.execute(Request { query: q.clone() })
+            assert res.status == 400 && !res.body.contains("\"data\"")
+        }
+    }
+}

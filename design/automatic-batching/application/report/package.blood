@@ -1,0 +1,5 @@
+Package {
+    name:"report"
+    entry:"report.main"
+    deps:[Dep {name:"domain"},Dep {name:"directory"},Dep {name:"data"},Dep {name:"fixture"},Dep {name:"dataloader"}]
+}

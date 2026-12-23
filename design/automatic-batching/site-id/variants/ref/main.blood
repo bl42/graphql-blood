@@ -1,0 +1,56 @@
+namespace people
+
+// The directory and the archive use the same row decoder and identical
+// fixture data. Sharing the decoder cannot merge their cache identities.
+priv fn rows(keys:Vec<u64>) -> Result<Vec<(u64,Result<u64,()>)>,()> {
+    .Ok([(id,Result<u64,()>.Ok(id+10)) for id in keys])
+}
+
+pub service Directory {
+    fn current(key:u64) -> u64
+    fn archived(key:u64) -> u64
+    fn premium(key:u64) -> u64
+}
+pub layer Directory.Live:Directory {
+    fn current(key:u64) -> u64 {
+        dataloader.load(key, rows).ok() ?? 0
+    }
+    fn archived(key:u64) -> u64 {
+        dataloader.load(key, rows).ok() ?? 0
+    }
+    fn premium(key:u64) -> u64 {
+        dataloader.load(key) {keys=>
+            Result<Vec<(u64,Result<u64,()>)>,()>.Ok([(id,Result<u64,()>.Ok(id+210)) for id in keys])
+        }.ok() ?? 0
+    }
+}
+
+priv fn alias(id:u64) -> u64 needs {Directory} {Directory.current(id)}
+
+priv fn names(ids:Vec<u64>,max:u64,archived:bool) -> Vec<u64>
+    needs {Directory} fails {dataloader.Stopped} {
+    dataloader.map(ids,dataloader.Limits {max_keys:max}) {id=>
+        let first=Directory.current(id)
+        if archived {first+Directory.archived(id)} else {first+alias(id)}
+    }?
+}
+
+priv fn compare(ids:Vec<u64>,max:u64) -> Vec<u64>
+    needs {Directory} fails {dataloader.Stopped} {
+    dataloader.map(ids,dataloader.Limits {max_keys:max}) {id=>
+        Directory.current(id)+Directory.premium(id)
+    }?
+}
+
+priv fn run() -> u8 needs {Directory,std.sys.Stdio} {
+    if (names([1,1,1],1,false) ?? [])!=[22u64,22,22] {return 1}
+    if (names([1,1,1],2,true) ?? [])!=[22u64,22,22] {return 2}
+    if (compare([2,1,2],4) ?? [])!=[224u64,222,224] {return 3}
+    let outcome=try names([1,1,1],1,true)
+    let different=match outcome {.Ok(_)=>"allowed",.Err(.Limit(.Keys))=>"limited",_=>return 4}
+    std.sys.Stdio.write_out("one credit: alias=allowed archive=$different; two credits: archive=allowed; prices=224,222,224\n") ?? return 5
+    0
+}
+pub fn main() -> u8 {
+    provide {Directory.Live,std.sys.SystemStdio} {run()}
+}

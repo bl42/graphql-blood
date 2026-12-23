@@ -1,0 +1,35 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=4 incoming=4 closed-inputs=true
+verified=507 leaves=0 linked=507 detailed=8
+binding fn_2c8b05a83d64442b5207fd7620ba2788 fn_f46ab5c113a61b3e62e888c541d0ca9c fn_3e3673ecac1fe2f358a912f624bc4d5e 2 0
+screened people:people.compare#2c8b05a8 sources=2 cuts=4
+    people/main.blood:41:31 (people:people.compare#f46ab5c1) live: r1:owned
+    people/main.blood:22:9 (people:people.Directory.Live#f5e4dad4) live:
+    people/main.blood:41:9 (people:people.compare#f46ab5c1) live: s0:owned s1:scope
+    people/main.blood:16:9 (people:people.Directory.Live#35307e42) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=4 incoming=4 closed-inputs=true
+verified=508 leaves=0 linked=508 detailed=9
+binding fn_3f45fed11e5a919695d697a3c44fa71e fn_17451e50040caa67592ce85f8f13e9be fn_add3b18fb736602303efde5dd798d84b 2,3 0,1
+binding fn_3f45fed11e5a919695d697a3c44fa71e fn_17451e50040caa67592ce85f8f13e9be fn_add3b18fb736602303efde5dd798d84b 2,3 0,1
+screened people:people.names#3f45fed1 sources=2 cuts=6
+    people/main.blood:33:19 (people:people.names#17451e50) live: s0:owned s1:owned s2:scope
+    people/main.blood:16:9 (people:people.Directory.Live#35307e42) live:
+    people/main.blood:34:64 (people:people.names#17451e50) live: s3:owned
+    people/main.blood:28:49 (people:people.alias#3c249de0) live:
+    people/main.blood:34:28 (people:people.names#17451e50) live: s3:owned
+    people/main.blood:19:9 (people:people.Directory.Live#2c5db691) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=4 incoming=4 closed-inputs=true
+verified=508 leaves=0 linked=508 detailed=9
+binding fn_3f45fed11e5a919695d697a3c44fa71e fn_17451e50040caa67592ce85f8f13e9be fn_a58193a995ab58e3b4918e9cf3d8d38c 2,3 0,1
+screened people:people.names#3f45fed1 sources=2 cuts=6
+    people/main.blood:33:19 (people:people.names#17451e50) live: s0:owned s1:owned s2:scope
+    people/main.blood:16:9 (people:people.Directory.Live#35307e42) live:
+    people/main.blood:34:64 (people:people.names#17451e50) live: s3:owned
+    people/main.blood:28:49 (people:people.alias#3c249de0) live:
+    people/main.blood:34:28 (people:people.names#17451e50) live: s3:owned
+    people/main.blood:19:9 (people:people.Directory.Live#2c5db691) live:
+groups=1 refused=0

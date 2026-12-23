@@ -1,0 +1,37 @@
+namespace app
+
+test "a feed preserves alias order and reports each failed lookup at the original post" {
+    let blog = web.Blog.compile(graphql.Limits { max_items: 11, max_keys: 3 })?
+    let request = graphql.Request { query: "{ feed: posts { by: author { name } again: author { name } } }" }
+    provide { fixture.Tenant("east"), data.Live, domain.Authorize, web.Live } {
+        let reply = blog.execute(request)
+        assert reply.status == 200
+        let doc = std.json.Value.parse(reply.body)?
+        let rows = doc.get("data")?.get("feed")?
+        assert rows.len() == 5
+        assert rows.at(0)?.encode() == r#"{"by":{"name":"east:1"},"again":{"name":"east:1"}}"#
+        assert rows.at(1)?.encode() == r#"{"by":{"name":"east:2"},"again":{"name":"east:2"}}"#
+        assert rows.at(2)? == rows.at(0)?
+        assert rows.at(3)?.encode() == "null" && rows.at(4)?.encode() == "null"
+        assert doc.get("errors")?.len() == 4
+        for alias in ["by", "again"] {
+            assert reply.body.contains("\"path\":[\"feed\",3,\"$alias\"],\"extensions\":{\"code\":\"FORBIDDEN\"}")
+            assert reply.body.contains("\"path\":[\"feed\",4,\"$alias\"],\"extensions\":{\"code\":\"NOT_FOUND\"}")
+        }
+        let stats = fixture.Stats.result()
+        assert stats.checked == 10 && !std.text.join(stats.queries, ",").contains("7")
+    }
+}
+
+test "a failed replacement leaves the previously accepted list intact" {
+    let changes = web.Changes.compile(graphql.Limits {})?
+    provide { fixture.Tenant("east"), data.Live, domain.Authorize, web.Assign } {
+        let first = changes.execute(graphql.Request { query: "mutation { assign(ids: [2,7,2,1]) }" })
+        assert first.body == r#"{"data":{"assign":"east:2,east:2,east:1 -> saved:2"}}"#
+        let failed = changes.execute(graphql.Request { query: "mutation { assign(ids: [3,9]) }" })
+        assert failed.body.contains("NOT_FOUND")
+        let stats = fixture.Stats.result()
+        assert stats.writes == 1
+        assert [id.value for id in stats.assigned] == [2i32,2,1]
+    }
+}

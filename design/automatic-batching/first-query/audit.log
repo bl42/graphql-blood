@@ -1,0 +1,13 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=10 incoming=12 closed-inputs=true
+verified=1880 leaves=0 linked=1880 detailed=43
+binding fn_b1844417043053e548eeb6f9f8ec4f22 fn_343788d430d3fd142168aac83f8f6743 fn_1b2dedd25005145ca551f6f703dadbdc 2,3,4,5,6 0,1,2,3,4
+screened forum:forum.Blog.Compiled.execute#b1844417 sources=1 cuts=5
+group-proof fn_b1844417043053e548eeb6f9f8ec4f22 fn_32e7bc823c94f5bc46290ee6a30ca3b5 fn_343788d430d3fd142168aac83f8f6743
+read-proof fn_41177a96d588f43f5109c051054e7f8b 0 3 3 fn_8ea88c73a00857de5af3a8ad74a2465a direct fn_b44bb2150dbec9602fcdebc919b96528 fn_b44bb2150dbec9602fcdebc919b96528
+    forum:forum.Blog.Compiled.execute#343788d4 expr 52 live:
+    forum:forum.Blog.read_job#27eadba9 expr 12 live:
+    forum/main.blood:65:9 (forum:forum.Blog.Live#979e8ffd) live:
+    forum/main.blood:73:9 (forum:forum.Users.Policy#60f86a24) live:
+    forum/main.blood:45:9 (forum:forum.Users.Live#41177a96) live:
+groups=1 refused=0

@@ -1,0 +1,99 @@
+namespace demo
+
+// This test records policy, reads and replacement attempts outside the database
+// so their order remains observable even when the transaction rolls back.
+priv struct Trace {
+    queries:Vec<str>=[]
+    checks:u64=0
+    attempts:u64=0
+}
+priv service Journal {fn snapshot() -> Trace}
+priv layer Observe(token:std.tasks.CancelToken,example:u64):Journal,domain.Viewer,data.Database,domain.Assignments
+    needs {std.tasks.Tasks,domain.Viewer,data.Database,domain.Assignments} {
+    let log:std.sync.Shared<std.sync.Mutex<Trace>>=std.sync.Shared.new_mutex<Trace>(Trace {})
+    fn snapshot() -> Trace {std.sync.Shared.with_mutex(log,|mut t:Trace| {t.clone()})}
+    fn tenant() -> str {domain.Viewer.tenant()}
+    fn allows(id:domain.UserId) -> bool {
+        std.sync.Shared.with_mutex(log,|mut t:Trace| {t.checks+=1})
+        domain.Viewer.allows(id)
+    }
+    fn find_users(ids:Vec<domain.UserId>) -> Vec<(domain.UserId,Result<domain.User,domain.UserError>)> fails {data.StoreError} {
+        let written=std.sync.Shared.with_mutex(log,|mut t:Trace| {
+            t.queries.push(std.text.join(["${id.value}" for id in ids],","))
+            t.attempts>0
+        })
+        let rows=data.Database.find_users(ids)?
+        if (!written && (example==4 || example==7)) || (written && example==8) {token.cancel()}
+        if (!written && example==7) || (written && example==5) {fail .Offline("private diagnostic")}
+        rows
+    }
+    fn replace(ids:Vec<domain.UserId>) fails {domain.UserError} {
+        std.sync.Shared.with_mutex(log,|mut t:Trace| {t.attempts+=1})
+        domain.Assignments.replace(ids)?
+    }
+}
+priv struct Report {
+    outcome:str
+    trace:Trace
+    cancelled:bool
+    east:Vec<i32>
+    west:Vec<i32>
+    first:str
+    second:str
+}
+priv fn original(r:Report) -> bool {
+    r.east==[3i32] && r.west==[1i32] && r.first=="east:1" && r.second=="east:2"
+}
+priv fn attempt(n:u64,token:std.tasks.CancelToken) -> Report needs {sql.Db,std.tasks.Tasks} fails {sql.Error} {
+    let ids:Vec<i32>=match n {
+        1=>[1,9,2], 2=>[7], 3=>[2,6], 6=>[i for i in 100i32..300], _=>[2,7,2,1],
+    }
+    if n==6 {
+        let values=std.text.join(["('east',$id,'east:$id')" for id in ids],",")
+        sql.exec_script("INSERT INTO people VALUES $values;")?
+    }
+    let tenant=if n==9 {"west"} else {"east"}
+    let keys=[domain.UserId {value:id} for id in ids]
+    let trace=Trace {}
+    let outcome=sql.tx_write(|mut tx:sql.Tx| -> str {
+        provide {sql.InTx(tx.id())} {
+            // A real earlier change makes the transaction and rollback observable.
+            let _=sql.exec("UPDATE people SET name = ? WHERE tenant = ? AND id = ?",
+                [sql.text("inside"),sql.text(tenant),sql.int(1)])?
+            provide {Tenant(tenant),Observe(token,n),data.Live,domain.Authorize} {
+                let result=try directory.assign(keys)
+                trace=Journal.snapshot()
+                result?
+            }
+        }
+    }) catch {
+        domain.UserError.Denied=>"denied",
+        domain.UserError.Missing=>"missing",
+        domain.UserError.InvalidRows=>"bad rows",
+        domain.UserError.Unavailable=>"unavailable",
+        e=>fail e,
+    }
+    let statement="SELECT name FROM people WHERE tenant = ? AND id = ?"
+    Report {outcome,trace,cancelled:std.tasks.scope_cancelled(),east:assigned("east")?,west:assigned("west")?,
+        first:sql.scalar<str>(statement,[sql.text("east"),sql.int(1)])?,
+        second:sql.scalar<str>(statement,[sql.text("east"),sql.int(2)])?}
+}
+priv fn run_case(n:u64) -> Report needs {std.tasks.Tasks} fails {sql.Error} {
+    provide {sql.sqlite.Memory} {
+        seed()?
+        scope {
+            let token=std.tasks.scope_token()
+            attempt(n,token)?
+        }
+    }
+}
+priv fn observed() -> u8 needs {std.sys.Stdio,std.tasks.Tasks} {
+    for n in 0u64..10 {
+        let r=run_case(n) ?? return 10+n.to_u8()
+        let events=std.text.join(r.trace.queries,"|")
+        let east=std.text.join(["$id" for id in r.east],",")
+        let west=std.text.join(["$id" for id in r.west],",")
+        std.sys.Stdio.write_out("$n\t${r.outcome}\t${r.cancelled}\t${r.trace.checks}\t${r.trace.attempts}\t$events\t$east\t$west\t${r.first}\t${r.second}\n") ?? return 40
+    }
+    0
+}

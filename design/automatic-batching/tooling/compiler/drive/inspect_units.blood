@@ -1,0 +1,101 @@
+namespace blood.drive
+
+priv fn unit_args(args:Vec<compiler.BirCallArg>) -> str {
+    let parts:Vec<str>=[]
+    for arg in args {
+        let (ref,mode)=match arg {
+            .ByValue {reg,convention}=>("r$reg",convention),
+            .ByPlace {place,convention}=>("s${place.root}/${place.projections.len()}",convention),
+        }
+        let tag=match mode { .Read=>"", .Move=>"take ", .Inout=>"mut " }
+        parts.push("$tag$ref")
+    }
+    std.text.join(parts,",")
+}
+
+priv fn unit_type(u:compiler.UnitInput,id:u32) -> str {
+    match u.types[id.to_u64()] {
+        .Struct {def}=>for t in u.structs {if t.def==def {break "struct:$def:${t.label}"}} else {"struct?$def"},
+        .Enum {def}=>for t in u.enums {if t.def==def {break "enum:$def:${t.label}"}} else {"enum?$def"},
+        .View=> "view",
+        .Mut=>"mut",
+        .Slice=>"slice",
+        .Str=>"str",
+        .Array {elem,len}=>"[${unit_type(u,elem)};$len]",
+        .Closure=>"closure",
+        .Fn=>"fn",
+        .Scalar=>"scalar",
+        .RuntimeCell=>"cell",
+        _=>"other",
+    }
+}
+
+priv fn unit_callee(u:compiler.UnitInput,def:u32,labels:Map<str,str>) -> str {
+    for c in u.callees {
+        if c.def!=def {continue}
+        let tag=c.syms.unit_name
+        return labels.get_cloned(tag) ?? tag.clone()
+    }
+    "unresolved:$def"
+}
+
+priv fn slot_tag(s:compiler.BirSlot) -> str {
+    match s.kind {
+        .Local=>"local",.Temp=>"temp",.ParamBorrow=>"read",.ParamInout=>"mut",.ParamValue=>"val",.ParamSink=>"move",
+    }
+}
+
+priv fn unit_dump(u:compiler.UnitInput,labels:Map<str,str>) needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let m=compiler.unit_input_own_module(u,u.function)
+    let memo=compiler.abi_memo(m)
+    let borrowed=blood.prove.own_borrow_types(m,memo)
+    let linear=blood.prove.own_linear_types(m,memo)
+    let f=u.function
+    let name=labels.get_cloned(u.self_sym.unit_name) ?? u.self_sym.unit_name.clone()
+    std.sys.Stdio.write_out("fn $name arena=${f.uses_arena} ownership=${f.counted.is_some()} blocks=${f.blocks.len()} params=${f.params.len()}\n")?
+    for slot in f.slots {
+        let ty=unit_type(u,slot.ty)
+        let loans=if blood.prove.own_ty_borrows(borrowed,slot.ty) {" view"} else {""}
+        let resource=if !linear.is_empty() && linear[slot.ty.to_u64()]!=0 {" linear"} else {""}
+        std.sys.Stdio.write_out("  s${slot.id} ${slot_tag(slot)} $ty$loans$resource ${slot.name}\n")?
+    }
+    for b in f.blocks {
+        for i in 0..b.insts.len() {
+            let ins=b.insts[i]
+            let note=match ins.op {
+                .Call {callee,args,dst}=>"r$dst ${unit_callee(u,callee,labels)}(${unit_args(args)})",
+                .MakeStackFn {code,captures,dst}=>"r$dst closure ${unit_callee(u,code,labels)}(${unit_args(captures)})",
+                .StorePlace {place,src}=>"s${place.root}=r$src",
+                .CallFn {callee,args,..}=>"indirect r$callee(${unit_args(args)})",
+                .LoadPlace {place,dst}=>"r$dst=s${place.root}/${place.projections.len()}",
+                .MakeFn {code,dst,..}=>"r$dst function ${unit_callee(u,code,labels)}",
+                .UnwindBegin | .UnwindEnd | .ArenaSave | .ArenaRestore | .ArenaAllocSlice | .CCall =>compiler.bir_op_name(ins.op),
+                _=>continue,
+            }
+            let span=match ins.origin { .Some(x)=>"$x", .None=>"?" }
+            std.sys.Stdio.write_out("  b${b.id}.$i expr=$span $note\n")?
+        }
+    }
+}
+
+priv fn unit_read(mut cs:blood.query.QuerySession, row:blood_core.DefEntry) needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,NotFound,blood.query.QueryFault} {
+    let root=blood.query.member_product(row.id,.Link)
+    let linked=cs.selected_link(root)?
+    let labels=Map.new<str,str>()
+    let rows:Vec<blood.query.DevRow>=[]
+    for unit in linked.units {
+        if unit.id is .Symbol {sym} {
+            let hex=compiler.symbol_hex(sym,compiler.FN_HEX_DIGITS)
+            labels.insert("fn_$hex","${caption(unit.name)}#${hex[0..8]}")
+            let name=blood.ingest.vis_label(unit.name.label)
+            if unit.name.pkg==row.name.pkg || unit.name.pkg=="dataloader" || name=="fiber_spawn" ||
+                name=="fibers_active" || name=="vm_wait_arm" || name=="Vec.map" {rows.push(unit.clone())}
+        }
+    }
+    let inputs=cs.selected_inputs(root,rows)?
+    std.sys.Stdio.write_out("selected=${inputs.len()} linked=${linked.units.len()}\n")?
+    for input in move inputs {
+        let unit=blood.prove.verify_direct_unit(move input) ?? fail NotFound {}
+        unit_dump(unit.into_input(),labels)?
+    }
+}

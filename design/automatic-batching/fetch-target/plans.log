@@ -1,0 +1,5 @@
+people:people.account 42 has a different archived balance through the same installed helper
+people:people.two methods passing the current directory to one helper share one credit
+people:people.two independent reads with one forwarded callback still spend two credits
+people:people.a reader pays once for each of four independent account answers
+specializations: 1

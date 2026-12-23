@@ -1,0 +1,7 @@
+screened client:client.safe_callback#e70907e0 sources=1 cuts=2
+screened client:client.safe_fetch#d23e9848 sources=1 cuts=1
+screened client:client.observe#07b40b86 sources=1 cuts=2
+groups=3 refused=0
+group safe_callback: client.safe_callback graphql.external
+refused: non-scalar or oversized capture chain
+  %slot_6.i5 = alloca %S_d42f1ee6b3ea5ab917f2effe62bc0427, align 1

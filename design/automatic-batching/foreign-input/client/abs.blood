@@ -1,0 +1,45 @@
+namespace client
+
+// Compile-time boundary probe in the inspector's historical map syntax.
+priv extern service Arithmetic { fn positive(value:i32) -> i32 = "abs"; }
+priv layer Tally.Foreign:Tally needs {Arithmetic} {
+    fn rows(keys:Vec<u64>) -> Result<Vec<(u64,Result<u64,()>)>,()> {
+        let rows:Vec<(u64,Result<u64,()>)>=[]
+        for key in keys {
+            let positive=Arithmetic.positive(0i32-key.to_i32())
+            rows.push((key,.Ok(positive.to_u64()*10)))
+        }
+        .Ok(rows)
+    }
+    fn calls() -> u64 {0}
+}
+
+// Make the foreign call before entering the scheduler, when all permitted
+// inputs are known. A stable snapshot serves just this operation.
+priv layer Tally.Snapshot(values:Vec<u64>):Tally {
+    let counter:Atomic<u64>=Atomic.new(0u64)
+    fn rows(keys:Vec<u64>) -> Result<Vec<(u64,Result<u64,()>)>,()> {
+        let _=counter.fetch_add(1,.Relaxed)
+        let rows:Vec<(u64,Result<u64,()>)>=[]
+        for key in keys {
+            if key>=values.len() {rows.push((key,.Err(())))}
+            else {rows.push((key,.Ok(values[key])))}
+        }
+        rows.reverse()
+        .Ok(rows)
+    }
+    fn calls() -> u64 {counter.load(.Relaxed)}
+}
+pub fn main() -> u8 {
+    let keys:Vec<u64>=[2,1,2]
+    let values=provide {Arithmetic} {
+        [Arithmetic.positive(0i32-id).to_u64()*10 for id in 0i32..3]
+    }
+    provide {std.sys.SystemStdio,Tally.Snapshot(values),Names.Live} {
+        let rows=safe_fetch(keys)
+        let calls=Tally.calls()
+        std.sys.Stdio.write_out("snapshot: values=${rows[0]},${rows[1]},${rows[2]} dispatches=$calls\n") ?? return 1
+        if rows!=[20,10,20] {return 2}
+    }
+    0
+}

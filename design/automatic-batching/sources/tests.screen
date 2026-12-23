@@ -1,0 +1,54 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=4 incoming=4 closed-inputs=true
+verified=511 leaves=0 linked=511 detailed=9
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_9366e94880578303a71d55e9cb984670 1,3,4 0,1,1
+screened people:people.accounts#5932205c sources=2 cuts=7
+    people/main.blood:24:22 (people:people.accounts#8ee9a895) live:
+    people/main.blood:11:34 (people:people.Saved.First#7a088bfe) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:26:16 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:25:27 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:12:22 (people:people.Directory.Live#73c77b03) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=4 incoming=4 closed-inputs=true
+verified=507 leaves=0 linked=507 detailed=9
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_5f1b60f5084707f774f49ca394a59357 1,3,4 0,1,1
+screened people:people.accounts#5932205c sources=2 cuts=7
+    people/main.blood:24:22 (people:people.accounts#8ee9a895) live:
+    people/main.blood:11:34 (people:people.Saved.First#7a088bfe) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:26:16 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:25:27 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:12:22 (people:people.Directory.Live#73c77b03) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=4 incoming=4 closed-inputs=true
+verified=511 leaves=0 linked=511 detailed=9
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_9e5a5c8f98f92cc28a447f571212e04a 1,3,4 0,1,1
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_9e5a5c8f98f92cc28a447f571212e04a 1,3,4 0,1,1
+screened people:people.accounts#5932205c sources=2 cuts=7
+    people/main.blood:24:22 (people:people.accounts#8ee9a895) live:
+    people/main.blood:11:34 (people:people.Saved.First#7a088bfe) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:26:16 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:25:27 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:12:22 (people:people.Directory.Live#73c77b03) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=4 incoming=4 closed-inputs=true
+verified=511 leaves=0 linked=511 detailed=9
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_b9e1a865174390b5a2814f22b4b0d208 1,3,4 0,1,2
+binding fn_5932205cbdbdf346e77ff08070c18209 fn_8ee9a895a07681a6fcd3377279877c83 fn_b9e1a865174390b5a2814f22b4b0d208 1,3,4 0,1,2
+screened people:people.accounts#5932205c sources=2 cuts=7
+    people/main.blood:24:22 (people:people.accounts#8ee9a895) live:
+    people/main.blood:11:34 (people:people.Saved.First#7a088bfe) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:26:16 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:9:22 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:25:27 (people:people.accounts#8ee9a895) live:
+    people/repository.blood:12:22 (people:people.Directory.Live#73c77b03) live:
+groups=1 refused=0

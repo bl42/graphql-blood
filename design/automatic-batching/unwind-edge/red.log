@@ -1,0 +1,14 @@
+query-v2 test scope=reaching release=true
+mixed.a cleanup failure during cancellation cannot replace the stop or suppress remaining cleanups (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a cleanup failure during cancellation cannot replace the stop or suppress remaining cleanups#ae0634358e89 (mixed/failure_exit_tests.blood:20)
+
+  rerun: blood test 'mixed.a cleanup failure during cancellation cannot replace the stop or suppress remaining cleanups' --engine native --release
+mixed.a cleanup failure during key rejection cannot replace the stop or suppress remaining cleanups (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a cleanup failure during key rejection cannot replace the stop or suppress remaining cleanups#ffcce62d41db (mixed/failure_exit_tests.blood:8)
+
+  rerun: blood test 'mixed.a cleanup failure during key rejection cannot replace the stop or suppress remaining cleanups' --engine native --release
+mixed.a cleanup failure on normal return is propagated and activates the remaining failure cleanup (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a cleanup failure on normal return is propagated and activates the remaining failure cleanup#c27e7b85858f (mixed/failure_exit_tests.blood:39)
+
+  rerun: blood test 'mixed.a cleanup failure on normal return is propagated and activates the remaining failure cleanup' --engine native --release
+listed=0 picked=4 executed=4 passed=1 failed=3 skipped=0 refused=0

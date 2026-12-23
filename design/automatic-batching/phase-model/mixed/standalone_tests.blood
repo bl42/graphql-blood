@@ -1,0 +1,41 @@
+namespace mixed
+
+test "the same command recovers its own optional key cap outside an operation" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Changed(token,30),Users.Live,Users.Policy,StandaloneReads} {
+                let result=save_with_hints([1,2,1,8],dataloader.Limits {max_keys:.Some(1)})?
+                assert result.before=="no hints" && result.after=="v1:1"
+                let t=Audit.trace()
+                assert t.queries==["1"] && count(t.events,"write:")==1
+                assert count(t.events,"caught:keys")==1 && count(t.events,"check:")==3 && balanced(t.events)
+            }
+        }
+    }
+}
+test "a standalone group uses the package item budget for omitted fields and may explicitly raise it" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,StandaloneReads} {
+        let ids=Vec.filled<u64>(70000,1)
+        let denied=try ReadPhase.run(ids,dataloader.Limits {max_keys:.Some(1)})
+        assert denied==.Err(.Limit(.Items)) && Audit.trace().events.is_empty()
+        let accepted=ReadPhase.run(ids,dataloader.Limits {max_items:.Some(70000),max_keys:.Some(1)})?
+        assert accepted.len()==70000 && accepted[0]==.Ok(named(1)) && accepted[69999]==.Ok(named(1))
+        let t=Audit.trace()
+        assert count(t.events,"check:")==70000 && t.queries==["1"]
+    }
+}
+test "optional lookup fallback never swallows cancellation or commits a write after it" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Changed(token,11),Users.Live,Users.Policy,StandaloneReads} {
+                let result=try save_with_hints([1,2],dataloader.Limits {})
+                assert result is .Err(.Unavailable)
+                let t=Audit.trace()
+                assert t.queries==["1,2"] && count(t.events,"write:")==0
+                assert count(t.events,"caught:cancel")==1 && balanced(t.events)
+            }
+        }
+    }
+}

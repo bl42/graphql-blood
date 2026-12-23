@@ -1,0 +1,2 @@
+client.original: advice lint[unused_needs] (client.original): `needs { std.sys.Stdio }` is never used: no service op, call, closure or layer in `client.original` reaches it | fix: drop `std.sys.Stdio` from the `needs` row so callers stop providing it, or allow `unused_needs` in blood-lint.json
+dataloader.Failure: advice lint[unmarked_copy] (dataloader.Failure): `enum` holds only values that copy, and is not declared `@derive(Copy)` | fix: add `@derive(Copy)` and its reads keep copying; left unmarked, a read will move it

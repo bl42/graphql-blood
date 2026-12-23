@@ -1,0 +1,16 @@
+namespace timing
+
+test "two aliases across a hundred posts read each user once and only on demand" {
+    let schema = Legacy.schema()?
+    provide { Data.Example(100,10,0,std.perf.thread_id()), Legacy.Live, Legacy.Runner } {
+        let first = graphql.internal.Runner.run(schema, graphql.Request {query:"{feed{title}}"})
+        assert first.status == 200 && Data.snapshot().calls == 0
+        let query = "{feed{title a:author{name} b:author{name}}}"
+        let reply = graphql.internal.Runner.run(schema, graphql.Request {query})
+        let feed = std.json.Value.parse(reply.body)?.get("data")?.get("feed")?
+        assert feed.len() == 100
+        assert feed.at(99)?.get("a")? == feed.at(9)?.get("b")?
+        assert feed.at(99)?.get("a")?.get("name")?.as_str() == .Some("Name user-9")
+        assert Data.snapshot().calls == 1 && Data.snapshot().keys == 10
+    }
+}

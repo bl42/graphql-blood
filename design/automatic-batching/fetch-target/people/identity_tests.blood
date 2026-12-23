@@ -1,0 +1,37 @@
+namespace people
+
+test "account 42 has a different archived balance through the same installed helper" {
+    provide { Balances.Read, Directory.Live } {
+        assert balances([.Current, .Archived, .Current], 2)? == [52u64, 252, 52]
+        assert balances([.Archived, .Current, .Archived], 2)? == [252u64, 52, 252]
+        let a = try balances([.Current, .Archived], 1)
+        let b = try balances([.Archived, .Current], 1)
+        assert a is .Err(.Limit(.Keys)) && b is .Err(.Limit(.Keys))
+    }
+}
+
+test "two methods passing the current directory to one helper share one credit" {
+    provide { Balances.Read, Directory.Live } {
+        assert balances([.Current, .Alias, .Current], 1)? == [52u64, 52, 52]
+        assert balances([.Alias, .Current, .Alias], 1)? == [52u64, 52, 52]
+        assert balances([.Alias, .Archived, .Current], 2)? == [52u64, 252, 52]
+    }
+}
+
+test "two independent reads with one forwarded callback still spend two credits" {
+    provide { Balances.Read, Directory.Live } {
+        let first = try balances([.First, .Second], 1)
+        let second = try balances([.Second, .First], 1)
+        assert first is .Err(.Limit(.Keys)) && second is .Err(.Limit(.Keys))
+        assert balances([.Second, .First, .Second], 2)? == [52u64, 52, 52]
+    }
+}
+
+test "a reader pays once for each of four independent account answers" {
+    provide { Balances.Read, Directory.Live } {
+        let routes: Vec<Route> = [.Current, .First, .Alias, .Second, .Archived, .Current]
+        let capped = try balances(routes, 3)
+        assert capped is .Err(.Limit(.Keys))
+        assert balances(routes, 4)? == [52u64, 52, 52, 52, 252, 52]
+    }
+}

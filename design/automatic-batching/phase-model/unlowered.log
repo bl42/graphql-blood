@@ -1,0 +1,64 @@
+query-v2 test scope=reaching release=true
+mixed.a later hard stop keeps any earlier domain failure on a separate path (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a later hard stop keeps any earlier domain failure on a separate path#6a6a2c192ae7 (mixed/phase_tests.blood:124)
+
+  rerun: blood test 'mixed.a later hard stop keeps any earlier domain failure on a separate path' --engine native --release
+mixed.a later root inherits depleted credits with a fresh cache (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a later root inherits depleted credits with a fresh cache#04dcf5c9aa22 (mixed/phase_tests.blood:108)
+
+  rerun: blood test 'mixed.a later root inherits depleted credits with a fresh cache' --engine native --release
+mixed.a local window can tighten the server bound and never widen it (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a local window can tighten the server bound and never widen it#c033587d2464 (mixed/phase_tests.blood:17)
+201 != 8
+
+  rerun: blood test 'mixed.a local window can tighten the server bound and never widen it' --engine native --release
+mixed.a missing user is an ordinary nullable failure and a later root still runs (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a missing user is an ordinary nullable failure and a later root still runs#33d7bda2c916 (mixed/phase_tests.blood:117)
+
+  rerun: blood test 'mixed.a missing user is an ordinary nullable failure and a later root still runs' --engine native --release
+mixed.a rejected read set is never started and returning a nullable value cannot clear its stop (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a rejected read set is never started and returning a nullable value cannot clear its stop#2462684167e5 (mixed/phase_tests.blood:37)
+
+  rerun: blood test 'mixed.a rejected read set is never started and returning a nullable value cannot clear its stop' --engine native --release
+mixed.a second phase cannot replenish items or keys spent before a write (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a second phase cannot replenish items or keys spent before a write#8fd3201f684f (mixed/phase_tests.blood:99)
+
+  rerun: blood test 'mixed.a second phase cannot replenish items or keys spent before a write' --engine native --release
+mixed.a stricter phase width or frame cap is enforced when the command opens its group (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a stricter phase width or frame cap is enforced when the command opens its group#2a6329f6b581 (mixed/phase_tests.blood:131)
+
+  rerun: blood test 'mixed.a stricter phase width or frame cap is enforced when the command opens its group' --engine native --release
+mixed.an admitted command can deliberately continue its own effects after handling a stop (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.an admitted command can deliberately continue its own effects after handling a stop#02fc8afbe0f4 (mixed/phase_tests.blood:70)
+
+  rerun: blood test 'mixed.an admitted command can deliberately continue its own effects after handling a stop' --engine native --release
+mixed.cancellation during a grouped read reaches the command and prevents later roots and descendants (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.cancellation during a grouped read reaches the command and prevents later roots and descendants#e68a06cfda41 (mixed/phase_tests.blood:60)
+
+  rerun: blood test 'mixed.cancellation during a grouped read reaches the command and prevents later roots and descendants' --engine native --release
+mixed.key exhaustion preserves a mapped root failure and a retried phase cannot reset credits (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.key exhaustion preserves a mapped root failure and a retried phase cannot reset credits#e4b89295c902 (mixed/phase_tests.blood:48)
+
+  rerun: blood test 'mixed.key exhaustion preserves a mapped root failure and a retried phase cannot reset credits' --engine native --release
+mixed.preflight rejects unfit grouped reads or too many root writes before the first effect (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.preflight rejects unfit grouped reads or too many root writes before the first effect#18c6b2a012fa (mixed/phase_tests.blood:24)
+200 != 400
+
+  rerun: blood test 'mixed.preflight rejects unfit grouped reads or too many root writes before the first effect' --engine native --release
+mixed.result completion spends keys left by the command and charges the descendant that cannot start (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.result completion spends keys left by the command and charges the descendant that cannot start#e9a4ded9aae8 (mixed/phase_tests.blood:90)
+
+  rerun: blood test 'mixed.result completion spends keys left by the command and charges the descendant that cannot start' --engine native --release
+mixed.separate read phases and result subtrees each see the version committed by the preceding write (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.separate read phases and result subtrees each see the version committed by the preceding write#7f86e9433b3d (mixed/phase_tests.blood:83)
+
+  rerun: blood test 'mixed.separate read phases and result subtrees each see the version committed by the preceding write' --engine native --release
+mixed.the first stop survives late cancellation while returning from a failed phase (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.the first stop survives late cancellation while returning from a failed phase#67f6df654e4d (mixed/phase_tests.blood:75)
+
+  rerun: blood test 'mixed.the first stop survives late cancellation while returning from a failed phase' --engine native --release
+mixed.two hundred independent checks finish before one write and see the saved value on reread (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.two hundred independent checks finish before one write and see the saved value on reread#b095a0792675 (mixed/phase_tests.blood:9)
+
+  rerun: blood test 'mixed.two hundred independent checks finish before one write and see the saved value on reread' --engine native --release
+listed=0 picked=16 executed=16 passed=1 failed=15 skipped=0 refused=0

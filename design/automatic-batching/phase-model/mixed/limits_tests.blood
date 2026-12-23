@@ -1,0 +1,106 @@
+namespace mixed
+
+// Hand-picked specialization with an immediate repository. No call can ever
+// enqueue a key, but its selected independent traversals still consume items.
+priv layer Local:Users {
+    fn by_id(id:u64) -> User fails {Problem} {
+        if id==9 {fail .Missing}
+        named(id)
+    }
+    fn begin(id:u64,mut store:dataloader.Store<u64,User,Problem,Offline>,mut credits:u64) -> u64 fails {Problem} {fail .Unavailable}
+    fn finish(id:u64,store:dataloader.Store<u64,User,Problem,Offline>,slot:u64) -> User fails {Problem} {fail .Unavailable}
+    fn send(mut store:dataloader.Store<u64,User,Problem,Offline>) {}
+}
+priv layer CancelOnRead(token:std.tasks.CancelToken):Users needs {Users,std.tasks.Tasks} {
+    fn by_id(id:u64) -> User fails {Problem} {
+        let result=try Users.by_id(id)
+        if id==2 {token.cancel()}
+        result?
+    }
+    ..
+}
+priv layer CancelAfterTwo(token:std.tasks.CancelToken):Database needs {Database,Audit,std.tasks.Tasks} {
+    fn many(ids:Vec<u64>) -> Vec<(u64,Result<User,Problem>)> fails {Offline} {
+        let rows=Database.many(ids)?
+        if Audit.trace().queries.len()==3 {token.cancel()}
+        rows
+    }
+}
+test "a traversal without loads still charges its inputs before starting them" {
+    provide {Audit.Here,Local,Users.Policy,Blog.Live} {
+        let reply=immediate(graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"},graphql.Limits {max_items:9,max_keys:0,frame_bytes:0})
+        let t=Audit.trace()
+        assert reply.status==200 && reply.body.contains("OPERATION_LIMIT")
+        assert reply.body.contains(r#""path":["posts",1,"r"]"#)
+        assert balanced(t.events) && count(t.events,"check:")==4 && count(t.events,"resume:")==1
+        assert t.queries.is_empty()
+    }
+}
+test "pure traversals require no retained frame bytes and preserve authorization" {
+    provide {Audit.Here,Local,Users.Policy,Blog.Live} {
+        let request=graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"}
+        let reply=immediate(request,graphql.Limits {max_items:10,max_keys:0,frame_bytes:0,window:1})
+        let t=Audit.trace()
+        assert reply.status==200 && !reply.body.contains("errors")
+        assert reply.body.contains("reviewer 2") && reply.body.contains("null")
+        assert balanced(t.events) && count(t.events,"check:")==6 && t.queries.is_empty()
+    }
+}
+test "a skipped map permits zero width while a selected map requires a lane" {
+    provide {Audit.Here,Local,Users.Policy,Blog.Live} {
+        let no_group=graphql.Limits {window:0,max_keys:0,frame_bytes:0}
+        let rejected=immediate(graphql.Request {query:"{posts(set:0){featured{name}}}"},no_group)
+        assert rejected.status==400 && Audit.trace().events.is_empty()
+        let skipped=immediate(graphql.Request {query:"{posts(set:0){author{name} featured @skip(if:true){name}}}"},no_group)
+        let t=Audit.trace()
+        assert skipped.status==200 && skipped.body.contains("reviewer 3")
+        assert balanced(t.events) && count(t.events,"check:")==3 && t.queries.is_empty()
+    }
+}
+test "a stopped immediate traversal unwinds the policy and its calling resolver" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Local,Users.Policy,CancelOnRead(token),Blog.Live} {
+                let reply=immediate(graphql.Request {query:"{posts(set:0){people:reviewers{name}}}"},graphql.Limits {})
+                let t=Audit.trace()
+                assert reply.body.contains("OPERATION_CANCELLED") && reply.body.contains(r#""path":["posts",0,"people"]"#)
+                assert balanced(t.events) && count(t.events,"check:")==2 && count(t.events,"start")==1
+                assert count(t.events,"resume:")==0 && t.queries.is_empty()
+            }
+        }
+    }
+}
+test "a failed explicit batch traversal has one owner even when its second input exhausts keys" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let reply=execute(graphql.Request {query:"{posts(set:0){pick:featured{name}}}"},graphql.Limits {max_keys:1})
+        let t=Audit.trace()
+        assert reply.body.contains("OPERATION_LIMIT") && reply.body.contains(r#""path":["posts",0,"pick"]"#)
+        assert std.json.Value.parse(reply.body)?.get("errors")?.len()==1
+        assert balanced(t.events) && count(t.events,"check:")==2 && t.queries.is_empty()
+    }
+}
+test "after a completed missing reviewer a later cancellation preserves both paths" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Database.Sample,CancelAfterTwo(token),Users.Live,Users.Policy,Blog.Live} {
+                let reply=execute(graphql.Request {query:"{posts(set:2){list:reviewers{name}}}"},graphql.Limits {window:1})
+                let t=Audit.trace()
+                assert reply.body.contains(r#""path":["posts",0,"list"],"extensions":{"code":"NOT_FOUND"}"#)
+                assert reply.body.contains(r#""path":["posts",1,"list"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+                assert std.json.Value.parse(reply.body)?.get("errors")?.len()==2
+                assert balanced(t.events) && count(t.events,"check:")==3 && count(t.events,"resume:")==1
+                assert t.queries==["9","2","7"]
+            }
+        }
+    }
+}
+test "standalone traversal outside a group does a fresh singleton read each time" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let replies=authors([1,2,1,8])
+        let t=Audit.trace()
+        assert replies[0]==replies[2] && replies[3]==.Err(.Denied)
+        assert balanced(t.events) && count(t.events,"check:")==4 && t.queries==["1","2","1"]
+    }
+}

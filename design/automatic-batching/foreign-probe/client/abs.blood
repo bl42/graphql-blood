@@ -1,0 +1,32 @@
+namespace client
+
+// Compile-time boundary probe in the inspector's historical map syntax.
+priv extern service Arithmetic { fn positive(value:i32) -> i32 = "abs"; }
+priv layer Tally.Foreign:Tally needs {Arithmetic} {
+    fn rows(keys:Vec<u64>) -> Result<Vec<(u64,Result<u64,()>)>,()> {
+        let rows:Vec<(u64,Result<u64,()>)>=[]
+        for key in keys {
+            let positive=Arithmetic.positive(0i32-key.to_i32())
+            rows.push((key,.Ok(positive.to_u64()*10)))
+        }
+        .Ok(rows)
+    }
+    fn calls() -> u64 {0}
+}
+
+// No load here: the boundary applies even when the only work is arithmetic.
+priv fn magnitudes(values:Vec<i32>) -> Vec<i32> needs {Arithmetic} {
+    dataloader.map(values) {n=>Arithmetic.positive(n)} ?? []
+}
+
+pub fn main() -> u8 {
+    let keys:Vec<u64>=[2,1,2]
+    provide {Tally.Local,Names.Live} {
+        if safe_fetch(keys)!=[20,10,20] {return 1}
+    }
+    provide {Arithmetic,Tally.Foreign,Names.Live} {
+        if safe_fetch(keys)!=[20,10,20] {return 2}
+        if magnitudes([-2i32,1,0])!=[2i32,1,0] {return 3}
+    }
+    0
+}

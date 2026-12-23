@@ -1,0 +1,550 @@
+selected=9 linked=1301
+fn report:report.main#f2430838 arena=false ownership=true blocks=123 params=0
+  s0 local str 
+  s1 local struct:3: linear 
+  s2 local scalar 
+  s3 local scalar 
+  s4 local struct:4: 
+  s5 local struct:9: 
+  s6 local [scalar;3] 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local struct:9: 
+  s13 local struct:9: 
+  s14 local [scalar;3] 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local struct:9: 
+  s21 local enum:11: 
+  s22 local struct:13: 
+  s23 local struct:5: 
+  s24 local str 
+  s25 local str 
+  s26 local str 
+  s27 local struct:19: 
+  s28 local enum:18: 
+  s29 local enum:14: 
+  s30 local struct:5: 
+  s31 temp scalar 
+  s32 temp scalar 
+  s33 temp other 
+  s34 temp other 
+  s35 temp other 
+  s36 temp struct:13: 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp enum:14: 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp scalar 
+  s45 temp scalar 
+  s46 temp other 
+  s47 temp scalar 
+  s48 temp scalar 
+  s49 temp other 
+  s50 temp scalar 
+  s51 temp scalar 
+  s52 temp other 
+  s53 temp scalar 
+  s54 temp scalar 
+  s55 temp other 
+  s56 temp scalar 
+  s57 temp scalar 
+  s58 temp other 
+  s59 temp scalar 
+  s60 temp scalar 
+  s61 temp other 
+  s62 temp other 
+  s63 temp other 
+  s64 temp other 
+  s65 temp struct:21: 
+  s66 temp struct:22: 
+  s67 temp str 
+  s68 temp slice view 
+  s69 temp other 
+  s70 temp other 
+  s71 temp other 
+  s72 temp struct:13: 
+  s73 temp enum:14: 
+  b0.1 expr=3 s0=r0
+  b0.3 expr=0 s61=r452
+  b0.9 expr=0 s62=r454
+  b0.13 expr=0 r6 std:std.sync.Shared.new_mutex#19ffe559(take r5)
+  b0.14 expr=0 s1=r6
+  b0.15 expr=8 r42 std:std.Vec.new#cc0cbf61()
+  b0.16 expr=8 s5=r42
+  b0.21 expr=11 s6=r46
+  b0.23 expr=11 s8=r47
+  b0.25 expr=10 s7=r48
+  b1.0 expr=10 r49=s7/0
+  b1.1 expr=10 r50=s8/0
+  b2.1 expr=10 r53=s7/0
+  b2.3 expr=10 s9=r54
+  b2.4 expr=10 r56=s7/0
+  b2.5 expr=11 r57=s6/1
+  b2.6 expr=11 s11=r57
+  b2.7 expr=10 r63=s11/0
+  b2.8 expr=10 s10=r63
+  b3.1 expr=10 s34=r64
+  b4.0 expr=10 r55=s9/0
+  b4.1 expr=10 s7=r55
+  b5.0 expr=18 r58=s10/0
+  b5.2 expr=15 r61 std:std.Vec.push#d07e7731(mut s5/0,take r59)
+  b6.2 expr=9 s12=r66
+  b6.3 expr=22 r67 std:std.Vec.new#cc0cbf61()
+  b6.4 expr=22 s13=r67
+  b6.9 expr=25 s14=r71
+  b6.11 expr=25 s16=r72
+  b6.13 expr=24 s15=r73
+  b7.0 expr=24 r74=s15/0
+  b7.1 expr=24 r75=s16/0
+  b8.1 expr=24 r78=s15/0
+  b8.3 expr=24 s17=r79
+  b8.4 expr=24 r81=s15/0
+  b8.5 expr=25 r82=s14/1
+  b8.6 expr=25 s19=r82
+  b8.7 expr=24 r88=s19/0
+  b8.8 expr=24 s18=r88
+  b9.1 expr=24 s35=r89
+  b10.0 expr=24 r80=s17/0
+  b10.1 expr=24 s15=r80
+  b11.0 expr=32 r83=s18/0
+  b11.2 expr=29 r86 std:std.Vec.push#d07e7731(mut s13/0,take r84)
+  b12.2 expr=23 s20=r91
+  b12.4 expr=41 s63=r456
+  b12.7 expr=38 r93=s12/0
+  b12.10 expr=37 s64=r458
+  b12.23 expr=36 s65=r95
+  b12.24 expr=36 s66=r102
+  b12.25 expr=36 r449 report:report.reviewers#89095dc6(s65/0,s66/0,s0/0,s1/0,s0/0,s1/0)
+  b13.1 expr=36 s36=r107
+  b14.3 expr=36 s21=r108
+  b17.0 expr=47 UnwindBegin
+  b19.1 expr=35 s22=r110
+  b19.2 expr=50 r113 fixture:fixture.Tenant#4773b7ee(s0/0,s1/0)
+  b19.3 expr=50 s23=r113
+  b19.4 expr=54 r115=s23/1
+  b19.6 expr=53 s67=r114
+  b19.7 expr=53 r116 std:std.text.join#31c9d5c5(s23/1,s67/0)
+  b19.9 expr=53 s24=r116
+  b19.11 expr=62 s25=r117
+  b19.12 expr=65 r118=s22/1
+  b19.14 expr=64 r121 std:std.Show_for_u64#0c737556(r119,mut s25/0)
+  b19.18 expr=72 r124=s23/1
+  b19.19 expr=71 r126 std:std.Show_for_u64#0c737556(r124,mut s25/0)
+  b19.23 expr=78 r131 std:std.Show_for_str#393b2e2c(s24/0,mut s25/0)
+  b19.29 expr=63 s26=r134
+  b19.30 expr=61 r135=s26/0
+  b19.34 expr=59 s68=r136
+  b19.35 expr=59 r450 std:std.sys.SystemStdio#6e445238(s68/0)
+  b20.2 expr=59 s37=r137
+  b21.6 expr=59 s27=r138
+  b24.0 expr=85 UnwindBegin
+  b26.9 expr=92 s69=r462
+  b26.19 expr=103 s70=r464
+  b26.24 expr=90 s71=r466
+  b26.30 expr=88 s72=r154
+  b26.31 expr=88 r156 std:std.Eq_for_Vec#78031254(s22/0,s72/0)
+  b27.1 expr=106 s38=r159
+  b30.0 expr=104 UnwindBegin
+  b32.2 expr=109 r162=s23/1
+  b33.1 expr=114 s39=r165
+  b36.0 expr=112 UnwindBegin
+  b38.1 expr=117 r451 directory:directory.reviewers#2289202b(s12/0,s0/0,s1/0,s0/0,s1/0)
+  b39.3 expr=116 s40=r174
+  b40.2 expr=117 s28=r173
+  b41.0 expr=116 r175=s28/0
+  b41.2 expr=116 s40=r176
+  b42.1 expr=116 s29=r177
+  b42.2 expr=120 r180 fixture:fixture.Tenant#4773b7ee(s0/0,s1/0)
+  b42.4 expr=120 s30=r180
+  b42.6 expr=126 r182=s22/1
+  b42.7 expr=126 r183=s22/2
+  b42.8 expr=125 s73=r183
+  b42.9 expr=125 r185 std:std.Eq_for_Result#8248b12f(s73/0,s29/0)
+  b43.1 expr=141 s42=r198
+  b44.1 expr=124 s41=r195
+  b46.0 expr=131 r187=s30/2
+  b46.3 expr=135 r189=s23/2
+  b48.1 expr=124 s41=r194
+  b52.0 expr=139 UnwindBegin
+  b55.0 expr=142 UnwindBegin
+  b57.2 expr=0 s2=r204
+  b57.5 expr=0 r207=s2/0
+  b58.4 expr=0 s3=r213
+  b58.6 expr=0 r215=s3/0
+  b59.1 expr=0 s43=r217
+  b60.0 expr=0 r218=s3/0
+  b60.1 expr=0 s44=r218
+  b61.1 expr=0 s44=r219
+  b63.1 expr=0 r221=s2/0
+  b63.5 expr=0 s4=r224
+  b63.8 expr=0 r226=s3/0
+  b64.1 expr=0 r230=s2/0
+  b64.5 expr=0 s45=r233
+  b65.0 expr=0 r234=s2/0
+  b65.1 expr=0 s45=r234
+  b66.3 expr=0 s43=r235
+  b67.0 expr=47 UnwindEnd
+  b68.2 expr=0 s2=r240
+  b68.5 expr=0 r243=s2/0
+  b69.4 expr=0 s3=r249
+  b69.6 expr=0 r251=s3/0
+  b70.1 expr=0 s46=r253
+  b71.0 expr=0 r254=s3/0
+  b71.1 expr=0 s47=r254
+  b72.1 expr=0 s47=r255
+  b74.1 expr=0 r257=s2/0
+  b74.5 expr=0 s4=r260
+  b74.8 expr=0 r262=s3/0
+  b75.1 expr=0 r266=s2/0
+  b75.5 expr=0 s48=r269
+  b76.0 expr=0 r270=s2/0
+  b76.1 expr=0 s48=r270
+  b77.3 expr=0 s46=r271
+  b78.0 expr=85 UnwindEnd
+  b79.2 expr=0 s2=r276
+  b79.5 expr=0 r279=s2/0
+  b80.4 expr=0 s3=r285
+  b80.6 expr=0 r287=s3/0
+  b81.1 expr=0 s49=r289
+  b82.0 expr=0 r290=s3/0
+  b82.1 expr=0 s50=r290
+  b83.1 expr=0 s50=r291
+  b85.1 expr=0 r293=s2/0
+  b85.5 expr=0 s4=r296
+  b85.8 expr=0 r298=s3/0
+  b86.1 expr=0 r302=s2/0
+  b86.5 expr=0 s51=r305
+  b87.0 expr=0 r306=s2/0
+  b87.1 expr=0 s51=r306
+  b88.3 expr=0 s49=r307
+  b89.0 expr=104 UnwindEnd
+  b90.2 expr=0 s2=r312
+  b90.5 expr=0 r315=s2/0
+  b91.4 expr=0 s3=r321
+  b91.6 expr=0 r323=s3/0
+  b92.1 expr=0 s52=r325
+  b93.0 expr=0 r326=s3/0
+  b93.1 expr=0 s53=r326
+  b94.1 expr=0 s53=r327
+  b96.1 expr=0 r329=s2/0
+  b96.5 expr=0 s4=r332
+  b96.8 expr=0 r334=s3/0
+  b97.1 expr=0 r338=s2/0
+  b97.5 expr=0 s54=r341
+  b98.0 expr=0 r342=s2/0
+  b98.1 expr=0 s54=r342
+  b99.3 expr=0 s52=r343
+  b100.0 expr=112 UnwindEnd
+  b101.2 expr=0 s2=r348
+  b101.5 expr=0 r351=s2/0
+  b102.4 expr=0 s3=r357
+  b102.6 expr=0 r359=s3/0
+  b103.1 expr=0 s55=r361
+  b104.0 expr=0 r362=s3/0
+  b104.1 expr=0 s56=r362
+  b105.1 expr=0 s56=r363
+  b107.1 expr=0 r365=s2/0
+  b107.5 expr=0 s4=r368
+  b107.8 expr=0 r370=s3/0
+  b108.1 expr=0 r374=s2/0
+  b108.5 expr=0 s57=r377
+  b109.0 expr=0 r378=s2/0
+  b109.1 expr=0 s57=r378
+  b110.3 expr=0 s55=r379
+  b111.0 expr=139 UnwindEnd
+  b112.2 expr=0 s2=r384
+  b112.5 expr=0 r387=s2/0
+  b113.4 expr=0 s3=r393
+  b113.6 expr=0 r395=s3/0
+  b114.1 expr=0 s58=r397
+  b115.0 expr=0 r398=s3/0
+  b115.1 expr=0 s59=r398
+  b116.1 expr=0 s59=r399
+  b118.1 expr=0 r401=s2/0
+  b118.5 expr=0 s4=r404
+  b118.8 expr=0 r406=s3/0
+  b119.1 expr=0 r410=s2/0
+  b119.5 expr=0 s60=r413
+  b120.0 expr=0 r414=s2/0
+  b120.1 expr=0 s60=r414
+  b121.3 expr=0 s58=r415
+  b122.0 expr=142 UnwindEnd
+fn report:report.reviewers#89095dc6 arena=false ownership=true blocks=3 params=6
+  s0 read struct:14: 
+  s1 read struct:17: 
+  s2 read str 
+  s3 read struct:19: linear 
+  s4 read str 
+  s5 read struct:19: linear 
+  s6 local struct:15: 
+  s7 local enum:11: 
+  s8 temp closure view 
+  b0.0 expr=4 r0 closure report:report.reviewers#eb3c3ec8(s0/0,s2/0,s3/0,s4/0,s5/0)
+  b0.1 expr=1 s8=r0
+  b0.2 expr=1 r5 dataloader:dataloader.group#6164bad2(s1/0,s8/0)
+fn dataloader:dataloader.group#6164bad2 arena=false ownership=true blocks=13 params=2
+  s0 read struct:14: 
+  s1 read closure view 
+  s2 local struct:2: 
+  s3 temp other 
+  s4 temp other 
+  s5 temp other 
+  b0.0 expr=3 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=6 s3=r2
+  b4.1 expr=10 r5 dataloader:dataloader.standalone#91c1a636(s0/0)
+  b5.1 expr=16 s4=r11
+  b8.1 expr=18 r26=s1/0
+  b8.2 expr=18 indirect r26()
+  b8.3 expr=18 s2=r13
+  b8.4 expr=21 r14 std:std.tasks.scope_cancelled#4c8b848f()
+  b9.1 expr=24 s5=r16
+fn report:report.reviewers#eb3c3ec8 arena=false ownership=true blocks=1 params=5
+  s0 read struct:11: 
+  s1 read str 
+  s2 read struct:14: linear 
+  s3 read str 
+  s4 read struct:14: linear 
+  s5 local struct:12: 
+  s6 local enum:10: 
+  s7 temp closure view 
+  b0.0 expr=7 r0 closure report:report.reviewers#19dda877(s1/0,s2/0,s3/0,s4/0)
+  b0.1 expr=4 s7=r0
+  b0.2 expr=4 r2 dataloader:dataloader.map#74e8ed11(s0/0,s7/0)
+fn dataloader:dataloader.map#88cc6b31 arena=false ownership=true blocks=7 params=2
+  s0 read struct:9: 
+  s1 read closure view 
+  s2 local struct:1: 
+  s3 temp struct:9: 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local struct:10: 
+  s8 local struct:10: 
+  s9 temp other 
+  b0.0 expr=1 r0 std:std.Vec.new#738ead68()
+  b0.1 expr=1 s2=r0
+  b0.2 expr=4 r1=s0/0
+  b0.3 expr=4 s3=r1
+  b0.4 expr=3 r2=s3/1
+  b0.6 expr=3 s5=r3
+  b0.8 expr=3 s4=r4
+  b1.0 expr=3 r5=s4/0
+  b1.1 expr=3 r6=s5/0
+  b2.1 expr=3 r9=s4/0
+  b2.3 expr=3 s6=r10
+  b2.4 expr=3 r12=s3/1
+  b2.5 expr=3 r13=s4/0
+  b2.7 expr=3 s8=r14
+  b2.8 expr=3 r19=s8/0
+  b2.9 expr=3 s7=r19
+  b3.1 expr=3 s9=r20
+  b4.0 expr=3 r11=s6/0
+  b4.1 expr=3 s4=r11
+  b5.0 expr=7 r25=s7/0
+  b5.1 expr=7 r24=s1/0
+  b5.2 expr=7 indirect r24(r25)
+  b5.3 expr=5 r17 std:std.Vec.push#bcf1fd76(mut s2/0,take r16)
+fn dataloader:dataloader.standalone#91c1a636 arena=false ownership=true blocks=14 params=1
+  s0 read struct:2: 
+  s1 local scalar 
+  s2 local scalar 
+  s3 local scalar 
+  s4 local scalar 
+  s5 temp scalar 
+  s6 temp scalar 
+  s7 temp scalar 
+  s8 temp scalar 
+  b0.0 expr=14 r0=s0/1
+  b1.1 expr=16 s5=r1
+  b2.1 expr=13 s1=r21
+  b2.2 expr=13 r3=s1/0
+  b2.3 expr=13 s5=r3
+  b3.1 expr=6 r4=s0/1
+  b4.1 expr=8 s6=r5
+  b5.1 expr=5 s2=r22
+  b5.2 expr=5 r7=s2/0
+  b5.3 expr=5 s6=r7
+  b6.1 expr=10 r8=s0/1
+  b7.1 expr=12 s7=r9
+  b8.1 expr=9 s3=r23
+  b8.2 expr=9 r11=s3/0
+  b8.3 expr=9 s7=r11
+  b9.1 expr=2 r12=s0/1
+  b10.1 expr=4 s8=r13
+  b11.1 expr=1 s4=r24
+  b11.2 expr=1 r15=s4/0
+  b11.3 expr=1 s8=r15
+fn dataloader:dataloader.map#74e8ed11 arena=false ownership=true blocks=7 params=2
+  s0 read struct:11: 
+  s1 read closure view 
+  s2 local struct:1: 
+  s3 temp struct:11: 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 temp struct:12: 
+  s8 temp struct:12: 
+  s9 temp other 
+  b0.0 expr=1 r0 std:std.Vec.new#3342a432()
+  b0.1 expr=1 s2=r0
+  b0.2 expr=4 r1=s0/0
+  b0.3 expr=4 s3=r1
+  b0.4 expr=3 r2=s3/1
+  b0.6 expr=3 s5=r3
+  b0.8 expr=3 s4=r4
+  b1.0 expr=3 r5=s4/0
+  b1.1 expr=3 r6=s5/0
+  b2.1 expr=3 r9=s4/0
+  b2.3 expr=3 s6=r10
+  b2.4 expr=3 r12=s3/1
+  b2.5 expr=3 r13=s4/0
+  b2.6 expr=3 r14=s3/2
+  b2.7 expr=3 s8=r14
+  b2.8 expr=3 r19=s8/0
+  b2.9 expr=3 s7=r19
+  b3.1 expr=3 s9=r20
+  b4.0 expr=3 r11=s6/0
+  b4.1 expr=3 s4=r11
+  b5.0 expr=7 r24=s1/0
+  b5.1 expr=7 indirect r24(s7/0)
+  b5.2 expr=5 r17 std:std.Vec.push#fa7a1e53(mut s2/0,take r16)
+fn report:report.reviewers#19dda877 arena=false ownership=true blocks=5 params=5
+  s0 read struct:10: 
+  s1 read str 
+  s2 read struct:12: linear 
+  s3 read str 
+  s4 read struct:12: linear 
+  s5 local enum:9: 
+  s6 temp enum:1: 
+  b0.0 expr=8 r8 directory:directory.reviewers#2289202b(s0/0,s1/0,s2/0,s3/0,s4/0)
+  b1.2 expr=7 s6=r3
+  b2.1 expr=8 s5=r2
+  b3.0 expr=7 r4=s5/0
+  b3.2 expr=7 s6=r5
+fn dataloader:dataloader.load#eb351399 arena=false ownership=true blocks=54 params=2
+  s0 val struct:9: 
+  s1 read closure view 
+  s2 local enum:8: 
+  s3 local enum:5: 
+  s4 local struct:14: 
+  s5 local struct:14: 
+  s6 local enum:16: 
+  s7 local struct:14: 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local other 
+  s13 local other 
+  s14 local other 
+  s15 local struct:9: 
+  s16 local enum:15: 
+  s17 local enum:17: 
+  s18 local enum:16: 
+  s19 local enum:15: 
+  s20 local enum:6: 
+  s21 local enum:13: 
+  s22 local enum:13: 
+  s23 local struct:14: 
+  s24 local enum:8: 
+  s25 local enum:15: 
+  s26 local enum:15: 
+  s27 local struct:2: 
+  s28 local enum:6: 
+  s29 temp other 
+  s30 temp other 
+  s31 temp other 
+  s32 temp other 
+  s33 temp enum:18: 
+  s34 temp enum:18: 
+  s35 temp enum:5: 
+  s36 temp enum:1: 
+  s37 temp enum:1: 
+  s38 temp enum:5: 
+  s39 temp other 
+  s40 temp struct:10: 
+  s41 temp struct:14: 
+  s42 temp struct:14: 
+  b0.0 expr=5 r0=s0/0
+  b0.2 expr=4 s39=r115
+  b0.6 expr=3 s40=r1
+  b0.7 expr=3 r117=s1/0
+  b0.8 expr=3 indirect r117(s40/0)
+  b0.10 expr=2 s21=r2
+  b1.1 expr=1 s3=r108
+  b2.1 expr=1 s4=r109
+  b2.3 expr=1 s5=r7
+  b2.5 expr=11 s6=r8
+  b2.7 expr=14 s7=r9
+  b2.8 expr=13 r10=s7/1
+  b2.10 expr=13 s9=r11
+  b2.13 expr=14 s10=r13
+  b2.14 expr=13 s8=r12
+  b3.0 expr=13 r18=s8/0
+  b3.1 expr=13 r19=s9/0
+  b4.1 expr=13 r22=s8/0
+  b4.3 expr=13 s11=r23
+  b4.4 expr=13 r24=s7/1
+  b4.5 expr=13 r25=s8/0
+  b4.7 expr=13 r27=s11/0
+  b4.8 expr=13 s10=r27
+  b4.9 expr=13 s13=r26
+  b4.11 expr=13 s12=r53
+  b5.1 expr=13 s32=r54
+  b6.0 expr=13 r28=s11/0
+  b6.1 expr=13 s8=r28
+  b7.1 expr=17 s14=r29
+  b7.2 expr=15 r50=s14/1
+  b7.3 expr=15 s15=r50
+  b7.4 expr=15 r51=s14/1
+  b7.5 expr=15 s16=r51
+  b8.0 expr=22 r118=s15/0
+  b8.1 expr=22 r119=s0/0
+  b8.2 expr=22 r32 domain:domain.Ord_for_UserId#ed5da8c1(r118,r119)
+  b8.3 expr=22 s17=r32
+  b8.4 expr=21 r33=s17/0
+  b9.1 expr=27 s30=r38
+  b10.1 expr=21 s29=r35
+  b11.1 expr=21 s29=r34
+  b17.1 expr=29 r41 std:std.Option.is_some#cf620c65(s6/0)
+  b18.1 expr=35 s31=r45
+  b21.0 expr=31 UnwindBegin
+  b23.3 expr=36 s6=r48
+  b25.0 expr=13 UnwindBegin
+  b26.1 expr=42 s18=r56
+  b28.1 expr=47 s25=r61
+  b29.1 expr=40 s19=r110
+  b31.1 expr=14 r67=s10/0
+  b31.2 expr=14 s41=r66
+  b32.0 expr=31 UnwindEnd
+  b33.1 expr=14 r72=s10/0
+  b33.2 expr=14 s42=r71
+  b34.0 expr=13 UnwindEnd
+  b36.1 expr=2 s22=r81
+  b37.2 expr=2 s34=r83
+  b38.1 expr=2 s2=r84
+  b39.2 expr=2 s34=r87
+  b40.1 expr=2 s23=r111
+  b41.1 expr=2 s24=r112
+  b42.1 expr=2 s33=r89
+  b43.2 expr=2 s35=r93
+  b45.1 expr=47 s26=r95
+  b46.2 expr=47 s37=r97
+  b47.0 expr=47 r98=s28/0
+  b47.1 expr=47 s20=r98
+  b48.2 expr=47 s37=r101
+  b49.1 expr=47 s27=r113
+  b50.1 expr=47 s28=r114
+  b51.1 expr=47 s36=r103
+  b52.0 expr=51 r106=s20/0
+  b52.2 expr=47 s38=r107

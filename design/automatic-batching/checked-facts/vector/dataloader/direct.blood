@@ -1,0 +1,210 @@
+namespace dataloader
+
+// Experimental single-key semantics. The optimizer can lift each instance's
+// store into the calling group and pause before dispatching misses.
+@derive(Eq)
+pub enum Failure<E,O> { Item(E), Malformed(Invalid), Outage(O) }
+priv enum Cell<V,E,O> { Pending, Ready(Result<V,Failure<E,O>>) }
+priv struct Store<K,V,E,O> {
+    priv index:std.BTreeMap<K,u64>
+    priv entries:Vec<Cell<V,E,O>> = []
+    priv pending:Vec<K> = []
+}
+
+@inline(never)
+priv fn fresh<K:std.Ord,V,E,O>() -> Store<K,V,E,O> {
+    Store { index:std.BTreeMap.new() }
+}
+
+@inline(never)
+priv fn queue<K:std.Ord+std.Clone,V,E,O>(mut s:Store<K,V,E,O>,key:K,mut credits:u64) -> u64 {
+    if s.index.get_cloned(key) is .Some(i) { return i }
+    if credits==0 {return std.u64.MAX}
+    credits-=1
+    let slot=s.entries.len()
+    s.index.insert(key.clone(),slot)
+    s.entries.push(.Pending)
+    s.pending.push(key.clone())
+    slot
+}
+
+@inline(never)
+priv fn ready<K,V,E,O>(s:Store<K,V,E,O>,slot:u64) -> bool {s.entries[slot] is .Ready}
+
+@inline(never)
+priv fn dispatch<K:std.Ord,V,E,O:std.Clone>(mut s:Store<K,V,E,O>,fetch: |Vec<K>| -> Result<Vec<(K,Result<V,E>)>,O>,controlled:bool) {
+    if s.pending.is_empty() || (controlled && std.tasks.scope_cancelled()) { return }
+    let first=s.entries.len()-s.pending.len()
+    let reply=fetch(s.pending)
+    if controlled && std.tasks.scope_cancelled() {return}
+    let rows=match move reply {
+        .Ok(found)=>found,
+        .Err(error)=>{
+            for i in first..s.entries.len() {s.entries[i]=.Ready(.Err(.Outage(error.clone())))}
+            s.pending.clear()
+            return
+        },
+    }
+    for row in move rows {
+        let (key,value)=move row
+        let .Some(i)=s.index.get_cloned(key) else {continue}
+        if i<first {continue}
+        if s.entries[i] is .Pending {
+            s.entries[i]=match move value {
+                .Ok(v)=>.Ready(.Ok(v)),
+                .Err(e)=>.Ready(.Err(.Item(e))),
+            }
+        } else {
+            s.entries[i]=.Ready(.Err(.Malformed(.Duplicate)))
+        }
+    }
+    for i in first..s.entries.len() {
+        if s.entries[i] is .Pending { s.entries[i]=.Ready(.Err(.Malformed(.Missing))) }
+    }
+    s.pending.clear()
+}
+
+@inline(never)
+priv fn answer<K,V:std.Clone,E:std.Clone,O:std.Clone>(s:Store<K,V,E,O>,slot:u64) -> Result<V,Failure<E,O>> {
+    let .Ready(v)=s.entries[slot] else {return .Err(.Malformed(.Missing))}
+    v.clone()
+}
+
+@inline(never)
+priv fn discard<K,V,E,O>(move s:Store<K,V,E,O>) { let _=move s }
+
+// Manually spelled compiler-private argument in this prototype only.
+pub struct Binding {priv cell:Atomic<u8>}
+pub fn bind() -> Binding {Binding {cell:Atomic.new(0u8)}}
+@inline(never)
+pub fn load<K:std.Ord+std.Clone,V:std.Clone,E:std.Clone,O:std.Clone>(key:K,installation:Binding=bind(),fetch: |Vec<K>| -> Result<Vec<(K,Result<V,E>)>,O>) -> Result<V,Failure<E,O>> {
+    let _=installation.cell.load(.Relaxed)
+    let s=fresh<K,V,E,O>()
+    let one=1u64
+    let slot=queue(mut s,key,mut one)
+    if !ready(s,slot) { dispatch(mut s,fetch,false) }
+    let result=answer(s,slot)
+    discard(move s)
+    result
+}
+
+// A native control: on an unmodified compiler this is just a loop. The
+// experimental compiler specializes storage, wakeup and cleanup at each map.
+// Laboratory stand-in for a compiler constant after service specialization.
+@inline(never)
+pub fn groups_reads() -> u64 { 0 }
+@inline(never)
+pub fn required_frame() -> u64 { 8 }
+@inline(never)
+priv fn header_words() -> u64 { 1 }
+@inline(never)
+priv fn frame_words() -> u64 { 1 }
+@inline(never)
+priv fn begin_group(mut memory:Vec<u64>) { memory[0]=0 }
+@inline(never)
+priv fn flush_group(mut memory:Vec<u64>) { memory[0]+=1 }
+@inline(never)
+priv fn finish_group(mut memory:Vec<u64>) { memory[0]=0 }
+
+@inline(never)
+priv fn step<A,R>(item:A, run:|A| -> R, mut output:Option<R>, mut memory:Vec<u64>, i:u64,mut credits:u64) -> u8 {
+    let _=i
+    let _=credits
+    let _=memory.len()
+    output=.Some(run(item))
+    1
+}
+
+@inline(never)
+pub fn map<A,R>(items:Vec<A>,limits:Limits=Limits {},run:|A| -> R) -> Vec<R> fails {Stopped} {
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    if limits.window==0 {fail .Limit(.Window)}
+    if items.len()>limits.max_items {fail .Limit(.Items)}
+    if items.is_empty() { return [] }
+    let header=header_words()
+    let stride=frame_words()
+    let width=std.num.min(items.len(),std.num.min(limits.window,limits.frame_bytes/8/stride))
+    if width==0 || width>(std.u64.MAX/8-header)/stride {fail .Limit(.Frames)}
+    let memory=Vec.filled<u64>(header+width*stride,0)
+    let credits=limits.max_keys
+    let stopped:Option<Stopped>=.None
+    let values=Vec.with_capacity<R>(items.len())
+    begin_group(mut memory)
+    let offset=0u64
+    while offset<items.len() {
+        let n=std.num.min(width,items.len()-offset)
+        let slots:Vec<Option<R>>=[.None for _ in 0..n]
+        let remaining=n
+        while remaining!=0 {
+            for i in 0..n {
+                if slots[i].is_some() {continue}
+                if std.tasks.scope_cancelled() {stopped=.Some(.Cancelled);break}
+                let code=step(items[offset+i],run,mut slots[i],mut memory,i,mut credits)
+                if code==2 {stopped=.Some(.Limit(.Keys));break}
+                if code==1 {remaining-=1}
+            }
+            if stopped.is_some() {break}
+            if remaining!=0 {flush_group(mut memory)}
+        }
+        if stopped.is_some() {break}
+        for slot in move slots {if move slot is .Some(v) {values.push(v)}}
+        offset+=n
+        if offset<items.len() {for j in 0..n {memory[header+j*stride]=0}}
+    }
+    finish_group(mut memory)
+    if stopped is .Some(reason) {fail reason}
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    values
+}
+
+@inline(never)
+priv fn wave_step<S,A,R>(item:A, run:|S,A| -> R, mut output:Option<R>, mut group:Vec<u64>, i:u64, mut states:Vec<u64>, s:S,mut credits:u64) -> u8 {
+    let _=i
+    let _=group.len()
+    let _=states.len()
+    let _=credits
+    output=.Some(run(s,item))
+    1
+}
+
+// For an executor that discovers more independent reads after committing one
+// set of results. State mutations occur only with no paused readers.
+@inline(never)
+pub fn waves<S,A,R,C>(mut s:S, ready:|mut S| -> Vec<A>, run:|S,A| -> R,
+    commit:|mut S,move Vec<Option<R>>,C,move Option<Interrupted>| -> (),context:C,limits:Limits,mut credits:u64) {
+    let group=Vec.filled<u64>(header_words(),0)
+    let stride=frame_words()
+    let width=std.num.min(limits.window,limits.frame_bytes/8/stride)
+    begin_group(mut group)
+    loop {
+        let items=ready(mut s)
+        if items.is_empty() {break}
+        let slots:Vec<Option<R>>=[.None for _ in 0..items.len()]
+        let stopped:Option<Interrupted>=.None
+        if width==0 {stopped=.Some(Interrupted {at:0,reason:.Limit(.Frames)})}
+        let offset=0u64
+        while offset<items.len() && stopped.is_none() {
+            let n=std.num.min(width,items.len()-offset)
+            let states=Vec.filled<u64>(n*stride,0)
+            let remaining=n
+            while remaining!=0 {
+                for j in 0..n {
+                    let i=offset+j
+                    if slots[i].is_some() { continue }
+                    if std.tasks.scope_cancelled() {stopped=.Some(Interrupted {at:i,reason:.Cancelled});break}
+                    let code=wave_step(items[i],run,mut slots[i],mut group,j,mut states,s,mut credits)
+                    if std.tasks.scope_cancelled() {stopped=.Some(Interrupted {at:i,reason:.Cancelled});break}
+                    if code==2 {stopped=.Some(Interrupted {at:i,reason:.Limit(.Keys)});break}
+                    if code==1 {remaining-=1}
+                }
+                if stopped.is_some() {break}
+                if remaining!=0 {flush_group(mut group)}
+            }
+            offset+=n
+        }
+        let finished=stopped.is_some()
+        commit(mut s,move slots,context,move stopped)
+        if finished {break}
+    }
+    finish_group(mut group)
+}

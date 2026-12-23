@@ -1,0 +1,41 @@
+namespace graphql
+
+priv struct Handwritten {pub number:i32, pub list:Vec<Option<i32>>, pub title:Option<str>}
+impl Output for Handwritten {
+    fn project(value:Self) -> std.json.Value {
+        std.json.Value.parse(r#"{"number":"42","list":[1,"bad",5],"title":{"private":"secret"}}"#) ?? .Null
+    }
+}
+priv enum Choice { Book(Handwritten) }
+impl Output for Choice {
+    fn project(value:Self) -> std.json.Value {
+        std.json.Value.parse(r#"{"__typename":"Unknown","private":"secret"}"#) ?? .Null
+    }
+}
+@derive(Api)
+priv service Projected {
+    @query
+    fn value() -> Handwritten
+    @query
+    fn choice() -> Option<Choice>
+}
+priv layer Projected.Local:Projected {
+    fn value() -> Handwritten {Handwritten {number:1,list:[],title:.None}}
+    fn choice() -> Option<Choice> {.Some(.Book(Handwritten {number:1,list:[],title:.None}))}
+}
+test "projected custom scalars and nested lists retain result coercion and exact error paths" {
+    provide {Projected.Local} {
+        let r=Projected.execute(Request {query:"{obj:value{n:number entries:list label:title}}"})
+        assert r.body.contains(r#""data":{"obj":{"n":42,"entries":[1,null,5],"label":null}}"#)
+        assert r.body.contains(r#""path":["obj","entries",1]"#)
+        assert r.body.contains(r#""path":["obj","label"]"#) && !r.body.contains("secret")
+        assert std.json.Value.parse(r.body)?.get("errors")?.len()==2
+    }
+}
+test "a projected union with an invalid runtime type fails at its field" {
+    provide {Projected.Local} {
+        let r=Projected.execute(Request {query:"{c:choice{__typename}}"})
+        assert r.body.contains(r#""data":{"c":null}"#)
+        assert r.body.contains(r#""path":["c"]"#) && r.body.contains("INTERNAL_SERVER_ERROR")
+    }
+}

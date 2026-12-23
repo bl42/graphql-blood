@@ -1,0 +1,26 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=7 incoming=7 closed-inputs=true
+verified=579 leaves=0 linked=579 detailed=14
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_b5a56e0035cdfe7545f3bbea301bf45e 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_b5a56e0035cdfe7545f3bbea301bf45e 2 0
+refused people:people.balances#083bc208 sources=3 cuts=14
+    people/main.blood:10:25 (people:people.balances#80b4da4e) live:
+    people/repository.blood:37:34 (people:people.Directory.Live#d7e8ad4c) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_bba0578c543b6aedd9c775986829e1c3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:11:23 (people:people.balances#80b4da4e) live:
+    people/repository.blood:38:32 (people:people.Directory.Live#7567a893) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_db1fdbb083ac6e5af9564c6c7e370ad3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:12:26 (people:people.balances#80b4da4e) live:
+    people/repository.blood:39:35 (people:people.Directory.Live#6623a0fc) live:
+    people/repository.blood:43:116 (people:people.forward#227901b8) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    people/main.blood:13:18 (people:people.balances#80b4da4e) live:
+    people/repository.blood:40:52 (people:people.Directory.Live#6be27d4c) live:
+    people/repository.blood:24:28 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/repository.blood:25:9 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+  ! people/repository.blood:19:9 (people:people.Balances.Read#23995968): unresolved or nonterminal fetch parameter; use a direct, capture-free named reader or separate installed load expressions
+groups=1 refused=1

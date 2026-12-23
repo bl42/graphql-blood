@@ -1,0 +1,11 @@
+namespace mixed
+
+priv fn execute(request:graphql.Request,limits:graphql.Limits) -> graphql.Response needs {Blog,Users,Audit} {
+    Blog.execute_with(request,limits)
+}
+priv fn report(posts:Vec<Post>,limits:dataloader.Limits) -> Vec<Vec<Result<User,Problem>>>
+    needs {Users} fails {dataloader.Stopped} {
+    dataloader.group(limits) {
+        dataloader.map(posts) {post=>authors(post.reviewer_ids)}
+    }?
+}

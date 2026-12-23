@@ -7,9 +7,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Verify the automatic batching research snapshot
+        working-directory: design/automatic-batching
+        run: |
+          sha256sum --check --quiet SHA256SUMS
+          python3 -B evidence-tools/verify.py
       - name: Install Blood 0.0.19
         working-directory: ${{ runner.temp }}
         run: |

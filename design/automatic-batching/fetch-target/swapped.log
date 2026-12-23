@@ -1,0 +1,3 @@
+group balances: people.balances people.Directory.Live people.Balances.Read people.Directory.Live people.Balances.Read people.Directory.Live people.Balances.Read people.Directory.Live people.Balances.Read
+refused: IR and BIR disagree on the resolved fetch target
+  %callw_0.i42 = call fastcc { i64, i64 } @"blood$dataloader_dataloader.load_f62005644ab31e8f67ab561c8c302014ee37d$85d6344c107531d244458e416e08d750"(i64 %r_0.i41, ptr nonnull align 1 dereferenceable(1) %c_0.i, ptr nonnull readonly align 8 dereferenceable(16) %slot_3.i34), !gb.read !3

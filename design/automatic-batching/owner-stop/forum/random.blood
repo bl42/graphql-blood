@@ -1,0 +1,43 @@
+namespace forum
+
+priv struct TestQuery {index:u64,query:str}
+priv fn random_request(api:Blog.Compiled,q:TestQuery) -> str {
+    let account="customer-${q.index}-with-a-distinct-heap-backed-account"
+    let start=std.perf.now_ns()
+    let tid=std.perf.thread_id()
+    let (res,log)=provide {Audit.Example(account), Database.Example, Users.Live, Users.Policy, Blog.Live, Blog.Guard} {
+        let reply=api.execute(graphql.Request {query:q.query.clone()})
+        (reply,Audit.snapshot())
+    }
+    let stop=std.perf.now_ns()
+    let g=count_of(log.notes,"guard:")
+    let p=count_of(log.notes,"policy:")
+    let old=count_of(log.notes,"old-policy:")
+    let writes=[s.clone() for s in log.notes if s.starts_with("write:")]
+    let ops=std.text.join(writes,",")
+    let fetch=std.text.join(log.groups,"|")
+    "${q.index}\t$tid\t$start\t$stop\t${res.status}\t$g\t$p\t$old\t$ops\t$fetch\t${res.body}\n"
+}
+// The schema contains callable scalar codecs. Keep one compiled API local to
+// each tranche of requests and switch providers at every operation.
+priv fn requests(input:Vec<TestQuery>) -> Vec<str> {
+    let api=Blog.compile(graphql.Limits {}) ?? return []
+    [random_request(api,q) for q in input]
+}
+pub fn many(path:str) -> u8 needs {std.sys.Fs,std.sys.Stdio,std.tasks.Tasks} {
+    let lines=(std.sys.Fs.read_text(path) ?? return 3).lines()
+    let batches:Vec<Vec<TestQuery>>=[]
+    let n=0u64
+    for line in lines {
+        if line.is_empty() {continue}
+        if n%32==0 {batches.push([])}
+        batches[n/32].push(TestQuery {index:n,query:line.clone()})
+        n+=1
+    }
+    let replies=std.tasks.par_map(batches.view_of()) {batch=>requests(batch)}
+    for batch in replies {
+        if batch.is_empty() {return 5}
+        for line in batch {std.sys.Stdio.write_out(line) ?? return 4}
+    }
+    0u8
+}

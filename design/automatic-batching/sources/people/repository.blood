@@ -1,0 +1,14 @@
+namespace people
+
+// Keep each read at its own installed operation. Share the result mapping.
+priv fn balance(move reply: Result<u64, dataloader.Failure<(), ()>>) -> u64 {
+    reply.ok() ?? 0
+}
+pub layer Directory.Live: Directory {
+    fn current(id: u64) -> u64 {
+        balance(move dataloader.load(id) { ids => current_rows(ids) })
+    }
+    fn archived(id: u64) -> u64 {
+        balance(move dataloader.load(id) { ids => archived_rows(ids) })
+    }
+}

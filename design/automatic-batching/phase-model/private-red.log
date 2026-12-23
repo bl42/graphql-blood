@@ -1,0 +1,49 @@
+query-v2 test scope=reaching release=true
+mixed.a private item, width or frame refusal returns a nullable value and allows the next write (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a private item, width or frame refusal returns a nullable value and allows the next write#0ec5a2214cf4 (mixed/phase_tests.blood:131)
+"{"data":null,"errors":[{"message":"Operation limit exceeded","locations":[{"line":1,"column":10}],"path":["first"],"extensions":{"code":"OPERATION_LIMIT"}}]}" != "{"data":{"first":null,"last":1}}"
+
+  rerun: blood test 'mixed.a private item, width or frame refusal returns a nullable value and allows the next write' --engine native --release
+mixed.a private key stop consumes the admitted pending key even before any fetch (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a private key stop consumes the admitted pending key even before any fetch#b2ff305c65aa (mixed/phase_tests.blood:234)
+2 != 4
+
+  rerun: blood test 'mixed.a private key stop consumes the admitted pending key even before any fetch' --engine native --release
+mixed.a recovered private cap preserves an earlier write, its own receipt, fresh descendants and later roots (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a recovered private cap preserves an earlier write, its own receipt, fresh descendants and later roots#efe18f8933be (mixed/phase_tests.blood:175)
+"{"data":null,"errors":[{"message":"Operation limit exceeded","locations":[{"line":1,"column":22}],"path":["first"],"extensions":{"code":"OPERATION_LIMIT"}}]}" != "{"data":{"prior":1,"first":{"before":"no hints","after":"v2:1","a":{"name":"v2:1"}},"last":3}}"
+
+  rerun: blood test 'mixed.a recovered private cap preserves an earlier write, its own receipt, fresh descendants and later roots' --engine native --release
+mixed.a refused local phase charges its entire admitted map even when it stops at the second key (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a refused local phase charges its entire admitted map even when it stops at the second key#5a84e08850e0 (mixed/phase_tests.blood:190)
+2 != 1
+
+  rerun: blood test 'mixed.a refused local phase charges its entire admitted map even when it stops at the second key' --engine native --release
+mixed.a shared key refusal wins a tie and the same fallback command refuses to write (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a shared key refusal wins a tie and the same fallback command refuses to write#4adbeba142a1 (mixed/phase_tests.blood:182)
+
+  rerun: blood test 'mixed.a shared key refusal wins a tie and the same fallback command refuses to write' --engine native --release
+mixed.after a private key refusal a new phase can run and a mapped error remains an ordinary field error (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.after a private key refusal a new phase can run and a mapped error remains an ordinary field error#282f2f5d90e9 (mixed/phase_tests.blood:167)
+
+  rerun: blood test 'mixed.after a private key refusal a new phase can run and a mapped error remains an ordinary field error' --engine native --release
+mixed.an explicit cap equal to the package default still applies under a larger server budget (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.an explicit cap equal to the package default still applies under a larger server budget#a528e0112a64 (mixed/phase_tests.blood:213)
+"{"data":null,"errors":[{"message":"Operation limit exceeded","locations":[{"line":1,"column":10}],"path":["first"],"extensions":{"code":"OPERATION_LIMIT"}}]}" != "{"data":{"first":null,"last":1}}"
+
+  rerun: blood test 'mixed.an explicit cap equal to the package default still applies under a larger server budget' --engine native --release
+mixed.an optional phase can tighten just its window and inherit both larger credit counts (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.an optional phase can tighten just its window and inherit both larger credit counts#d52f5900aaee (mixed/phase_tests.blood:220)
+"{"data":null,"errors":[{"message":"Operation limit exceeded","locations":[{"line":1,"column":10}],"path":["first"],"extensions":{"code":"OPERATION_LIMIT"}}]}" != "{"data":{"first":{"before":"70000 hints","after":"v1:100"},"last":2}}"
+
+  rerun: blood test 'mixed.an optional phase can tighten just its window and inherit both larger credit counts' --engine native --release
+mixed.later cancellation is visible after a private refusal and simultaneous cancellation beats it (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.later cancellation is visible after a private refusal and simultaneous cancellation beats it#3e7fde10e29e (mixed/phase_tests.blood:197)
+
+  rerun: blood test 'mixed.later cancellation is visible after a private refusal and simultaneous cancellation beats it' --engine native --release
+mixed.omitted phase limits inherit raised item, key and window budgets across seventy thousand checks (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.omitted phase limits inherit raised item, key and window budgets across seventy thousand checks#cb70816dd1eb (mixed/phase_tests.blood:206)
+"{"data":null,"errors":[{"message":"Operation limit exceeded","locations":[{"line":1,"column":10}],"path":["first"],"extensions":{"code":"OPERATION_LIMIT"}}]}" != "{"data":{"first":{"before":"70000 hints","after":"v1:100"},"last":2}}"
+
+  rerun: blood test 'mixed.omitted phase limits inherit raised item, key and window budgets across seventy thousand checks' --engine native --release
+listed=0 picked=30 executed=30 passed=20 failed=10 skipped=0 refused=0

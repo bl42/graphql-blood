@@ -1,0 +1,22 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=11 incoming=13 closed-inputs=true
+verified=2037 leaves=0 linked=2037 detailed=54
+binding fn_7103de32997e4b04d36c4a0925c6a8e4 fn_98b7a5bcf57f187e2e7a99d20d7c488b fn_0e39725815afcc440d03f24342e483ff 2,3,4,5,6,7,8,9,10,11,12 0,1,2,3,4,3,4,3,4,3,4
+screened forum:forum.Blog.Compiled.execute#7103de32 sources=2 cuts=16
+    forum:forum.Blog.Compiled.execute#98b7a5bc expr 55 live:
+    forum:forum.Blog.read_job#ade2793e expr 21 live:
+    forum/model.blood:100:63 (forum:forum.Blog.Live#ca57a53a) live:
+    forum/model.blood:52:9 (forum:forum.Users.Policy#85de7680) live:
+    forum/model.blood:42:9 (forum:forum.Users.Live#2ae38d6b) live:
+    forum:forum.Blog.read_job#ade2793e expr 36 live:
+    forum/model.blood:101:49 (forum:forum.Blog.Live#842d6871) live:
+    forum:forum.Blog.read_job#ade2793e expr 44 live:
+    forum/model.blood:141:9 (forum:forum.Blog.Guard#a7cff210) live:
+    forum/model.blood:102:56 (forum:forum.Blog.Live#16855b13) live:
+    forum:forum.Blog.read_job#ade2793e expr 56 live:
+    forum/model.blood:105:15 (forum:forum.Blog.Live#6d516365) live:
+    forum/model.blood:57:9 (forum:forum.Users.Policy#c04328d6) live:
+    forum/model.blood:45:9 (forum:forum.Users.Live#691d671e) live:
+    forum:forum.Blog.read_job#ade2793e expr 85 live:
+    forum/model.blood:113:67 (forum:forum.Blog.Live#928018e0) live:
+groups=1 refused=0

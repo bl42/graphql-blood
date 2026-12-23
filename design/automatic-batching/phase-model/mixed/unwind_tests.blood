@@ -1,0 +1,112 @@
+namespace mixed
+
+// Every active abandoned scope has one failure-only action between two
+// unconditional actions. Successful scopes run just the unconditional pair.
+priv fn failures(events:Vec<str>) -> Vec<str> {
+    [e[8..e.len()].clone() for e in events if e.starts_with("abandon:")]
+}
+priv fn valid_order(events:Vec<str>) -> bool {
+    for i in 0..events.len() {
+        if events[i].starts_with("abandon:") {
+            let id=events[i][8..events[i].len()].clone()
+            if i==0 || i+1>=events.len() || events[i-1]!="inner:$id" || events[i+1]!="outer:$id" {return false}
+        }
+    }
+    balanced(events)
+}
+test "an ordinary denial unwinds the failing policy while the list can return successfully" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let rows=Blog.reviewers(sample(0)[0])?
+        let events=Audit.trace().events
+        assert rows.len()==4 && rows[3].is_none() && valid_order(events)
+        let ended=failures(events)
+        assert ended.len()==1 && ended[0].contains("requested account 8")
+    }
+}
+test "a real missing user unwinds the failed child and failed resolver in order" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let r=execute(graphql.Request {query:"{posts(set:2){r:reviewers{name}}}"},graphql.Limits {})
+        let t=Audit.trace()
+        assert r.body.contains("NOT_FOUND") && valid_order(t.events)
+        let ended=failures(t.events)
+        assert ended.len()==5 && count(t.events,"resume:")==3
+        assert ended[0].contains("account 8") && ended[1].contains("account 9") && ended[2].contains("account 9")
+        assert ended[3].contains("post 0") && ended[4].contains("post 1")
+    }
+}
+test "an item rejection unwinds the current and pending callers but no child" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let r=execute(graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"},graphql.Limits {max_items:9})
+        let t=Audit.trace()
+        assert r.body.contains("OPERATION_LIMIT") && valid_order(t.events)
+        let ended=failures(t.events)
+        assert ended.len()==2 && ended[0].contains("post 1") && ended[1].contains("post 0")
+        assert count(t.events,"check:")==0 && count(t.events,"resume:")==0
+    }
+}
+test "a key stop unwinds every parked child and caller once and leaves the already completed list alone" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let r=execute(graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"},graphql.Limits {max_keys:2})
+        let t=Audit.trace()
+        assert r.body.contains("OPERATION_LIMIT") && valid_order(t.events)
+        let ended=failures(t.events)
+        assert ended.len()==8 && count(t.events,"open:")==9 && count(t.events,"resume:")==1
+        assert ended[6].contains("collecting independent") && ended[7].contains("collecting independent")
+        assert !std.text.join(ended,",").contains("post 2") && t.queries.is_empty()
+    }
+}
+test "cancellation after dispatch abandons all two hundred pending readers before their caller" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Database.Sample,Database.Cancel(token),Users.Live,Users.Policy,Blog.Live} {
+                let r=execute(graphql.Request {query:"{posts(set:1){r:reviewers{name}}}"},graphql.Limits {})
+                let t=Audit.trace()
+                assert r.body.contains("OPERATION_CANCELLED") && valid_order(t.events)
+                let ended=failures(t.events)
+                assert ended.len()==201 && ended[200].contains("collecting independent")
+                assert t.queries.len()==1 && count(t.events,"resume:")==0 && count(t.events,"read:")==0
+            }
+        }
+    }
+}
+test "a cancelled read-free traversal unwinds only the active caller after two completed policies" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Local,Users.Policy,CancelOnRead(token),Blog.Live} {
+                let r=immediate(graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"},graphql.Limits {frame_bytes:0})
+                let t=Audit.trace()
+                assert r.body.contains("OPERATION_CANCELLED") && valid_order(t.events)
+                let ended=failures(t.events)
+                assert ended.len()==1 && ended[0].contains("post 0") && count(t.events,"read:")==2
+                assert count(t.events,"resume:")==0 && t.queries.is_empty()
+            }
+        }
+    }
+}
+test "completed failures are never abandoned again when another list stops" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Database.Sample,CancelAfterTwo(token),Users.Live,Users.Policy,Blog.Live} {
+                let r=execute(graphql.Request {query:"{posts(set:2){r:reviewers{name}}}"},graphql.Limits {window:1})
+                let t=Audit.trace()
+                let ended=failures(t.events)
+                assert r.body.contains("NOT_FOUND") && r.body.contains("OPERATION_CANCELLED") && valid_order(t.events)
+                assert ended.len()==4 && ended[0].contains("account 9") && ended[1].contains("post 0")
+                assert ended[2].contains("account 7") && ended[3].contains("post 1")
+            }
+        }
+    }
+}
+test "successful cache hits stay completed when a later key is refused" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {
+        let r=execute(graphql.Request {query:"{posts(set:0){r:reviewers{name}}}"},graphql.Limits {window:1,max_keys:2})
+        let t=Audit.trace()
+        let ended=failures(t.events)
+        assert r.body.contains("OPERATION_LIMIT") && valid_order(t.events)
+        assert ended.len()==3 && ended[0].contains("account 8") && ended[1].contains("account 3") && ended[2].contains("post 1")
+        assert count(t.events,"read:1")==2 && count(t.events,"read:2")==2 && t.queries==["1","2"]
+    }
+}

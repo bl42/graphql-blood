@@ -1,0 +1,170 @@
+namespace blood.drive
+
+// Closed-program feasibility experiment. Discover the *set* of possible
+// concrete functions for each callable parameter, including forwarded
+// closure captures. A call is terminal only if every possible target is
+// terminal. Specializations which mix pure and effectful callers can be
+// rejected conservatively. There is no name-based exemption for a driver.
+priv struct CallbackParams {
+    arity:u64
+    positions:Vec<u64>
+}
+priv struct CallbackFlow {
+    params:Map<str,CallbackParams>
+    incoming:Map<str,Vec<str>>
+    active:bool=true
+}
+priv fn parameter_key(sym:str,at:u64) -> str {"param:$sym:$at"}
+priv fn note_input(mut edges:Map<str,Vec<str>>,key:str,move origin:str) {
+    let inputs=edges.remove(key) ?? []
+    if !inputs.contains(origin) {inputs.push(move origin)}
+    edges.insert(key.clone(),move inputs)
+}
+priv fn flow_type(u:compiler.UnitInput,id:u32) -> bool {
+    u.types[id.to_u64()] is .Closure || u.types[id.to_u64()] is .Fn
+}
+priv fn trace_register(u:compiler.UnitInput,b:compiler.BirBlock,k:u64,r:u32,depth:u64) -> str {
+    if depth>8 {return "?"}
+    for offset in 0..k {
+        let at=k-1-offset
+        match b.insts[at].op {
+            .MakeStackFn {dst,code,..} | .MakeFn {dst,code,..} if dst==r=>return audit_sym(u,code),
+            .LoadPlace {dst,place} if dst==r=>return trace_place(u,b,at,place,depth+1),
+            _=>(),
+        }
+    }
+    "?"
+}
+priv fn trace_place(u:compiler.UnitInput,b:compiler.BirBlock,k:u64,p:compiler.BirPlace,depth:u64) -> str {
+    if depth>8 || !p.projections.is_empty() {return "?"}
+    let f=u.function
+    let slot=f.slots[p.root.to_u64()]
+    if !flow_type(u,slot.ty) {return "?"}
+    if slot.kind is .ParamBorrow {
+        for i in 0..f.params.len() {
+            if f.params[i].slot==p.root && f.params[i].convention is .Read {
+                return parameter_key(u.self_sym.unit_name,i)
+            }
+        }
+    }
+    if !(slot.kind is .Temp) {return "?"}
+    for offset in 0..k {
+        let at=k-1-offset
+        let op=b.insts[at].op
+        if op is .StorePlace {place,src} && place.root==p.root && place.projections.is_empty() {
+            return trace_register(u,b,at,src,depth+1)
+        }
+        if compiler.local_operands(op).writes.contains(p.root) {return "?"}
+    }
+    "?"
+}
+priv fn trace_operand(u:compiler.UnitInput,b:compiler.BirBlock,k:u64,operand:compiler.BirCallArg) -> str {
+    match operand {
+        .ByPlace {place,convention:.Read}=>trace_place(u,b,k,place,0),
+        .ByValue {reg,convention:.Read}=>trace_register(u,b,k,reg,0),
+        _=>"?",
+    }
+}
+// A closure's bound captures are the trailing parameters of its target.
+// Invoked functions which take *other* functions as runtime arguments,
+// exported entries, and foreign callers have unproved inputs.
+priv fn callback_edge(u:compiler.UnitInput,b:compiler.BirBlock,k:u64,code:u32,bound:bool,
+    args:Vec<compiler.BirCallArg>,mut graph:CallbackFlow) {
+    let target=audit_sym(u,code)
+    let .Some(sig)=graph.params.get_cloned(target) else {return}
+    let valid=if bound {args.len()<=sig.arity} else {args.len()==sig.arity}
+    let start=if valid {sig.arity-args.len()} else {sig.arity}
+    for i in sig.positions {
+        let origin=if i<start {"?"} else {trace_operand(u,b,k,args[i-start])}
+        note_input(mut graph.incoming,parameter_key(target,i),move origin)
+    }
+}
+priv fn callback_graph(inputs:Vec<compiler.UnitInput>) -> CallbackFlow {
+    let graph=CallbackFlow {params:Map.new(),incoming:Map.new()}
+    for u in inputs {
+        if !u.leaves.is_empty() {graph.active=false;return graph}
+        let f=u.function
+        let indices:Vec<u64>=[]
+        for i in 0..f.params.len() {
+            if !flow_type(u,f.params[i].ty) {continue}
+            indices.push(i)
+            if f.export_name.is_some() || !(f.params[i].convention is .Read) {
+                note_input(mut graph.incoming,parameter_key(u.self_sym.unit_name,i),"?")
+            }
+        }
+        if !indices.is_empty() {graph.params.insert(u.self_sym.unit_name.clone(),
+            CallbackParams {arity:f.params.len(),positions:indices})}
+    }
+    for u in inputs {
+        for b in u.function.blocks {
+            for k in 0..b.insts.len() {
+                match b.insts[k].op {
+                    .Call {callee,args,..}=>callback_edge(u,b,k,callee,false,args,mut graph),
+                    .MakeStackFn {code,captures,..}=>callback_edge(u,b,k,code,true,captures,mut graph),
+                    .MakeFn {code,captures,..}=>{
+                        let args=[compiler.BirCallArg.ByValue {reg:r,convention:.Read} for r in captures]
+                        callback_edge(u,b,k,code,true,args,mut graph)
+                    },
+                    .CCall {sig,..}=>{
+                        for cb in sig.callbacks {
+                            if cb.target is .Some(t) {callback_edge(u,b,k,t,true,[],mut graph)}
+                        }
+                    },
+                    _=>(),
+                }
+            }
+        }
+    }
+    graph
+}
+priv fn concrete_targets(g:CallbackFlow,u:compiler.UnitInput,b:compiler.BirBlock,k:u64,callee:u32) -> Option<Vec<str>> {
+    if !g.active {return .None}
+    let work:Vec<str>=[trace_register(u,b,k,callee,0)]
+    let seen:Set<str>=[]
+    let calls:Vec<str>=[]
+    while !work.is_empty() {
+        let from=work.pop() ?? return .None
+        if !seen.insert(from.clone()) {continue}
+        if from.starts_with("fn_") {calls.push(from.clone());continue}
+        let .Some(sources)=g.incoming.get_view(from) else {return .None}
+        if sources.is_empty() {return .None}
+        for source in sources.view_of() {work.push(source.clone())}
+    }
+    if calls.is_empty() {return .None}
+    .Some(calls)
+}
+
+// A named function used as a value is wrapped in an adapter. Two occurrences
+// of `current_rows` get different adapters. Only erase the distinction after
+// checking this complete one-argument forwarding body and its terminal target.
+priv fn transparent_reader(u:compiler.UnitInput) -> Option<str> {
+    let f=u.function
+    if !u.leaves.is_empty() || f.uses_arena || f.params.len()!=1 || f.blocks.len()!=1 {return .None}
+    let block=f.blocks[0]
+    if block.insts.len()!=1 || !(f.params[0].convention is .Read) {return .None}
+    let .Call {callee,args,dst}=block.insts[0].op else {return .None}
+    let .Return {value,..}=block.term else {return .None}
+    if value!=dst || args.len()!=1 {return .None}
+    let .ByPlace {place,convention:.Read}=args[0] else {return .None}
+    if place.root!=f.params[0].slot || !place.projections.is_empty() {return .None}
+    .Some(audit_sym(u,callee))
+}
+
+// Deliberately limited to a direct reference immediately placed in a fresh
+// temporary at this call. No closures with captures, joins or indirect paths.
+priv fn named_reader(u:compiler.UnitInput,d:Option<blood.Def>,block:compiler.BirBlock,k:u64,
+    arg:compiler.BirCallArg) -> Option<str> {
+    if k<2 {return .None}
+    let .ByPlace {place,convention:.Read}=arg else {return .None}
+    let slot=u.function.slots[place.root.to_u64()]
+    if !(slot.kind is .Temp) || !flow_type(u,slot.ty) || !place.projections.is_empty() {return .None}
+    let .StorePlace {place:dst,src}=block.insts[k-1].op else {return .None}
+    if dst.root!=place.root || !dst.projections.is_empty() {return .None}
+    let make=block.insts[k-2]
+    let .MakeStackFn {dst:reg,code,captures}=make.op else {return .None}
+    if reg!=src || !captures.is_empty() {return .None}
+    let .Some(original)=d else {return .None}
+    let span=(make.origin ?? return .None).to_u64()
+    if span>=original.exprs.len() || !(original.exprs[span] is .Def) {return .None}
+    .Some(audit_sym(u,code))
+}

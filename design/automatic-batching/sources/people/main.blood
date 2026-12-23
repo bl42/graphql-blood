@@ -1,0 +1,55 @@
+namespace people
+
+pub service Directory {
+    fn current(id: u64) -> u64
+    fn archived(id: u64) -> u64
+}
+
+// Hold on to the first installation, even after another one is in scope.
+pub service Saved { fn current(id: u64) -> u64 }
+pub layer Saved.First: Saved needs { Directory } {
+    fn current(id: u64) -> u64 { Directory.current(id) }
+}
+
+priv fn current_rows(ids: Vec<u64>) -> Result<Vec<(u64, Result<u64, ()>)>, ()> {
+    .Ok([(id, Result<u64, ()>.Ok(id + 10)) for id in ids])
+}
+priv fn archived_rows(ids: Vec<u64>) -> Result<Vec<(u64, Result<u64, ()>)>, ()> {
+    .Ok([(id, Result<u64, ()>.Ok(id + 210)) for id in ids])
+}
+
+priv fn accounts(routes: Vec<bool>, history: bool, credits: u64) -> Vec<u64>
+    needs { Saved, Directory } fails { dataloader.Stopped } {
+    dataloader.map(routes, dataloader.Limits { max_keys: credits }) { direct =>
+        if !direct { Saved.current(42) }
+        else if history { Directory.archived(42) }
+        else { Directory.current(42) }
+    }?
+}
+
+priv fn show(label: str, history: bool, first: bool) -> u8 needs { Saved, Directory, std.sys.Stdio } {
+    let routes: Vec<bool> = [first, !first, first, !first]
+    let all = accounts(routes, history, 2) ?? return 1
+    let values = std.text.join(["$value" for value in all], ",")
+    let restricted = try accounts(routes, history, 1)
+    let result = match restricted {
+        .Ok(actual) if actual == all => "allowed",
+        .Err(.Limit(.Keys)) => "limited",
+        _ => return 2,
+    }
+    std.sys.Stdio.write_out("$label direct-first=$first one=$result two=$values\n") ?? return 3
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, Directory.Live, Saved.First } {
+        for first in [false, true] {
+            if show("forwarded", false, first) != 0 { return 4 }
+            if show("archive", true, first) != 0 { return 5 }
+            provide { Directory.Live } {
+                if show("reinstalled", false, first) != 0 { return 6 }
+            }
+        }
+        0
+    }
+}

@@ -1,0 +1,33 @@
+namespace dataloader
+
+// Call-site demonstration for stock Blood. This version only does singleton
+// reads. The independent compiler and continuation experiments show grouping.
+@derive(Eq)
+pub enum Failure<E, O> { Item(E), Malformed(Invalid), Outage(O) }
+
+pub fn load<K:std.Ord+std.Clone, V:std.Clone, E:std.Clone, O:std.Clone>(
+    key: K, fetch: |Vec<K>| -> Result<Vec<(K,Result<V,E>)>,O>
+) -> Result<V,Failure<E,O>> {
+    let rows = fetch([key.clone()]).map_err { move reason => Failure<E,O>.Outage(reason) }?
+    let found: Option<Result<V,E>> = .None
+    for row in move rows {
+        let (id, value) = move row
+        if !(std.Ord.cmp(id, key) is Ordering.Equal) { continue }
+        if found.is_some() { return .Err(.Malformed(.Duplicate)) }
+        found = .Some(move value)
+    }
+    let .Some(result) = move found else { return .Err(.Malformed(.Missing)) }
+    result.map_err { move reason => Failure<E,O>.Item(reason) }
+}
+
+pub fn group<R>(limits: Limits = Limits {}, run: || -> R) -> R fails {Stopped} {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if standalone(limits).window == 0 { fail .Limit(.Window) }
+    let value = run()
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    value
+}
+
+pub fn map<A,R>(items: Vec<A>, run: |A| -> R) -> Vec<R> {
+    [run(item) for item in items]
+}

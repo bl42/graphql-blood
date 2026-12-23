@@ -1,0 +1,72 @@
+namespace timing
+
+@derive(graphql.Output)
+pub struct Post {pub title:str,priv author_id:str}
+@derive(graphql.Output)
+pub struct User {pub name:str}
+@derive(Copy)
+pub enum Problem {BadRows}
+priv fn Problem.from_read(move why:dataloader.Failure<Problem,()>) -> Problem {
+    match move why {
+        .Item(e)=>e,
+        .Malformed(_) | .Outage(_)=>.BadRows,
+    }
+}
+impl graphql.Error for Problem {
+    fn public_error(e:Self) -> graphql.FieldError {graphql.FieldError {message:"Invalid rows"}}
+}
+pub struct Totals {pub calls:u64=0,pub keys:u64=0,pub changed:bool=false}
+pub service Data {
+    fn posts() -> Vec<Post>
+    fn count(n:u64)
+    fn snapshot() -> Totals
+}
+pub layer Data.Example(size:u64,distinct:u64,cost:u64,origin:u64):Data {
+    let meter:std.sync.Shared<std.sync.Mutex<Totals>>=std.sync.Shared.new_mutex<Totals>(Totals {})
+    fn posts() -> Vec<Post> {
+        [Post {title:"Post $i",author_id:"user-${i%distinct}"} for i in 0..size]
+    }
+    fn count(n:u64) {
+        let here=std.perf.thread_id()
+        std.sync.Shared.with_mutex(meter,|mut t:Totals| {
+            t.calls+=1
+            t.keys+=n
+            if origin!=here {t.changed=true}
+        })
+        if cost!=0 {
+            let begin=std.perf.now_ns()
+            while std.perf.now_ns()-begin<cost {}
+        }
+    }
+    fn snapshot() -> Totals {std.sync.Shared.with_mutex(meter,|mut t:Totals| {t.clone()})}
+}
+priv fn record(id:str) -> User {User {name:"Name $id"}}
+priv fn rows(ids:Vec<str>) -> Result<Vec<(str,Result<User,Problem>)>,()> needs {Data} {
+    Data.count(ids.len())
+    .Ok([(id.clone(),Result<User,Problem>.Ok(record(id))) for id in ids])
+}
+
+pub service Users {fn by_id(id:str) -> User fails {Problem}}
+pub layer Users.Live:Users needs {Data} {
+    fn by_id(id:str) -> User fails {Problem} {
+        dataloader.load(id) {ids=>rows(ids)}.map_err(Problem.from_read)?
+    }
+}
+pub layer Users.Direct:Users needs {Data} {
+    fn by_id(id:str) -> User fails {Problem} {
+        Data.count(1)
+        record(id)
+    }
+}
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn feed() -> Vec<Post>
+    @graphql.field
+    fn author(parent:Post) -> User fails {Problem}
+}
+pub layer Blog.Live:Blog needs {Users,Data} {
+    fn feed() -> Vec<Post> {Data.posts()}
+    fn author(parent:Post) -> User fails {Problem} {Users.by_id(parent.author_id)?}
+}
+

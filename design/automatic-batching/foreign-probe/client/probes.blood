@@ -1,0 +1,108 @@
+namespace client
+
+priv fn clean(ids:Vec<u64>) -> Vec<u64> {
+    dataloader.map(ids) {id=>graphql.external(id)} ?? []
+}
+priv fn locked(ids:Vec<u64>) -> Vec<u64> {
+    let mu=std.sync.Mutex.new<u64>(0)
+    let values=dataloader.map(ids) {id=>graphql.under_lock(id,mu)} ?? []
+    let _=std.sync.Mutex.into_inner(move mu)
+    values
+}
+priv fn retained(ids:Vec<u64>) -> Vec<str> {
+    dataloader.map(ids) {id=>
+        let saved="long user data that allocates a buffer for $id"
+        let next=graphql.external(id)
+        "$saved:$next"
+    } ?? []
+}
+priv fn nested(ids:Vec<u64>) -> Vec<u64> {
+    dataloader.map(ids) {id=>
+        let x=dataloader.load(id) {keys=>
+            Result<Vec<(u64,Result<u64,()>)>,()>.Ok([(i,Result<u64,()>.Ok(graphql.external(i))) for i in keys])
+        }
+        match x {.Ok(v)=>v, .Err(_)=>0}
+    } ?? []
+}
+priv fn via_fn(ids:Vec<u64>, user:|u64|->u64) -> Vec<u64> {
+    dataloader.map(ids) {id=>user(id)} ?? []
+}
+priv fn via_std(ids:Vec<u64>, user:|u64|->u64) -> Vec<u64> {
+    dataloader.map(ids) {id=>std_callback(id,user)} ?? []
+}
+priv fn std_callback(id:u64,user:|u64|->u64) -> u64 {
+    let once:Vec<u64>=[id]
+    let mapped=once.map(user)
+    mapped[0]
+}
+priv fn via_constructed(ids:Vec<u64>) -> Vec<u64> {
+    dataloader.map(ids) {id=>std_callback(id,graphql.external)} ?? []
+}
+priv fn via_apply(ids:Vec<u64>, user:|u64|->u64) -> Vec<u64> {
+    dataloader.map(ids) {id=>graphql.indirect(id,user)} ?? []
+}
+priv fn format_code(id:i32) -> i32 {id+100}
+priv fn forward(values:Vec<i32>,cb:|i32|->i32) -> Vec<i32> {values.map(cb)}
+priv fn safe_callback(ids:Vec<u64>) -> Vec<u64> needs {Names} {
+    dataloader.map(ids) {id=>
+        let base=Names.get(id)
+        let out=forward([base.to_i32()],format_code)
+        out[0].to_u64()
+    } ?? []
+}
+priv fn safe_fetch(ids:Vec<u64>) -> Vec<u64> needs {Names} {
+    dataloader.map(ids) {id=>Names.get(id)} ?? []
+}
+priv fn unsafe_fetch(ids:Vec<u64>) -> Vec<u64> {
+    dataloader.map(ids) {id=>
+        let answer=dataloader.load(id) {keys=>
+            let hidden=keys.map(graphql.external)
+            Result<Vec<(u64,Result<u64,()>)>,()>.Ok([(keys[i],Result<u64,()>.Ok(hidden[i])) for i in 0..keys.len()])
+        }
+        match answer {.Ok(n)=>n,_=>0}
+    } ?? []
+}
+pub fn original() -> u8 needs {std.sys.Stdio} {
+    let ids:Vec<u64>=[1,2,2,1,4]
+    provide {Tally.Local,Names.Live} {
+        if safe_callback(ids)!=[110,120,120,110,140] {return 1}
+        if safe_fetch(ids)!=[10,20,20,10,40] {return 2}
+    }
+    let result=provide {Tally.Local} {observe(ids)}
+    provide {std.sys.SystemStdio} {
+        std.sys.Stdio.write_out("callback via map; inputs=${ids.len()} unique=3 dispatches=$result\n") ?? return 3
+    }
+    if result!=1 {return 4}
+    0
+}
+pub service Tally {
+    fn rows(keys:Vec<u64>) -> Result<Vec<(u64,Result<u64,()>)>,()>
+    fn calls() -> u64
+}
+pub layer Tally.Local:Tally {
+    let counter:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn rows(keys:Vec<u64>) -> Result<Vec<(u64,Result<u64,()>)>,()> {
+        std.sync.Shared.with_mutex(counter,|mut n:u64| {n+=1})
+        let values=keys.map {key=>(key,Result<u64,()>.Ok(key*10))}
+        .Ok(values)
+    }
+    fn calls() -> u64 {std.sync.Shared.with_mutex(counter,|mut n:u64| {n})}
+}
+pub service Names {fn get(key:u64) -> u64}
+pub layer Names.Live:Names needs {Tally} {
+    fn get(key:u64) -> u64 {
+        let value=dataloader.load(key) {keys=>Tally.rows(keys)}
+        match value {.Ok(n)=>n,_=>0}
+    }
+}
+priv fn observe(ids:Vec<u64>) -> u64 needs {Tally} {
+    provide {Names.Live} {
+        let results=dataloader.map(ids) {id=>
+            let x=Names.get(id)
+            let values=forward([x.to_i32()],format_code)
+            values[0]
+        } ?? return 99
+        if results!=[110,120,120,110,140] {return 98}
+        Tally.calls()
+    }
+}

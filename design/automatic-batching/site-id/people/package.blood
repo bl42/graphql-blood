@@ -1,0 +1,1 @@
+Package { name:"people",entry:"people.main",deps:[Dep {name:"dataloader"}] }

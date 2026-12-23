@@ -1,0 +1,12 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=31 incoming=33 closed-inputs=true
+verified=3042 leaves=0 linked=3042 detailed=83
+binding fn_834b9276abb1578f915074c03c3a911e fn_6f6e58db19db5e037830dc52f5ce4567 fn_f57988e0376fc1ad3ad343c314bc37b1 2,3,4,5,6 0,1,2,1,2
+binding fn_834b9276abb1578f915074c03c3a911e fn_6f6e58db19db5e037830dc52f5ce4567 fn_fa552694f18897c7d29e271831b0ed0f 2,3,4,5,6 0,1,2,3,4
+screened web:web.Blog.Compiled.execute#834b9276 sources=1 cuts=5
+    web:web.Blog.Compiled.execute#6f6e58db expr 52 live:
+    web:web.Blog.read_job#26f73b30 expr 12 live:
+    web/blog.blood:38:26 (web:web.Live#e836d8c5) live:
+    domain/users.blood:22:9 (domain:domain.Authorize#91839419) live:
+    data/users.blood:18:9 (data:data.Live#7a5e8b7e) live:
+groups=1 refused=0

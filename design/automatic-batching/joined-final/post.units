@@ -1,0 +1,6144 @@
+selected=127 linked=2089
+fn mixed:mixed.main#ae1e335c arena=false ownership=true blocks=60 params=0
+  s0 local scalar 
+  s1 local scalar 
+  s2 local scalar 
+  s3 local scalar 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local struct:1: 
+  s8 temp struct:11: 
+  s9 local struct:11: 
+  s10 temp struct:11: 
+  s11 local struct:12: linear 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local struct:13: 
+  s15 temp struct:11: 
+  s16 local struct:20: 
+  s17 local struct:12: linear 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local struct:13: 
+  s21 local struct:20: 
+  s22 local scalar 
+  s23 local str 
+  s24 local str 
+  s25 local struct:22: 
+  s26 temp other 
+  s27 temp scalar 
+  s28 temp scalar 
+  s29 temp other 
+  s30 temp scalar 
+  s31 temp scalar 
+  s32 temp other 
+  s33 temp scalar 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp other 
+  s38 temp scalar 
+  s39 temp scalar 
+  s40 temp other 
+  s41 temp scalar 
+  s42 temp scalar 
+  s43 temp enum:24: 
+  s44 temp struct:11: 
+  s45 temp enum:3: 
+  s46 temp enum:24: 
+  s47 temp other 
+  s48 temp other 
+  s49 temp other 
+  s50 temp other 
+  s51 temp slice view 
+  s52 temp enum:24: 
+  b0.1 expr=4 s0=r0
+  b0.3 expr=7 s1=r1
+  b0.5 expr=8 s2=r2
+  b0.6 expr=7 r3=s1/0
+  b0.7 expr=6 s3=r3
+  b1.0 expr=6 r4=s3/0
+  b1.1 expr=6 r5=s2/0
+  b2.1 expr=6 r8=s3/0
+  b2.3 expr=6 s4=r9
+  b2.4 expr=6 r11=s3/0
+  b2.5 expr=6 s6=r11
+  b2.6 expr=6 r171=s6/0
+  b2.7 expr=6 s5=r171
+  b3.1 expr=6 s36=r172
+  b4.0 expr=6 r10=s4/0
+  b4.1 expr=6 s3=r10
+  b5.1 expr=13 r13=s5/0
+  b6.1 expr=31 s49=r278
+  b6.5 expr=31 s50=r280
+  b6.9 expr=31 r95 std:std.sync.Shared.new_mutex#76e7722f(take r94)
+  b6.10 expr=31 s17=r95
+  b6.11 expr=31 r131 dataloader:dataloader.bind#2b4af60f()
+  b6.12 expr=31 s21=r131
+  b6.13 expr=38 r132=s5/0
+  b6.14 expr=37 r141 mixed:mixed.exercise#9f0b9564(r132,s17/0,s17/0,s21/0,s17/0,s17/0,s21/0,s17/0,s17/0)
+  b7.1 expr=11 s26=r19
+  b9.1 expr=16 r16=s5/0
+  b11.1 expr=11 s26=r18
+  b13.1 expr=18 s43=r21
+  b13.2 expr=18 r22 std:std.tasks.PoolTasks#ae5ff140(s43/0)
+  b13.4 expr=18 s44=r22
+  b13.5 expr=18 s45=r23
+  b13.6 expr=18 r24 std:std.tasks.PoolTasks#1a0fb047(s44/0,s45/0)
+  b13.7 expr=18 s7=r24
+  b13.8 expr=18 r29 std:std.tasks.PoolTasks#e8c45a53(s7/0)
+  b13.9 expr=18 s8=r29
+  b13.10 expr=18 r30=s8/0
+  b13.12 expr=18 s46=r31
+  b13.13 expr=18 r32 std:std.tasks.PoolTasks#ae5ff140(s46/0)
+  b13.14 expr=18 s9=r32
+  b13.15 expr=20 r38 std:std.tasks.PoolTasks#e8c45a53(s7/0)
+  b13.16 expr=20 s10=r38
+  b13.18 expr=21 s47=r274
+  b13.22 expr=21 s48=r276
+  b13.26 expr=21 r42 std:std.sync.Shared.new_mutex#76e7722f(take r41)
+  b13.27 expr=21 s11=r42
+  b13.28 expr=25 r78=s10/0
+  b13.29 expr=25 s15=r78
+  b13.30 expr=21 r79 dataloader:dataloader.bind#2b4af60f()
+  b13.31 expr=21 s16=r79
+  b13.32 expr=30 r80=s5/0
+  b13.33 expr=29 r91 mixed:mixed.exercise#851e4899(r80,s11/0,s11/0,s16/0,s15/0,s11/0,s11/0,s16/0,s15/0,s11/0,s11/0)
+  b15.0 expr=29 UnwindBegin
+  b17.0 expr=29 UnwindBegin
+  b19.0 expr=29 UnwindBegin
+  b20.0 expr=29 s33=r91
+  b21.0 expr=37 UnwindBegin
+  b22.0 expr=37 s33=r141
+  b23.1 expr=10 s22=r142
+  b23.3 expr=41 r144=s22/0
+  b24.1 expr=70 s35=r168
+  b25.1 expr=48 s23=r146
+  b25.2 expr=51 r147=s5/0
+  b25.3 expr=50 r149 std:std.Show_for_u64#0c737556(r147,mut s23/0)
+  b25.7 expr=57 r152=s22/0
+  b25.8 expr=56 r154 std:std.Show_for_u8#6032ba8d(r152,mut s23/0)
+  b25.13 expr=49 s24=r157
+  b25.14 expr=47 r158=s24/0
+  b25.18 expr=45 s51=r159
+  b25.19 expr=45 r273 std:std.sys.SystemStdio#6e445238(s51/0)
+  b27.1 expr=45 s34=r160
+  b28.2 expr=45 s25=r161
+  b31.2 expr=68 r165=s0/0
+  b31.4 expr=65 s0=r166
+  b31.6 expr=65 s35=r167
+  b33.1 expr=71 r174=s0/0
+  b34.2 expr=31 s18=r176
+  b34.5 expr=31 r179=s18/0
+  b35.4 expr=31 s19=r185
+  b35.6 expr=31 r187=s19/0
+  b36.1 expr=31 s37=r189
+  b37.0 expr=31 r190=s19/0
+  b37.1 expr=31 s38=r190
+  b38.1 expr=31 s38=r191
+  b40.1 expr=31 r193=s18/0
+  b40.5 expr=31 s20=r196
+  b40.7 expr=31 r198=s19/0
+  b41.1 expr=31 r202=s18/0
+  b41.5 expr=31 s39=r205
+  b42.0 expr=31 r206=s18/0
+  b42.1 expr=31 s39=r206
+  b43.3 expr=31 s37=r207
+  b44.0 expr=37 UnwindEnd
+  b45.2 expr=21 s12=r212
+  b45.5 expr=21 r215=s12/0
+  b46.4 expr=21 s13=r221
+  b46.6 expr=21 r223=s13/0
+  b47.1 expr=21 s40=r225
+  b48.0 expr=21 r226=s13/0
+  b48.1 expr=21 s41=r226
+  b49.1 expr=21 s41=r227
+  b51.1 expr=21 r229=s12/0
+  b51.5 expr=21 s14=r232
+  b51.7 expr=21 r234=s13/0
+  b52.1 expr=21 r238=s12/0
+  b52.5 expr=21 s42=r241
+  b53.0 expr=21 r242=s12/0
+  b53.1 expr=21 s42=r242
+  b54.3 expr=21 s40=r243
+  b55.0 expr=29 UnwindEnd
+  b56.0 expr=18 r247=s9/0
+  b56.2 expr=18 s52=r248
+  b56.3 expr=18 r249 std:std.tasks.PoolTasks#ae5ff140(s52/0)
+  b57.0 expr=29 UnwindEnd
+  b58.0 expr=18 r253 std:std.tasks.PoolTasks#355d2ef6(s7/0)
+  b59.0 expr=29 UnwindEnd
+fn dataloader:dataloader.bind#2b4af60f arena=false ownership=true blocks=1 params=0
+  b0.1 expr=1 r1 std:std.sync.Atomic.new#d97b66dc(take r0)
+fn mixed:mixed.exercise#851e4899 arena=false ownership=true blocks=74 params=11
+  s0 val scalar 
+  s1 read struct:1: linear 
+  s2 read struct:1: linear 
+  s3 read struct:2: 
+  s4 read struct:4: 
+  s5 read struct:1: linear 
+  s6 read struct:1: linear 
+  s7 read struct:2: 
+  s8 read struct:4: 
+  s9 read struct:1: linear 
+  s10 read struct:1: linear 
+  s11 local scalar 
+  s12 local str 
+  s13 local scalar 
+  s14 local struct:7: 
+  s15 local struct:8: 
+  s16 local struct:9: 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local scalar 
+  s22 local scalar 
+  s23 local str 
+  s24 local str 
+  s25 local str 
+  s26 local struct:13: 
+  s27 temp other 
+  s28 temp str 
+  s29 temp struct:7: 
+  s30 temp other 
+  s31 temp other 
+  s32 temp struct:15: 
+  s33 temp str 
+  s34 temp str 
+  s35 temp str 
+  s36 temp str 
+  s37 temp str 
+  s38 temp str 
+  s39 temp str 
+  s40 temp slice view 
+  b0.1 expr=3 r1=s0/0
+  b1.1 expr=8 s27=r5
+  b2.0 expr=7 r3=s0/0
+  b2.1 expr=6 r4 mixed:mixed.check_report#fd3130d4(r3,s1/0,s7/0,s8/0,s9/0,s10/0)
+  b4.1 expr=11 r7=s0/0
+  b4.2 expr=11 s11=r7
+  b4.3 expr=10 r19=s11/0
+  b5.1 expr=12 s28=r8
+  b6.1 expr=13 s28=r9
+  b7.1 expr=14 s28=r10
+  b8.1 expr=15 s28=r11
+  b9.1 expr=16 s28=r12
+  b10.1 expr=17 s28=r13
+  b11.1 expr=18 s28=r14
+  b12.1 expr=19 s28=r15
+  b13.1 expr=20 s28=r16
+  b14.1 expr=21 s28=r17
+  b15.1 expr=22 s28=r18
+  b30.1 expr=10 s12=r20
+  b30.2 expr=25 r21=s0/0
+  b30.3 expr=25 s13=r21
+  b30.4 expr=24 r102=s13/0
+  b31.5 expr=26 s29=r26
+  b32.5 expr=29 s29=r31
+  b33.5 expr=32 s29=r36
+  b34.5 expr=35 s29=r41
+  b35.5 expr=37 s29=r46
+  b36.5 expr=39 s29=r51
+  b37.5 expr=41 s29=r56
+  b38.5 expr=45 s29=r61
+  b39.5 expr=50 s29=r66
+  b40.5 expr=53 s29=r71
+  b41.5 expr=55 s29=r76
+  b42.5 expr=57 s29=r81
+  b43.5 expr=61 s29=r86
+  b44.5 expr=64 s29=r91
+  b45.5 expr=68 s29=r96
+  b46.5 expr=71 s29=r101
+  b64.1 expr=24 s14=r103
+  b64.7 expr=73 s32=r108
+  b64.8 expr=73 r110 mixed:mixed.execute#fd612819(s32/0,s14/0,s1/0,s2/0,s3/0,s4/0,s5/0,s6/0,s7/0,s8/0,s9/0,s10/0)
+  b64.9 expr=73 s15=r110
+  b64.10 expr=78 r111 mixed:mixed.Audit.Here#a7868dcc(s1/0)
+  b64.11 expr=78 s16=r111
+  b64.12 expr=84 r112=s16/1
+  b64.13 expr=83 r113 mixed:mixed.balanced#e5d34aab(s16/1)
+  b65.1 expr=88 s30=r116
+  b68.1 expr=91 r119=s16/1
+  b68.3 expr=90 s33=r118
+  b68.4 expr=90 r120 mixed:mixed.count#c296072d(s16/1,s33/0)
+  b68.6 expr=90 s17=r120
+  b68.7 expr=96 r122=s16/1
+  b68.9 expr=95 s34=r121
+  b68.10 expr=95 r123 mixed:mixed.count#c296072d(s16/1,s34/0)
+  b68.12 expr=95 s18=r123
+  b68.13 expr=101 r125=s16/1
+  b68.15 expr=100 s35=r124
+  b68.16 expr=100 r126 mixed:mixed.count#c296072d(s16/1,s35/0)
+  b68.18 expr=100 s19=r126
+  b68.19 expr=106 r128=s16/1
+  b68.21 expr=105 s36=r127
+  b68.22 expr=105 r129 mixed:mixed.count#c296072d(s16/1,s36/0)
+  b68.24 expr=105 s20=r129
+  b68.25 expr=111 r131=s16/1
+  b68.27 expr=110 s37=r130
+  b68.28 expr=110 r132 mixed:mixed.count#c296072d(s16/1,s37/0)
+  b68.30 expr=110 s21=r132
+  b68.31 expr=116 r134=s16/1
+  b68.33 expr=115 s38=r133
+  b68.34 expr=115 r135 mixed:mixed.count#c296072d(s16/1,s38/0)
+  b68.36 expr=115 s22=r135
+  b68.37 expr=121 r137=s16/1
+  b68.39 expr=120 s39=r136
+  b68.40 expr=120 r138 std:std.text.join#31c9d5c5(s16/1,s39/0)
+  b68.43 expr=120 s23=r138
+  b68.45 expr=129 s24=r139
+  b68.46 expr=132 r140=s0/0
+  b68.47 expr=131 r142 std:std.Show_for_u64#0c737556(r140,mut s24/0)
+  b68.51 expr=138 r145=s15/1
+  b68.52 expr=137 r147 std:std.Show_for_u16#7da383cb(r145,mut s24/0)
+  b68.56 expr=145 r150=s22/0
+  b68.57 expr=144 r152 std:std.Show_for_u64#0c737556(r150,mut s24/0)
+  b68.61 expr=151 r155=s17/0
+  b68.62 expr=150 r157 std:std.Show_for_u64#0c737556(r155,mut s24/0)
+  b68.66 expr=157 r160=s18/0
+  b68.67 expr=156 r162 std:std.Show_for_u64#0c737556(r160,mut s24/0)
+  b68.71 expr=163 r165=s19/0
+  b68.72 expr=162 r167 std:std.Show_for_u64#0c737556(r165,mut s24/0)
+  b68.76 expr=169 r170=s20/0
+  b68.77 expr=168 r172 std:std.Show_for_u64#0c737556(r170,mut s24/0)
+  b68.81 expr=175 r175=s21/0
+  b68.82 expr=174 r177 std:std.Show_for_u64#0c737556(r175,mut s24/0)
+  b68.86 expr=180 r182 std:std.Show_for_str#393b2e2c(s23/0,mut s24/0)
+  b68.91 expr=187 r185=s15/1
+  b68.92 expr=186 r187 std:std.Show_for_str#393b2e2c(s15/1,mut s24/0)
+  b68.98 expr=130 s25=r190
+  b68.99 expr=128 r191=s25/0
+  b68.103 expr=126 s40=r192
+  b68.104 expr=126 r203 std:std.sys.SystemStdio#6e445238(s40/0)
+  b69.2 expr=126 s31=r193
+  b70.2 expr=126 s26=r194
+fn mixed:mixed.exercise#9f0b9564 arena=false ownership=true blocks=74 params=9
+  s0 val scalar 
+  s1 read struct:1: linear 
+  s2 read struct:1: linear 
+  s3 read struct:2: 
+  s4 read struct:1: linear 
+  s5 read struct:1: linear 
+  s6 read struct:2: 
+  s7 read struct:1: linear 
+  s8 read struct:1: linear 
+  s9 local scalar 
+  s10 local str 
+  s11 local scalar 
+  s12 local struct:6: 
+  s13 local struct:7: 
+  s14 local struct:8: 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local str 
+  s22 local str 
+  s23 local str 
+  s24 local struct:12: 
+  s25 temp other 
+  s26 temp str 
+  s27 temp struct:6: 
+  s28 temp other 
+  s29 temp other 
+  s30 temp struct:14: 
+  s31 temp str 
+  s32 temp str 
+  s33 temp str 
+  s34 temp str 
+  s35 temp str 
+  s36 temp str 
+  s37 temp str 
+  s38 temp slice view 
+  b0.1 expr=3 r1=s0/0
+  b1.1 expr=8 s25=r5
+  b2.0 expr=7 r3=s0/0
+  b2.1 expr=6 r4 mixed:mixed.check_report#387446d8(r3,s1/0,s6/0,s7/0,s8/0)
+  b4.1 expr=11 r7=s0/0
+  b4.2 expr=11 s9=r7
+  b4.3 expr=10 r19=s9/0
+  b5.1 expr=12 s26=r8
+  b6.1 expr=13 s26=r9
+  b7.1 expr=14 s26=r10
+  b8.1 expr=15 s26=r11
+  b9.1 expr=16 s26=r12
+  b10.1 expr=17 s26=r13
+  b11.1 expr=18 s26=r14
+  b12.1 expr=19 s26=r15
+  b13.1 expr=20 s26=r16
+  b14.1 expr=21 s26=r17
+  b15.1 expr=22 s26=r18
+  b30.1 expr=10 s10=r20
+  b30.2 expr=25 r21=s0/0
+  b30.3 expr=25 s11=r21
+  b30.4 expr=24 r102=s11/0
+  b31.5 expr=26 s27=r26
+  b32.5 expr=29 s27=r31
+  b33.5 expr=32 s27=r36
+  b34.5 expr=35 s27=r41
+  b35.5 expr=37 s27=r46
+  b36.5 expr=39 s27=r51
+  b37.5 expr=41 s27=r56
+  b38.5 expr=45 s27=r61
+  b39.5 expr=50 s27=r66
+  b40.5 expr=53 s27=r71
+  b41.5 expr=55 s27=r76
+  b42.5 expr=57 s27=r81
+  b43.5 expr=61 s27=r86
+  b44.5 expr=64 s27=r91
+  b45.5 expr=68 s27=r96
+  b46.5 expr=71 s27=r101
+  b64.1 expr=24 s12=r103
+  b64.7 expr=73 s30=r108
+  b64.8 expr=73 r110 mixed:mixed.execute#e2e41c5f(s30/0,s12/0,s1/0,s2/0,s3/0,s4/0,s5/0,s6/0,s7/0,s8/0)
+  b64.9 expr=73 s13=r110
+  b64.10 expr=78 r111 mixed:mixed.Audit.Here#a7868dcc(s1/0)
+  b64.11 expr=78 s14=r111
+  b64.12 expr=84 r112=s14/1
+  b64.13 expr=83 r113 mixed:mixed.balanced#e5d34aab(s14/1)
+  b65.1 expr=88 s28=r116
+  b68.1 expr=91 r119=s14/1
+  b68.3 expr=90 s31=r118
+  b68.4 expr=90 r120 mixed:mixed.count#c296072d(s14/1,s31/0)
+  b68.6 expr=90 s15=r120
+  b68.7 expr=96 r122=s14/1
+  b68.9 expr=95 s32=r121
+  b68.10 expr=95 r123 mixed:mixed.count#c296072d(s14/1,s32/0)
+  b68.12 expr=95 s16=r123
+  b68.13 expr=101 r125=s14/1
+  b68.15 expr=100 s33=r124
+  b68.16 expr=100 r126 mixed:mixed.count#c296072d(s14/1,s33/0)
+  b68.18 expr=100 s17=r126
+  b68.19 expr=106 r128=s14/1
+  b68.21 expr=105 s34=r127
+  b68.22 expr=105 r129 mixed:mixed.count#c296072d(s14/1,s34/0)
+  b68.24 expr=105 s18=r129
+  b68.25 expr=111 r131=s14/1
+  b68.27 expr=110 s35=r130
+  b68.28 expr=110 r132 mixed:mixed.count#c296072d(s14/1,s35/0)
+  b68.30 expr=110 s19=r132
+  b68.31 expr=116 r134=s14/1
+  b68.33 expr=115 s36=r133
+  b68.34 expr=115 r135 mixed:mixed.count#c296072d(s14/1,s36/0)
+  b68.36 expr=115 s20=r135
+  b68.37 expr=121 r137=s14/1
+  b68.39 expr=120 s37=r136
+  b68.40 expr=120 r138 std:std.text.join#31c9d5c5(s14/1,s37/0)
+  b68.43 expr=120 s21=r138
+  b68.45 expr=129 s22=r139
+  b68.46 expr=132 r140=s0/0
+  b68.47 expr=131 r142 std:std.Show_for_u64#0c737556(r140,mut s22/0)
+  b68.51 expr=138 r145=s13/1
+  b68.52 expr=137 r147 std:std.Show_for_u16#7da383cb(r145,mut s22/0)
+  b68.56 expr=145 r150=s20/0
+  b68.57 expr=144 r152 std:std.Show_for_u64#0c737556(r150,mut s22/0)
+  b68.61 expr=151 r155=s15/0
+  b68.62 expr=150 r157 std:std.Show_for_u64#0c737556(r155,mut s22/0)
+  b68.66 expr=157 r160=s16/0
+  b68.67 expr=156 r162 std:std.Show_for_u64#0c737556(r160,mut s22/0)
+  b68.71 expr=163 r165=s17/0
+  b68.72 expr=162 r167 std:std.Show_for_u64#0c737556(r165,mut s22/0)
+  b68.76 expr=169 r170=s18/0
+  b68.77 expr=168 r172 std:std.Show_for_u64#0c737556(r170,mut s22/0)
+  b68.81 expr=175 r175=s19/0
+  b68.82 expr=174 r177 std:std.Show_for_u64#0c737556(r175,mut s22/0)
+  b68.86 expr=180 r182 std:std.Show_for_str#393b2e2c(s21/0,mut s22/0)
+  b68.91 expr=187 r185=s13/1
+  b68.92 expr=186 r187 std:std.Show_for_str#393b2e2c(s13/1,mut s22/0)
+  b68.98 expr=130 s23=r190
+  b68.99 expr=128 r191=s23/0
+  b68.103 expr=126 s38=r192
+  b68.104 expr=126 r203 std:std.sys.SystemStdio#6e445238(s38/0)
+  b69.2 expr=126 s29=r193
+  b70.2 expr=126 s24=r194
+fn mixed:mixed.check_report#fd3130d4 arena=false ownership=true blocks=157 params=6
+  s0 val scalar 
+  s1 read struct:1: linear 
+  s2 read struct:2: 
+  s3 read struct:4: 
+  s4 read struct:1: linear 
+  s5 read struct:1: linear 
+  s6 local struct:5: 
+  s7 local scalar 
+  s8 local struct:12: 
+  s9 local enum:13: 
+  s10 local enum:15: 
+  s11 local struct:21: 
+  s12 local str 
+  s13 local scalar 
+  s14 local scalar 
+  s15 temp enum:15: 
+  s16 local str 
+  s17 local str 
+  s18 local str 
+  s19 local struct:23: 
+  s20 local enum:15: 
+  s21 local struct:16: 
+  s22 local scalar 
+  s23 local scalar 
+  s24 local scalar 
+  s25 local scalar 
+  s26 local scalar 
+  s27 local scalar 
+  s28 local scalar 
+  s29 local scalar 
+  s30 local scalar 
+  s31 local scalar 
+  s32 local scalar 
+  s33 local scalar 
+  s34 local scalar 
+  s35 local enum:20: 
+  s36 local struct:19: 
+  s37 temp scalar 
+  s38 temp struct:12: 
+  s39 temp enum:15: 
+  s40 temp other 
+  s41 temp str 
+  s42 temp other 
+  s43 temp scalar 
+  s44 temp other 
+  s45 temp scalar 
+  s46 temp other 
+  s47 temp scalar 
+  s48 temp other 
+  s49 temp other 
+  s50 temp other 
+  s51 temp other 
+  s52 temp other 
+  s53 temp other 
+  s54 temp other 
+  s55 temp other 
+  s56 temp scalar 
+  s57 temp other 
+  s58 temp str 
+  s59 temp other 
+  s60 temp other 
+  s61 temp struct:19: 
+  s62 temp other 
+  s63 temp other 
+  s64 temp str 
+  s65 temp str 
+  s66 temp str 
+  s67 temp slice view 
+  s68 temp enum:15: 
+  s69 temp enum:15: 
+  s70 temp enum:15: 
+  s71 temp enum:18: 
+  s72 temp enum:18: 
+  s73 temp struct:19: 
+  s74 temp struct:21: 
+  b0.1 expr=4 r1=s0/0
+  b1.1 expr=7 s37=r4
+  b2.1 expr=6 s37=r3
+  b4.1 expr=1 r6 mixed:mixed.sample#43ceed10(r5)
+  b4.2 expr=1 s6=r6
+  b4.3 expr=10 r7=s0/0
+  b4.4 expr=10 s7=r7
+  b4.5 expr=9 r28=s7/0
+  b5.5 expr=11 s38=r12
+  b6.5 expr=15 s38=r17
+  b7.5 expr=17 s38=r22
+  b8.5 expr=19 s38=r27
+  b13.1 expr=9 s8=r29
+  b13.2 expr=22 r320 mixed:mixed.report#1a442149(s6/0,s8/0,s1/0,s2/0,s3/0,s4/0,s5/0)
+  b14.2 expr=21 s39=r34
+  b15.1 expr=22 s9=r33
+  b16.0 expr=21 r35=s9/0
+  b16.2 expr=21 s39=r36
+  b17.1 expr=21 s10=r37
+  b17.2 expr=26 r38 mixed:mixed.Audit.Here#a7868dcc(s1/0)
+  b17.3 expr=26 s11=r38
+  b17.4 expr=32 r39=s11/1
+  b17.5 expr=31 r40 mixed:mixed.balanced#e5d34aab(s11/1)
+  b18.1 expr=36 s40=r43
+  b21.1 expr=39 r46=s11/1
+  b21.3 expr=38 s64=r45
+  b21.4 expr=38 r47 std:std.text.join#31c9d5c5(s11/1,s64/0)
+  b21.6 expr=38 s12=r47
+  b21.7 expr=44 r49=s11/1
+  b21.9 expr=43 s65=r48
+  b21.10 expr=43 r50 mixed:mixed.count#c296072d(s11/1,s65/0)
+  b21.12 expr=43 s13=r50
+  b21.13 expr=49 r52=s11/1
+  b21.15 expr=48 s66=r51
+  b21.16 expr=48 r53 mixed:mixed.count#c296072d(s11/1,s66/0)
+  b21.18 expr=48 s14=r53
+  b21.19 expr=54 r54=s10/0
+  b21.20 expr=54 s15=r54
+  b21.21 expr=53 r60=s15/0
+  b22.1 expr=55 s41=r55
+  b23.1 expr=56 s41=r56
+  b24.1 expr=57 s41=r57
+  b25.1 expr=58 s41=r58
+  b26.1 expr=59 s41=r59
+  b28.0 expr=53 r61=s15/1
+  b31.0 expr=53 r62=s15/2
+  b36.1 expr=53 s16=r63
+  b36.3 expr=65 s17=r64
+  b36.4 expr=68 r65=s0/0
+  b36.5 expr=67 r67 std:std.Show_for_u64#0c737556(r65,mut s17/0)
+  b36.9 expr=73 r72 std:std.Show_for_str#393b2e2c(s16/0,mut s17/0)
+  b36.14 expr=80 r75=s13/0
+  b36.15 expr=79 r77 std:std.Show_for_u64#0c737556(r75,mut s17/0)
+  b36.19 expr=86 r80=s14/0
+  b36.20 expr=85 r82 std:std.Show_for_u64#0c737556(r80,mut s17/0)
+  b36.24 expr=91 r87 std:std.Show_for_str#393b2e2c(s12/0,mut s17/0)
+  b36.29 expr=66 s18=r90
+  b36.30 expr=64 r91=s18/0
+  b36.34 expr=62 s67=r92
+  b36.35 expr=62 r321 std:std.sys.SystemStdio#6e445238(s67/0)
+  b37.2 expr=62 s42=r93
+  b38.6 expr=62 s19=r94
+  b41.2 expr=102 r98=s0/0
+  b42.1 expr=121 s44=r113
+  b43.5 expr=108 s68=r102
+  b43.6 expr=108 r104 std:std.Eq_for_Result#4eefd2e5(s10/0,s68/0)
+  b45.1 expr=120 s43=r111
+  b46.0 expr=114 r105=s11/1
+  b46.1 expr=113 r106 std:std.Vec.is_empty#a76b84a3(s11/1)
+  b48.1 expr=117 r108=s14/0
+  b50.1 expr=119 s43=r110
+  b53.2 expr=124 r116=s0/0
+  b54.1 expr=143 s46=r131
+  b55.5 expr=130 s69=r120
+  b55.6 expr=130 r122 std:std.Eq_for_Result#4eefd2e5(s10/0,s69/0)
+  b57.1 expr=142 s45=r129
+  b58.0 expr=136 r123=s11/1
+  b58.1 expr=135 r124 std:std.Vec.is_empty#a76b84a3(s11/1)
+  b60.1 expr=139 r126=s13/0
+  b62.1 expr=141 s45=r128
+  b65.2 expr=146 r134=s0/0
+  b66.1 expr=164 s48=r149
+  b67.4 expr=152 s70=r137
+  b67.5 expr=152 r139 std:std.Eq_for_Result#4eefd2e5(s10/0,s70/0)
+  b69.1 expr=163 s47=r147
+  b70.1 expr=157 r141=s12/0
+  b72.1 expr=160 r144=s14/0
+  b74.1 expr=162 s47=r146
+  b77.2 expr=166 s20=r151
+  b79.0 expr=172 r153=s21/1
+  b79.2 expr=174 r155=s6/1
+  b80.1 expr=178 s49=r159
+  b83.1 expr=181 r161=s6/1
+  b83.3 expr=181 s22=r162
+  b83.5 expr=180 s23=r163
+  b83.6 expr=180 r164=s23/0
+  b83.7 expr=179 s24=r164
+  b84.0 expr=179 r165=s24/0
+  b84.1 expr=179 r166=s22/0
+  b85.1 expr=179 r169=s24/0
+  b85.3 expr=179 s25=r170
+  b85.4 expr=179 r172=s24/0
+  b85.5 expr=179 s27=r172
+  b85.6 expr=179 r227=s27/0
+  b85.7 expr=179 s26=r227
+  b86.3 expr=179 s55=r228
+  b87.0 expr=179 r171=s25/0
+  b87.1 expr=179 s24=r171
+  b88.0 expr=189 r173=s26/0
+  b88.2 expr=194 r175=s26/0
+  b89.1 expr=197 s50=r179
+  b92.1 expr=203 r181=s26/0
+  b92.3 expr=200 s28=r182
+  b92.5 expr=199 s29=r183
+  b92.6 expr=199 r184=s29/0
+  b92.7 expr=198 s30=r184
+  b93.0 expr=198 r185=s30/0
+  b93.1 expr=198 r186=s28/0
+  b94.1 expr=198 r189=s30/0
+  b94.3 expr=198 s31=r190
+  b94.4 expr=198 r192=s30/0
+  b94.5 expr=198 s33=r192
+  b94.6 expr=198 r223=s33/0
+  b94.7 expr=198 s32=r223
+  b95.1 expr=198 s54=r224
+  b96.0 expr=198 r191=s31/0
+  b96.1 expr=198 s30=r191
+  b97.0 expr=209 r193=s26/0
+  b97.1 expr=209 r194=s6/4
+  b97.2 expr=210 r195=s32/0
+  b97.4 expr=205 s34=r196
+  b97.6 expr=213 r198=s34/0
+  b98.0 expr=236 r210=s34/0
+  b98.1 expr=235 r211 mixed:mixed.named#dd222629(r210)
+  b98.3 expr=232 r213=s26/0
+  b98.4 expr=233 r214=s32/0
+  b98.5 expr=233 r215=s21/4
+  b98.6 expr=228 s72=r212
+  b98.7 expr=228 r216 std:std.Eq_for_Result#256e4641(s21/4,s72/0)
+  b99.2 expr=220 r202=s26/0
+  b99.3 expr=221 r203=s32/0
+  b99.4 expr=221 r204=s21/4
+  b99.5 expr=216 s71=r201
+  b99.6 expr=216 r205 std:std.Eq_for_Result#256e4641(s21/4,s71/0)
+  b101.1 expr=226 s51=r208
+  b104.1 expr=215 s53=r209
+  b105.1 expr=239 s52=r219
+  b108.1 expr=227 s53=r220
+  b111.2 expr=242 r231=s0/0
+  b112.1 expr=261 s57=r246
+  b113.1 expr=249 r233=s11/2
+  b115.1 expr=260 s56=r244
+  b116.1 expr=254 r238=s13/0
+  b118.1 expr=257 r241=s14/0
+  b120.1 expr=259 s56=r243
+  b123.2 expr=266 r249=s13/0
+  b124.1 expr=281 s60=r266
+  b125.1 expr=263 s59=r263
+  b127.1 expr=269 r252=s14/0
+  b129.1 expr=275 r255=s0/0
+  b130.1 expr=278 s58=r258
+  b131.1 expr=277 s58=r257
+  b133.1 expr=272 r260=s12/0
+  b135.1 expr=263 s59=r262
+  b139.2 expr=284 r322 mixed:mixed.Users.Policy#80262778(r268,s2/0,s3/0,s4/0,s5/0)
+  b140.1 expr=284 s61=r269
+  b141.2 expr=284 s35=r270
+  b144.1 expr=283 s36=r272
+  b144.3 expr=294 r274 mixed:mixed.named#dd222629(r273)
+  b144.4 expr=292 s73=r274
+  b144.5 expr=292 r276 mixed:mixed.Eq_for_User#72a5de1e(s36/0,s73/0)
+  b145.1 expr=308 s63=r289
+  b146.1 expr=291 s62=r286
+  b148.0 expr=299 r278 mixed:mixed.Audit.Here#a7868dcc(s1/0)
+  b148.1 expr=297 s74=r278
+  b148.4 expr=302 r280=s11/2
+  b150.1 expr=291 s62=r285
+  b155.1 expr=165 s21=r323
+fn mixed:mixed.execute#fd612819 arena=false ownership=true blocks=35 params=12
+  s0 read struct:4: 
+  s1 read struct:9: 
+  s2 read struct:10: linear 
+  s3 read struct:10: linear 
+  s4 read struct:11: 
+  s5 read struct:13: 
+  s6 read struct:10: linear 
+  s7 read struct:10: linear 
+  s8 read struct:11: 
+  s9 read struct:13: 
+  s10 read struct:10: linear 
+  s11 read struct:10: linear 
+  s12 local struct:14: 
+  s13 local struct:15: 
+  s14 local str 
+  s15 local struct:36: 
+  s16 local scalar 
+  s17 local str 
+  s18 local struct:58: 
+  s19 local struct:64: 
+  s20 local struct:76: 
+  s21 local struct:78: 
+  s22 temp slice view 
+  s23 local scalar 
+  s24 local scalar 
+  s25 local scalar 
+  s26 local struct:77: 
+  s27 local struct:78: 
+  s28 local struct:61: 
+  s29 local enum:60: 
+  s30 local other 
+  s31 temp struct:15: 
+  s32 temp other 
+  s33 temp other 
+  s34 temp other 
+  s35 temp enum:88: 
+  s36 temp other 
+  s37 temp other 
+  s38 temp other 
+  s39 temp str 
+  s40 temp str 
+  s41 temp closure view 
+  s42 temp str 
+  s43 temp str 
+  s44 temp str 
+  s45 temp closure view 
+  s46 temp other 
+  s47 temp struct:89: 
+  b0.0 expr=2 r119 mixed:mixed.Blog.compile#c51f7d20(s1/0)
+  b1.1 expr=2 s31=r1
+  b2.1 expr=2 s12=r2
+  b4.3 expr=5 s39=r4
+  b4.4 expr=5 s40=r5
+  b4.5 expr=5 r6 graphql:graphql.Response.error#dd98b30e(r3,s39/0,s40/0)
+  b5.1 expr=1 s13=r7
+  b5.2 expr=11 r9=s13/1
+  b5.3 expr=14 r11=s13/1
+  b5.4 expr=16 r8 closure mixed:mixed.execute#92e3de14()
+  b5.5 expr=10 s41=r8
+  b5.6 expr=10 r12 graphql:graphql.start#c3d27592(s13/1,s0/0,s13/1,s41/0)
+  b5.7 expr=10 s15=r12
+  b5.10 expr=22 s42=r14
+  b5.11 expr=22 r15 mixed:mixed.Blog.op_index#08cdfc0e(s42/0)
+  b5.16 expr=26 s43=r18
+  b5.17 expr=26 r19 mixed:mixed.Blog.op_index#08cdfc0e(s43/0)
+  b5.23 expr=30 s44=r23
+  b5.24 expr=30 r24 mixed:mixed.Blog.op_index#08cdfc0e(s44/0)
+  b5.28 expr=18 s16=r26
+  b5.30 expr=36 r28=s16/0
+  b5.31 expr=33 r29 graphql:graphql.set_word#8afd639c(mut s15/0,r27,r28)
+  b5.32 expr=41 r30 closure mixed:mixed.execute#6230b197()
+  b5.33 expr=39 s45=r30
+  b5.34 expr=39 r32 graphql:graphql.uses_reads#1aad1f42(s15/0,s45/0)
+  b6.1 expr=46 s32=r37
+  b7.1 expr=43 r36 mixed:mixed.Blog.Compiled.execute#19623234(s13/0,s0/0,s3/0,s4/0,s5/0,s6/0,s7/0)
+  b9.2 expr=52 r39 mixed:mixed.stride#815c8ff4()
+  b9.3 expr=49 r42 graphql:graphql.prepare_work#c0976638(take r40,s1/0,r39)
+  b9.5 expr=53 s46=r121
+  b9.9 expr=48 s18=r44
+  b9.10 expr=56 r46 graphql:graphql.internal.read_limits#4e196be7(s1/0)
+  b9.11 expr=55 s47=r46
+  b9.12 expr=55 r47 mixed:mixed.open_group#f0aef191(s47/0)
+  b9.13 expr=55 s19=r47
+  b10.0 expr=62 r48=s18/1
+  b10.1 expr=61 r49 graphql:graphql.next_tree#74945a7c(mut s18/1)
+  b11.1 expr=123 s38=r105
+  b14.0 expr=67 r51 mixed:mixed.Blog.next_jobs#fa8c367a(mut s18/0)
+  b14.1 expr=67 s20=r51
+  b14.2 expr=71 r53 std:std.Vec.is_empty#78cd6631(s20/0)
+  b15.1 expr=75 s33=r55
+  b16.1 expr=73 s37=r54
+  b18.1 expr=78 r57 std:std.Vec.new#caf9a844()
+  b18.2 expr=78 s21=r57
+  b18.3 expr=80 r58=s20/1
+  b18.6 expr=80 r61=s20/1
+  b18.8 expr=80 s22=r62
+  b18.9 expr=80 s24=r59
+  b18.11 expr=80 s23=r63
+  b19.0 expr=80 r64=s23/0
+  b19.1 expr=80 r65=s24/0
+  b20.1 expr=80 r68=s23/0
+  b20.3 expr=80 s25=r69
+  b20.4 expr=80 r71=s23/0
+  b20.5 expr=81 r72=s22/1
+  b20.6 expr=81 s26=r72
+  b21.1 expr=80 s34=r76
+  b22.0 expr=80 r70=s25/0
+  b22.1 expr=80 s23=r70
+  b24.2 expr=79 s27=r78
+  b24.3 expr=91 r79=s18/1
+  b24.4 expr=90 r80 graphql:graphql.take_budget#e70b46d2(mut s18/1)
+  b24.5 expr=87 s19=r80
+  b24.7 expr=96 r120 mixed:mixed.run_wave#af7fdbb4(mut s19/0,s18/0,s20/0,mut s27/0,s2/0,s3/0,s4/0,s5/0,s6/0,s7/0,s8/0,s9/0,s10/0,s11/0)
+  b25.2 expr=95 s35=r87
+  b26.1 expr=96 s28=r86
+  b27.0 expr=95 r88=s28/0
+  b27.2 expr=95 s35=r89
+  b28.1 expr=94 r91 std:std.Result.err#ea304bfe(take r90)
+  b28.2 expr=94 s29=r91
+  b28.3 expr=105 r92=s19/1
+  b28.4 expr=102 r93 graphql:graphql.return_budget#f1bb13a7(mut s18/1,r92)
+  b28.5 expr=108 r95 std:std.Option.is_some#22185ebd(s29/0)
+  b28.6 expr=108 s30=r95
+  b28.8 expr=114 r97=s13/1
+  b28.9 expr=116 r98=s29/0
+  b28.10 expr=111 r99 mixed:mixed.Blog.commit_jobs#46f02728(mut s18/0,take r96,s13/1,take r98)
+  b28.11 expr=118 r100=s30/0
+  b29.1 expr=121 s36=r102
+  b30.1 expr=119 s37=r101
+  b34.1 expr=126 r107=s18/2
+  b34.2 expr=125 r108 graphql:graphql.finish_frame#cb98d5c0(s18/2)
+fn mixed:mixed.Audit.Here#a7868dcc arena=false ownership=true blocks=22 params=1
+  s0 read struct:7: linear 
+  s1 local struct:1: 
+  s2 temp view view 
+  s3 local view view 
+  s4 local other 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local struct:13: 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local struct:1: 
+  s13 temp struct:1: 
+  s14 temp scalar 
+  s15 temp struct:1: 
+  s16 temp view view 
+  b0.1 expr=65 s2=r1
+  b2.1 expr=65 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=65 r7=s2/0
+  b2.3 expr=65 s16=r7
+  b2.4 expr=65 r8=s16/2
+  b2.7 expr=65 s3=r10
+  b2.8 expr=65 r11=s3/0
+  b2.9 expr=65 r12 std:std.sync.mutex_addrs_id#cded7758(s3/2)
+  b2.11 expr=65 s4=r12
+  b2.12 expr=65 r48=s4/1
+  b2.13 expr=65 s5=r48
+  b2.14 expr=65 r49=s4/1
+  b2.15 expr=65 s6=r49
+  b2.16 expr=65 r50=s4/1
+  b2.17 expr=65 s7=r50
+  b2.18 expr=65 r51=s4/1
+  b2.19 expr=65 s8=r51
+  b3.0 expr=65 r14=s5/0
+  b3.1 expr=65 r15=s6/0
+  b3.2 expr=65 r16=s8/0
+  b3.4 expr=65 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=65 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=65 s9=r23
+  b3.7 expr=65 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=65 s10=r24
+  b3.10 expr=65 r26=s10/0
+  b4.1 expr=65 s14=r34
+  b5.1 expr=65 r30=s5/0
+  b5.2 expr=65 r31=s6/0
+  b5.3 expr=65 r32=s10/0
+  b5.4 expr=65 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=65 s14=r33
+  b7.1 expr=65 s11=r35
+  b7.2 expr=65 r39=s7/0
+  b7.4 expr=65 s12=r40
+  b9.0 expr=65 UnwindBegin
+  b11.0 expr=65 UnwindBegin
+  b13.0 expr=65 UnwindBegin
+  b14.0 expr=65 s13=r46
+  b15.0 expr=65 r62=s7/0
+  b16.0 expr=65 UnwindEnd
+  b17.0 expr=65 r75=s11/0
+  b17.1 expr=65 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=65 UnwindEnd
+  b19.0 expr=65 r91=s5/0
+  b19.1 expr=65 r92=s6/0
+  b19.2 expr=65 r93=s8/0
+  b19.3 expr=65 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=65 UnwindEnd
+  b21.0 expr=68 r99=s12/0
+  b21.1 expr=65 s15=r99
+fn mixed:mixed.balanced#e5d34aab arena=false ownership=true blocks=43 params=1
+  s0 read struct:1: 
+  s1 local struct:6: 
+  s2 local struct:6: 
+  s3 local scalar 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 temp str 
+  s11 local str 
+  s12 local str 
+  s13 local str 
+  s14 local str 
+  s15 temp other 
+  s16 temp other 
+  s17 temp other 
+  s18 temp other 
+  s19 temp other 
+  s20 temp other 
+  s21 temp other 
+  s22 temp other 
+  s23 temp str 
+  s24 temp str 
+  s25 temp str 
+  s26 temp str 
+  s27 temp str 
+  s28 temp str 
+  s29 temp str 
+  b0.0 expr=2 r0 std:std.Set.new#2e628cb1()
+  b0.1 expr=2 s1=r0
+  b0.3 expr=1 s2=r1
+  b0.5 expr=6 s23=r2
+  b0.6 expr=6 r4 mixed:mixed.count#c296072d(s0/0,s23/0)
+  b0.9 expr=9 s24=r5
+  b0.10 expr=9 r7 mixed:mixed.count#c296072d(s0/0,s24/0)
+  b0.13 expr=5 s3=r8
+  b0.15 expr=17 s25=r9
+  b0.16 expr=17 r11 mixed:mixed.count#c296072d(s0/0,s25/0)
+  b0.18 expr=20 r12=s3/0
+  b1.1 expr=33 s16=r28
+  b2.1 expr=14 s15=r25
+  b4.1 expr=22 s26=r14
+  b4.2 expr=22 r16 mixed:mixed.count#c296072d(s0/0,s26/0)
+  b4.4 expr=25 r17=s3/0
+  b6.1 expr=27 s27=r19
+  b6.2 expr=27 r21 mixed:mixed.count#c296072d(s0/0,s27/0)
+  b6.4 expr=30 r22=s3/0
+  b8.1 expr=14 s15=r24
+  b12.1 expr=36 r30=s0/1
+  b12.3 expr=36 s4=r31
+  b12.5 expr=35 s5=r32
+  b12.6 expr=35 r33=s5/0
+  b12.7 expr=34 s6=r33
+  b13.0 expr=34 r34=s6/0
+  b13.1 expr=34 r35=s4/0
+  b14.1 expr=34 r38=s6/0
+  b14.3 expr=34 s7=r39
+  b14.4 expr=34 r41=s6/0
+  b14.5 expr=34 s9=r41
+  b14.6 expr=34 r98=s9/0
+  b14.7 expr=34 s8=r98
+  b15.1 expr=34 s22=r99
+  b16.0 expr=34 r40=s7/0
+  b16.1 expr=34 s6=r40
+  b17.0 expr=39 r42=s0/1
+  b17.1 expr=41 r43=s8/0
+  b17.2 expr=39 r44=s0/2
+  b17.3 expr=39 s10=r44
+  b17.5 expr=43 s28=r45
+  b17.6 expr=43 r47 std:std.text.starts_with#4350697e(s10/0,s28/0)
+  b18.1 expr=60 s29=r59
+  b18.2 expr=60 r61 std:std.text.starts_with#4350697e(s10/0,s29/0)
+  b19.0 expr=52 r51=s10/0
+  b19.2 expr=55 r49=s10/0
+  b19.5 expr=51 s11=r52
+  b19.6 expr=50 r53=s11/0
+  b19.7 expr=48 r54 std:std.Set.insert#6e321f24(mut s2/0,take r53)
+  b21.1 expr=58 s17=r57
+  b24.1 expr=46 s21=r58
+  b25.1 expr=99 s20=r94
+  b26.0 expr=66 r65=s10/0
+  b26.2 expr=69 r63=s10/0
+  b26.5 expr=65 s12=r66
+  b26.6 expr=64 r67=s12/0
+  b26.7 expr=64 s13=r67
+  b26.9 expr=75 r69=s8/0
+  b26.11 expr=77 r71=s0/1
+  b28.1 expr=98 s19=r92
+  b29.1 expr=71 s18=r89
+  b31.1 expr=83 r75=s8/0
+  b31.4 expr=86 s14=r77
+  b31.5 expr=88 r80 std:std.Show_for_str#393b2e2c(s13/0,mut s14/0)
+  b31.6 expr=91 r81=s14/0
+  b31.7 expr=80 r82=s0/1
+  b31.8 expr=80 r83=s0/2
+  b33.0 expr=93 r86 std:std.Set.remove#843dc34e(mut s2/0,s13/0)
+  b35.1 expr=71 s18=r88
+  b39.1 expr=70 s20=r93
+  b40.1 expr=59 s21=r95
+  b42.1 expr=100 r102 std:std.Set.is_empty#c410f719(s2/0)
+fn mixed:mixed.count#c296072d arena=false ownership=true blocks=11 params=2
+  s0 read struct:1: 
+  s1 read str 
+  s2 local scalar 
+  s3 temp struct:1: 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 temp str 
+  s8 temp str 
+  s9 temp other 
+  s10 temp other 
+  b0.1 expr=1 s2=r0
+  b0.2 expr=4 r1=s0/0
+  b0.3 expr=4 s3=r1
+  b0.4 expr=3 r2=s3/1
+  b0.6 expr=3 s5=r3
+  b0.8 expr=3 s4=r4
+  b1.0 expr=3 r5=s4/0
+  b1.1 expr=3 r6=s5/0
+  b2.1 expr=3 r9=s4/0
+  b2.3 expr=3 s6=r10
+  b2.4 expr=3 r12=s3/1
+  b2.5 expr=3 r13=s4/0
+  b2.6 expr=3 r14=s3/2
+  b2.7 expr=3 s8=r14
+  b2.8 expr=3 r25=s8/0
+  b2.9 expr=3 s7=r25
+  b3.1 expr=3 s10=r26
+  b4.0 expr=3 r11=s6/0
+  b4.1 expr=3 s4=r11
+  b5.0 expr=6 r17 std:std.text.starts_with#4350697e(s7/0,s1/0)
+  b6.1 expr=14 s9=r22
+  b7.1 expr=12 r19=s2/0
+  b7.3 expr=9 s2=r20
+  b7.5 expr=9 s9=r21
+  b10.1 expr=15 r28=s2/0
+fn mixed:mixed.check_report#387446d8 arena=false ownership=true blocks=157 params=5
+  s0 val scalar 
+  s1 read struct:1: linear 
+  s2 read struct:2: 
+  s3 read struct:1: linear 
+  s4 read struct:1: linear 
+  s5 local struct:4: 
+  s6 local scalar 
+  s7 local struct:11: 
+  s8 local enum:12: 
+  s9 local enum:14: 
+  s10 local struct:20: 
+  s11 local str 
+  s12 local scalar 
+  s13 local scalar 
+  s14 temp enum:14: 
+  s15 local str 
+  s16 local str 
+  s17 local str 
+  s18 local struct:22: 
+  s19 local enum:14: 
+  s20 local struct:15: 
+  s21 local scalar 
+  s22 local scalar 
+  s23 local scalar 
+  s24 local scalar 
+  s25 local scalar 
+  s26 local scalar 
+  s27 local scalar 
+  s28 local scalar 
+  s29 local scalar 
+  s30 local scalar 
+  s31 local scalar 
+  s32 local scalar 
+  s33 local scalar 
+  s34 local enum:19: 
+  s35 local struct:18: 
+  s36 temp scalar 
+  s37 temp struct:11: 
+  s38 temp enum:14: 
+  s39 temp other 
+  s40 temp str 
+  s41 temp other 
+  s42 temp scalar 
+  s43 temp other 
+  s44 temp scalar 
+  s45 temp other 
+  s46 temp scalar 
+  s47 temp other 
+  s48 temp other 
+  s49 temp other 
+  s50 temp other 
+  s51 temp other 
+  s52 temp other 
+  s53 temp other 
+  s54 temp other 
+  s55 temp scalar 
+  s56 temp other 
+  s57 temp str 
+  s58 temp other 
+  s59 temp other 
+  s60 temp struct:18: 
+  s61 temp other 
+  s62 temp other 
+  s63 temp str 
+  s64 temp str 
+  s65 temp str 
+  s66 temp slice view 
+  s67 temp enum:14: 
+  s68 temp enum:14: 
+  s69 temp enum:14: 
+  s70 temp enum:17: 
+  s71 temp enum:17: 
+  s72 temp struct:18: 
+  s73 temp struct:20: 
+  b0.1 expr=4 r1=s0/0
+  b1.1 expr=7 s36=r4
+  b2.1 expr=6 s36=r3
+  b4.1 expr=1 r6 mixed:mixed.sample#43ceed10(r5)
+  b4.2 expr=1 s5=r6
+  b4.3 expr=10 r7=s0/0
+  b4.4 expr=10 s6=r7
+  b4.5 expr=9 r28=s6/0
+  b5.5 expr=11 s37=r12
+  b6.5 expr=15 s37=r17
+  b7.5 expr=17 s37=r22
+  b8.5 expr=19 s37=r27
+  b13.1 expr=9 s7=r29
+  b13.2 expr=22 r320 mixed:mixed.report#f22aea89(s5/0,s7/0,s1/0,s2/0,s3/0,s4/0)
+  b14.2 expr=21 s38=r34
+  b15.1 expr=22 s8=r33
+  b16.0 expr=21 r35=s8/0
+  b16.2 expr=21 s38=r36
+  b17.1 expr=21 s9=r37
+  b17.2 expr=26 r38 mixed:mixed.Audit.Here#a7868dcc(s1/0)
+  b17.3 expr=26 s10=r38
+  b17.4 expr=32 r39=s10/1
+  b17.5 expr=31 r40 mixed:mixed.balanced#e5d34aab(s10/1)
+  b18.1 expr=36 s39=r43
+  b21.1 expr=39 r46=s10/1
+  b21.3 expr=38 s63=r45
+  b21.4 expr=38 r47 std:std.text.join#31c9d5c5(s10/1,s63/0)
+  b21.6 expr=38 s11=r47
+  b21.7 expr=44 r49=s10/1
+  b21.9 expr=43 s64=r48
+  b21.10 expr=43 r50 mixed:mixed.count#c296072d(s10/1,s64/0)
+  b21.12 expr=43 s12=r50
+  b21.13 expr=49 r52=s10/1
+  b21.15 expr=48 s65=r51
+  b21.16 expr=48 r53 mixed:mixed.count#c296072d(s10/1,s65/0)
+  b21.18 expr=48 s13=r53
+  b21.19 expr=54 r54=s9/0
+  b21.20 expr=54 s14=r54
+  b21.21 expr=53 r60=s14/0
+  b22.1 expr=55 s40=r55
+  b23.1 expr=56 s40=r56
+  b24.1 expr=57 s40=r57
+  b25.1 expr=58 s40=r58
+  b26.1 expr=59 s40=r59
+  b28.0 expr=53 r61=s14/1
+  b31.0 expr=53 r62=s14/2
+  b36.1 expr=53 s15=r63
+  b36.3 expr=65 s16=r64
+  b36.4 expr=68 r65=s0/0
+  b36.5 expr=67 r67 std:std.Show_for_u64#0c737556(r65,mut s16/0)
+  b36.9 expr=73 r72 std:std.Show_for_str#393b2e2c(s15/0,mut s16/0)
+  b36.14 expr=80 r75=s12/0
+  b36.15 expr=79 r77 std:std.Show_for_u64#0c737556(r75,mut s16/0)
+  b36.19 expr=86 r80=s13/0
+  b36.20 expr=85 r82 std:std.Show_for_u64#0c737556(r80,mut s16/0)
+  b36.24 expr=91 r87 std:std.Show_for_str#393b2e2c(s11/0,mut s16/0)
+  b36.29 expr=66 s17=r90
+  b36.30 expr=64 r91=s17/0
+  b36.34 expr=62 s66=r92
+  b36.35 expr=62 r321 std:std.sys.SystemStdio#6e445238(s66/0)
+  b37.2 expr=62 s41=r93
+  b38.6 expr=62 s18=r94
+  b41.2 expr=102 r98=s0/0
+  b42.1 expr=121 s43=r113
+  b43.5 expr=108 s67=r102
+  b43.6 expr=108 r104 std:std.Eq_for_Result#4eefd2e5(s9/0,s67/0)
+  b45.1 expr=120 s42=r111
+  b46.0 expr=114 r105=s10/1
+  b46.1 expr=113 r106 std:std.Vec.is_empty#a76b84a3(s10/1)
+  b48.1 expr=117 r108=s13/0
+  b50.1 expr=119 s42=r110
+  b53.2 expr=124 r116=s0/0
+  b54.1 expr=143 s45=r131
+  b55.5 expr=130 s68=r120
+  b55.6 expr=130 r122 std:std.Eq_for_Result#4eefd2e5(s9/0,s68/0)
+  b57.1 expr=142 s44=r129
+  b58.0 expr=136 r123=s10/1
+  b58.1 expr=135 r124 std:std.Vec.is_empty#a76b84a3(s10/1)
+  b60.1 expr=139 r126=s12/0
+  b62.1 expr=141 s44=r128
+  b65.2 expr=146 r134=s0/0
+  b66.1 expr=164 s47=r149
+  b67.4 expr=152 s69=r137
+  b67.5 expr=152 r139 std:std.Eq_for_Result#4eefd2e5(s9/0,s69/0)
+  b69.1 expr=163 s46=r147
+  b70.1 expr=157 r141=s11/0
+  b72.1 expr=160 r144=s13/0
+  b74.1 expr=162 s46=r146
+  b77.2 expr=166 s19=r151
+  b79.0 expr=172 r153=s20/1
+  b79.2 expr=174 r155=s5/1
+  b80.1 expr=178 s48=r159
+  b83.1 expr=181 r161=s5/1
+  b83.3 expr=181 s21=r162
+  b83.5 expr=180 s22=r163
+  b83.6 expr=180 r164=s22/0
+  b83.7 expr=179 s23=r164
+  b84.0 expr=179 r165=s23/0
+  b84.1 expr=179 r166=s21/0
+  b85.1 expr=179 r169=s23/0
+  b85.3 expr=179 s24=r170
+  b85.4 expr=179 r172=s23/0
+  b85.5 expr=179 s26=r172
+  b85.6 expr=179 r227=s26/0
+  b85.7 expr=179 s25=r227
+  b86.3 expr=179 s54=r228
+  b87.0 expr=179 r171=s24/0
+  b87.1 expr=179 s23=r171
+  b88.0 expr=189 r173=s25/0
+  b88.2 expr=194 r175=s25/0
+  b89.1 expr=197 s49=r179
+  b92.1 expr=203 r181=s25/0
+  b92.3 expr=200 s27=r182
+  b92.5 expr=199 s28=r183
+  b92.6 expr=199 r184=s28/0
+  b92.7 expr=198 s29=r184
+  b93.0 expr=198 r185=s29/0
+  b93.1 expr=198 r186=s27/0
+  b94.1 expr=198 r189=s29/0
+  b94.3 expr=198 s30=r190
+  b94.4 expr=198 r192=s29/0
+  b94.5 expr=198 s32=r192
+  b94.6 expr=198 r223=s32/0
+  b94.7 expr=198 s31=r223
+  b95.1 expr=198 s53=r224
+  b96.0 expr=198 r191=s30/0
+  b96.1 expr=198 s29=r191
+  b97.0 expr=209 r193=s25/0
+  b97.1 expr=209 r194=s5/4
+  b97.2 expr=210 r195=s31/0
+  b97.4 expr=205 s33=r196
+  b97.6 expr=213 r198=s33/0
+  b98.0 expr=236 r210=s33/0
+  b98.1 expr=235 r211 mixed:mixed.named#dd222629(r210)
+  b98.3 expr=232 r213=s25/0
+  b98.4 expr=233 r214=s31/0
+  b98.5 expr=233 r215=s20/4
+  b98.6 expr=228 s71=r212
+  b98.7 expr=228 r216 std:std.Eq_for_Result#256e4641(s20/4,s71/0)
+  b99.2 expr=220 r202=s25/0
+  b99.3 expr=221 r203=s31/0
+  b99.4 expr=221 r204=s20/4
+  b99.5 expr=216 s70=r201
+  b99.6 expr=216 r205 std:std.Eq_for_Result#256e4641(s20/4,s70/0)
+  b101.1 expr=226 s50=r208
+  b104.1 expr=215 s52=r209
+  b105.1 expr=239 s51=r219
+  b108.1 expr=227 s52=r220
+  b111.2 expr=242 r231=s0/0
+  b112.1 expr=261 s56=r246
+  b113.1 expr=249 r233=s10/2
+  b115.1 expr=260 s55=r244
+  b116.1 expr=254 r238=s12/0
+  b118.1 expr=257 r241=s13/0
+  b120.1 expr=259 s55=r243
+  b123.2 expr=266 r249=s12/0
+  b124.1 expr=281 s59=r266
+  b125.1 expr=263 s58=r263
+  b127.1 expr=269 r252=s13/0
+  b129.1 expr=275 r255=s0/0
+  b130.1 expr=278 s57=r258
+  b131.1 expr=277 s57=r257
+  b133.1 expr=272 r260=s11/0
+  b135.1 expr=263 s58=r262
+  b139.2 expr=284 r322 mixed:mixed.Users.Policy#5a36eb64(r268,s2/0,s3/0,s4/0)
+  b140.1 expr=284 s60=r269
+  b141.2 expr=284 s34=r270
+  b144.1 expr=283 s35=r272
+  b144.3 expr=294 r274 mixed:mixed.named#dd222629(r273)
+  b144.4 expr=292 s72=r274
+  b144.5 expr=292 r276 mixed:mixed.Eq_for_User#72a5de1e(s35/0,s72/0)
+  b145.1 expr=308 s62=r289
+  b146.1 expr=291 s61=r286
+  b148.0 expr=299 r278 mixed:mixed.Audit.Here#a7868dcc(s1/0)
+  b148.1 expr=297 s73=r278
+  b148.4 expr=302 r280=s10/2
+  b150.1 expr=291 s61=r285
+  b155.1 expr=165 s20=r323
+fn mixed:mixed.execute#e2e41c5f arena=false ownership=true blocks=35 params=10
+  s0 read struct:4: 
+  s1 read struct:9: 
+  s2 read struct:10: linear 
+  s3 read struct:10: linear 
+  s4 read struct:11: 
+  s5 read struct:10: linear 
+  s6 read struct:10: linear 
+  s7 read struct:11: 
+  s8 read struct:10: linear 
+  s9 read struct:10: linear 
+  s10 local struct:13: 
+  s11 local struct:14: 
+  s12 local str 
+  s13 local struct:35: 
+  s14 local scalar 
+  s15 local str 
+  s16 local struct:57: 
+  s17 local struct:63: 
+  s18 local struct:75: 
+  s19 local struct:77: 
+  s20 temp slice view 
+  s21 local scalar 
+  s22 local scalar 
+  s23 local scalar 
+  s24 local struct:76: 
+  s25 local struct:77: 
+  s26 local struct:60: 
+  s27 local enum:59: 
+  s28 local other 
+  s29 temp struct:14: 
+  s30 temp other 
+  s31 temp other 
+  s32 temp other 
+  s33 temp enum:87: 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp str 
+  s38 temp str 
+  s39 temp closure view 
+  s40 temp str 
+  s41 temp str 
+  s42 temp str 
+  s43 temp closure view 
+  s44 temp other 
+  s45 temp struct:88: 
+  b0.0 expr=2 r119 mixed:mixed.Blog.compile#c51f7d20(s1/0)
+  b1.1 expr=2 s29=r1
+  b2.1 expr=2 s10=r2
+  b4.3 expr=5 s37=r4
+  b4.4 expr=5 s38=r5
+  b4.5 expr=5 r6 graphql:graphql.Response.error#dd98b30e(r3,s37/0,s38/0)
+  b5.1 expr=1 s11=r7
+  b5.2 expr=11 r9=s11/1
+  b5.3 expr=14 r11=s11/1
+  b5.4 expr=16 r8 closure mixed:mixed.execute#6cec94ad()
+  b5.5 expr=10 s39=r8
+  b5.6 expr=10 r12 graphql:graphql.start#c3d27592(s11/1,s0/0,s11/1,s39/0)
+  b5.7 expr=10 s13=r12
+  b5.10 expr=22 s40=r14
+  b5.11 expr=22 r15 mixed:mixed.Blog.op_index#08cdfc0e(s40/0)
+  b5.16 expr=26 s41=r18
+  b5.17 expr=26 r19 mixed:mixed.Blog.op_index#08cdfc0e(s41/0)
+  b5.23 expr=30 s42=r23
+  b5.24 expr=30 r24 mixed:mixed.Blog.op_index#08cdfc0e(s42/0)
+  b5.28 expr=18 s14=r26
+  b5.30 expr=36 r28=s14/0
+  b5.31 expr=33 r29 graphql:graphql.set_word#8afd639c(mut s13/0,r27,r28)
+  b5.32 expr=41 r30 closure mixed:mixed.execute#75011401()
+  b5.33 expr=39 s43=r30
+  b5.34 expr=39 r32 graphql:graphql.uses_reads#1aad1f42(s13/0,s43/0)
+  b6.1 expr=46 s30=r37
+  b7.1 expr=43 r36 mixed:mixed.Blog.Compiled.execute#2d3629b1(s11/0,s0/0,s3/0,s4/0,s5/0,s6/0)
+  b9.2 expr=52 r39 mixed:mixed.stride#815c8ff4()
+  b9.3 expr=49 r42 graphql:graphql.prepare_work#c0976638(take r40,s1/0,r39)
+  b9.5 expr=53 s44=r121
+  b9.9 expr=48 s16=r44
+  b9.10 expr=56 r46 graphql:graphql.internal.read_limits#4e196be7(s1/0)
+  b9.11 expr=55 s45=r46
+  b9.12 expr=55 r47 mixed:mixed.open_group#f0aef191(s45/0)
+  b9.13 expr=55 s17=r47
+  b10.0 expr=62 r48=s16/1
+  b10.1 expr=61 r49 graphql:graphql.next_tree#74945a7c(mut s16/1)
+  b11.1 expr=123 s36=r105
+  b14.0 expr=67 r51 mixed:mixed.Blog.next_jobs#fa8c367a(mut s16/0)
+  b14.1 expr=67 s18=r51
+  b14.2 expr=71 r53 std:std.Vec.is_empty#78cd6631(s18/0)
+  b15.1 expr=75 s31=r55
+  b16.1 expr=73 s35=r54
+  b18.1 expr=78 r57 std:std.Vec.new#caf9a844()
+  b18.2 expr=78 s19=r57
+  b18.3 expr=80 r58=s18/1
+  b18.6 expr=80 r61=s18/1
+  b18.8 expr=80 s20=r62
+  b18.9 expr=80 s22=r59
+  b18.11 expr=80 s21=r63
+  b19.0 expr=80 r64=s21/0
+  b19.1 expr=80 r65=s22/0
+  b20.1 expr=80 r68=s21/0
+  b20.3 expr=80 s23=r69
+  b20.4 expr=80 r71=s21/0
+  b20.5 expr=81 r72=s20/1
+  b20.6 expr=81 s24=r72
+  b21.1 expr=80 s32=r76
+  b22.0 expr=80 r70=s23/0
+  b22.1 expr=80 s21=r70
+  b24.2 expr=79 s25=r78
+  b24.3 expr=91 r79=s16/1
+  b24.4 expr=90 r80 graphql:graphql.take_budget#e70b46d2(mut s16/1)
+  b24.5 expr=87 s17=r80
+  b24.7 expr=96 r120 mixed:mixed.run_wave#dffe80d3(mut s17/0,s16/0,s18/0,mut s25/0,s2/0,s3/0,s4/0,s5/0,s6/0,s7/0,s8/0,s9/0)
+  b25.2 expr=95 s33=r87
+  b26.1 expr=96 s26=r86
+  b27.0 expr=95 r88=s26/0
+  b27.2 expr=95 s33=r89
+  b28.1 expr=94 r91 std:std.Result.err#ea304bfe(take r90)
+  b28.2 expr=94 s27=r91
+  b28.3 expr=105 r92=s17/1
+  b28.4 expr=102 r93 graphql:graphql.return_budget#f1bb13a7(mut s16/1,r92)
+  b28.5 expr=108 r95 std:std.Option.is_some#22185ebd(s27/0)
+  b28.6 expr=108 s28=r95
+  b28.8 expr=114 r97=s11/1
+  b28.9 expr=116 r98=s27/0
+  b28.10 expr=111 r99 mixed:mixed.Blog.commit_jobs#46f02728(mut s16/0,take r96,s11/1,take r98)
+  b28.11 expr=118 r100=s28/0
+  b29.1 expr=121 s34=r102
+  b30.1 expr=119 s35=r101
+  b34.1 expr=126 r107=s16/2
+  b34.2 expr=125 r108 graphql:graphql.finish_frame#cb98d5c0(s16/2)
+fn std:std.rt.fibers_active#0e2160cc arena=false ownership=true blocks=5 params=0
+  s0 local scalar 
+  s1 temp other 
+  s2 temp closure view 
+  b1.1 expr=7 s1=r4
+  b4.1 expr=11 r6 closure std:std.rt.fibers_active#7d25fbd4()
+  b4.2 expr=9 s2=r6
+  b4.3 expr=9 r7 std:std.tasks.fiber_spawn#8a2ef096(s2/0)
+  b4.4 expr=9 s0=r7
+  b4.5 expr=14 r8=s0/0
+  b4.6 expr=13 r9 std:std.tasks.fiber_join#d4f8ef59(r8)
+  b4.8 expr=16 r11=s0/0
+fn mixed:mixed.sample#43ceed10 arena=false ownership=true blocks=22 params=1
+  s0 val scalar 
+  s1 local scalar 
+  s2 local struct:7: 
+  s3 local scalar 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local struct:1: 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local scalar 
+  s16 temp other 
+  s17 temp other 
+  s18 temp struct:1: 
+  s19 temp other 
+  s20 temp other 
+  s21 temp other 
+  s22 temp other 
+  s23 temp other 
+  s24 temp other 
+  s25 temp other 
+  s26 temp other 
+  s27 temp other 
+  s28 temp other 
+  b0.0 expr=1 r0=s0/0
+  b0.1 expr=1 s1=r0
+  b0.2 expr=0 r105=s1/0
+  b1.2 expr=7 r3 std:std.Vec.new#4c4019f2()
+  b1.3 expr=7 s2=r3
+  b1.5 expr=10 s3=r4
+  b1.7 expr=11 s4=r5
+  b1.8 expr=10 r6=s3/0
+  b1.9 expr=9 s5=r6
+  b2.0 expr=9 r7=s5/0
+  b2.1 expr=9 r8=s4/0
+  b3.1 expr=9 r11=s5/0
+  b3.3 expr=9 s6=r12
+  b3.4 expr=9 r14=s5/0
+  b3.5 expr=9 s8=r14
+  b3.6 expr=9 r18=s8/0
+  b3.7 expr=9 s7=r18
+  b4.1 expr=9 s16=r19
+  b5.0 expr=9 r13=s6/0
+  b5.1 expr=9 s5=r13
+  b6.0 expr=14 r15=s7/0
+  b7.2 expr=3 r22 mixed:mixed.post#94ec317f(r1,r2,take r21)
+  b7.4 expr=2 s19=r110
+  b7.8 expr=2 s18=r23
+  b8.5 expr=20 s20=r112
+  b8.10 expr=17 r29 mixed:mixed.post#94ec317f(r24,r25,take r28)
+  b8.17 expr=26 s21=r114
+  b8.23 expr=23 r36 mixed:mixed.post#94ec317f(r30,r31,take r35)
+  b8.27 expr=33 s22=r116
+  b8.30 expr=30 r40 mixed:mixed.post#94ec317f(r37,r38,take r39)
+  b8.32 expr=16 s23=r118
+  b8.38 expr=16 s18=r41
+  b9.0 expr=35 r42 std:std.Vec.new#683b29fe()
+  b9.1 expr=35 s9=r42
+  b9.3 expr=38 s10=r43
+  b9.5 expr=39 s11=r44
+  b9.6 expr=38 r45=s10/0
+  b9.7 expr=37 s12=r45
+  b10.0 expr=37 r46=s12/0
+  b10.1 expr=37 r47=s11/0
+  b11.1 expr=37 r50=s12/0
+  b11.3 expr=37 s13=r51
+  b11.4 expr=37 r53=s12/0
+  b11.5 expr=37 s15=r53
+  b11.6 expr=37 r82=s15/0
+  b11.7 expr=37 s14=r82
+  b12.1 expr=37 s17=r83
+  b13.0 expr=37 r52=s13/0
+  b13.1 expr=37 s12=r52
+  b14.0 expr=43 r78=s14/0
+  b14.2 expr=47 r55=s14/0
+  b14.7 expr=53 r60=s14/0
+  b14.12 expr=59 r65=s14/0
+  b14.20 expr=66 r73=s14/0
+  b14.25 expr=49 s24=r120
+  b14.32 expr=42 r79 mixed:mixed.post#94ec317f(r78,r58,take r77)
+  b15.2 expr=36 s18=r85
+  b16.7 expr=73 s25=r122
+  b16.14 expr=70 r93 mixed:mixed.post#94ec317f(r86,r87,take r92)
+  b16.20 expr=81 s26=r124
+  b16.25 expr=78 r99 mixed:mixed.post#94ec317f(r94,r95,take r98)
+  b16.29 expr=87 s27=r126
+  b16.32 expr=84 r103 mixed:mixed.post#94ec317f(r100,r101,take r102)
+  b16.34 expr=69 s28=r128
+  b16.40 expr=69 s18=r104
+fn mixed:mixed.report#1a442149 arena=false ownership=true blocks=63 params=7
+  s0 read struct:13: 
+  s1 read struct:16: 
+  s2 read struct:17: linear 
+  s3 read struct:18: 
+  s4 read struct:20: 
+  s5 read struct:17: linear 
+  s6 read struct:17: linear 
+  s7 local struct:21: 
+  s8 local struct:31: 
+  s9 local struct:31: 
+  s10 local struct:31: 
+  s11 local struct:2: 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local struct:32: 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local struct:31: 
+  s22 local struct:31: 
+  s23 local struct:31: 
+  s24 local struct:31: 
+  s25 local struct:31: 
+  s26 local struct:31: 
+  s27 local struct:32: 
+  s28 local scalar 
+  s29 local scalar 
+  s30 local scalar 
+  s31 local scalar 
+  s32 local struct:33: 
+  s33 local struct:33: 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp other 
+  s45 temp scalar 
+  s46 temp other 
+  s47 temp other 
+  s48 temp other 
+  s49 temp struct:32: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=5 s34=r2
+  b4.2 expr=8 r5=s1/1
+  b5.1 expr=14 s35=r9
+  b8.1 expr=16 r12 mixed:mixed.open_group#f0aef191(s1/0)
+  b8.2 expr=16 s7=r12
+  b8.4 expr=24 r14=s0/1
+  b8.6 expr=21 r145 mixed:mixed.reserve#d98dbba1(mut s7/0,r13,r15)
+  b9.1 expr=21 s36=r16
+  b10.2 expr=21 s8=r17
+  b11.1 expr=21 s9=r18
+  b12.0 expr=19 r20=s9/0
+  b12.1 expr=19 s10=r20
+  b13.0 expr=27 r19=s10/1
+  b14.1 expr=30 r23 std:std.Vec.is_empty#5004af6f(s0/0)
+  b15.1 expr=34 s37=r25
+  b16.2 expr=33 s46=r155
+  b18.2 expr=37 r28=s7/1
+  b19.1 expr=43 s38=r32
+  b22.2 expr=45 s47=r157
+  b22.5 expr=45 s11=r34
+  b22.7 expr=47 s12=r35
+  b23.0 expr=53 r36=s0/1
+  b23.2 expr=52 r38=s12/0
+  b24.1 expr=116 s43=r118
+  b25.0 expr=57 r44=s7/1
+  b25.1 expr=60 r40=s0/1
+  b25.3 expr=62 r42=s12/0
+  b27.0 expr=67 r53=s17/0
+  b27.1 expr=67 r54=s16/0
+  b28.1 expr=67 r57=s17/0
+  b28.3 expr=67 s18=r58
+  b28.4 expr=67 r60=s17/0
+  b28.5 expr=67 s20=r60
+  b28.6 expr=67 r78=s20/0
+  b28.7 expr=67 s19=r78
+  b29.1 expr=67 s40=r79
+  b30.0 expr=67 r59=s18/0
+  b30.1 expr=67 s17=r59
+  b31.0 expr=77 r63=s19/0
+  b31.1 expr=82 r61=s19/0
+  b31.3 expr=75 r149 mixed:mixed.reserve#d98dbba1(mut s7/0,r63,r62)
+  b32.1 expr=75 s39=r64
+  b33.4 expr=75 s21=r65
+  b34.1 expr=75 s22=r66
+  b35.0 expr=73 r68=s22/0
+  b35.1 expr=73 s23=r68
+  b36.0 expr=84 r67=s23/1
+  b37.3 expr=88 s48=r159
+  b37.6 expr=89 r72=s19/0
+  b37.7 expr=94 r73=s19/0
+  b37.8 expr=90 r74=s0/3
+  b38.1 expr=98 r151 mixed:mixed.children#dfcc0596(mut s7/0,mut s14/0,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b39.1 expr=98 s41=r82
+  b40.4 expr=98 s24=r83
+  b41.1 expr=98 s25=r84
+  b42.0 expr=96 r86=s25/0
+  b42.1 expr=96 s26=r86
+  b43.0 expr=102 r85=s26/1
+  b44.2 expr=105 s27=r88
+  b44.3 expr=104 r89=s27/1
+  b44.5 expr=104 s29=r90
+  b44.8 expr=105 s30=r92
+  b44.9 expr=104 s28=r91
+  b45.0 expr=104 r97=s28/0
+  b45.1 expr=104 r98=s29/0
+  b46.1 expr=104 r101=s28/0
+  b46.3 expr=104 s31=r102
+  b46.4 expr=104 r103=s27/1
+  b46.5 expr=104 r104=s28/0
+  b46.7 expr=104 r106=s31/0
+  b46.8 expr=104 s30=r106
+  b46.9 expr=104 s33=r105
+  b46.11 expr=104 s32=r111
+  b47.1 expr=104 s42=r112
+  b48.0 expr=104 r107=s31/0
+  b48.1 expr=104 s28=r107
+  b49.0 expr=108 r108=s32/1
+  b51.0 expr=104 UnwindBegin
+  b52.0 expr=113 r114=s12/0
+  b52.1 expr=114 r115=s13/0
+  b52.3 expr=110 s12=r116
+  b53.1 expr=119 r120 std:std.tasks.scope_cancelled#4c8b848f()
+  b54.1 expr=122 s44=r122
+  b58.1 expr=105 r126=s30/0
+  b58.2 expr=105 s49=r125
+  b59.0 expr=104 UnwindEnd
+  b60.0 expr=56 s45=r43
+  b61.0 expr=56 s45=r44
+  b62.1 expr=56 s13=r45
+  b62.2 expr=65 r46=s13/0
+  b62.3 expr=64 r47 std:std.Vec.with_capacity#1e26cd05(r46)
+  b62.4 expr=64 s14=r47
+  b62.5 expr=68 r48=s12/0
+  b62.6 expr=68 s15=r48
+  b62.7 expr=70 r49=s12/0
+  b62.8 expr=71 r50=s13/0
+  b62.10 expr=69 s16=r51
+  b62.11 expr=68 r52=s15/0
+  b62.12 expr=67 s17=r52
+fn mixed:mixed.named#dd222629 arena=false ownership=true blocks=1 params=1
+  s0 val scalar 
+  s1 local str 
+  b0.1 expr=2 s1=r0
+  b0.2 expr=5 r1=s0/0
+  b0.3 expr=4 r3 std:std.Show_for_u64#0c737556(r1,mut s1/0)
+fn mixed:mixed.Users.Policy#80262778 arena=false ownership=true blocks=31 params=5
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 read struct:8: 
+  s3 read struct:9: linear 
+  s4 read struct:9: linear 
+  s5 local str 
+  s6 local struct:10: 
+  s7 local str 
+  s8 local str 
+  s9 local str 
+  s10 local struct:2: 
+  s11 local str 
+  s12 temp other 
+  s13 temp str 
+  s14 temp str 
+  s15 temp str 
+  s16 temp str 
+  s17 temp str 
+  s18 temp str 
+  s19 temp str 
+  s20 temp str 
+  s21 temp str 
+  b0.1 expr=27 s5=r0
+  b0.2 expr=30 r1=s0/0
+  b0.3 expr=29 r3 std:std.Show_for_u64#0c737556(r1,mut s5/0)
+  b0.4 expr=32 r4=s5/0
+  b0.5 expr=24 s13=r4
+  b0.6 expr=24 r5 mixed:mixed.Audit.Here#be00c5ed(s13/0,s4/0)
+  b0.8 expr=24 s6=r5
+  b0.10 expr=59 s9=r20
+  b0.11 expr=62 r21=s0/0
+  b0.12 expr=61 r23 std:std.Show_for_u64#0c737556(r21,mut s9/0)
+  b0.13 expr=64 r24=s9/0
+  b0.14 expr=56 s14=r24
+  b0.15 expr=56 r25 mixed:mixed.Audit.Here#a5ccd48d(s14/0,s4/0)
+  b0.18 expr=67 r27=s0/0
+  b1.1 expr=71 s12=r30
+  b4.0 expr=69 UnwindBegin
+  b6.0 expr=69 UnwindBegin
+  b8.1 expr=76 r32=s0/0
+  b8.2 expr=74 r92 mixed:mixed.Users.Live#9e9fec83(r32,s1/0,s2/0,s3/0)
+  b9.1 expr=74 s10=r33
+  b9.3 expr=81 s11=r35
+  b9.4 expr=84 r36=s0/0
+  b9.5 expr=83 r38 std:std.Show_for_u64#0c737556(r36,mut s11/0)
+  b9.6 expr=86 r39=s11/0
+  b9.7 expr=78 s15=r39
+  b9.8 expr=78 r40 mixed:mixed.Audit.Here#a5ccd48d(s15/0,s4/0)
+  b11.0 expr=74 UnwindBegin
+  b13.0 expr=74 UnwindBegin
+  b15.0 expr=87 UnwindBegin
+  b17.0 expr=87 UnwindBegin
+  b19.1 expr=48 s8=r42
+  b19.2 expr=51 r43=s6/1
+  b19.3 expr=50 r45 std:std.Show_for_str#393b2e2c(s6/1,mut s8/0)
+  b19.4 expr=54 r46=s8/0
+  b19.5 expr=45 s16=r46
+  b19.6 expr=45 r47 mixed:mixed.Audit.Here#a5ccd48d(s16/0,s4/0)
+  b20.0 expr=69 UnwindEnd
+  b21.1 expr=48 s8=r50
+  b21.2 expr=51 r51=s6/1
+  b21.3 expr=50 r53 std:std.Show_for_str#393b2e2c(s6/1,mut s8/0)
+  b21.4 expr=54 r54=s8/0
+  b21.5 expr=45 s17=r54
+  b21.6 expr=45 r55 mixed:mixed.Audit.Here#a5ccd48d(s17/0,s4/0)
+  b22.0 expr=74 UnwindEnd
+  b23.1 expr=48 s8=r58
+  b23.2 expr=51 r59=s6/1
+  b23.3 expr=50 r61 std:std.Show_for_str#393b2e2c(s6/1,mut s8/0)
+  b23.4 expr=54 r62=s8/0
+  b23.5 expr=45 s18=r62
+  b23.6 expr=45 r63 mixed:mixed.Audit.Here#a5ccd48d(s18/0,s4/0)
+  b24.0 expr=87 UnwindEnd
+  b25.1 expr=37 s7=r66
+  b25.2 expr=40 r67=s6/1
+  b25.3 expr=39 r69 std:std.Show_for_str#393b2e2c(s6/1,mut s7/0)
+  b25.5 expr=43 r70=s7/0
+  b25.6 expr=34 s19=r70
+  b25.7 expr=34 r71 mixed:mixed.Audit.Here#a5ccd48d(s19/0,s4/0)
+  b26.0 expr=69 UnwindEnd
+  b27.1 expr=37 s7=r74
+  b27.2 expr=40 r75=s6/1
+  b27.3 expr=39 r77 std:std.Show_for_str#393b2e2c(s6/1,mut s7/0)
+  b27.5 expr=43 r78=s7/0
+  b27.6 expr=34 s20=r78
+  b27.7 expr=34 r79 mixed:mixed.Audit.Here#a5ccd48d(s20/0,s4/0)
+  b28.0 expr=74 UnwindEnd
+  b29.1 expr=37 s7=r82
+  b29.2 expr=40 r83=s6/1
+  b29.3 expr=39 r85 std:std.Show_for_str#393b2e2c(s6/1,mut s7/0)
+  b29.5 expr=43 r86=s7/0
+  b29.6 expr=34 s21=r86
+  b29.7 expr=34 r87 mixed:mixed.Audit.Here#a5ccd48d(s21/0,s4/0)
+  b30.0 expr=87 UnwindEnd
+fn mixed:mixed.Eq_for_User#72a5de1e arena=false ownership=true blocks=1 params=2
+  s0 read struct:1: 
+  s1 read struct:1: 
+  b0.0 expr=1 r0=s0/1
+  b0.1 expr=3 r1=s1/1
+  b0.2 expr=0 r2 std:std.Eq_for_str#3613aa5f(s0/1,s1/1)
+fn mixed:mixed.Blog.compile#c51f7d20 arena=false ownership=true blocks=3 params=1
+  s0 read struct:29: 
+  b0.0 expr=3 r4 mixed:mixed.Blog.schema#d20e0adb()
+  b1.1 expr=1 r2=s0/0
+fn mixed:mixed.Blog.op_index#08cdfc0e arena=false ownership=true blocks=17 params=1
+  s0 read str 
+  s1 temp str 
+  s2 temp scalar 
+  b0.0 expr=1 r0=s0/0
+  b0.1 expr=1 s1=r0
+  b0.2 expr=0 r7=s1/0
+  b6.1 expr=2 s2=r1
+  b7.1 expr=3 s2=r2
+  b8.1 expr=4 s2=r3
+  b9.1 expr=5 s2=r4
+  b10.1 expr=6 s2=r5
+fn mixed:mixed.Blog.Compiled.execute#19623234 arena=false ownership=true blocks=110 params=7
+  s0 read struct:4: 
+  s1 read struct:30: 
+  s2 read struct:31: linear 
+  s3 read struct:32: 
+  s4 read struct:34: 
+  s5 read struct:31: linear 
+  s6 read struct:31: linear 
+  s7 local str 
+  s8 local struct:35: 
+  s9 local str 
+  s10 local struct:57: 
+  s11 local scalar 
+  s12 local struct:57: 
+  s13 local struct:57: 
+  s14 local struct:63: 
+  s15 local struct:57: 
+  s16 local struct:64: 
+  s17 local struct:5: 
+  s18 local enum:59: 
+  s19 local struct:61: 
+  s20 local str 
+  s21 local str 
+  s22 local struct:67: 
+  s23 local scalar 
+  s24 local struct:68: 
+  s25 local struct:76: 
+  s26 local struct:68: 
+  s27 local scalar 
+  s28 local scalar 
+  s29 local scalar 
+  s30 temp enum:69: 
+  s31 temp enum:69: 
+  s32 temp enum:69: 
+  s33 temp struct:62: 
+  s34 local enum:75: 
+  s35 local struct:70: 
+  s36 local enum:75: 
+  s37 local enum:75: 
+  s38 local enum:75: 
+  s39 local struct:72: 
+  s40 local enum:75: 
+  s41 local enum:75: 
+  s42 local struct:73: 
+  s43 local struct:73: 
+  s44 local struct:73: 
+  s45 local scalar 
+  s46 local scalar 
+  s47 local scalar 
+  s48 temp enum:74: 
+  s49 temp enum:74: 
+  s50 temp enum:74: 
+  s51 temp struct:72: 
+  s52 temp enum:75: 
+  s53 local struct:67: 
+  s54 local enum:12: 
+  s55 local struct:67: 
+  s56 local struct:67: 
+  s57 temp other 
+  s58 temp struct:1: 
+  s59 temp enum:78: 
+  s60 temp other 
+  s61 temp other 
+  s62 temp other 
+  s63 temp other 
+  s64 temp other 
+  s65 temp struct:73: 
+  s66 temp other 
+  s67 temp other 
+  s68 temp other 
+  s69 temp other 
+  s70 temp other 
+  s71 temp other 
+  s72 temp other 
+  s73 temp struct:1: 
+  s74 temp struct:1: 
+  s75 temp closure view 
+  s76 temp closure view 
+  s77 temp struct:63: 
+  s78 temp closure view 
+  s79 temp closure view 
+  s80 temp closure view 
+  s81 temp struct:80: 
+  s82 temp closure view 
+  s83 temp str 
+  s84 temp struct:61: 
+  b0.0 expr=2 r1=s0/1
+  b0.1 expr=5 r3=s0/1
+  b0.2 expr=7 r0 closure mixed:mixed.Blog.Compiled.execute#df477065()
+  b0.3 expr=1 s75=r0
+  b0.4 expr=1 r4 graphql:graphql.start#c3d27592(s0/1,s1/0,s0/1,s75/0)
+  b0.5 expr=1 s8=r4
+  b0.7 expr=12 r6 dataloader:dataloader.groups_reads#4a4dc47b()
+  b0.8 expr=9 r7 graphql:graphql.set_word#8afd639c(mut s8/0,r5,r6)
+  b0.9 expr=16 r8 closure mixed:mixed.Blog.Compiled.execute#cada3788()
+  b0.10 expr=14 s76=r8
+  b0.11 expr=14 r10 graphql:graphql.uses_reads#1aad1f42(s8/0,s76/0)
+  b1.0 expr=67 r42 graphql:graphql.internal.store#7a59ee49()
+  b1.1 expr=67 s19=r42
+  b2.1 expr=21 r13=s0/1
+  b2.2 expr=23 r11 dataloader:dataloader.required_frame#2e66593c()
+  b2.3 expr=19 r14 graphql:graphql.prepare_work#c0976638(take r12,s0/1,r11)
+  b2.4 expr=24 r15 graphql:graphql.internal.store#7a59ee49()
+  b2.6 expr=18 s10=r16
+  b2.7 expr=26 r17=s0/2
+  b2.8 expr=26 s11=r17
+  b4.0 expr=32 r18=s10/1
+  b4.1 expr=31 r19 graphql:graphql.next_tree#74945a7c(mut s10/1)
+  b5.0 expr=63 r39=s10/2
+  b5.1 expr=62 r40 graphql:graphql.finish_frame#cb98d5c0(s10/2)
+  b5.3 expr=61 s58=r40
+  b6.0 expr=37 r20=s10/1
+  b6.1 expr=36 r21 graphql:graphql.is_write#3f56cd69(s10/1)
+  b8.1 expr=48 s57=r29
+  b9.0 expr=44 r22 graphql:graphql.write_job#e7c58d54()
+  b9.1 expr=42 s77=r22
+  b9.2 expr=42 r24 mixed:mixed.Blog.write_job#d222e301(s10/0,s77/0,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b9.3 expr=41 r25 graphql:graphql.just#0f7c9faa(take r24)
+  b9.4 expr=45 r27=s0/1
+  b9.5 expr=47 r26 graphql:graphql.after_write#6227a9b5()
+  b9.6 expr=39 r28 mixed:mixed.Blog.commit_jobs#46f02728(mut s10/0,take r25,s0/1,take r26)
+  b9.7 expr=39 s57=r28
+  b11.1 expr=51 r31 closure mixed:mixed.Blog.Compiled.execute#437923fd()
+  b11.2 expr=52 r32 closure mixed:mixed.Blog.Compiled.execute#e2793d3b(s2/0,s3/0,s4/0,s5/0,s6/0)
+  b11.3 expr=53 r33 closure mixed:mixed.Blog.Compiled.execute#17499c82()
+  b11.4 expr=54 r36=s0/1
+  b11.5 expr=57 r34=s0/1
+  b11.6 expr=56 r35 graphql:graphql.internal.read_limits#4e196be7(s0/1)
+  b11.7 expr=49 s78=r31
+  b11.8 expr=49 s79=r32
+  b11.9 expr=49 s80=r33
+  b11.10 expr=49 s81=r35
+  b11.11 expr=49 r38 dataloader:dataloader.waves#4caf728d(mut s10/0,s78/0,s79/0,s80/0,s0/1,s81/0,mut s11/0)
+  b12.1 expr=29 s74=r41
+  b13.0 expr=72 r44=s0/1
+  b13.1 expr=74 r43 closure mixed:mixed.Blog.Compiled.execute#29029a6b()
+  b13.2 expr=70 s82=r43
+  b13.3 expr=70 r45 graphql:graphql.advance#d9022545(mut s8/0,s0/1,s82/0)
+  b14.0 expr=224 r199 graphql:graphql.finish_frame#cb98d5c0(s8/0)
+  b14.2 expr=223 s73=r199
+  b15.0 expr=78 r47 graphql:graphql.coordinate#2279085d(s8/0)
+  b15.1 expr=78 s21=r47
+  b15.2 expr=77 r177=s21/0
+  b23.1 expr=82 s83=r48
+  b23.2 expr=82 r226 graphql:graphql.field_argument#0a66858d(s8/0,s83/0)
+  b24.1 expr=82 s23=r50
+  b24.2 expr=87 r52=s23/0
+  b24.3 expr=86 r53 mixed:mixed.Blog.Live#39634310(r52,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b24.4 expr=86 s24=r53
+  b24.5 expr=91 r54 graphql:graphql.internal.items#3a47cb19()
+  b24.6 expr=91 s25=r54
+  b24.8 expr=94 s26=r55
+  b24.9 expr=93 r56=s26/1
+  b24.11 expr=93 s28=r57
+  b24.13 expr=93 s27=r58
+  b25.1 expr=82 s22=r51
+  b26.1 expr=202 s55=r192
+  b27.0 expr=93 r59=s27/0
+  b27.1 expr=93 r60=s28/0
+  b28.1 expr=93 r63=s27/0
+  b28.3 expr=93 s29=r64
+  b28.4 expr=93 r66=s26/1
+  b28.5 expr=93 r67=s27/0
+  b28.6 expr=93 r68=s26/2
+  b28.7 expr=93 s31=r68
+  b28.8 expr=93 r77=s31/0
+  b28.9 expr=93 s30=r77
+  b29.1 expr=93 s60=r78
+  b30.0 expr=93 r65=s29/0
+  b30.1 expr=93 s27=r65
+  b31.0 expr=98 r69=s30/0
+  b31.1 expr=98 s32=r69
+  b31.2 expr=97 r73=s32/0
+  b32.0 expr=99 r71 graphql:graphql.internal.retain#a2650f24(mut s19/0,s33/0)
+  b32.1 expr=99 s59=r71
+  b33.0 expr=102 r72 graphql:graphql.internal.absent#f30a8c18()
+  b33.1 expr=102 s59=r72
+  b34.0 expr=97 r230=s32/1
+  b34.1 expr=97 s33=r230
+  b36.1 expr=95 r75 graphql:graphql.internal.append#70772e1e(mut s25/0,take r74)
+  b37.2 expr=103 r81 graphql:graphql.internal.array#9e20acca(take r80)
+  b37.3 expr=88 r82 graphql:graphql.accept_stored#275ad973(mut s8/0,take r81)
+  b37.4 expr=88 s71=r82
+  b39.0 expr=113 r84 graphql:graphql.source_index#80fd9767(s8/0)
+  b39.1 expr=110 r227 mixed:mixed.Blog.Live#beb1fc2c(s19/2,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b40.1 expr=110 s35=r85
+  b40.2 expr=117 r88 graphql:graphql.internal.encode#d03effe7(s35/0)
+  b40.3 expr=119 r89=s0/1
+  b40.4 expr=115 r90 graphql:graphql.accept#9f9a5e1a(mut s8/0,take r88,s0/1)
+  b40.5 expr=115 s61=r90
+  b41.1 expr=110 s34=r86
+  b42.1 expr=115 s36=r91
+  b43.0 expr=107 r94=s36/0
+  b43.1 expr=107 s37=r94
+  b44.0 expr=121 r233=s37/0
+  b44.1 expr=121 r93 graphql:graphql.failed#5c594d06(mut s8/0,r233)
+  b44.2 expr=121 s61=r93
+  b45.1 expr=125 r97 graphql:graphql.next_parent#ba27dd3e(mut s8/0)
+  b46.1 expr=128 s62=r98
+  b49.1 expr=105 s71=r99
+  b51.0 expr=138 r101 graphql:graphql.source_index#80fd9767(s8/0)
+  b51.1 expr=135 r228 mixed:mixed.Blog.Live#480d84b2(s19/2,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b52.1 expr=135 s39=r102
+  b52.2 expr=143 r105=s0/1
+  b52.3 expr=140 r106 graphql:graphql.accept_object#03eaeb23(mut s8/0,s39/0,s0/1)
+  b52.4 expr=140 s63=r106
+  b53.1 expr=135 s38=r103
+  b54.1 expr=140 s40=r107
+  b55.0 expr=132 r110=s40/0
+  b55.1 expr=132 s41=r110
+  b56.0 expr=145 r234=s41/0
+  b56.1 expr=145 r109 graphql:graphql.failed#5c594d06(mut s8/0,r234)
+  b56.2 expr=145 s63=r109
+  b57.1 expr=149 r113 graphql:graphql.next_parent#ba27dd3e(mut s8/0)
+  b58.1 expr=152 s64=r114
+  b61.1 expr=130 s71=r115
+  b62.0 expr=156 r118 graphql:graphql.whole_store#43d942b0(s8/0,s19/0)
+  b63.0 expr=162 r123 graphql:graphql.parents#ebd6b53d(s8/0,s19/0)
+  b63.1 expr=161 s84=r123
+  b63.2 expr=161 r124 mixed:mixed.Blog.Live#d12da3ae(s84/0,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b63.3 expr=161 s65=r124
+  b64.0 expr=159 r120 mixed:mixed.Blog.Live#d12da3ae(s19/0,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b64.1 expr=159 s65=r120
+  b66.1 expr=155 s42=r125
+  b66.3 expr=166 s43=r126
+  b66.4 expr=168 r128 graphql:graphql.check_count#0b305045(mut s8/0,s43/0)
+  b67.1 expr=183 s68=r155
+  b68.1 expr=172 s44=r129
+  b68.2 expr=171 r130=s44/1
+  b68.4 expr=171 s46=r131
+  b68.6 expr=171 s45=r132
+  b70.0 expr=171 r133=s45/0
+  b70.1 expr=171 r134=s46/0
+  b71.1 expr=171 r137=s45/0
+  b71.3 expr=171 s47=r138
+  b71.4 expr=171 r140=s44/1
+  b71.5 expr=171 r141=s45/0
+  b71.6 expr=171 r142=s44/2
+  b71.7 expr=171 s49=r142
+  b71.8 expr=171 r152=s49/0
+  b71.9 expr=171 s48=r152
+  b72.1 expr=171 s67=r153
+  b73.0 expr=171 r139=s47/0
+  b73.1 expr=171 s45=r139
+  b74.0 expr=174 r143=s48/0
+  b74.1 expr=174 s50=r143
+  b74.2 expr=173 r149=s50/0
+  b75.0 expr=178 r145=s0/1
+  b75.1 expr=175 r146 graphql:graphql.accept_object#03eaeb23(mut s8/0,s51/0,s0/1)
+  b75.2 expr=175 s66=r146
+  b76.0 expr=180 r235=s52/0
+  b76.1 expr=180 r148 graphql:graphql.item_error#6e78a0ca(mut s8/0,r235)
+  b76.2 expr=180 s66=r148
+  b77.0 expr=173 r231=s50/1
+  b77.1 expr=173 s51=r231
+  b78.0 expr=173 r232=s50/1
+  b78.1 expr=173 s52=r232
+  b80.1 expr=171 s68=r154
+  b81.1 expr=167 s71=r156
+  b83.0 expr=192 r158 graphql:graphql.source_index#80fd9767(s8/0)
+  b83.1 expr=188 r159 graphql:graphql.internal.encode#d32d3cd9(s19/3)
+  b83.2 expr=194 r160=s0/1
+  b83.3 expr=186 r161 graphql:graphql.accept#9f9a5e1a(mut s8/0,take r159,s0/1)
+  b83.4 expr=197 r163 graphql:graphql.next_parent#ba27dd3e(mut s8/0)
+  b84.1 expr=200 s69=r164
+  b87.1 expr=184 s71=r165
+  b89.0 expr=206 r229 graphql:graphql.projected_property#317e7cf8(s8/0)
+  b90.1 expr=206 s54=r167
+  b90.3 expr=211 r170=s0/1
+  b90.4 expr=208 r171 graphql:graphql.accept#9f9a5e1a(mut s8/0,take r169,s0/1)
+  b90.5 expr=214 r173 graphql:graphql.next_parent#ba27dd3e(mut s8/0)
+  b91.1 expr=206 s53=r168
+  b92.1 expr=202 s55=r193
+  b93.1 expr=217 s70=r174
+  b96.1 expr=202 s71=r175
+  b103.1 expr=77 s72=r191
+  b104.1 expr=76 s56=r196
+  b105.0 expr=219 r195 graphql:graphql.failed#fe72ccb8(mut s8/0,s56/0)
+  b105.1 expr=219 s72=r195
+  b107.1 expr=68 s74=r200
+fn mixed:mixed.stride#815c8ff4 arena=false ownership=true blocks=1 params=0
+fn mixed:mixed.open_group#f0aef191 arena=false ownership=true blocks=4 params=1
+  s0 read struct:18: 
+  s1 temp scalar 
+  b0.0 expr=7 r3=s0/1
+  b0.1 expr=12 r0 mixed:mixed.stride#815c8ff4()
+  b0.2 expr=10 r1=s0/1
+  b1.0 expr=6 s1=r2
+  b2.0 expr=6 s1=r3
+  b3.1 expr=5 r5 dataloader:dataloader.fresh#c87debaa()
+  b3.2 expr=1 r6=s0/1
+  b3.3 expr=3 r7=s0/1
+fn mixed:mixed.Blog.next_jobs#fa8c367a arena=false ownership=true blocks=1 params=1
+  s0 mut struct:5: 
+  s1 local str 
+  s2 temp closure view 
+  b0.0 expr=3 r0 closure mixed:mixed.Blog.next_jobs#322bb883()
+  b0.1 expr=0 s2=r0
+  b0.2 expr=0 r1 graphql:graphql.ready_work#b2db23ef(mut s0/1,s2/0)
+fn mixed:mixed.run_wave#af7fdbb4 arena=false ownership=true blocks=73 params=14
+  s0 mut struct:5: 
+  s1 read struct:22: 
+  s2 read struct:53: 
+  s3 mut struct:55: 
+  s4 read struct:65: linear 
+  s5 read struct:65: linear 
+  s6 read struct:66: 
+  s7 read struct:68: 
+  s8 read struct:65: linear 
+  s9 read struct:65: linear 
+  s10 read struct:66: 
+  s11 read struct:68: 
+  s12 read struct:65: linear 
+  s13 read struct:65: linear 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local struct:69: 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local scalar 
+  s22 local scalar 
+  s23 local scalar 
+  s24 local struct:72: 
+  s25 local struct:70: 
+  s26 temp other 
+  s27 temp other 
+  s28 temp other 
+  s29 temp other 
+  s30 temp struct:70: 
+  s31 temp other 
+  s32 temp other 
+  s33 temp other 
+  s34 temp scalar 
+  s35 temp enum:3: 
+  s36 temp enum:3: 
+  s37 temp enum:3: 
+  s38 temp enum:3: 
+  b0.1 expr=1 s14=r0
+  b1.0 expr=6 r1=s2/1
+  b1.2 expr=5 r3=s14/0
+  b2.1 expr=111 s33=r95
+  b3.0 expr=10 r9=s0/1
+  b3.1 expr=13 r5=s2/1
+  b3.3 expr=15 r7=s14/0
+  b5.0 expr=24 r21=s19/0
+  b5.1 expr=24 r22=s18/0
+  b6.1 expr=24 r25=s19/0
+  b6.3 expr=24 s20=r26
+  b6.4 expr=24 r28=s19/0
+  b6.5 expr=24 s22=r28
+  b6.6 expr=24 r50=s22/0
+  b6.7 expr=24 s21=r50
+  b7.1 expr=24 s28=r51
+  b8.0 expr=24 r27=s20/0
+  b8.1 expr=24 s19=r27
+  b9.0 expr=31 r29 std:std.tasks.scope_cancelled#4c8b848f()
+  b10.1 expr=36 s26=r33
+  b11.0 expr=34 r31=s21/0
+  b11.2 expr=33 s35=r30
+  b11.3 expr=33 r32 mixed:mixed.interrupted#ecbc572b(r31,s35/0)
+  b13.0 expr=32 UnwindBegin
+  b15.1 expr=43 r36=s21/0
+  b15.2 expr=43 r37=s2/2
+  b15.3 expr=44 r38=s21/0
+  b15.4 expr=38 r136 mixed:mixed.prepare_job#284ab642(mut s0/0,s1/0,s2/2,r38,mut s3/0,mut s16/0,s4/0,s5/0,s6/0,s7/0,s8/0,s9/0)
+  b16.1 expr=48 r43 std:std.tasks.scope_cancelled#4c8b848f()
+  b18.0 expr=38 UnwindBegin
+  b20.1 expr=53 s27=r47
+  b21.0 expr=51 r45=s21/0
+  b21.2 expr=50 s36=r44
+  b21.3 expr=50 r46 mixed:mixed.interrupted#ecbc572b(r45,s36/0)
+  b23.0 expr=49 UnwindBegin
+  b26.1 expr=55 r139 mixed:mixed.children#dfcc0596(mut s0/0,mut s16/0,s4/0,s10/0,s11/0,s12/0,s13/0)
+  b27.1 expr=58 r57 std:std.Vec.reverse#e2e28b58(mut s16/0)
+  b29.0 expr=55 UnwindBegin
+  b31.0 expr=63 r59 std:std.Vec.is_empty#3a7f4cd0(s16/0)
+  b32.1 expr=103 s32=r89
+  b33.0 expr=70 r61=s16/1
+  b33.4 expr=66 r65=s16/3
+  b33.5 expr=66 s23=r65
+  b33.6 expr=75 r66 std:std.tasks.scope_cancelled#4c8b848f()
+  b35.1 expr=80 s29=r70
+  b36.0 expr=78 r68=s23/0
+  b36.2 expr=77 s37=r67
+  b36.3 expr=77 r69 mixed:mixed.interrupted#ecbc572b(r68,s37/0)
+  b38.0 expr=76 UnwindBegin
+  b40.1 expr=83 r142 std:std.Vec.pop#a86e0ccb(mut s16/0)
+  b41.1 expr=83 s30=r73
+  b42.1 expr=83 s24=r74
+  b44.1 expr=85 s32=r75
+  b45.1 expr=82 s25=r76
+  b45.2 expr=91 r77=s23/0
+  b45.4 expr=93 r79 mixed:mixed.resume_job#096e9ec4(take r78,s4/0)
+  b45.6 expr=89 r81=s3/1
+  b45.9 expr=96 r83 std:std.tasks.scope_cancelled#4c8b848f()
+  b46.1 expr=101 s31=r87
+  b47.0 expr=99 r85=s23/0
+  b47.2 expr=98 s38=r84
+  b47.3 expr=98 r86 mixed:mixed.interrupted#ecbc572b(r85,s38/0)
+  b49.0 expr=97 UnwindBegin
+  b52.1 expr=108 r91=s14/0
+  b52.2 expr=109 r92=s15/0
+  b52.4 expr=105 s14=r93
+  b53.0 expr=105 UnwindBegin
+  b56.0 expr=21 r98 mixed:mixed.close_parents#448e3e21(mut s16/0,s4/0)
+  b57.0 expr=32 UnwindEnd
+  b58.0 expr=21 r102 mixed:mixed.close_parents#448e3e21(mut s16/0,s4/0)
+  b59.0 expr=38 UnwindEnd
+  b60.0 expr=21 r106 mixed:mixed.close_parents#448e3e21(mut s16/0,s4/0)
+  b61.0 expr=49 UnwindEnd
+  b62.0 expr=21 r110 mixed:mixed.close_parents#448e3e21(mut s16/0,s4/0)
+  b63.0 expr=55 UnwindEnd
+  b64.0 expr=21 r114 mixed:mixed.close_parents#448e3e21(mut s16/0,s4/0)
+  b65.0 expr=76 UnwindEnd
+  b66.0 expr=21 r118 mixed:mixed.close_parents#448e3e21(mut s16/0,s4/0)
+  b67.0 expr=97 UnwindEnd
+  b68.0 expr=21 r122 mixed:mixed.close_parents#448e3e21(mut s16/0,s4/0)
+  b69.0 expr=105 UnwindEnd
+  b70.0 expr=9 s34=r8
+  b71.0 expr=9 s34=r9
+  b72.1 expr=9 s15=r10
+  b72.2 expr=18 r11=s15/0
+  b72.3 expr=17 r12 std:std.Vec.with_capacity#1e26cd05(r11)
+  b72.4 expr=17 s16=r12
+  b72.5 expr=25 r16=s14/0
+  b72.6 expr=25 s17=r16
+  b72.7 expr=27 r17=s14/0
+  b72.8 expr=28 r18=s15/0
+  b72.10 expr=26 s18=r19
+  b72.11 expr=25 r20=s17/0
+  b72.12 expr=24 s19=r20
+fn mixed:mixed.Blog.commit_jobs#46f02728 arena=false ownership=true blocks=71 params=4
+  s0 mut struct:1: 
+  s1 move struct:40: 
+  s2 read struct:52: 
+  s3 move enum:36: 
+  s4 local struct:40: 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local enum:41: 
+  s10 local enum:41: 
+  s11 local enum:41: 
+  s12 local enum:42: 
+  s13 local enum:42: 
+  s14 local struct:43: 
+  s15 local struct:44: 
+  s16 local struct:68: 
+  s17 local struct:44: 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 temp enum:45: 
+  s22 temp enum:45: 
+  s23 temp enum:45: 
+  s24 temp struct:39: 
+  s25 local struct:46: 
+  s26 local struct:48: 
+  s27 local struct:49: 
+  s28 local struct:49: 
+  s29 local struct:49: 
+  s30 local scalar 
+  s31 local scalar 
+  s32 local scalar 
+  s33 temp enum:50: 
+  s34 temp enum:50: 
+  s35 temp enum:50: 
+  s36 temp struct:48: 
+  s37 temp enum:51: 
+  s38 local other 
+  s39 local str 
+  s40 temp enum:70: 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp other 
+  s45 temp other 
+  s46 temp other 
+  s47 temp other 
+  s48 temp other 
+  s49 temp other 
+  s50 temp other 
+  s51 temp struct:40: 
+  b0.0 expr=1 r1 graphql:graphql.begin_results#f9432511(mut s0/1,s3/0)
+  b0.2 expr=6 s4=r2
+  b0.3 expr=5 r3=s4/1
+  b0.5 expr=5 s6=r4
+  b0.8 expr=6 s7=r6
+  b0.9 expr=5 s5=r5
+  b1.0 expr=5 r11=s5/0
+  b1.1 expr=5 r12=s6/0
+  b2.1 expr=5 r15=s5/0
+  b2.3 expr=5 s8=r16
+  b2.4 expr=5 r17=s4/1
+  b2.5 expr=5 r18=s5/0
+  b2.7 expr=5 r20=s8/0
+  b2.8 expr=5 s7=r20
+  b2.9 expr=5 s10=r19
+  b2.11 expr=5 s9=r125
+  b3.1 expr=5 s50=r126
+  b4.0 expr=5 r21=s8/0
+  b4.1 expr=5 s5=r21
+  b5.0 expr=9 r22=s0/1
+  b5.1 expr=8 r23 graphql:graphql.select_result#c4ab610a(mut s0/1)
+  b5.3 expr=13 s11=r24
+  b6.1 expr=17 s13=r25
+  b7.0 expr=18 r27 graphql:graphql.failed#fe72ccb8(mut s0/2,s14/0)
+  b7.2 expr=18 s48=r27
+  b8.0 expr=28 r28 graphql:graphql.internal.items#3a47cb19()
+  b8.1 expr=28 s16=r28
+  b8.3 expr=31 s17=r29
+  b8.4 expr=30 r30=s17/1
+  b8.6 expr=30 s19=r31
+  b8.8 expr=30 s18=r32
+  b9.0 expr=30 r33=s18/0
+  b9.1 expr=30 r34=s19/0
+  b10.1 expr=30 r37=s18/0
+  b10.3 expr=30 s20=r38
+  b10.4 expr=30 r40=s17/1
+  b10.5 expr=30 r41=s18/0
+  b10.6 expr=30 r42=s17/2
+  b10.7 expr=30 s22=r42
+  b10.8 expr=30 r51=s22/0
+  b10.9 expr=30 s21=r51
+  b11.1 expr=30 s41=r52
+  b12.0 expr=30 r39=s20/0
+  b12.1 expr=30 s18=r39
+  b13.0 expr=35 r43=s21/0
+  b13.1 expr=35 s23=r43
+  b13.2 expr=34 r47=s23/0
+  b14.0 expr=36 r45 graphql:graphql.internal.retain#a2650f24(mut s0/1,s24/0)
+  b14.1 expr=36 s40=r45
+  b15.0 expr=40 r46 graphql:graphql.internal.absent#f30a8c18()
+  b15.1 expr=40 s40=r46
+  b16.0 expr=34 r146=s23/1
+  b16.1 expr=34 s24=r146
+  b18.1 expr=32 r49 graphql:graphql.internal.append#70772e1e(mut s16/0,take r48)
+  b19.2 expr=41 r55 graphql:graphql.internal.array#9e20acca(take r54)
+  b19.3 expr=23 r56 graphql:graphql.accept_stored#275ad973(mut s0/2,take r55)
+  b19.4 expr=23 s48=r56
+  b20.0 expr=47 r58 graphql:graphql.internal.encode#d03effe7(s25/0)
+  b20.2 expr=43 r60 graphql:graphql.accept#9f9a5e1a(mut s0/2,take r58,s2/0)
+  b20.3 expr=43 s48=r60
+  b21.0 expr=50 r63 graphql:graphql.accept_object#03eaeb23(mut s0/2,s26/0,s2/0)
+  b21.2 expr=50 s48=r63
+  b22.1 expr=57 s28=r64
+  b22.2 expr=59 r66 graphql:graphql.check_count#0b305045(mut s0/2,s28/0)
+  b23.1 expr=79 s44=r93
+  b24.1 expr=65 s29=r67
+  b24.2 expr=64 r68=s29/1
+  b24.4 expr=64 s31=r69
+  b24.6 expr=64 s30=r70
+  b26.0 expr=64 r71=s30/0
+  b26.1 expr=64 r72=s31/0
+  b27.1 expr=64 r75=s30/0
+  b27.3 expr=64 s32=r76
+  b27.4 expr=64 r78=s29/1
+  b27.5 expr=64 r79=s30/0
+  b27.6 expr=64 r80=s29/2
+  b27.7 expr=64 s34=r80
+  b27.8 expr=64 r90=s34/0
+  b27.9 expr=64 s33=r90
+  b28.1 expr=64 s43=r91
+  b29.0 expr=64 r77=s32/0
+  b29.1 expr=64 s30=r77
+  b30.0 expr=67 r81=s33/0
+  b30.1 expr=67 s35=r81
+  b30.2 expr=66 r87=s35/0
+  b31.0 expr=68 r84 graphql:graphql.accept_object#03eaeb23(mut s0/2,s36/0,s2/0)
+  b31.1 expr=68 s42=r84
+  b32.0 expr=74 r156=s37/0
+  b32.1 expr=74 r86 graphql:graphql.item_error#6e78a0ca(mut s0/2,r156)
+  b32.2 expr=74 s42=r86
+  b33.0 expr=66 r147=s35/1
+  b33.1 expr=66 s36=r147
+  b34.0 expr=66 r148=s35/1
+  b34.1 expr=66 s37=r148
+  b36.1 expr=64 s44=r92
+  b37.1 expr=58 s48=r94
+  b38.0 expr=82 r95=s0/2
+  b38.1 expr=81 r96 graphql:graphql.coordinate#2279085d(s0/2)
+  b38.2 expr=81 s39=r96
+  b38.4 expr=80 r113=s39/0
+  b40.0 expr=97 r97=s0/2
+  b40.1 expr=96 r98 graphql:graphql.source_index#80fd9767(s0/2)
+  b40.2 expr=91 r99 graphql:graphql.internal.encode#d32d3cd9(s0/4)
+  b40.3 expr=87 r101 graphql:graphql.accept#9f9a5e1a(mut s0/2,take r99,s2/0)
+  b40.4 expr=103 r102=s0/2
+  b40.5 expr=102 r103 graphql:graphql.next_parent#ba27dd3e(mut s0/2)
+  b41.1 expr=107 s45=r104
+  b44.1 expr=85 s47=r105
+  b46.0 expr=111 r107 graphql:graphql.accept_projected#d5a83233(mut s0/1,s2/0)
+  b46.1 expr=117 r108=s0/2
+  b46.2 expr=116 r109 graphql:graphql.next_parent#ba27dd3e(mut s0/2)
+  b47.1 expr=121 s46=r110
+  b50.1 expr=109 s47=r111
+  b53.1 expr=80 s48=r115
+  b54.1 expr=15 s14=r149
+  b55.1 expr=15 s15=r150
+  b56.1 expr=15 s25=r151
+  b57.1 expr=15 s26=r152
+  b58.1 expr=15 s27=r153
+  b59.1 expr=15 s38=r154
+  b60.1 expr=124 r118=s0/1
+  b60.2 expr=123 r119 graphql:graphql.finish_result#2223a14e(mut s0/1)
+  b60.3 expr=123 s49=r119
+  b61.0 expr=127 r120=s0/1
+  b61.1 expr=126 r121 graphql:graphql.incomplete#a228d951(mut s0/1)
+  b61.2 expr=126 s49=r121
+  b62.1 expr=11 s12=r155
+  b66.0 expr=5 UnwindBegin
+  b67.0 expr=130 r128=s0/1
+  b67.1 expr=129 r129 graphql:graphql.seal_selection#acc6c251(mut s0/1)
+  b68.1 expr=6 r131=s7/0
+  b68.2 expr=6 s51=r130
+  b69.0 expr=5 UnwindEnd
+fn mixed:mixed.execute#6230b197 arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=41 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.execute#92e3de14 arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=16 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.report#f22aea89 arena=false ownership=true blocks=63 params=6
+  s0 read struct:13: 
+  s1 read struct:16: 
+  s2 read struct:17: linear 
+  s3 read struct:18: 
+  s4 read struct:17: linear 
+  s5 read struct:17: linear 
+  s6 local struct:20: 
+  s7 local struct:30: 
+  s8 local struct:30: 
+  s9 local struct:30: 
+  s10 local struct:2: 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local struct:31: 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local struct:30: 
+  s21 local struct:30: 
+  s22 local struct:30: 
+  s23 local struct:30: 
+  s24 local struct:30: 
+  s25 local struct:30: 
+  s26 local struct:31: 
+  s27 local scalar 
+  s28 local scalar 
+  s29 local scalar 
+  s30 local scalar 
+  s31 local struct:32: 
+  s32 local struct:32: 
+  s33 temp other 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp scalar 
+  s45 temp other 
+  s46 temp other 
+  s47 temp other 
+  s48 temp struct:31: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=5 s33=r2
+  b4.2 expr=8 r5=s1/1
+  b5.1 expr=14 s34=r9
+  b8.1 expr=16 r12 mixed:mixed.open_group#f0aef191(s1/0)
+  b8.2 expr=16 s6=r12
+  b8.4 expr=24 r14=s0/1
+  b8.6 expr=21 r145 mixed:mixed.reserve#d98dbba1(mut s6/0,r13,r15)
+  b9.1 expr=21 s35=r16
+  b10.2 expr=21 s7=r17
+  b11.1 expr=21 s8=r18
+  b12.0 expr=19 r20=s8/0
+  b12.1 expr=19 s9=r20
+  b13.0 expr=27 r19=s9/1
+  b14.1 expr=30 r23 std:std.Vec.is_empty#5004af6f(s0/0)
+  b15.1 expr=34 s36=r25
+  b16.2 expr=33 s45=r155
+  b18.2 expr=37 r28=s6/1
+  b19.1 expr=43 s37=r32
+  b22.2 expr=45 s46=r157
+  b22.5 expr=45 s10=r34
+  b22.7 expr=47 s11=r35
+  b23.0 expr=53 r36=s0/1
+  b23.2 expr=52 r38=s11/0
+  b24.1 expr=116 s42=r118
+  b25.0 expr=57 r44=s6/1
+  b25.1 expr=60 r40=s0/1
+  b25.3 expr=62 r42=s11/0
+  b27.0 expr=67 r53=s16/0
+  b27.1 expr=67 r54=s15/0
+  b28.1 expr=67 r57=s16/0
+  b28.3 expr=67 s17=r58
+  b28.4 expr=67 r60=s16/0
+  b28.5 expr=67 s19=r60
+  b28.6 expr=67 r78=s19/0
+  b28.7 expr=67 s18=r78
+  b29.1 expr=67 s39=r79
+  b30.0 expr=67 r59=s17/0
+  b30.1 expr=67 s16=r59
+  b31.0 expr=77 r63=s18/0
+  b31.1 expr=82 r61=s18/0
+  b31.3 expr=75 r149 mixed:mixed.reserve#d98dbba1(mut s6/0,r63,r62)
+  b32.1 expr=75 s38=r64
+  b33.4 expr=75 s20=r65
+  b34.1 expr=75 s21=r66
+  b35.0 expr=73 r68=s21/0
+  b35.1 expr=73 s22=r68
+  b36.0 expr=84 r67=s22/1
+  b37.3 expr=88 s47=r159
+  b37.6 expr=89 r72=s18/0
+  b37.7 expr=94 r73=s18/0
+  b37.8 expr=90 r74=s0/3
+  b38.1 expr=98 r151 mixed:mixed.children#76357270(mut s6/0,mut s13/0,s2/0,s3/0,s4/0,s5/0)
+  b39.1 expr=98 s40=r82
+  b40.4 expr=98 s23=r83
+  b41.1 expr=98 s24=r84
+  b42.0 expr=96 r86=s24/0
+  b42.1 expr=96 s25=r86
+  b43.0 expr=102 r85=s25/1
+  b44.2 expr=105 s26=r88
+  b44.3 expr=104 r89=s26/1
+  b44.5 expr=104 s28=r90
+  b44.8 expr=105 s29=r92
+  b44.9 expr=104 s27=r91
+  b45.0 expr=104 r97=s27/0
+  b45.1 expr=104 r98=s28/0
+  b46.1 expr=104 r101=s27/0
+  b46.3 expr=104 s30=r102
+  b46.4 expr=104 r103=s26/1
+  b46.5 expr=104 r104=s27/0
+  b46.7 expr=104 r106=s30/0
+  b46.8 expr=104 s29=r106
+  b46.9 expr=104 s32=r105
+  b46.11 expr=104 s31=r111
+  b47.1 expr=104 s41=r112
+  b48.0 expr=104 r107=s30/0
+  b48.1 expr=104 s27=r107
+  b49.0 expr=108 r108=s31/1
+  b51.0 expr=104 UnwindBegin
+  b52.0 expr=113 r114=s11/0
+  b52.1 expr=114 r115=s12/0
+  b52.3 expr=110 s11=r116
+  b53.1 expr=119 r120 std:std.tasks.scope_cancelled#4c8b848f()
+  b54.1 expr=122 s43=r122
+  b58.1 expr=105 r126=s29/0
+  b58.2 expr=105 s48=r125
+  b59.0 expr=104 UnwindEnd
+  b60.0 expr=56 s44=r43
+  b61.0 expr=56 s44=r44
+  b62.1 expr=56 s12=r45
+  b62.2 expr=65 r46=s12/0
+  b62.3 expr=64 r47 std:std.Vec.with_capacity#1e26cd05(r46)
+  b62.4 expr=64 s13=r47
+  b62.5 expr=68 r48=s11/0
+  b62.6 expr=68 s14=r48
+  b62.7 expr=70 r49=s11/0
+  b62.8 expr=71 r50=s12/0
+  b62.10 expr=69 s15=r51
+  b62.11 expr=68 r52=s14/0
+  b62.12 expr=67 s16=r52
+fn mixed:mixed.Users.Policy#5a36eb64 arena=false ownership=true blocks=31 params=4
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 read struct:8: linear 
+  s3 read struct:8: linear 
+  s4 local str 
+  s5 local struct:9: 
+  s6 local str 
+  s7 local str 
+  s8 local str 
+  s9 local struct:2: 
+  s10 local str 
+  s11 temp other 
+  s12 temp str 
+  s13 temp str 
+  s14 temp str 
+  s15 temp str 
+  s16 temp str 
+  s17 temp str 
+  s18 temp str 
+  s19 temp str 
+  s20 temp str 
+  b0.1 expr=27 s4=r0
+  b0.2 expr=30 r1=s0/0
+  b0.3 expr=29 r3 std:std.Show_for_u64#0c737556(r1,mut s4/0)
+  b0.4 expr=32 r4=s4/0
+  b0.5 expr=24 s12=r4
+  b0.6 expr=24 r5 mixed:mixed.Audit.Here#be00c5ed(s12/0,s3/0)
+  b0.8 expr=24 s5=r5
+  b0.10 expr=59 s8=r20
+  b0.11 expr=62 r21=s0/0
+  b0.12 expr=61 r23 std:std.Show_for_u64#0c737556(r21,mut s8/0)
+  b0.13 expr=64 r24=s8/0
+  b0.14 expr=56 s13=r24
+  b0.15 expr=56 r25 mixed:mixed.Audit.Here#a5ccd48d(s13/0,s3/0)
+  b0.18 expr=67 r27=s0/0
+  b1.1 expr=71 s11=r30
+  b4.0 expr=69 UnwindBegin
+  b6.0 expr=69 UnwindBegin
+  b8.1 expr=76 r32=s0/0
+  b8.2 expr=74 r92 mixed:mixed.Users.Live#b76e532d(r32,s1/0,s2/0)
+  b9.1 expr=74 s9=r33
+  b9.3 expr=81 s10=r35
+  b9.4 expr=84 r36=s0/0
+  b9.5 expr=83 r38 std:std.Show_for_u64#0c737556(r36,mut s10/0)
+  b9.6 expr=86 r39=s10/0
+  b9.7 expr=78 s14=r39
+  b9.8 expr=78 r40 mixed:mixed.Audit.Here#a5ccd48d(s14/0,s3/0)
+  b11.0 expr=74 UnwindBegin
+  b13.0 expr=74 UnwindBegin
+  b15.0 expr=87 UnwindBegin
+  b17.0 expr=87 UnwindBegin
+  b19.1 expr=48 s7=r42
+  b19.2 expr=51 r43=s5/1
+  b19.3 expr=50 r45 std:std.Show_for_str#393b2e2c(s5/1,mut s7/0)
+  b19.4 expr=54 r46=s7/0
+  b19.5 expr=45 s15=r46
+  b19.6 expr=45 r47 mixed:mixed.Audit.Here#a5ccd48d(s15/0,s3/0)
+  b20.0 expr=69 UnwindEnd
+  b21.1 expr=48 s7=r50
+  b21.2 expr=51 r51=s5/1
+  b21.3 expr=50 r53 std:std.Show_for_str#393b2e2c(s5/1,mut s7/0)
+  b21.4 expr=54 r54=s7/0
+  b21.5 expr=45 s16=r54
+  b21.6 expr=45 r55 mixed:mixed.Audit.Here#a5ccd48d(s16/0,s3/0)
+  b22.0 expr=74 UnwindEnd
+  b23.1 expr=48 s7=r58
+  b23.2 expr=51 r59=s5/1
+  b23.3 expr=50 r61 std:std.Show_for_str#393b2e2c(s5/1,mut s7/0)
+  b23.4 expr=54 r62=s7/0
+  b23.5 expr=45 s17=r62
+  b23.6 expr=45 r63 mixed:mixed.Audit.Here#a5ccd48d(s17/0,s3/0)
+  b24.0 expr=87 UnwindEnd
+  b25.1 expr=37 s6=r66
+  b25.2 expr=40 r67=s5/1
+  b25.3 expr=39 r69 std:std.Show_for_str#393b2e2c(s5/1,mut s6/0)
+  b25.5 expr=43 r70=s6/0
+  b25.6 expr=34 s18=r70
+  b25.7 expr=34 r71 mixed:mixed.Audit.Here#a5ccd48d(s18/0,s3/0)
+  b26.0 expr=69 UnwindEnd
+  b27.1 expr=37 s6=r74
+  b27.2 expr=40 r75=s5/1
+  b27.3 expr=39 r77 std:std.Show_for_str#393b2e2c(s5/1,mut s6/0)
+  b27.5 expr=43 r78=s6/0
+  b27.6 expr=34 s19=r78
+  b27.7 expr=34 r79 mixed:mixed.Audit.Here#a5ccd48d(s19/0,s3/0)
+  b28.0 expr=74 UnwindEnd
+  b29.1 expr=37 s6=r82
+  b29.2 expr=40 r83=s5/1
+  b29.3 expr=39 r85 std:std.Show_for_str#393b2e2c(s5/1,mut s6/0)
+  b29.5 expr=43 r86=s6/0
+  b29.6 expr=34 s20=r86
+  b29.7 expr=34 r87 mixed:mixed.Audit.Here#a5ccd48d(s20/0,s3/0)
+  b30.0 expr=87 UnwindEnd
+fn mixed:mixed.Blog.Compiled.execute#2d3629b1 arena=false ownership=true blocks=110 params=6
+  s0 read struct:4: 
+  s1 read struct:30: 
+  s2 read struct:31: linear 
+  s3 read struct:32: 
+  s4 read struct:31: linear 
+  s5 read struct:31: linear 
+  s6 local str 
+  s7 local struct:34: 
+  s8 local str 
+  s9 local struct:56: 
+  s10 local scalar 
+  s11 local struct:56: 
+  s12 local struct:56: 
+  s13 local struct:62: 
+  s14 local struct:56: 
+  s15 local struct:63: 
+  s16 local struct:5: 
+  s17 local enum:58: 
+  s18 local struct:60: 
+  s19 local str 
+  s20 local str 
+  s21 local struct:66: 
+  s22 local scalar 
+  s23 local struct:67: 
+  s24 local struct:75: 
+  s25 local struct:67: 
+  s26 local scalar 
+  s27 local scalar 
+  s28 local scalar 
+  s29 temp enum:68: 
+  s30 temp enum:68: 
+  s31 temp enum:68: 
+  s32 temp struct:61: 
+  s33 local enum:74: 
+  s34 local struct:69: 
+  s35 local enum:74: 
+  s36 local enum:74: 
+  s37 local enum:74: 
+  s38 local struct:71: 
+  s39 local enum:74: 
+  s40 local enum:74: 
+  s41 local struct:72: 
+  s42 local struct:72: 
+  s43 local struct:72: 
+  s44 local scalar 
+  s45 local scalar 
+  s46 local scalar 
+  s47 temp enum:73: 
+  s48 temp enum:73: 
+  s49 temp enum:73: 
+  s50 temp struct:71: 
+  s51 temp enum:74: 
+  s52 local struct:66: 
+  s53 local enum:12: 
+  s54 local struct:66: 
+  s55 local struct:66: 
+  s56 temp other 
+  s57 temp struct:1: 
+  s58 temp enum:77: 
+  s59 temp other 
+  s60 temp other 
+  s61 temp other 
+  s62 temp other 
+  s63 temp other 
+  s64 temp struct:72: 
+  s65 temp other 
+  s66 temp other 
+  s67 temp other 
+  s68 temp other 
+  s69 temp other 
+  s70 temp other 
+  s71 temp other 
+  s72 temp struct:1: 
+  s73 temp struct:1: 
+  s74 temp closure view 
+  s75 temp closure view 
+  s76 temp struct:62: 
+  s77 temp closure view 
+  s78 temp closure view 
+  s79 temp closure view 
+  s80 temp struct:79: 
+  s81 temp closure view 
+  s82 temp str 
+  s83 temp struct:60: 
+  b0.0 expr=2 r1=s0/1
+  b0.1 expr=5 r3=s0/1
+  b0.2 expr=7 r0 closure mixed:mixed.Blog.Compiled.execute#d718fbd0()
+  b0.3 expr=1 s74=r0
+  b0.4 expr=1 r4 graphql:graphql.start#c3d27592(s0/1,s1/0,s0/1,s74/0)
+  b0.5 expr=1 s7=r4
+  b0.7 expr=12 r6 dataloader:dataloader.groups_reads#4a4dc47b()
+  b0.8 expr=9 r7 graphql:graphql.set_word#8afd639c(mut s7/0,r5,r6)
+  b0.9 expr=16 r8 closure mixed:mixed.Blog.Compiled.execute#5d9aa24f()
+  b0.10 expr=14 s75=r8
+  b0.11 expr=14 r10 graphql:graphql.uses_reads#1aad1f42(s7/0,s75/0)
+  b1.0 expr=67 r42 graphql:graphql.internal.store#7a59ee49()
+  b1.1 expr=67 s18=r42
+  b2.1 expr=21 r13=s0/1
+  b2.2 expr=23 r11 dataloader:dataloader.required_frame#2e66593c()
+  b2.3 expr=19 r14 graphql:graphql.prepare_work#c0976638(take r12,s0/1,r11)
+  b2.4 expr=24 r15 graphql:graphql.internal.store#7a59ee49()
+  b2.6 expr=18 s9=r16
+  b2.7 expr=26 r17=s0/2
+  b2.8 expr=26 s10=r17
+  b4.0 expr=32 r18=s9/1
+  b4.1 expr=31 r19 graphql:graphql.next_tree#74945a7c(mut s9/1)
+  b5.0 expr=63 r39=s9/2
+  b5.1 expr=62 r40 graphql:graphql.finish_frame#cb98d5c0(s9/2)
+  b5.3 expr=61 s57=r40
+  b6.0 expr=37 r20=s9/1
+  b6.1 expr=36 r21 graphql:graphql.is_write#3f56cd69(s9/1)
+  b8.1 expr=48 s56=r29
+  b9.0 expr=44 r22 graphql:graphql.write_job#e7c58d54()
+  b9.1 expr=42 s76=r22
+  b9.2 expr=42 r24 mixed:mixed.Blog.write_job#d69af2db(s9/0,s76/0,s2/0,s3/0,s4/0,s5/0)
+  b9.3 expr=41 r25 graphql:graphql.just#0f7c9faa(take r24)
+  b9.4 expr=45 r27=s0/1
+  b9.5 expr=47 r26 graphql:graphql.after_write#6227a9b5()
+  b9.6 expr=39 r28 mixed:mixed.Blog.commit_jobs#46f02728(mut s9/0,take r25,s0/1,take r26)
+  b9.7 expr=39 s56=r28
+  b11.1 expr=51 r31 closure mixed:mixed.Blog.Compiled.execute#7e7b53df()
+  b11.2 expr=52 r32 closure mixed:mixed.Blog.Compiled.execute#be6c6fe0(s2/0,s3/0,s4/0,s5/0)
+  b11.3 expr=53 r33 closure mixed:mixed.Blog.Compiled.execute#43b6d773()
+  b11.4 expr=54 r36=s0/1
+  b11.5 expr=57 r34=s0/1
+  b11.6 expr=56 r35 graphql:graphql.internal.read_limits#4e196be7(s0/1)
+  b11.7 expr=49 s77=r31
+  b11.8 expr=49 s78=r32
+  b11.9 expr=49 s79=r33
+  b11.10 expr=49 s80=r35
+  b11.11 expr=49 r38 dataloader:dataloader.waves#4caf728d(mut s9/0,s77/0,s78/0,s79/0,s0/1,s80/0,mut s10/0)
+  b12.1 expr=29 s73=r41
+  b13.0 expr=72 r44=s0/1
+  b13.1 expr=74 r43 closure mixed:mixed.Blog.Compiled.execute#88e4885b()
+  b13.2 expr=70 s81=r43
+  b13.3 expr=70 r45 graphql:graphql.advance#d9022545(mut s7/0,s0/1,s81/0)
+  b14.0 expr=224 r199 graphql:graphql.finish_frame#cb98d5c0(s7/0)
+  b14.2 expr=223 s72=r199
+  b15.0 expr=78 r47 graphql:graphql.coordinate#2279085d(s7/0)
+  b15.1 expr=78 s20=r47
+  b15.2 expr=77 r177=s20/0
+  b23.1 expr=82 s82=r48
+  b23.2 expr=82 r226 graphql:graphql.field_argument#0a66858d(s7/0,s82/0)
+  b24.1 expr=82 s22=r50
+  b24.2 expr=87 r52=s22/0
+  b24.3 expr=86 r53 mixed:mixed.Blog.Live#c97a1884(r52,s2/0,s3/0,s4/0,s5/0)
+  b24.4 expr=86 s23=r53
+  b24.5 expr=91 r54 graphql:graphql.internal.items#3a47cb19()
+  b24.6 expr=91 s24=r54
+  b24.8 expr=94 s25=r55
+  b24.9 expr=93 r56=s25/1
+  b24.11 expr=93 s27=r57
+  b24.13 expr=93 s26=r58
+  b25.1 expr=82 s21=r51
+  b26.1 expr=202 s54=r192
+  b27.0 expr=93 r59=s26/0
+  b27.1 expr=93 r60=s27/0
+  b28.1 expr=93 r63=s26/0
+  b28.3 expr=93 s28=r64
+  b28.4 expr=93 r66=s25/1
+  b28.5 expr=93 r67=s26/0
+  b28.6 expr=93 r68=s25/2
+  b28.7 expr=93 s30=r68
+  b28.8 expr=93 r77=s30/0
+  b28.9 expr=93 s29=r77
+  b29.1 expr=93 s59=r78
+  b30.0 expr=93 r65=s28/0
+  b30.1 expr=93 s26=r65
+  b31.0 expr=98 r69=s29/0
+  b31.1 expr=98 s31=r69
+  b31.2 expr=97 r73=s31/0
+  b32.0 expr=99 r71 graphql:graphql.internal.retain#a2650f24(mut s18/0,s32/0)
+  b32.1 expr=99 s58=r71
+  b33.0 expr=102 r72 graphql:graphql.internal.absent#f30a8c18()
+  b33.1 expr=102 s58=r72
+  b34.0 expr=97 r230=s31/1
+  b34.1 expr=97 s32=r230
+  b36.1 expr=95 r75 graphql:graphql.internal.append#70772e1e(mut s24/0,take r74)
+  b37.2 expr=103 r81 graphql:graphql.internal.array#9e20acca(take r80)
+  b37.3 expr=88 r82 graphql:graphql.accept_stored#275ad973(mut s7/0,take r81)
+  b37.4 expr=88 s70=r82
+  b39.0 expr=113 r84 graphql:graphql.source_index#80fd9767(s7/0)
+  b39.1 expr=110 r227 mixed:mixed.Blog.Live#7ad093bc(s18/2,s2/0,s3/0,s4/0,s5/0)
+  b40.1 expr=110 s34=r85
+  b40.2 expr=117 r88 graphql:graphql.internal.encode#d03effe7(s34/0)
+  b40.3 expr=119 r89=s0/1
+  b40.4 expr=115 r90 graphql:graphql.accept#9f9a5e1a(mut s7/0,take r88,s0/1)
+  b40.5 expr=115 s60=r90
+  b41.1 expr=110 s33=r86
+  b42.1 expr=115 s35=r91
+  b43.0 expr=107 r94=s35/0
+  b43.1 expr=107 s36=r94
+  b44.0 expr=121 r233=s36/0
+  b44.1 expr=121 r93 graphql:graphql.failed#5c594d06(mut s7/0,r233)
+  b44.2 expr=121 s60=r93
+  b45.1 expr=125 r97 graphql:graphql.next_parent#ba27dd3e(mut s7/0)
+  b46.1 expr=128 s61=r98
+  b49.1 expr=105 s70=r99
+  b51.0 expr=138 r101 graphql:graphql.source_index#80fd9767(s7/0)
+  b51.1 expr=135 r228 mixed:mixed.Blog.Live#a0a4a103(s18/2,s2/0,s3/0,s4/0,s5/0)
+  b52.1 expr=135 s38=r102
+  b52.2 expr=143 r105=s0/1
+  b52.3 expr=140 r106 graphql:graphql.accept_object#03eaeb23(mut s7/0,s38/0,s0/1)
+  b52.4 expr=140 s62=r106
+  b53.1 expr=135 s37=r103
+  b54.1 expr=140 s39=r107
+  b55.0 expr=132 r110=s39/0
+  b55.1 expr=132 s40=r110
+  b56.0 expr=145 r234=s40/0
+  b56.1 expr=145 r109 graphql:graphql.failed#5c594d06(mut s7/0,r234)
+  b56.2 expr=145 s62=r109
+  b57.1 expr=149 r113 graphql:graphql.next_parent#ba27dd3e(mut s7/0)
+  b58.1 expr=152 s63=r114
+  b61.1 expr=130 s70=r115
+  b62.0 expr=156 r118 graphql:graphql.whole_store#43d942b0(s7/0,s18/0)
+  b63.0 expr=162 r123 graphql:graphql.parents#ebd6b53d(s7/0,s18/0)
+  b63.1 expr=161 s83=r123
+  b63.2 expr=161 r124 mixed:mixed.Blog.Live#f7e15080(s83/0,s2/0,s3/0,s4/0,s5/0)
+  b63.3 expr=161 s64=r124
+  b64.0 expr=159 r120 mixed:mixed.Blog.Live#f7e15080(s18/0,s2/0,s3/0,s4/0,s5/0)
+  b64.1 expr=159 s64=r120
+  b66.1 expr=155 s41=r125
+  b66.3 expr=166 s42=r126
+  b66.4 expr=168 r128 graphql:graphql.check_count#0b305045(mut s7/0,s42/0)
+  b67.1 expr=183 s67=r155
+  b68.1 expr=172 s43=r129
+  b68.2 expr=171 r130=s43/1
+  b68.4 expr=171 s45=r131
+  b68.6 expr=171 s44=r132
+  b70.0 expr=171 r133=s44/0
+  b70.1 expr=171 r134=s45/0
+  b71.1 expr=171 r137=s44/0
+  b71.3 expr=171 s46=r138
+  b71.4 expr=171 r140=s43/1
+  b71.5 expr=171 r141=s44/0
+  b71.6 expr=171 r142=s43/2
+  b71.7 expr=171 s48=r142
+  b71.8 expr=171 r152=s48/0
+  b71.9 expr=171 s47=r152
+  b72.1 expr=171 s66=r153
+  b73.0 expr=171 r139=s46/0
+  b73.1 expr=171 s44=r139
+  b74.0 expr=174 r143=s47/0
+  b74.1 expr=174 s49=r143
+  b74.2 expr=173 r149=s49/0
+  b75.0 expr=178 r145=s0/1
+  b75.1 expr=175 r146 graphql:graphql.accept_object#03eaeb23(mut s7/0,s50/0,s0/1)
+  b75.2 expr=175 s65=r146
+  b76.0 expr=180 r235=s51/0
+  b76.1 expr=180 r148 graphql:graphql.item_error#6e78a0ca(mut s7/0,r235)
+  b76.2 expr=180 s65=r148
+  b77.0 expr=173 r231=s49/1
+  b77.1 expr=173 s50=r231
+  b78.0 expr=173 r232=s49/1
+  b78.1 expr=173 s51=r232
+  b80.1 expr=171 s67=r154
+  b81.1 expr=167 s70=r156
+  b83.0 expr=192 r158 graphql:graphql.source_index#80fd9767(s7/0)
+  b83.1 expr=188 r159 graphql:graphql.internal.encode#d32d3cd9(s18/3)
+  b83.2 expr=194 r160=s0/1
+  b83.3 expr=186 r161 graphql:graphql.accept#9f9a5e1a(mut s7/0,take r159,s0/1)
+  b83.4 expr=197 r163 graphql:graphql.next_parent#ba27dd3e(mut s7/0)
+  b84.1 expr=200 s68=r164
+  b87.1 expr=184 s70=r165
+  b89.0 expr=206 r229 graphql:graphql.projected_property#317e7cf8(s7/0)
+  b90.1 expr=206 s53=r167
+  b90.3 expr=211 r170=s0/1
+  b90.4 expr=208 r171 graphql:graphql.accept#9f9a5e1a(mut s7/0,take r169,s0/1)
+  b90.5 expr=214 r173 graphql:graphql.next_parent#ba27dd3e(mut s7/0)
+  b91.1 expr=206 s52=r168
+  b92.1 expr=202 s54=r193
+  b93.1 expr=217 s69=r174
+  b96.1 expr=202 s70=r175
+  b103.1 expr=77 s71=r191
+  b104.1 expr=76 s55=r196
+  b105.0 expr=219 r195 graphql:graphql.failed#fe72ccb8(mut s7/0,s55/0)
+  b105.1 expr=219 s71=r195
+  b107.1 expr=68 s73=r200
+fn mixed:mixed.run_wave#dffe80d3 arena=false ownership=true blocks=73 params=12
+  s0 mut struct:5: 
+  s1 read struct:22: 
+  s2 read struct:53: 
+  s3 mut struct:55: 
+  s4 read struct:65: linear 
+  s5 read struct:65: linear 
+  s6 read struct:66: 
+  s7 read struct:65: linear 
+  s8 read struct:65: linear 
+  s9 read struct:66: 
+  s10 read struct:65: linear 
+  s11 read struct:65: linear 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local struct:68: 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local scalar 
+  s22 local struct:71: 
+  s23 local struct:69: 
+  s24 temp other 
+  s25 temp other 
+  s26 temp other 
+  s27 temp other 
+  s28 temp struct:69: 
+  s29 temp other 
+  s30 temp other 
+  s31 temp other 
+  s32 temp scalar 
+  s33 temp enum:3: 
+  s34 temp enum:3: 
+  s35 temp enum:3: 
+  s36 temp enum:3: 
+  b0.1 expr=1 s12=r0
+  b1.0 expr=6 r1=s2/1
+  b1.2 expr=5 r3=s12/0
+  b2.1 expr=111 s31=r95
+  b3.0 expr=10 r9=s0/1
+  b3.1 expr=13 r5=s2/1
+  b3.3 expr=15 r7=s12/0
+  b5.0 expr=24 r21=s17/0
+  b5.1 expr=24 r22=s16/0
+  b6.1 expr=24 r25=s17/0
+  b6.3 expr=24 s18=r26
+  b6.4 expr=24 r28=s17/0
+  b6.5 expr=24 s20=r28
+  b6.6 expr=24 r50=s20/0
+  b6.7 expr=24 s19=r50
+  b7.1 expr=24 s26=r51
+  b8.0 expr=24 r27=s18/0
+  b8.1 expr=24 s17=r27
+  b9.0 expr=31 r29 std:std.tasks.scope_cancelled#4c8b848f()
+  b10.1 expr=36 s24=r33
+  b11.0 expr=34 r31=s19/0
+  b11.2 expr=33 s33=r30
+  b11.3 expr=33 r32 mixed:mixed.interrupted#ecbc572b(r31,s33/0)
+  b13.0 expr=32 UnwindBegin
+  b15.1 expr=43 r36=s19/0
+  b15.2 expr=43 r37=s2/2
+  b15.3 expr=44 r38=s19/0
+  b15.4 expr=38 r136 mixed:mixed.prepare_job#ac7969bc(mut s0/0,s1/0,s2/2,r38,mut s3/0,mut s14/0,s4/0,s5/0,s6/0,s7/0,s8/0)
+  b16.1 expr=48 r43 std:std.tasks.scope_cancelled#4c8b848f()
+  b18.0 expr=38 UnwindBegin
+  b20.1 expr=53 s25=r47
+  b21.0 expr=51 r45=s19/0
+  b21.2 expr=50 s34=r44
+  b21.3 expr=50 r46 mixed:mixed.interrupted#ecbc572b(r45,s34/0)
+  b23.0 expr=49 UnwindBegin
+  b26.1 expr=55 r139 mixed:mixed.children#76357270(mut s0/0,mut s14/0,s4/0,s9/0,s10/0,s11/0)
+  b27.1 expr=58 r57 std:std.Vec.reverse#e2e28b58(mut s14/0)
+  b29.0 expr=55 UnwindBegin
+  b31.0 expr=63 r59 std:std.Vec.is_empty#3a7f4cd0(s14/0)
+  b32.1 expr=103 s30=r89
+  b33.0 expr=70 r61=s14/1
+  b33.4 expr=66 r65=s14/3
+  b33.5 expr=66 s21=r65
+  b33.6 expr=75 r66 std:std.tasks.scope_cancelled#4c8b848f()
+  b35.1 expr=80 s27=r70
+  b36.0 expr=78 r68=s21/0
+  b36.2 expr=77 s35=r67
+  b36.3 expr=77 r69 mixed:mixed.interrupted#ecbc572b(r68,s35/0)
+  b38.0 expr=76 UnwindBegin
+  b40.1 expr=83 r142 std:std.Vec.pop#a86e0ccb(mut s14/0)
+  b41.1 expr=83 s28=r73
+  b42.1 expr=83 s22=r74
+  b44.1 expr=85 s30=r75
+  b45.1 expr=82 s23=r76
+  b45.2 expr=91 r77=s21/0
+  b45.4 expr=93 r79 mixed:mixed.resume_job#096e9ec4(take r78,s4/0)
+  b45.6 expr=89 r81=s3/1
+  b45.9 expr=96 r83 std:std.tasks.scope_cancelled#4c8b848f()
+  b46.1 expr=101 s29=r87
+  b47.0 expr=99 r85=s21/0
+  b47.2 expr=98 s36=r84
+  b47.3 expr=98 r86 mixed:mixed.interrupted#ecbc572b(r85,s36/0)
+  b49.0 expr=97 UnwindBegin
+  b52.1 expr=108 r91=s12/0
+  b52.2 expr=109 r92=s13/0
+  b52.4 expr=105 s12=r93
+  b53.0 expr=105 UnwindBegin
+  b56.0 expr=21 r98 mixed:mixed.close_parents#448e3e21(mut s14/0,s4/0)
+  b57.0 expr=32 UnwindEnd
+  b58.0 expr=21 r102 mixed:mixed.close_parents#448e3e21(mut s14/0,s4/0)
+  b59.0 expr=38 UnwindEnd
+  b60.0 expr=21 r106 mixed:mixed.close_parents#448e3e21(mut s14/0,s4/0)
+  b61.0 expr=49 UnwindEnd
+  b62.0 expr=21 r110 mixed:mixed.close_parents#448e3e21(mut s14/0,s4/0)
+  b63.0 expr=55 UnwindEnd
+  b64.0 expr=21 r114 mixed:mixed.close_parents#448e3e21(mut s14/0,s4/0)
+  b65.0 expr=76 UnwindEnd
+  b66.0 expr=21 r118 mixed:mixed.close_parents#448e3e21(mut s14/0,s4/0)
+  b67.0 expr=97 UnwindEnd
+  b68.0 expr=21 r122 mixed:mixed.close_parents#448e3e21(mut s14/0,s4/0)
+  b69.0 expr=105 UnwindEnd
+  b70.0 expr=9 s32=r8
+  b71.0 expr=9 s32=r9
+  b72.1 expr=9 s13=r10
+  b72.2 expr=18 r11=s13/0
+  b72.3 expr=17 r12 std:std.Vec.with_capacity#1e26cd05(r11)
+  b72.4 expr=17 s14=r12
+  b72.5 expr=25 r16=s12/0
+  b72.6 expr=25 s15=r16
+  b72.7 expr=27 r17=s12/0
+  b72.8 expr=28 r18=s13/0
+  b72.10 expr=26 s16=r19
+  b72.11 expr=25 r20=s15/0
+  b72.12 expr=24 s17=r20
+fn mixed:mixed.execute#75011401 arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=41 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.execute#6cec94ad arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=16 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn std:std.tasks.fiber_spawn#8a2ef096 arena=false ownership=true blocks=1 params=1
+  s0 read closure view 
+  b0.0 expr=1 r2=s0/0
+  b0.1 expr=1 indirect r2()
+fn std:std.rt.fibers_active#7d25fbd4 arena=false ownership=true blocks=1 params=0
+fn mixed:mixed.post#94ec317f arena=false ownership=true blocks=1 params=3
+  s0 val scalar 
+  s1 val scalar 
+  s2 move struct:4: 
+  s3 local str 
+  b0.1 expr=4 s3=r0
+  b0.2 expr=7 r1=s0/0
+  b0.3 expr=6 r3 std:std.Show_for_u64#0c737556(r1,mut s3/0)
+  b0.9 expr=1 r8=s1/0
+fn mixed:mixed.reserve#d98dbba1 arena=false ownership=true blocks=9 params=3
+  s0 mut struct:5: 
+  s1 val scalar 
+  s2 val scalar 
+  s3 temp other 
+  s4 temp other 
+  s5 temp enum:3: 
+  s6 temp enum:3: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=7 s3=r4
+  b2.0 expr=5 r2=s1/0
+  b2.2 expr=4 s5=r1
+  b2.3 expr=4 r3 mixed:mixed.interrupted#ecbc572b(r2,s5/0)
+  b4.1 expr=10 r6=s2/0
+  b4.2 expr=11 r7=s0/1
+  b5.1 expr=18 s4=r13
+  b6.0 expr=15 r11=s1/0
+  b6.3 expr=14 s6=r10
+  b6.4 expr=14 r12 mixed:mixed.interrupted#ecbc572b(r11,s6/0)
+  b8.1 expr=23 r15=s0/1
+  b8.2 expr=25 r16=s2/0
+  b8.4 expr=19 s0=r17
+fn mixed:mixed.children#dfcc0596 arena=false ownership=true blocks=117 params=7
+  s0 mut struct:5: 
+  s1 mut struct:22: 
+  s2 read struct:27: linear 
+  s3 read struct:28: 
+  s4 read struct:30: 
+  s5 read struct:27: linear 
+  s6 read struct:27: linear 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 temp struct:22: 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local scalar 
+  s14 temp struct:23: 
+  s15 temp struct:23: 
+  s16 local struct:31: 
+  s17 local enum:35: 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local enum:33: 
+  s21 temp enum:33: 
+  s22 local scalar 
+  s23 local enum:35: 
+  s24 local scalar 
+  s25 local struct:36: 
+  s26 local struct:32: 
+  s27 local struct:32: 
+  s28 local scalar 
+  s29 local scalar 
+  s30 local enum:33: 
+  s31 local enum:33: 
+  s32 local enum:26: 
+  s33 local scalar 
+  s34 local struct:34: 
+  s35 local enum:18: 
+  s36 local enum:26: 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp other 
+  s45 temp other 
+  s46 temp other 
+  s47 temp struct:32: 
+  s48 temp enum:26: 
+  s49 temp enum:26: 
+  s50 temp other 
+  s51 temp other 
+  s52 temp other 
+  s53 temp scalar 
+  s54 temp enum:3: 
+  s55 temp enum:3: 
+  s56 temp enum:3: 
+  s57 temp enum:3: 
+  s58 temp enum:3: 
+  b0.1 expr=1 s7=r0
+  b0.3 expr=3 s8=r1
+  b0.5 expr=5 s9=r2
+  b0.6 expr=8 r3=s1/0
+  b0.7 expr=8 s10=r3
+  b0.8 expr=7 r4=s10/1
+  b0.10 expr=7 s12=r5
+  b0.12 expr=7 s11=r6
+  b1.0 expr=7 r7=s11/0
+  b1.1 expr=7 r8=s12/0
+  b2.1 expr=7 r11=s11/0
+  b2.3 expr=7 s13=r12
+  b2.4 expr=7 r14=s10/1
+  b2.5 expr=7 r15=s11/0
+  b2.6 expr=7 r16=s10/2
+  b2.7 expr=7 s15=r16
+  b2.8 expr=7 r33=s15/0
+  b2.9 expr=7 s14=r33
+  b3.1 expr=7 s38=r34
+  b4.0 expr=7 r13=s13/0
+  b4.1 expr=7 s11=r13
+  b5.0 expr=16 r17=s0/1
+  b5.1 expr=18 r18=s9/0
+  b5.3 expr=19 r20=s14/2
+  b6.1 expr=29 s37=r30
+  b7.1 expr=27 s38=r29
+  b11.0 expr=34 r36=s1/1
+  b11.2 expr=33 r38=s7/0
+  b12.1 expr=222 s52=r177
+  b13.0 expr=38 r40=s9/0
+  b13.1 expr=37 r41 std:std.Vec.with_capacity#e86f537e(r40)
+  b13.2 expr=37 s16=r41
+  b13.4 expr=44 s17=r45
+  b15.0 expr=51 r46=s1/1
+  b15.2 expr=50 r48=s7/0
+  b16.1 expr=127 s42=r100
+  b17.0 expr=54 r50=s16/1
+  b17.2 expr=56 r52=s0/1
+  b19.0 expr=66 r54=s7/0
+  b19.2 expr=61 r56=s8/0
+  b21.1 expr=77 s39=r64
+  b22.1 expr=71 r59=s7/0
+  b22.3 expr=68 s7=r60
+  b22.6 expr=73 s8=r62
+  b24.1 expr=82 r66=s7/0
+  b24.2 expr=79 r67=s1/3
+  b24.3 expr=79 s18=r67
+  b24.4 expr=88 r68=s7/0
+  b24.5 expr=88 r69=s1/4
+  b24.6 expr=89 r70=s8/0
+  b24.8 expr=84 s19=r71
+  b24.9 expr=94 r72=s18/0
+  b24.10 expr=95 r73=s19/0
+  b24.11 expr=92 r229 mixed:mixed.next_read#75d24c38(mut s0/0,r72,r73,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b25.1 expr=92 s20=r74
+  b25.2 expr=99 r77 std:std.Option.is_none#0c4e1ffe(s17/0)
+  b27.0 expr=92 UnwindBegin
+  b29.1 expr=107 s40=r83
+  b30.0 expr=102 r78=s20/0
+  b30.1 expr=102 s21=r78
+  b30.2 expr=101 r79=s21/0
+  b32.0 expr=106 r80=s18/0
+  b32.2 expr=103 s17=r81
+  b32.4 expr=103 s40=r82
+  b35.1 expr=112 r85=s7/0
+  b35.2 expr=111 r86=s19/0
+  b35.7 expr=115 r90 std:std.tasks.scope_cancelled#4c8b848f()
+  b36.1 expr=120 s41=r94
+  b37.0 expr=118 r92=s18/0
+  b37.2 expr=117 s54=r91
+  b37.3 expr=117 r93 mixed:mixed.interrupted#ecbc572b(r92,s54/0)
+  b39.0 expr=116 UnwindBegin
+  b41.2 expr=124 r97=s8/0
+  b41.4 expr=121 s8=r98
+  b42.1 expr=131 r102=s17/0
+  b42.2 expr=131 s23=r102
+  b42.3 expr=130 r103=s23/0
+  b43.1 expr=151 s45=r118
+  b44.0 expr=134 r104 std:std.tasks.scope_cancelled#4c8b848f()
+  b45.1 expr=130 s22=r239
+  b47.1 expr=139 s43=r108
+  b48.0 expr=137 r106=s22/0
+  b48.2 expr=136 s55=r105
+  b48.3 expr=136 r107 mixed:mixed.interrupted#ecbc572b(r106,s55/0)
+  b50.0 expr=135 UnwindBegin
+  b52.1 expr=142 r110=s0/1
+  b52.2 expr=140 r111 mixed:mixed.Users.Policy#76bf0b17(mut s0/1,s3/0,s4/0,s5/0,s6/0)
+  b52.3 expr=145 r112 std:std.tasks.scope_cancelled#4c8b848f()
+  b53.1 expr=150 s44=r116
+  b54.0 expr=148 r114=s22/0
+  b54.2 expr=147 s56=r113
+  b54.3 expr=147 r115 mixed:mixed.interrupted#ecbc572b(r114,s56/0)
+  b56.0 expr=146 UnwindBegin
+  b58.1 expr=144 s45=r117
+  b59.1 expr=152 r121 std:std.Vec.reverse#f3842e0d(mut s16/0)
+  b60.0 expr=157 r123 std:std.Vec.is_empty#bf4ea395(s16/0)
+  b61.1 expr=219 s51=r175
+  b62.0 expr=167 r125=s16/1
+  b62.4 expr=163 r129=s16/3
+  b62.5 expr=160 r130=s1/3
+  b62.6 expr=160 s24=r130
+  b62.7 expr=172 r131 std:std.tasks.scope_cancelled#4c8b848f()
+  b64.1 expr=177 s46=r135
+  b65.0 expr=175 r133=s24/0
+  b65.2 expr=174 s57=r132
+  b65.3 expr=174 r134 mixed:mixed.interrupted#ecbc572b(r133,s57/0)
+  b67.0 expr=173 UnwindBegin
+  b69.1 expr=180 r235 std:std.Vec.pop#2dc4b2cb(mut s16/0)
+  b70.1 expr=180 s47=r138
+  b71.1 expr=180 s25=r139
+  b73.1 expr=182 s51=r140
+  b74.1 expr=179 s26=r141
+  b74.3 expr=187 s27=r142
+  b74.4 expr=185 r172=s27/1
+  b74.5 expr=185 s28=r172
+  b74.6 expr=185 r173=s27/1
+  b74.7 expr=185 s29=r173
+  b74.8 expr=185 r174=s27/1
+  b74.9 expr=185 s30=r174
+  b75.1 expr=191 s31=r143
+  b75.2 expr=189 r156=s31/0
+  b76.1 expr=192 s49=r160
+  b77.0 expr=200 r147=s29/0
+  b77.1 expr=201 r148=s0/1
+  b77.2 expr=203 r149=s33/0
+  b77.3 expr=198 r236 mixed:mixed.Users.Policy#3e1cdad2(r147,s0/1,r149,s3/0,s4/0,s5/0,s6/0)
+  b78.2 expr=197 s48=r152
+  b79.1 expr=198 s35=r151
+  b80.0 expr=197 r153=s35/0
+  b80.2 expr=197 s48=r154
+  b82.0 expr=197 UnwindBegin
+  b83.0 expr=197 s49=r155
+  b84.0 expr=189 r157=s31/1
+  b84.1 expr=189 s32=r157
+  b85.0 expr=189 r158=s31/1
+  b85.1 expr=189 s33=r158
+  b85.2 expr=189 r159=s31/1
+  b85.3 expr=189 s34=r159
+  b86.1 expr=189 s36=r161
+  b86.2 expr=209 r162=s28/0
+  b86.3 expr=209 r163=s1/3
+  b86.5 expr=205 r165 std:std.Vec.push#3809cd20(mut s1/3,take r164)
+  b86.6 expr=212 r166 std:std.tasks.scope_cancelled#4c8b848f()
+  b87.1 expr=217 s50=r170
+  b88.0 expr=215 r168=s24/0
+  b88.2 expr=214 s58=r167
+  b88.3 expr=214 r169 mixed:mixed.interrupted#ecbc572b(r168,s58/0)
+  b90.0 expr=213 UnwindBegin
+  b94.0 expr=219 UnwindBegin
+  b97.0 expr=195 r179=s34/1
+  b97.1 expr=194 r180 mixed:mixed.close_note#32edc2d8(s34/1,s2/0)
+  b98.0 expr=197 UnwindEnd
+  b99.0 expr=41 r184 mixed:mixed.close_children#6ee88dc3(mut s16/0,s2/0)
+  b100.0 expr=92 UnwindEnd
+  b101.0 expr=41 r188 mixed:mixed.close_children#6ee88dc3(mut s16/0,s2/0)
+  b102.0 expr=116 UnwindEnd
+  b103.0 expr=41 r192 mixed:mixed.close_children#6ee88dc3(mut s16/0,s2/0)
+  b104.0 expr=135 UnwindEnd
+  b105.0 expr=41 r196 mixed:mixed.close_children#6ee88dc3(mut s16/0,s2/0)
+  b106.0 expr=146 UnwindEnd
+  b107.0 expr=41 r200 mixed:mixed.close_children#6ee88dc3(mut s16/0,s2/0)
+  b108.0 expr=173 UnwindEnd
+  b109.0 expr=41 r204 mixed:mixed.close_children#6ee88dc3(mut s16/0,s2/0)
+  b110.0 expr=213 UnwindEnd
+  b111.0 expr=41 r208 mixed:mixed.close_children#6ee88dc3(mut s16/0,s2/0)
+  b112.0 expr=219 UnwindEnd
+  b113.0 expr=14 s53=r21
+  b114.0 expr=14 s53=r19
+  b115.1 expr=13 r23=s9/0
+  b115.3 expr=10 s9=r24
+  b115.5 expr=24 r26=s9/0
+  b115.6 expr=25 r27=s0/1
+fn dataloader:dataloader.Eq_for_Stopped#433227d6 arena=false ownership=true blocks=15 params=2
+  s0 read enum:1: 
+  s1 read enum:1: 
+  s2 local enum:1: 
+  s3 local scalar 
+  s4 local enum:1: 
+  s5 local scalar 
+  s6 local enum:1: 
+  s7 local enum:2: 
+  s8 local enum:1: 
+  s9 local enum:2: 
+  s10 temp scalar 
+  s11 temp scalar 
+  s12 temp other 
+  s13 temp other 
+  s14 temp other 
+  b0.0 expr=2 r0=s0/0
+  b0.1 expr=2 s2=r0
+  b0.2 expr=1 r3=s2/0
+  b0.4 expr=? s10=r35
+  b0.6 expr=1 s3=r4
+  b0.7 expr=7 r5=s1/0
+  b0.8 expr=7 s4=r5
+  b0.9 expr=6 r8=s4/0
+  b0.11 expr=? s11=r36
+  b0.13 expr=6 s5=r9
+  b0.14 expr=12 r10=s3/0
+  b0.15 expr=13 r11=s5/0
+  b1.0 expr=16 r14=s0/0
+  b1.1 expr=16 s6=r14
+  b1.2 expr=15 r23=s6/0
+  b2.1 expr=14 s14=r13
+  b4.0 expr=18 r15=s1/0
+  b4.1 expr=18 s8=r15
+  b4.2 expr=17 r20=s8/0
+  b5.0 expr=19 r33=s7/0
+  b5.1 expr=19 r34=s9/0
+  b5.2 expr=19 r18 dataloader:dataloader.Eq_for_Limit#17c2b706(r33,r34)
+  b5.3 expr=19 s12=r18
+  b6.1 expr=22 s12=r19
+  b7.1 expr=17 s9=r31
+  b9.1 expr=17 s13=r21
+  b10.1 expr=23 s13=r22
+  b11.1 expr=15 s7=r32
+  b13.1 expr=15 s14=r24
+fn mixed:mixed.Eq_for_Problem#d15c25eb arena=false ownership=true blocks=1 params=2
+  s0 val enum:1: 
+  s1 val enum:1: 
+  s2 local enum:1: 
+  s3 local scalar 
+  s4 local enum:1: 
+  s5 local scalar 
+  s6 temp scalar 
+  s7 temp scalar 
+  b0.0 expr=2 r0=s0/0
+  b0.1 expr=2 s2=r0
+  b0.2 expr=1 r4=s2/0
+  b0.4 expr=? s6=r17
+  b0.6 expr=1 s3=r5
+  b0.7 expr=8 r6=s1/0
+  b0.8 expr=8 s4=r6
+  b0.9 expr=7 r10=s4/0
+  b0.11 expr=? s7=r18
+  b0.13 expr=7 s5=r11
+  b0.14 expr=13 r12=s3/0
+  b0.15 expr=14 r13=s5/0
+fn mixed:mixed.Audit.Here#be00c5ed arena=false ownership=true blocks=22 params=2
+  s0 read str 
+  s1 read struct:4: linear 
+  s2 local struct:5: 
+  s3 local str 
+  s4 local str 
+  s5 local str 
+  s6 temp view view 
+  s7 local view view 
+  s8 local other 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local struct:14: 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local struct:5: 
+  s17 temp struct:1: 
+  s18 temp scalar 
+  s19 temp struct:1: 
+  s20 temp view view 
+  b0.1 expr=10 s6=r1
+  b2.1 expr=10 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=10 r7=s6/0
+  b2.3 expr=10 s20=r7
+  b2.4 expr=10 r8=s20/2
+  b2.7 expr=10 s7=r10
+  b2.8 expr=10 r11=s7/0
+  b2.9 expr=10 r12 std:std.sync.mutex_addrs_id#cded7758(s7/2)
+  b2.11 expr=10 s8=r12
+  b2.12 expr=10 r48=s8/1
+  b2.13 expr=10 s9=r48
+  b2.14 expr=10 r49=s8/1
+  b2.15 expr=10 s10=r49
+  b2.16 expr=10 r50=s8/1
+  b2.17 expr=10 s11=r50
+  b2.18 expr=10 r51=s8/1
+  b2.19 expr=10 s12=r51
+  b3.0 expr=10 r14=s9/0
+  b3.1 expr=10 r15=s10/0
+  b3.2 expr=10 r16=s12/0
+  b3.4 expr=10 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=10 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=10 s13=r23
+  b3.7 expr=10 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=10 s14=r24
+  b3.10 expr=10 r26=s14/0
+  b4.1 expr=10 s18=r34
+  b5.1 expr=10 r30=s9/0
+  b5.2 expr=10 r31=s10/0
+  b5.3 expr=10 r32=s14/0
+  b5.4 expr=10 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=10 s18=r33
+  b7.1 expr=10 s15=r35
+  b7.2 expr=10 r39=s11/0
+  b7.4 expr=10 s16=r40
+  b9.0 expr=10 UnwindBegin
+  b11.0 expr=10 UnwindBegin
+  b13.0 expr=10 UnwindBegin
+  b14.0 expr=10 s17=r46
+  b15.0 expr=10 r62=s11/0
+  b16.0 expr=10 UnwindEnd
+  b17.0 expr=10 r75=s15/0
+  b17.1 expr=10 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=10 UnwindEnd
+  b19.0 expr=10 r91=s9/0
+  b19.1 expr=10 r92=s10/0
+  b19.2 expr=10 r93=s12/0
+  b19.3 expr=10 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=10 UnwindEnd
+  b21.1 expr=15 s3=r99
+  b21.2 expr=18 r100=s16/2
+  b21.4 expr=17 r103 std:std.Show_for_u64#0c737556(r101,mut s3/0)
+  b21.8 expr=25 r108 std:std.Show_for_str#393b2e2c(s0/0,mut s3/0)
+  b21.10 expr=16 s4=r109
+  b21.12 expr=34 s5=r110
+  b21.13 expr=36 r113 std:std.Show_for_str#393b2e2c(s4/0,mut s5/0)
+  b21.19 expr=10 s19=r117
+fn mixed:mixed.Audit.Here#a5ccd48d arena=false ownership=true blocks=22 params=2
+  s0 read str 
+  s1 read struct:3: linear 
+  s2 local struct:4: 
+  s3 temp view view 
+  s4 local view view 
+  s5 local other 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local struct:13: 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local struct:4: 
+  s14 temp other 
+  s15 temp scalar 
+  s16 temp other 
+  s17 temp view view 
+  b0.1 expr=2 s3=r1
+  b2.1 expr=2 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=2 r7=s3/0
+  b2.3 expr=2 s17=r7
+  b2.4 expr=2 r8=s17/2
+  b2.7 expr=2 s4=r10
+  b2.8 expr=2 r11=s4/0
+  b2.9 expr=2 r12 std:std.sync.mutex_addrs_id#cded7758(s4/2)
+  b2.11 expr=2 s5=r12
+  b2.12 expr=2 r48=s5/1
+  b2.13 expr=2 s6=r48
+  b2.14 expr=2 r49=s5/1
+  b2.15 expr=2 s7=r49
+  b2.16 expr=2 r50=s5/1
+  b2.17 expr=2 s8=r50
+  b2.18 expr=2 r51=s5/1
+  b2.19 expr=2 s9=r51
+  b3.0 expr=2 r14=s6/0
+  b3.1 expr=2 r15=s7/0
+  b3.2 expr=2 r16=s9/0
+  b3.4 expr=2 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=2 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=2 s10=r23
+  b3.7 expr=2 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=2 s11=r24
+  b3.10 expr=2 r26=s11/0
+  b4.1 expr=2 s15=r34
+  b5.1 expr=2 r30=s6/0
+  b5.2 expr=2 r31=s7/0
+  b5.3 expr=2 r32=s11/0
+  b5.4 expr=2 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=2 s15=r33
+  b7.1 expr=2 s12=r35
+  b7.2 expr=2 r39=s8/0
+  b7.4 expr=2 s13=r40
+  b9.0 expr=2 UnwindBegin
+  b11.0 expr=2 UnwindBegin
+  b13.0 expr=2 UnwindBegin
+  b14.0 expr=2 s14=r46
+  b15.0 expr=2 r62=s8/0
+  b16.0 expr=2 UnwindEnd
+  b17.0 expr=2 r75=s12/0
+  b17.1 expr=2 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=2 UnwindEnd
+  b19.0 expr=2 r91=s6/0
+  b19.1 expr=2 r92=s7/0
+  b19.2 expr=2 r93=s9/0
+  b19.3 expr=2 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=2 UnwindEnd
+  b21.0 expr=8 r99=s0/0
+  b21.3 expr=2 s16=r100
+fn mixed:mixed.Users.Live#9e9fec83 arena=false ownership=true blocks=13 params=4
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 read struct:8: 
+  s3 read struct:9: linear 
+  s4 local struct:10: 
+  s5 local enum:13: 
+  s6 local enum:14: 
+  s7 local enum:5: 
+  s8 local struct:2: 
+  s9 local enum:16: 
+  s10 local enum:16: 
+  s11 local struct:2: 
+  s12 local enum:14: 
+  s13 temp enum:17: 
+  s14 temp enum:17: 
+  s15 temp enum:5: 
+  s16 temp closure view 
+  b0.0 expr=8 r1=s0/0
+  b0.1 expr=11 r0 closure mixed:mixed.Users.Live#22859dad(s2/0,s3/0)
+  b0.2 expr=7 s16=r0
+  b0.3 expr=7 r3 dataloader:dataloader.load#ab945ff2(r1,s1/0,s16/0)
+  b0.4 expr=6 s9=r3
+  b1.1 expr=5 s7=r26
+  b1.2 expr=5 r6=s7/0
+  b2.1 expr=5 s8=r27
+  b4.1 expr=6 s10=r11
+  b5.2 expr=6 s14=r13
+  b6.1 expr=6 s6=r14
+  b7.2 expr=6 s14=r17
+  b8.1 expr=6 s11=r28
+  b9.1 expr=6 s12=r29
+  b10.1 expr=6 s13=r19
+  b11.1 expr=15 r23 mixed:mixed.translate#fb7166ad(take r22)
+  b11.2 expr=6 s15=r23
+fn mixed:mixed.Blog.schema#d20e0adb arena=false ownership=true blocks=3 params=0
+  s0 local struct:29: 
+  s1 temp str 
+  s2 temp str 
+  s3 temp str 
+  s4 temp str 
+  s5 temp str 
+  s6 temp str 
+  s7 temp str 
+  s8 temp str 
+  s9 temp str 
+  s10 temp str 
+  s11 temp str 
+  s12 temp str 
+  s13 temp str 
+  s14 temp str 
+  s15 temp str 
+  s16 temp str 
+  s17 temp str 
+  s18 temp str 
+  s19 temp str 
+  s20 temp str 
+  s21 temp str 
+  b0.0 expr=1 r0 graphql:graphql.internal.empty#07010a5e()
+  b0.1 expr=1 s0=r0
+  b0.5 expr=3 s1=r1
+  b0.6 expr=3 s2=r2
+  b0.7 expr=3 s3=r3
+  b0.8 expr=3 r4 graphql:graphql.internal.field#5371119e(mut s0/0,s1/0,s2/0,s3/0)
+  b0.14 expr=8 s4=r5
+  b0.15 expr=8 s5=r6
+  b0.16 expr=8 r7 graphql:graphql.internal.argument#e8329f74(mut s0/0,s4/0,s5/0)
+  b0.22 expr=12 s6=r8
+  b0.23 expr=12 s7=r9
+  b0.24 expr=12 s8=r10
+  b0.25 expr=12 r11 graphql:graphql.internal.field#5371119e(mut s0/0,s6/0,s7/0,s8/0)
+  b0.32 expr=17 s9=r12
+  b0.33 expr=17 s10=r13
+  b0.34 expr=17 s11=r14
+  b0.35 expr=17 r15 graphql:graphql.internal.field#5371119e(mut s0/0,s9/0,s10/0,s11/0)
+  b0.42 expr=22 s12=r16
+  b0.43 expr=22 s13=r17
+  b0.44 expr=22 s14=r18
+  b0.45 expr=22 r19 graphql:graphql.internal.field#5371119e(mut s0/0,s12/0,s13/0,s14/0)
+  b0.50 expr=27 s15=r20
+  b0.51 expr=27 r21 graphql:graphql.internal.batch#8075931f(mut s0/0,s15/0)
+  b0.56 expr=30 s16=r22
+  b0.57 expr=30 s17=r23
+  b0.58 expr=30 s18=r24
+  b0.59 expr=30 r25 graphql:graphql.internal.field#5371119e(mut s0/0,s16/0,s17/0,s18/0)
+  b0.66 expr=35 s19=r26
+  b0.67 expr=35 s20=r27
+  b0.68 expr=35 s21=r28
+  b0.69 expr=35 r29 graphql:graphql.internal.field#5371119e(mut s0/0,s19/0,s20/0,s21/0)
+  b0.74 expr=41 r33 graphql:graphql.internal.finish_typed#4329682e(take r30)
+fn dataloader:dataloader.groups_reads#4a4dc47b arena=false ownership=true blocks=1 params=0
+fn dataloader:dataloader.required_frame#2e66593c arena=false ownership=true blocks=1 params=0
+fn mixed:mixed.Blog.write_job#d222e301 arena=false ownership=true blocks=9 params=7
+  s0 read struct:17: 
+  s1 read struct:50: 
+  s2 read struct:51: linear 
+  s3 read struct:52: 
+  s4 read struct:54: 
+  s5 read struct:51: linear 
+  s6 read struct:51: linear 
+  s7 local struct:2: 
+  s8 local scalar 
+  s9 local struct:2: 
+  s10 local struct:2: 
+  s11 temp enum:1: 
+  s12 temp enum:1: 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r15 graphql:graphql.work_key#13191153(s0/1,s1/0)
+  b1.1 expr=3 s8=r2
+  b2.1 expr=3 s7=r3
+  b3.1 expr=7 s9=r7
+  b4.2 expr=7 s11=r5
+  b5.1 expr=1 s12=r6
+  b6.1 expr=0 s10=r11
+  b7.0 expr=10 r9 graphql:graphql.work_error#c3cd801f(s10/0)
+  b7.3 expr=9 s12=r10
+fn dataloader:dataloader.waves#4caf728d arena=false ownership=true blocks=73 params=7
+  s0 mut struct:1: 
+  s1 read closure view 
+  s2 read closure view 
+  s3 read closure view 
+  s4 read struct:54: 
+  s5 read struct:70: 
+  s6 mut scalar 
+  s7 local struct:5: 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local struct:40: 
+  s11 local struct:52: 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local struct:52: 
+  s18 local enum:36: 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local struct:5: 
+  s22 local scalar 
+  s23 local scalar 
+  s24 local scalar 
+  s25 local scalar 
+  s26 local scalar 
+  s27 local scalar 
+  s28 local scalar 
+  s29 local scalar 
+  s30 local scalar 
+  s31 local other 
+  s32 temp other 
+  s33 temp other 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp other 
+  s45 temp other 
+  s46 temp other 
+  s47 temp scalar 
+  s48 temp scalar 
+  b0.0 expr=2 r0 dataloader:dataloader.header_words#464a74b2()
+  b0.4 expr=1 s7=r3
+  b0.5 expr=5 r4 dataloader:dataloader.frame_words#a6c20962()
+  b0.6 expr=5 s8=r4
+  b0.7 expr=8 r10=s5/1
+  b0.9 expr=12 r6=s5/1
+  b0.11 expr=15 r8=s8/0
+  b1.0 expr=21 r199=s1/0
+  b1.1 expr=21 indirect r199(mut s0/0)
+  b1.2 expr=21 s10=r15
+  b1.3 expr=25 r17 std:std.Vec.is_empty#78cd6631(s10/0)
+  b2.1 expr=29 s32=r19
+  b3.2 expr=27 s46=r18
+  b5.1 expr=32 r21 std:std.Vec.new#caf9a844()
+  b5.2 expr=32 s11=r21
+  b5.3 expr=36 r22=s10/1
+  b5.5 expr=36 s12=r23
+  b5.7 expr=35 s13=r24
+  b5.8 expr=35 r25=s13/0
+  b5.9 expr=34 s14=r25
+  b6.0 expr=34 r26=s14/0
+  b6.1 expr=34 r27=s12/0
+  b7.1 expr=34 r30=s14/0
+  b7.3 expr=34 s15=r31
+  b7.4 expr=34 r33=s14/0
+  b7.5 expr=34 s16=r33
+  b8.1 expr=34 s33=r37
+  b9.0 expr=34 r32=s15/0
+  b9.1 expr=34 s14=r32
+  b10.1 expr=38 r35 std:std.Vec.push#de2a30f0(mut s11/0,take r34)
+  b11.2 expr=33 s17=r39
+  b11.4 expr=43 s18=r40
+  b11.6 expr=47 r42=s9/0
+  b12.1 expr=56 s34=r50
+  b13.5 expr=49 s18=r48
+  b13.7 expr=49 s34=r49
+  b15.2 expr=58 s19=r52
+  b16.0 expr=65 r53=s10/1
+  b16.2 expr=64 r55=s19/0
+  b17.1 expr=192 s44=r165
+  b18.0 expr=67 r58 std:std.Option.is_none#019ee4fe(s18/0)
+  b20.0 expr=71 r63=s9/0
+  b20.1 expr=73 r59=s10/1
+  b20.3 expr=75 r61=s19/0
+  b22.1 expr=88 r73=s22/0
+  b23.1 expr=184 s43=r159
+  b24.0 expr=93 r75=s20/0
+  b24.1 expr=93 s23=r75
+  b24.3 expr=92 s24=r76
+  b24.4 expr=92 r77=s24/0
+  b24.5 expr=91 s25=r77
+  b26.0 expr=91 r78=s25/0
+  b26.1 expr=91 r79=s23/0
+  b27.1 expr=91 r82=s25/0
+  b27.3 expr=91 s26=r83
+  b27.4 expr=91 r85=s25/0
+  b27.5 expr=91 s28=r85
+  b27.6 expr=91 r144=s28/0
+  b27.7 expr=91 s27=r144
+  b28.1 expr=91 s40=r145
+  b29.0 expr=91 r84=s26/0
+  b29.1 expr=91 s25=r84
+  b30.0 expr=96 r86=s19/0
+  b30.1 expr=97 r87=s27/0
+  b30.3 expr=95 s29=r88
+  b30.4 expr=103 r89=s29/0
+  b30.5 expr=100 r90 std:std.Option.is_some#979bb907(s17/2)
+  b31.1 expr=105 s35=r91
+  b34.1 expr=107 r93 std:std.tasks.scope_cancelled#4c8b848f()
+  b35.1 expr=117 s36=r100
+  b36.1 expr=113 r95=s29/0
+  b36.4 expr=109 s18=r97
+  b36.7 expr=115 s40=r99
+  b38.1 expr=122 r102=s29/0
+  b38.2 expr=122 r103=s10/2
+  b38.3 expr=126 r105=s29/0
+  b38.4 expr=126 r106=s17/2
+  b38.5 expr=128 r108=s27/0
+  b38.6 expr=119 r112 dataloader:dataloader.wave_step#0a9d4aef(s10/2,s2/0,mut s17/2,mut s7/0,r108,mut s21/0,s0/0,mut s6/0)
+  b38.7 expr=119 s30=r112
+  b38.8 expr=134 r113 std:std.tasks.scope_cancelled#4c8b848f()
+  b39.1 expr=144 s37=r120
+  b40.1 expr=140 r115=s29/0
+  b40.4 expr=136 s18=r117
+  b40.7 expr=142 s40=r119
+  b42.2 expr=147 r123=s30/0
+  b43.1 expr=159 s38=r132
+  b44.2 expr=154 r127=s29/0
+  b44.5 expr=150 s18=r129
+  b44.8 expr=157 s40=r131
+  b46.2 expr=162 r135=s30/0
+  b47.1 expr=169 s39=r141
+  b48.1 expr=167 r138=s22/0
+  b48.3 expr=164 s22=r139
+  b48.5 expr=164 s39=r140
+  b51.1 expr=171 r148 std:std.Option.is_some#22185ebd(s18/0)
+  b52.1 expr=175 s41=r150
+  b53.1 expr=173 s43=r149
+  b55.2 expr=178 r153=s22/0
+  b56.1 expr=182 s42=r157
+  b57.0 expr=180 r156 dataloader:dataloader.flush_group#4c2317bf(mut s7/0)
+  b57.1 expr=180 s42=r156
+  b60.1 expr=189 r161=s19/0
+  b60.2 expr=190 r162=s20/0
+  b60.4 expr=186 s19=r163
+  b61.1 expr=195 r168 std:std.Option.is_some#22185ebd(s18/0)
+  b61.2 expr=195 s31=r168
+  b61.4 expr=202 r171=s18/0
+  b61.5 expr=198 r200=s3/0
+  b61.6 expr=198 indirect r200(mut s0/0,take r169,s4/0,take r171)
+  b61.7 expr=204 r173=s31/0
+  b62.1 expr=207 s45=r175
+  b63.2 expr=205 s46=r174
+  b66.1 expr=208 r179 dataloader:dataloader.finish_group#cd7ed4ce(mut s7/0)
+  b67.0 expr=7 s47=r9
+  b68.0 expr=7 s47=r10
+  b69.1 expr=7 s9=r11
+  b69.2 expr=17 r13 dataloader:dataloader.begin_group#8f1dc053(mut s7/0)
+  b70.0 expr=70 s48=r62
+  b71.0 expr=70 s48=r63
+  b72.1 expr=70 s20=r64
+  b72.2 expr=79 r65=s20/0
+  b72.3 expr=80 r66=s8/0
+  b72.8 expr=77 s21=r70
+  b72.9 expr=83 r71=s20/0
+  b72.10 expr=83 s22=r71
+fn mixed:mixed.Blog.Live#39634310 arena=false ownership=true blocks=7 params=6
+  s0 val scalar 
+  s1 read struct:9: linear 
+  s2 read struct:10: 
+  s3 read struct:12: 
+  s4 read struct:9: linear 
+  s5 read struct:9: linear 
+  s6 local struct:1: 
+  s7 local struct:13: 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 temp struct:5: 
+  s12 temp struct:5: 
+  s13 temp other 
+  s14 temp str 
+  b0.1 expr=21 s14=r0
+  b0.2 expr=21 r1 mixed:mixed.Audit.Here#a5ccd48d(s14/0,s1/0)
+  b0.4 expr=25 r2 std:std.Vec.new#afe6b110()
+  b0.5 expr=25 s6=r2
+  b0.6 expr=29 r3=s0/0
+  b0.7 expr=28 r4 mixed:mixed.sample#43ceed10(r3)
+  b0.8 expr=28 s7=r4
+  b0.9 expr=27 r5=s7/1
+  b0.11 expr=27 s9=r6
+  b0.13 expr=27 s8=r7
+  b1.0 expr=27 r8=s8/0
+  b1.1 expr=27 r9=s9/0
+  b2.1 expr=27 r12=s8/0
+  b2.3 expr=27 s10=r13
+  b2.4 expr=27 r15=s7/1
+  b2.5 expr=27 r16=s8/0
+  b2.6 expr=27 r17=s7/2
+  b2.7 expr=27 s12=r17
+  b2.8 expr=27 r22=s12/0
+  b2.9 expr=27 s11=r22
+  b3.2 expr=27 s13=r23
+  b4.0 expr=27 r14=s10/0
+  b4.1 expr=27 s8=r14
+  b5.0 expr=33 r18=s11/0
+fn mixed:mixed.Blog.Live#beb1fc2c arena=false ownership=true blocks=19 params=6
+  s0 read struct:10: 
+  s1 read struct:12: linear 
+  s2 read struct:13: 
+  s3 read struct:15: 
+  s4 read struct:12: linear 
+  s5 read struct:12: linear 
+  s6 local str 
+  s7 local str 
+  s8 local str 
+  s9 temp str 
+  s10 temp str 
+  s11 temp str 
+  s12 temp str 
+  b0.0 expr=37 r1 mixed:mixed.start_list#4f404773(s0/0,s1/0)
+  b0.1 expr=37 s6=r1
+  b0.2 expr=63 r16=s0/1
+  b0.3 expr=62 r17 mixed:mixed.authors#0d6436cd(s0/1,s2/0,s3/0,s4/0,s5/0)
+  b0.4 expr=60 r53 mixed:mixed.present#0544bc4c(s6/0,take r17,s1/0)
+  b3.0 expr=60 UnwindBegin
+  b5.0 expr=60 UnwindBegin
+  b7.0 expr=60 UnwindBegin
+  b9.0 expr=60 UnwindBegin
+  b11.1 expr=53 s8=r21
+  b11.2 expr=55 r24 std:std.Show_for_str#393b2e2c(s6/0,mut s8/0)
+  b11.3 expr=58 r25=s8/0
+  b11.4 expr=50 s9=r25
+  b11.5 expr=50 r26 mixed:mixed.Audit.Here#a5ccd48d(s9/0,s1/0)
+  b12.0 expr=60 UnwindEnd
+  b13.1 expr=53 s8=r29
+  b13.2 expr=55 r32 std:std.Show_for_str#393b2e2c(s6/0,mut s8/0)
+  b13.3 expr=58 r33=s8/0
+  b13.4 expr=50 s10=r33
+  b13.5 expr=50 r34 mixed:mixed.Audit.Here#a5ccd48d(s10/0,s1/0)
+  b14.0 expr=60 UnwindEnd
+  b15.1 expr=43 s7=r37
+  b15.2 expr=45 r40 std:std.Show_for_str#393b2e2c(s6/0,mut s7/0)
+  b15.4 expr=48 r41=s7/0
+  b15.5 expr=40 s11=r41
+  b15.6 expr=40 r42 mixed:mixed.Audit.Here#a5ccd48d(s11/0,s1/0)
+  b16.0 expr=60 UnwindEnd
+  b17.1 expr=43 s7=r45
+  b17.2 expr=45 r48 std:std.Show_for_str#393b2e2c(s6/0,mut s7/0)
+  b17.4 expr=48 r49=s7/0
+  b17.5 expr=40 s12=r49
+  b17.6 expr=40 r50 mixed:mixed.Audit.Here#a5ccd48d(s12/0,s1/0)
+  b18.0 expr=60 UnwindEnd
+fn mixed:mixed.Blog.Live#480d84b2 arena=false ownership=true blocks=3 params=6
+  s0 read struct:6: 
+  s1 read struct:10: linear 
+  s2 read struct:11: 
+  s3 read struct:13: 
+  s4 read struct:10: linear 
+  s5 read struct:10: linear 
+  b0.0 expr=3 r0=s0/1
+  b0.1 expr=1 r3 mixed:mixed.Users.Policy#80262778(r0,s2/0,s3/0,s4/0,s5/0)
+fn mixed:mixed.Blog.Live#d12da3ae arena=false ownership=true blocks=7 params=6
+  s0 read struct:9: 
+  s1 read struct:12: linear 
+  s2 read struct:13: 
+  s3 read struct:15: 
+  s4 read struct:12: linear 
+  s5 read struct:12: linear 
+  s6 local struct:11: 
+  s7 temp struct:9: 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 temp struct:10: 
+  s12 temp struct:10: 
+  s13 temp other 
+  s14 temp str 
+  s15 temp struct:11: 
+  b0.1 expr=6 s14=r0
+  b0.2 expr=6 r1 mixed:mixed.Audit.Here#a5ccd48d(s14/0,s1/0)
+  b0.4 expr=11 r2 std:std.Vec.new#4c4019f2()
+  b0.5 expr=11 s6=r2
+  b0.6 expr=14 r3=s0/0
+  b0.7 expr=14 s7=r3
+  b0.8 expr=13 r4=s7/1
+  b0.10 expr=13 s9=r5
+  b0.12 expr=13 s8=r6
+  b1.0 expr=13 r7=s8/0
+  b1.1 expr=13 r8=s9/0
+  b2.1 expr=13 r11=s8/0
+  b2.3 expr=13 s10=r12
+  b2.4 expr=13 r14=s7/1
+  b2.5 expr=13 r15=s8/0
+  b2.6 expr=13 r16=s7/2
+  b2.7 expr=13 s12=r16
+  b2.8 expr=13 r20=s12/0
+  b2.9 expr=13 s11=r20
+  b3.1 expr=13 s13=r21
+  b4.0 expr=13 r13=s10/0
+  b4.1 expr=13 s8=r13
+  b5.0 expr=17 r17=s11/1
+  b6.1 expr=19 r23=s6/0
+  b6.2 expr=9 s15=r23
+  b6.3 expr=9 r24 mixed:mixed.authors#0d6436cd(s15/0,s2/0,s3/0,s4/0,s5/0)
+fn mixed:mixed.Blog.Compiled.execute#29029a6b arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=74 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.Blog.Compiled.execute#17499c82 arena=false ownership=true blocks=1 params=4
+  s0 mut struct:1: 
+  s1 move struct:40: 
+  s2 read struct:52: 
+  s3 move enum:36: 
+  b0.1 expr=53 r3=s3/0
+  b0.2 expr=53 r4 mixed:mixed.Blog.commit_jobs#46f02728(mut s0/0,take r1,s2/0,take r3)
+fn mixed:mixed.Blog.Compiled.execute#e2793d3b arena=false ownership=true blocks=1 params=7
+  s0 read struct:17: 
+  s1 read struct:50: 
+  s2 read struct:51: linear 
+  s3 read struct:52: 
+  s4 read struct:54: 
+  s5 read struct:51: linear 
+  s6 read struct:51: linear 
+  b0.0 expr=52 r2 mixed:mixed.Blog.read_job#a189b009(s0/0,s1/0,s2/0,s3/0,s4/0,s5/0,s6/0)
+fn mixed:mixed.Blog.Compiled.execute#437923fd arena=false ownership=true blocks=1 params=1
+  s0 mut struct:5: 
+  b0.0 expr=51 r1 mixed:mixed.Blog.next_jobs#fa8c367a(mut s0/0)
+fn mixed:mixed.Blog.Compiled.execute#cada3788 arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=16 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.Blog.Compiled.execute#df477065 arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=7 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn dataloader:dataloader.fresh#c87debaa arena=false ownership=true blocks=1 params=0
+  s0 temp other 
+  s1 temp other 
+  b0.0 expr=1 r0 std:std.BTreeMap.new#7d042d8d()
+  b0.2 expr=0 s0=r4
+  b0.6 expr=0 s1=r6
+fn mixed:mixed.Blog.next_jobs#322bb883 arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=3 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.interrupted#ecbc572b arena=false ownership=true blocks=1 params=2
+  s0 val scalar 
+  s1 read enum:2: 
+  b0.0 expr=1 r0=s0/0
+  b0.1 expr=2 r1=s1/0
+fn mixed:mixed.prepare_job#284ab642 arena=false ownership=true blocks=37 params=12
+  s0 mut struct:5: 
+  s1 read struct:22: 
+  s2 read struct:53: 
+  s3 val scalar 
+  s4 mut struct:54: 
+  s5 mut struct:64: 
+  s6 read struct:67: linear 
+  s7 read struct:67: linear 
+  s8 read struct:68: 
+  s9 read struct:70: 
+  s10 read struct:67: linear 
+  s11 read struct:67: linear 
+  s12 local struct:57: 
+  s13 local struct:57: 
+  s14 local struct:57: 
+  s15 local scalar 
+  s16 local str 
+  s17 local scalar 
+  s18 local struct:2: 
+  s19 local struct:2: 
+  s20 local struct:2: 
+  s21 local struct:65: 
+  s22 local struct:51: 
+  s23 local struct:21: 
+  s24 local struct:51: 
+  s25 local scalar 
+  s26 local scalar 
+  s27 local scalar 
+  s28 temp struct:52: 
+  s29 temp struct:52: 
+  s30 temp scalar 
+  s31 temp other 
+  s32 temp other 
+  s33 temp other 
+  s34 temp other 
+  s35 temp other 
+  s36 temp other 
+  s37 temp str 
+  s38 temp other 
+  s39 temp str 
+  s40 temp str 
+  s41 temp other 
+  s42 temp str 
+  s43 temp other 
+  s44 temp other 
+  b0.0 expr=4 r0=s1/1
+  b0.1 expr=3 r122 graphql:graphql.work_key#13191153(s1/1,s2/0)
+  b1.1 expr=3 s30=r2
+  b2.1 expr=3 s12=r3
+  b3.1 expr=3 s13=r4
+  b4.1 expr=1 s14=r12
+  b5.0 expr=11 r5=s3/0
+  b5.4 expr=9 r9=s4/1
+  b6.1 expr=1 s15=r13
+  b6.3 expr=20 s37=r14
+  b6.4 expr=20 r15 mixed:mixed.Blog.op_index#08cdfc0e(s37/0)
+  b6.6 expr=19 r16=s15/0
+  b7.1 expr=78 s39=r51
+  b7.2 expr=78 r52 mixed:mixed.Blog.op_index#08cdfc0e(s39/0)
+  b7.4 expr=77 r53=s15/0
+  b8.0 expr=27 r18=s2/1
+  b8.1 expr=23 r19 mixed:mixed.start_list#4f404773(s1/3,s6/0)
+  b8.2 expr=23 s16=r19
+  b8.3 expr=35 r20=s2/1
+  b8.5 expr=30 s17=r21
+  b8.6 expr=42 r22=s3/0
+  b8.7 expr=43 r23=s17/0
+  b8.8 expr=40 r124 mixed:mixed.reserve#d98dbba1(mut s0/0,r22,r23)
+  b10.1 expr=40 s31=r24
+  b11.1 expr=40 s18=r25
+  b12.1 expr=40 s19=r26
+  b13.0 expr=38 r30=s19/0
+  b13.1 expr=38 s20=r30
+  b14.0 expr=45 r28 mixed:mixed.close_note#32edc2d8(s16/0,s6/0)
+  b14.2 expr=48 r29=s20/0
+  b15.4 expr=50 s38=r129
+  b15.7 expr=51 r35=s3/0
+  b15.8 expr=57 r36=s2/1
+  b15.9 expr=52 r37=s1/4
+  b15.11 expr=50 s21=r38
+  b15.13 expr=63 r40=s17/0
+  b16.3 expr=72 s32=r49
+  b17.0 expr=68 r42=s3/0
+  b17.2 expr=70 r44 mixed:mixed.resume_job#096e9ec4(take r43,s6/0)
+  b17.4 expr=66 r46=s4/1
+  b17.7 expr=65 s32=r47
+  b19.1 expr=61 s36=r50
+  b20.1 expr=116 s42=r93
+  b20.2 expr=116 r94 mixed:mixed.Blog.op_index#08cdfc0e(s42/0)
+  b20.4 expr=115 r95=s15/0
+  b21.1 expr=81 s40=r55
+  b21.2 expr=81 r56 mixed:mixed.Audit.Here#a5ccd48d(s40/0,s6/0)
+  b21.4 expr=86 r57=s1/1
+  b21.5 expr=89 r59=s1/1
+  b21.6 expr=85 r60 graphql:graphql.work_parents#63f3c3f2(s1/1,s2/0,s1/1)
+  b21.7 expr=85 s22=r60
+  b21.8 expr=95 r63=s3/0
+  b21.9 expr=96 r61=s22/1
+  b21.11 expr=93 r126 mixed:mixed.reserve#d98dbba1(mut s0/0,r63,r62)
+  b23.2 expr=103 r67 std:std.Vec.new#4c4019f2()
+  b23.3 expr=103 s23=r67
+  b23.5 expr=106 s24=r68
+  b23.6 expr=105 r69=s24/1
+  b23.8 expr=105 s26=r70
+  b23.10 expr=105 s25=r71
+  b25.0 expr=105 r72=s25/0
+  b25.1 expr=105 r73=s26/0
+  b26.1 expr=105 r76=s25/0
+  b26.3 expr=105 s27=r77
+  b26.4 expr=105 r79=s24/1
+  b26.5 expr=105 r80=s25/0
+  b26.6 expr=105 r81=s24/2
+  b26.7 expr=105 s29=r81
+  b26.8 expr=105 r85=s29/0
+  b26.9 expr=105 s28=r85
+  b27.2 expr=105 s33=r86
+  b28.0 expr=105 r78=s27/0
+  b28.1 expr=105 s25=r78
+  b29.0 expr=109 r82=s28/1
+  b30.3 expr=100 s41=r131
+  b30.6 expr=101 r90=s3/0
+  b30.10 expr=98 s35=r92
+  b31.0 expr=133 r105=s3/0
+  b31.1 expr=135 r108 mixed:mixed.Blog.read_job#a189b009(s1/0,s2/0,s7/0,s8/0,s9/0,s10/0,s11/0)
+  b31.3 expr=131 r110=s4/1
+  b31.6 expr=130 s34=r111
+  b32.1 expr=127 r98=s2/1
+  b32.2 expr=123 r99=s1/4
+  b32.4 expr=122 s43=r133
+  b32.9 expr=120 s44=r135
+  b32.12 expr=121 r102=s3/0
+  b32.16 expr=118 s34=r104
+  b34.1 expr=113 s35=r112
+  b35.1 expr=75 s36=r113
+fn mixed:mixed.resume_job#096e9ec4 arena=false ownership=true blocks=44 params=2
+  s0 move struct:17: 
+  s1 read struct:19: linear 
+  s2 local struct:17: 
+  s3 local enum:18: 
+  s4 local struct:14: 
+  s5 local enum:18: 
+  s6 local str 
+  s7 local str 
+  s8 local str 
+  s9 local enum:16: 
+  s10 local enum:16: 
+  s11 local enum:16: 
+  s12 local struct:11: 
+  s13 local struct:20: 
+  s14 local enum:15: 
+  s15 local enum:15: 
+  s16 local struct:13: 
+  s17 local enum:16: 
+  s18 temp struct:11: 
+  s19 temp enum:15: 
+  s20 temp enum:1: 
+  s21 temp enum:1: 
+  s22 temp str 
+  s23 temp str 
+  s24 temp str 
+  s25 temp str 
+  b0.1 expr=2 s2=r0
+  b0.3 expr=0 r52=s2/1
+  b0.4 expr=0 s3=r52
+  b0.5 expr=0 r53=s2/1
+  b0.6 expr=0 s4=r53
+  b1.1 expr=5 s5=r1
+  b2.1 expr=29 r90 mixed:mixed.present#0544bc4c(s6/0,take r17,s1/0)
+  b3.1 expr=29 s18=r18
+  b4.1 expr=29 s9=r19
+  b5.1 expr=29 s10=r20
+  b6.0 expr=27 r24=s10/0
+  b6.1 expr=27 s11=r24
+  b7.0 expr=34 r95=s11/0
+  b7.1 expr=34 r22 graphql:graphql.work_error#c2b6d8ae(r95)
+  b8.0 expr=32 UnwindBegin
+  b10.0 expr=32 UnwindBegin
+  b12.1 expr=27 s12=r25
+  b13.0 expr=36 UnwindBegin
+  b15.0 expr=36 UnwindBegin
+  b16.0 expr=36 s21=r27
+  b17.0 expr=40 r91 std:std.Vec.pop#ae124767(mut s4/0)
+  b18.2 expr=40 s19=r29
+  b19.2 expr=40 s13=r30
+  b22.1 expr=39 s14=r35
+  b22.3 expr=48 s15=r36
+  b23.2 expr=49 s20=r38
+  b24.0 expr=52 r96=s17/0
+  b24.1 expr=52 r40 graphql:graphql.work_error#c2b6d8ae(r96)
+  b24.3 expr=51 s20=r41
+  b25.1 expr=46 s16=r92
+  b26.1 expr=46 s17=r93
+  b27.1 expr=46 s21=r43
+  b28.2 expr=54 s21=r45
+  b29.4 expr=56 s21=r49
+  b30.1 expr=3 s6=r94
+  b35.1 expr=20 s8=r54
+  b35.2 expr=22 r57 std:std.Show_for_str#393b2e2c(s6/0,mut s8/0)
+  b35.3 expr=25 r58=s8/0
+  b35.4 expr=17 s22=r58
+  b35.5 expr=17 r59 mixed:mixed.Audit.Here#a5ccd48d(s22/0,s1/0)
+  b36.0 expr=32 UnwindEnd
+  b37.1 expr=20 s8=r62
+  b37.2 expr=22 r65 std:std.Show_for_str#393b2e2c(s6/0,mut s8/0)
+  b37.3 expr=25 r66=s8/0
+  b37.4 expr=17 s23=r66
+  b37.5 expr=17 r67 mixed:mixed.Audit.Here#a5ccd48d(s23/0,s1/0)
+  b38.0 expr=36 UnwindEnd
+  b39.1 expr=10 s7=r70
+  b39.2 expr=12 r73 std:std.Show_for_str#393b2e2c(s6/0,mut s7/0)
+  b39.4 expr=15 r74=s7/0
+  b39.5 expr=7 s24=r74
+  b39.6 expr=7 r75 mixed:mixed.Audit.Here#a5ccd48d(s24/0,s1/0)
+  b40.0 expr=32 UnwindEnd
+  b41.1 expr=10 s7=r78
+  b41.2 expr=12 r81 std:std.Show_for_str#393b2e2c(s6/0,mut s7/0)
+  b41.4 expr=15 r82=s7/0
+  b41.5 expr=7 s25=r82
+  b41.6 expr=7 r83 mixed:mixed.Audit.Here#a5ccd48d(s25/0,s1/0)
+  b42.0 expr=36 UnwindEnd
+fn mixed:mixed.close_parents#448e3e21 arena=false ownership=true blocks=16 params=2
+  s0 mut struct:1: 
+  s1 read struct:13: linear 
+  s2 local struct:14: 
+  s3 local struct:4: 
+  s4 local str 
+  s5 local enum:5: 
+  s6 temp struct:4: 
+  s7 temp other 
+  s8 temp other 
+  b1.0 expr=3 r1 std:std.Vec.is_empty#3a7f4cd0(s0/0)
+  b2.1 expr=21 s8=r14
+  b3.0 expr=7 r19 std:std.Vec.pop#a86e0ccb(mut s0/0)
+  b5.1 expr=7 s6=r4
+  b6.1 expr=7 s2=r5
+  b8.1 expr=9 s8=r6
+  b9.1 expr=6 s3=r7
+  b9.2 expr=15 r8=s3/1
+  b9.3 expr=15 s5=r8
+  b10.1 expr=19 s7=r12
+  b11.0 expr=17 r11 mixed:mixed.close_note#32edc2d8(s4/0,s1/0)
+  b11.2 expr=17 s7=r11
+  b12.1 expr=13 s4=r20
+fn mixed:mixed.children#76357270 arena=false ownership=true blocks=117 params=6
+  s0 mut struct:5: 
+  s1 mut struct:22: 
+  s2 read struct:27: linear 
+  s3 read struct:28: 
+  s4 read struct:27: linear 
+  s5 read struct:27: linear 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 temp struct:22: 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local scalar 
+  s13 temp struct:23: 
+  s14 temp struct:23: 
+  s15 local struct:30: 
+  s16 local enum:34: 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local enum:32: 
+  s20 temp enum:32: 
+  s21 local scalar 
+  s22 local enum:34: 
+  s23 local scalar 
+  s24 local struct:35: 
+  s25 local struct:31: 
+  s26 local struct:31: 
+  s27 local scalar 
+  s28 local scalar 
+  s29 local enum:32: 
+  s30 local enum:32: 
+  s31 local enum:26: 
+  s32 local scalar 
+  s33 local struct:33: 
+  s34 local enum:18: 
+  s35 local enum:26: 
+  s36 temp other 
+  s37 temp other 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp other 
+  s44 temp other 
+  s45 temp other 
+  s46 temp struct:31: 
+  s47 temp enum:26: 
+  s48 temp enum:26: 
+  s49 temp other 
+  s50 temp other 
+  s51 temp other 
+  s52 temp scalar 
+  s53 temp enum:3: 
+  s54 temp enum:3: 
+  s55 temp enum:3: 
+  s56 temp enum:3: 
+  s57 temp enum:3: 
+  b0.1 expr=1 s6=r0
+  b0.3 expr=3 s7=r1
+  b0.5 expr=5 s8=r2
+  b0.6 expr=8 r3=s1/0
+  b0.7 expr=8 s9=r3
+  b0.8 expr=7 r4=s9/1
+  b0.10 expr=7 s11=r5
+  b0.12 expr=7 s10=r6
+  b1.0 expr=7 r7=s10/0
+  b1.1 expr=7 r8=s11/0
+  b2.1 expr=7 r11=s10/0
+  b2.3 expr=7 s12=r12
+  b2.4 expr=7 r14=s9/1
+  b2.5 expr=7 r15=s10/0
+  b2.6 expr=7 r16=s9/2
+  b2.7 expr=7 s14=r16
+  b2.8 expr=7 r33=s14/0
+  b2.9 expr=7 s13=r33
+  b3.1 expr=7 s37=r34
+  b4.0 expr=7 r13=s12/0
+  b4.1 expr=7 s10=r13
+  b5.0 expr=16 r17=s0/1
+  b5.1 expr=18 r18=s8/0
+  b5.3 expr=19 r20=s13/2
+  b6.1 expr=29 s36=r30
+  b7.1 expr=27 s37=r29
+  b11.0 expr=34 r36=s1/1
+  b11.2 expr=33 r38=s6/0
+  b12.1 expr=222 s51=r177
+  b13.0 expr=38 r40=s8/0
+  b13.1 expr=37 r41 std:std.Vec.with_capacity#e86f537e(r40)
+  b13.2 expr=37 s15=r41
+  b13.4 expr=44 s16=r45
+  b15.0 expr=51 r46=s1/1
+  b15.2 expr=50 r48=s6/0
+  b16.1 expr=127 s41=r100
+  b17.0 expr=54 r50=s15/1
+  b17.2 expr=56 r52=s0/1
+  b19.0 expr=66 r54=s6/0
+  b19.2 expr=61 r56=s7/0
+  b21.1 expr=77 s38=r64
+  b22.1 expr=71 r59=s6/0
+  b22.3 expr=68 s6=r60
+  b22.6 expr=73 s7=r62
+  b24.1 expr=82 r66=s6/0
+  b24.2 expr=79 r67=s1/3
+  b24.3 expr=79 s17=r67
+  b24.4 expr=88 r68=s6/0
+  b24.5 expr=88 r69=s1/4
+  b24.6 expr=89 r70=s7/0
+  b24.8 expr=84 s18=r71
+  b24.9 expr=94 r72=s17/0
+  b24.10 expr=95 r73=s18/0
+  b24.11 expr=92 r229 mixed:mixed.next_read#28b238ba(mut s0/0,r72,r73,s2/0,s3/0,s4/0,s5/0)
+  b25.1 expr=92 s19=r74
+  b25.2 expr=99 r77 std:std.Option.is_none#0c4e1ffe(s16/0)
+  b27.0 expr=92 UnwindBegin
+  b29.1 expr=107 s39=r83
+  b30.0 expr=102 r78=s19/0
+  b30.1 expr=102 s20=r78
+  b30.2 expr=101 r79=s20/0
+  b32.0 expr=106 r80=s17/0
+  b32.2 expr=103 s16=r81
+  b32.4 expr=103 s39=r82
+  b35.1 expr=112 r85=s6/0
+  b35.2 expr=111 r86=s18/0
+  b35.7 expr=115 r90 std:std.tasks.scope_cancelled#4c8b848f()
+  b36.1 expr=120 s40=r94
+  b37.0 expr=118 r92=s17/0
+  b37.2 expr=117 s53=r91
+  b37.3 expr=117 r93 mixed:mixed.interrupted#ecbc572b(r92,s53/0)
+  b39.0 expr=116 UnwindBegin
+  b41.2 expr=124 r97=s7/0
+  b41.4 expr=121 s7=r98
+  b42.1 expr=131 r102=s16/0
+  b42.2 expr=131 s22=r102
+  b42.3 expr=130 r103=s22/0
+  b43.1 expr=151 s44=r118
+  b44.0 expr=134 r104 std:std.tasks.scope_cancelled#4c8b848f()
+  b45.1 expr=130 s21=r239
+  b47.1 expr=139 s42=r108
+  b48.0 expr=137 r106=s21/0
+  b48.2 expr=136 s54=r105
+  b48.3 expr=136 r107 mixed:mixed.interrupted#ecbc572b(r106,s54/0)
+  b50.0 expr=135 UnwindBegin
+  b52.1 expr=142 r110=s0/1
+  b52.2 expr=140 r111 mixed:mixed.Users.Policy#8d63531e(mut s0/1,s3/0,s4/0,s5/0)
+  b52.3 expr=145 r112 std:std.tasks.scope_cancelled#4c8b848f()
+  b53.1 expr=150 s43=r116
+  b54.0 expr=148 r114=s21/0
+  b54.2 expr=147 s55=r113
+  b54.3 expr=147 r115 mixed:mixed.interrupted#ecbc572b(r114,s55/0)
+  b56.0 expr=146 UnwindBegin
+  b58.1 expr=144 s44=r117
+  b59.1 expr=152 r121 std:std.Vec.reverse#f3842e0d(mut s15/0)
+  b60.0 expr=157 r123 std:std.Vec.is_empty#bf4ea395(s15/0)
+  b61.1 expr=219 s50=r175
+  b62.0 expr=167 r125=s15/1
+  b62.4 expr=163 r129=s15/3
+  b62.5 expr=160 r130=s1/3
+  b62.6 expr=160 s23=r130
+  b62.7 expr=172 r131 std:std.tasks.scope_cancelled#4c8b848f()
+  b64.1 expr=177 s45=r135
+  b65.0 expr=175 r133=s23/0
+  b65.2 expr=174 s56=r132
+  b65.3 expr=174 r134 mixed:mixed.interrupted#ecbc572b(r133,s56/0)
+  b67.0 expr=173 UnwindBegin
+  b69.1 expr=180 r235 std:std.Vec.pop#2dc4b2cb(mut s15/0)
+  b70.1 expr=180 s46=r138
+  b71.1 expr=180 s24=r139
+  b73.1 expr=182 s50=r140
+  b74.1 expr=179 s25=r141
+  b74.3 expr=187 s26=r142
+  b74.4 expr=185 r172=s26/1
+  b74.5 expr=185 s27=r172
+  b74.6 expr=185 r173=s26/1
+  b74.7 expr=185 s28=r173
+  b74.8 expr=185 r174=s26/1
+  b74.9 expr=185 s29=r174
+  b75.1 expr=191 s30=r143
+  b75.2 expr=189 r156=s30/0
+  b76.1 expr=192 s48=r160
+  b77.0 expr=200 r147=s28/0
+  b77.1 expr=201 r148=s0/1
+  b77.2 expr=203 r149=s32/0
+  b77.3 expr=198 r236 mixed:mixed.Users.Policy#515680c1(r147,s0/1,r149,s3/0,s4/0,s5/0)
+  b78.2 expr=197 s47=r152
+  b79.1 expr=198 s34=r151
+  b80.0 expr=197 r153=s34/0
+  b80.2 expr=197 s47=r154
+  b82.0 expr=197 UnwindBegin
+  b83.0 expr=197 s48=r155
+  b84.0 expr=189 r157=s30/1
+  b84.1 expr=189 s31=r157
+  b85.0 expr=189 r158=s30/1
+  b85.1 expr=189 s32=r158
+  b85.2 expr=189 r159=s30/1
+  b85.3 expr=189 s33=r159
+  b86.1 expr=189 s35=r161
+  b86.2 expr=209 r162=s27/0
+  b86.3 expr=209 r163=s1/3
+  b86.5 expr=205 r165 std:std.Vec.push#3809cd20(mut s1/3,take r164)
+  b86.6 expr=212 r166 std:std.tasks.scope_cancelled#4c8b848f()
+  b87.1 expr=217 s49=r170
+  b88.0 expr=215 r168=s23/0
+  b88.2 expr=214 s57=r167
+  b88.3 expr=214 r169 mixed:mixed.interrupted#ecbc572b(r168,s57/0)
+  b90.0 expr=213 UnwindBegin
+  b94.0 expr=219 UnwindBegin
+  b97.0 expr=195 r179=s33/1
+  b97.1 expr=194 r180 mixed:mixed.close_note#32edc2d8(s33/1,s2/0)
+  b98.0 expr=197 UnwindEnd
+  b99.0 expr=41 r184 mixed:mixed.close_children#6ee88dc3(mut s15/0,s2/0)
+  b100.0 expr=92 UnwindEnd
+  b101.0 expr=41 r188 mixed:mixed.close_children#6ee88dc3(mut s15/0,s2/0)
+  b102.0 expr=116 UnwindEnd
+  b103.0 expr=41 r192 mixed:mixed.close_children#6ee88dc3(mut s15/0,s2/0)
+  b104.0 expr=135 UnwindEnd
+  b105.0 expr=41 r196 mixed:mixed.close_children#6ee88dc3(mut s15/0,s2/0)
+  b106.0 expr=146 UnwindEnd
+  b107.0 expr=41 r200 mixed:mixed.close_children#6ee88dc3(mut s15/0,s2/0)
+  b108.0 expr=173 UnwindEnd
+  b109.0 expr=41 r204 mixed:mixed.close_children#6ee88dc3(mut s15/0,s2/0)
+  b110.0 expr=213 UnwindEnd
+  b111.0 expr=41 r208 mixed:mixed.close_children#6ee88dc3(mut s15/0,s2/0)
+  b112.0 expr=219 UnwindEnd
+  b113.0 expr=14 s52=r21
+  b114.0 expr=14 s52=r19
+  b115.1 expr=13 r23=s8/0
+  b115.3 expr=10 s8=r24
+  b115.5 expr=24 r26=s8/0
+  b115.6 expr=25 r27=s0/1
+fn mixed:mixed.Users.Live#b76e532d arena=false ownership=true blocks=13 params=3
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 read struct:8: linear 
+  s3 local struct:9: 
+  s4 local enum:12: 
+  s5 local enum:13: 
+  s6 local enum:5: 
+  s7 local struct:2: 
+  s8 local enum:15: 
+  s9 local enum:15: 
+  s10 local struct:2: 
+  s11 local enum:13: 
+  s12 temp enum:16: 
+  s13 temp enum:16: 
+  s14 temp enum:5: 
+  s15 temp closure view 
+  b0.0 expr=8 r1=s0/0
+  b0.1 expr=11 r0 closure mixed:mixed.Users.Live#0ef55597(s2/0)
+  b0.2 expr=7 s15=r0
+  b0.3 expr=7 r3 dataloader:dataloader.load#ab945ff2(r1,s1/0,s15/0)
+  b0.4 expr=6 s8=r3
+  b1.1 expr=5 s6=r26
+  b1.2 expr=5 r6=s6/0
+  b2.1 expr=5 s7=r27
+  b4.1 expr=6 s9=r11
+  b5.2 expr=6 s13=r13
+  b6.1 expr=6 s5=r14
+  b7.2 expr=6 s13=r17
+  b8.1 expr=6 s10=r28
+  b9.1 expr=6 s11=r29
+  b10.1 expr=6 s12=r19
+  b11.1 expr=15 r23 mixed:mixed.translate#fb7166ad(take r22)
+  b11.2 expr=6 s14=r23
+fn mixed:mixed.Blog.write_job#d69af2db arena=false ownership=true blocks=9 params=6
+  s0 read struct:17: 
+  s1 read struct:50: 
+  s2 read struct:51: linear 
+  s3 read struct:52: 
+  s4 read struct:51: linear 
+  s5 read struct:51: linear 
+  s6 local struct:2: 
+  s7 local scalar 
+  s8 local struct:2: 
+  s9 local struct:2: 
+  s10 temp enum:1: 
+  s11 temp enum:1: 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r15 graphql:graphql.work_key#13191153(s0/1,s1/0)
+  b1.1 expr=3 s7=r2
+  b2.1 expr=3 s6=r3
+  b3.1 expr=7 s8=r7
+  b4.2 expr=7 s10=r5
+  b5.1 expr=1 s11=r6
+  b6.1 expr=0 s9=r11
+  b7.0 expr=10 r9 graphql:graphql.work_error#c3cd801f(s9/0)
+  b7.3 expr=9 s11=r10
+fn mixed:mixed.Blog.Live#c97a1884 arena=false ownership=true blocks=7 params=5
+  s0 val scalar 
+  s1 read struct:9: linear 
+  s2 read struct:10: 
+  s3 read struct:9: linear 
+  s4 read struct:9: linear 
+  s5 local struct:1: 
+  s6 local struct:12: 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 temp struct:5: 
+  s11 temp struct:5: 
+  s12 temp other 
+  s13 temp str 
+  b0.1 expr=21 s13=r0
+  b0.2 expr=21 r1 mixed:mixed.Audit.Here#a5ccd48d(s13/0,s1/0)
+  b0.4 expr=25 r2 std:std.Vec.new#afe6b110()
+  b0.5 expr=25 s5=r2
+  b0.6 expr=29 r3=s0/0
+  b0.7 expr=28 r4 mixed:mixed.sample#43ceed10(r3)
+  b0.8 expr=28 s6=r4
+  b0.9 expr=27 r5=s6/1
+  b0.11 expr=27 s8=r6
+  b0.13 expr=27 s7=r7
+  b1.0 expr=27 r8=s7/0
+  b1.1 expr=27 r9=s8/0
+  b2.1 expr=27 r12=s7/0
+  b2.3 expr=27 s9=r13
+  b2.4 expr=27 r15=s6/1
+  b2.5 expr=27 r16=s7/0
+  b2.6 expr=27 r17=s6/2
+  b2.7 expr=27 s11=r17
+  b2.8 expr=27 r22=s11/0
+  b2.9 expr=27 s10=r22
+  b3.2 expr=27 s12=r23
+  b4.0 expr=27 r14=s9/0
+  b4.1 expr=27 s7=r14
+  b5.0 expr=33 r18=s10/0
+fn mixed:mixed.Blog.Live#7ad093bc arena=false ownership=true blocks=19 params=5
+  s0 read struct:10: 
+  s1 read struct:12: linear 
+  s2 read struct:13: 
+  s3 read struct:12: linear 
+  s4 read struct:12: linear 
+  s5 local str 
+  s6 local str 
+  s7 local str 
+  s8 temp str 
+  s9 temp str 
+  s10 temp str 
+  s11 temp str 
+  b0.0 expr=37 r1 mixed:mixed.start_list#4f404773(s0/0,s1/0)
+  b0.1 expr=37 s5=r1
+  b0.2 expr=63 r16=s0/1
+  b0.3 expr=62 r17 mixed:mixed.authors#7c20cc68(s0/1,s2/0,s3/0,s4/0)
+  b0.4 expr=60 r53 mixed:mixed.present#0544bc4c(s5/0,take r17,s1/0)
+  b3.0 expr=60 UnwindBegin
+  b5.0 expr=60 UnwindBegin
+  b7.0 expr=60 UnwindBegin
+  b9.0 expr=60 UnwindBegin
+  b11.1 expr=53 s7=r21
+  b11.2 expr=55 r24 std:std.Show_for_str#393b2e2c(s5/0,mut s7/0)
+  b11.3 expr=58 r25=s7/0
+  b11.4 expr=50 s8=r25
+  b11.5 expr=50 r26 mixed:mixed.Audit.Here#a5ccd48d(s8/0,s1/0)
+  b12.0 expr=60 UnwindEnd
+  b13.1 expr=53 s7=r29
+  b13.2 expr=55 r32 std:std.Show_for_str#393b2e2c(s5/0,mut s7/0)
+  b13.3 expr=58 r33=s7/0
+  b13.4 expr=50 s9=r33
+  b13.5 expr=50 r34 mixed:mixed.Audit.Here#a5ccd48d(s9/0,s1/0)
+  b14.0 expr=60 UnwindEnd
+  b15.1 expr=43 s6=r37
+  b15.2 expr=45 r40 std:std.Show_for_str#393b2e2c(s5/0,mut s6/0)
+  b15.4 expr=48 r41=s6/0
+  b15.5 expr=40 s10=r41
+  b15.6 expr=40 r42 mixed:mixed.Audit.Here#a5ccd48d(s10/0,s1/0)
+  b16.0 expr=60 UnwindEnd
+  b17.1 expr=43 s6=r45
+  b17.2 expr=45 r48 std:std.Show_for_str#393b2e2c(s5/0,mut s6/0)
+  b17.4 expr=48 r49=s6/0
+  b17.5 expr=40 s11=r49
+  b17.6 expr=40 r50 mixed:mixed.Audit.Here#a5ccd48d(s11/0,s1/0)
+  b18.0 expr=60 UnwindEnd
+fn mixed:mixed.Blog.Live#a0a4a103 arena=false ownership=true blocks=3 params=5
+  s0 read struct:6: 
+  s1 read struct:10: linear 
+  s2 read struct:11: 
+  s3 read struct:10: linear 
+  s4 read struct:10: linear 
+  b0.0 expr=3 r0=s0/1
+  b0.1 expr=1 r3 mixed:mixed.Users.Policy#5a36eb64(r0,s2/0,s3/0,s4/0)
+fn mixed:mixed.Blog.Live#f7e15080 arena=false ownership=true blocks=7 params=5
+  s0 read struct:9: 
+  s1 read struct:12: linear 
+  s2 read struct:13: 
+  s3 read struct:12: linear 
+  s4 read struct:12: linear 
+  s5 local struct:11: 
+  s6 temp struct:9: 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 temp struct:10: 
+  s11 temp struct:10: 
+  s12 temp other 
+  s13 temp str 
+  s14 temp struct:11: 
+  b0.1 expr=6 s13=r0
+  b0.2 expr=6 r1 mixed:mixed.Audit.Here#a5ccd48d(s13/0,s1/0)
+  b0.4 expr=11 r2 std:std.Vec.new#4c4019f2()
+  b0.5 expr=11 s5=r2
+  b0.6 expr=14 r3=s0/0
+  b0.7 expr=14 s6=r3
+  b0.8 expr=13 r4=s6/1
+  b0.10 expr=13 s8=r5
+  b0.12 expr=13 s7=r6
+  b1.0 expr=13 r7=s7/0
+  b1.1 expr=13 r8=s8/0
+  b2.1 expr=13 r11=s7/0
+  b2.3 expr=13 s9=r12
+  b2.4 expr=13 r14=s6/1
+  b2.5 expr=13 r15=s7/0
+  b2.6 expr=13 r16=s6/2
+  b2.7 expr=13 s11=r16
+  b2.8 expr=13 r20=s11/0
+  b2.9 expr=13 s10=r20
+  b3.1 expr=13 s12=r21
+  b4.0 expr=13 r13=s9/0
+  b4.1 expr=13 s7=r13
+  b5.0 expr=17 r17=s10/1
+  b6.1 expr=19 r23=s5/0
+  b6.2 expr=9 s14=r23
+  b6.3 expr=9 r24 mixed:mixed.authors#7c20cc68(s14/0,s2/0,s3/0,s4/0)
+fn mixed:mixed.Blog.Compiled.execute#88e4885b arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=74 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.Blog.Compiled.execute#43b6d773 arena=false ownership=true blocks=1 params=4
+  s0 mut struct:1: 
+  s1 move struct:40: 
+  s2 read struct:52: 
+  s3 move enum:36: 
+  b0.1 expr=53 r3=s3/0
+  b0.2 expr=53 r4 mixed:mixed.Blog.commit_jobs#46f02728(mut s0/0,take r1,s2/0,take r3)
+fn mixed:mixed.Blog.Compiled.execute#be6c6fe0 arena=false ownership=true blocks=1 params=6
+  s0 read struct:17: 
+  s1 read struct:50: 
+  s2 read struct:51: linear 
+  s3 read struct:52: 
+  s4 read struct:51: linear 
+  s5 read struct:51: linear 
+  b0.0 expr=52 r2 mixed:mixed.Blog.read_job#451a0b0f(s0/0,s1/0,s2/0,s3/0,s4/0,s5/0)
+fn mixed:mixed.Blog.Compiled.execute#7e7b53df arena=false ownership=true blocks=1 params=1
+  s0 mut struct:5: 
+  b0.0 expr=51 r1 mixed:mixed.Blog.next_jobs#fa8c367a(mut s0/0)
+fn mixed:mixed.Blog.Compiled.execute#5d9aa24f arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=16 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.Blog.Compiled.execute#d718fbd0 arena=false ownership=true blocks=1 params=1
+  s0 read str 
+  b0.0 expr=7 r1 mixed:mixed.Blog.op_index#08cdfc0e(s0/0)
+fn mixed:mixed.prepare_job#ac7969bc arena=false ownership=true blocks=37 params=11
+  s0 mut struct:5: 
+  s1 read struct:22: 
+  s2 read struct:53: 
+  s3 val scalar 
+  s4 mut struct:54: 
+  s5 mut struct:64: 
+  s6 read struct:67: linear 
+  s7 read struct:67: linear 
+  s8 read struct:68: 
+  s9 read struct:67: linear 
+  s10 read struct:67: linear 
+  s11 local struct:57: 
+  s12 local struct:57: 
+  s13 local struct:57: 
+  s14 local scalar 
+  s15 local str 
+  s16 local scalar 
+  s17 local struct:2: 
+  s18 local struct:2: 
+  s19 local struct:2: 
+  s20 local struct:65: 
+  s21 local struct:51: 
+  s22 local struct:21: 
+  s23 local struct:51: 
+  s24 local scalar 
+  s25 local scalar 
+  s26 local scalar 
+  s27 temp struct:52: 
+  s28 temp struct:52: 
+  s29 temp scalar 
+  s30 temp other 
+  s31 temp other 
+  s32 temp other 
+  s33 temp other 
+  s34 temp other 
+  s35 temp other 
+  s36 temp str 
+  s37 temp other 
+  s38 temp str 
+  s39 temp str 
+  s40 temp other 
+  s41 temp str 
+  s42 temp other 
+  s43 temp other 
+  b0.0 expr=4 r0=s1/1
+  b0.1 expr=3 r122 graphql:graphql.work_key#13191153(s1/1,s2/0)
+  b1.1 expr=3 s29=r2
+  b2.1 expr=3 s11=r3
+  b3.1 expr=3 s12=r4
+  b4.1 expr=1 s13=r12
+  b5.0 expr=11 r5=s3/0
+  b5.4 expr=9 r9=s4/1
+  b6.1 expr=1 s14=r13
+  b6.3 expr=20 s36=r14
+  b6.4 expr=20 r15 mixed:mixed.Blog.op_index#08cdfc0e(s36/0)
+  b6.6 expr=19 r16=s14/0
+  b7.1 expr=78 s38=r51
+  b7.2 expr=78 r52 mixed:mixed.Blog.op_index#08cdfc0e(s38/0)
+  b7.4 expr=77 r53=s14/0
+  b8.0 expr=27 r18=s2/1
+  b8.1 expr=23 r19 mixed:mixed.start_list#4f404773(s1/3,s6/0)
+  b8.2 expr=23 s15=r19
+  b8.3 expr=35 r20=s2/1
+  b8.5 expr=30 s16=r21
+  b8.6 expr=42 r22=s3/0
+  b8.7 expr=43 r23=s16/0
+  b8.8 expr=40 r124 mixed:mixed.reserve#d98dbba1(mut s0/0,r22,r23)
+  b10.1 expr=40 s30=r24
+  b11.1 expr=40 s17=r25
+  b12.1 expr=40 s18=r26
+  b13.0 expr=38 r30=s18/0
+  b13.1 expr=38 s19=r30
+  b14.0 expr=45 r28 mixed:mixed.close_note#32edc2d8(s15/0,s6/0)
+  b14.2 expr=48 r29=s19/0
+  b15.4 expr=50 s37=r129
+  b15.7 expr=51 r35=s3/0
+  b15.8 expr=57 r36=s2/1
+  b15.9 expr=52 r37=s1/4
+  b15.11 expr=50 s20=r38
+  b15.13 expr=63 r40=s16/0
+  b16.3 expr=72 s31=r49
+  b17.0 expr=68 r42=s3/0
+  b17.2 expr=70 r44 mixed:mixed.resume_job#096e9ec4(take r43,s6/0)
+  b17.4 expr=66 r46=s4/1
+  b17.7 expr=65 s31=r47
+  b19.1 expr=61 s35=r50
+  b20.1 expr=116 s41=r93
+  b20.2 expr=116 r94 mixed:mixed.Blog.op_index#08cdfc0e(s41/0)
+  b20.4 expr=115 r95=s14/0
+  b21.1 expr=81 s39=r55
+  b21.2 expr=81 r56 mixed:mixed.Audit.Here#a5ccd48d(s39/0,s6/0)
+  b21.4 expr=86 r57=s1/1
+  b21.5 expr=89 r59=s1/1
+  b21.6 expr=85 r60 graphql:graphql.work_parents#63f3c3f2(s1/1,s2/0,s1/1)
+  b21.7 expr=85 s21=r60
+  b21.8 expr=95 r63=s3/0
+  b21.9 expr=96 r61=s21/1
+  b21.11 expr=93 r126 mixed:mixed.reserve#d98dbba1(mut s0/0,r63,r62)
+  b23.2 expr=103 r67 std:std.Vec.new#4c4019f2()
+  b23.3 expr=103 s22=r67
+  b23.5 expr=106 s23=r68
+  b23.6 expr=105 r69=s23/1
+  b23.8 expr=105 s25=r70
+  b23.10 expr=105 s24=r71
+  b25.0 expr=105 r72=s24/0
+  b25.1 expr=105 r73=s25/0
+  b26.1 expr=105 r76=s24/0
+  b26.3 expr=105 s26=r77
+  b26.4 expr=105 r79=s23/1
+  b26.5 expr=105 r80=s24/0
+  b26.6 expr=105 r81=s23/2
+  b26.7 expr=105 s28=r81
+  b26.8 expr=105 r85=s28/0
+  b26.9 expr=105 s27=r85
+  b27.2 expr=105 s32=r86
+  b28.0 expr=105 r78=s26/0
+  b28.1 expr=105 s24=r78
+  b29.0 expr=109 r82=s27/1
+  b30.3 expr=100 s40=r131
+  b30.6 expr=101 r90=s3/0
+  b30.10 expr=98 s34=r92
+  b31.0 expr=133 r105=s3/0
+  b31.1 expr=135 r108 mixed:mixed.Blog.read_job#451a0b0f(s1/0,s2/0,s7/0,s8/0,s9/0,s10/0)
+  b31.3 expr=131 r110=s4/1
+  b31.6 expr=130 s33=r111
+  b32.1 expr=127 r98=s2/1
+  b32.2 expr=123 r99=s1/4
+  b32.4 expr=122 s42=r133
+  b32.9 expr=120 s43=r135
+  b32.12 expr=121 r102=s3/0
+  b32.16 expr=118 s33=r104
+  b34.1 expr=113 s34=r112
+  b35.1 expr=75 s35=r113
+fn mixed:mixed.next_read#75d24c38 arena=false ownership=true blocks=27 params=8
+  s0 mut struct:12: 
+  s1 val scalar 
+  s2 val scalar 
+  s3 read struct:25: linear 
+  s4 read struct:26: 
+  s5 read struct:28: 
+  s6 read struct:25: linear 
+  s7 read struct:25: linear 
+  s8 local str 
+  s9 local struct:8: 
+  s10 local enum:7: 
+  s11 local enum:7: 
+  s12 local enum:7: 
+  s13 local scalar 
+  s14 local enum:7: 
+  s15 temp other 
+  s16 temp scalar 
+  s17 temp other 
+  s18 temp enum:3: 
+  s19 temp other 
+  s20 temp enum:10: 
+  s21 temp str 
+  s22 temp enum:10: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=7 s15=r4
+  b2.0 expr=5 r2=s1/0
+  b2.2 expr=4 s20=r1
+  b2.3 expr=4 r3 mixed:mixed.interrupted#ecbc572b(r2,s20/0)
+  b4.2 expr=12 s8=r6
+  b4.3 expr=15 r7=s2/0
+  b4.4 expr=14 r9 std:std.Show_for_u64#0c737556(r7,mut s8/0)
+  b4.5 expr=17 r10=s8/0
+  b4.6 expr=9 s21=r10
+  b4.7 expr=9 r11 mixed:mixed.Audit.Here#be00c5ed(s21/0,s3/0)
+  b4.9 expr=9 s9=r11
+  b4.10 expr=23 r12=s2/0
+  b4.11 expr=24 r13=s0/1
+  b4.12 expr=26 r14=s0/1
+  b4.13 expr=21 r67 mixed:mixed.Users.Policy#5644559d(r12,mut s0/1,mut s0/1,s4/0,s5/0,s6/0,s7/0)
+  b5.1 expr=21 s16=r15
+  b6.1 expr=21 s10=r16
+  b7.1 expr=21 s11=r17
+  b8.0 expr=19 r23=s11/0
+  b8.1 expr=19 s12=r23
+  b9.0 expr=30 r18=s9/1
+  b9.1 expr=29 r19 mixed:mixed.close_note#32edc2d8(s9/1,s3/0)
+  b9.3 expr=35 r20=s12/0
+  b10.1 expr=19 s13=r24
+  b10.3 expr=39 r26=s13/0
+  b11.1 expr=50 s17=r34
+  b12.0 expr=43 r28=s9/1
+  b12.1 expr=42 r29 mixed:mixed.close_note#32edc2d8(s9/1,s3/0)
+  b12.3 expr=47 r32=s1/0
+  b12.6 expr=46 s22=r31
+  b12.7 expr=46 r33 mixed:mixed.interrupted#ecbc572b(r32,s22/0)
+  b14.1 expr=53 r36=s0/1
+  b14.2 expr=55 r37=s13/0
+  b14.3 expr=52 r38 dataloader:dataloader.ready#388a6cc7(s0/1,r37)
+  b15.1 expr=69 s19=r52
+  b16.0 expr=65 r42=s2/0
+  b16.1 expr=66 r43=s0/1
+  b16.2 expr=68 r44=s13/0
+  b16.3 expr=63 r70 mixed:mixed.Users.Policy#3e1cdad2(r42,s0/1,r44,s4/0,s5/0,s6/0,s7/0)
+  b18.2 expr=62 s18=r47
+  b19.1 expr=63 s14=r46
+  b20.0 expr=62 r48=s14/0
+  b20.2 expr=62 s18=r49
+  b22.0 expr=60 UnwindBegin
+  b24.1 expr=72 r54=s13/0
+  b25.0 expr=58 r57=s9/1
+  b25.1 expr=57 r58 mixed:mixed.close_note#32edc2d8(s9/1,s3/0)
+  b26.0 expr=60 UnwindEnd
+fn mixed:mixed.Users.Policy#76bf0b17 arena=false ownership=true blocks=1 params=5
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: 
+  s3 read struct:20: linear 
+  s4 read struct:20: linear 
+  b0.0 expr=106 r1 mixed:mixed.Users.Live#1b0b02d7(mut s0/0,s1/0,s2/0,s3/0)
+fn mixed:mixed.Users.Policy#3e1cdad2 arena=false ownership=true blocks=3 params=7
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 val scalar 
+  s3 read struct:18: 
+  s4 read struct:20: 
+  s5 read struct:21: linear 
+  s6 read struct:21: linear 
+  s7 local struct:2: 
+  s8 local str 
+  s9 temp str 
+  b0.0 expr=92 r0=s0/0
+  b0.1 expr=94 r2=s2/0
+  b0.2 expr=90 r12 mixed:mixed.Users.Live#7daa7020(r0,s1/0,r2,s3/0,s4/0,s5/0)
+  b1.1 expr=90 s7=r3
+  b1.3 expr=99 s8=r5
+  b1.4 expr=102 r6=s0/0
+  b1.5 expr=101 r8 std:std.Show_for_u64#0c737556(r6,mut s8/0)
+  b1.6 expr=104 r9=s8/0
+  b1.7 expr=96 s9=r9
+  b1.8 expr=96 r10 mixed:mixed.Audit.Here#a5ccd48d(s9/0,s6/0)
+fn mixed:mixed.close_note#32edc2d8 arena=false ownership=true blocks=1 params=2
+  s0 read str 
+  s1 read struct:3: linear 
+  s2 local str 
+  s3 local str 
+  s4 temp str 
+  s5 temp str 
+  b0.1 expr=4 s2=r0
+  b0.2 expr=6 r3 std:std.Show_for_str#393b2e2c(s0/0,mut s2/0)
+  b0.3 expr=9 r4=s2/0
+  b0.4 expr=1 s4=r4
+  b0.5 expr=1 r5 mixed:mixed.Audit.Here#a5ccd48d(s4/0,s1/0)
+  b0.8 expr=13 s3=r6
+  b0.9 expr=15 r9 std:std.Show_for_str#393b2e2c(s0/0,mut s3/0)
+  b0.10 expr=18 r10=s3/0
+  b0.11 expr=10 s5=r10
+  b0.12 expr=10 r11 mixed:mixed.Audit.Here#a5ccd48d(s5/0,s1/0)
+fn mixed:mixed.close_children#6ee88dc3 arena=false ownership=true blocks=16 params=2
+  s0 mut struct:1: 
+  s1 read struct:12: linear 
+  s2 local struct:13: 
+  s3 local struct:4: 
+  s4 local struct:11: 
+  s5 local enum:5: 
+  s6 temp struct:4: 
+  s7 temp other 
+  s8 temp other 
+  b1.0 expr=3 r1 std:std.Vec.is_empty#bf4ea395(s0/0)
+  b2.1 expr=22 s8=r14
+  b3.0 expr=7 r19 std:std.Vec.pop#2dc4b2cb(mut s0/0)
+  b5.1 expr=7 s6=r4
+  b6.1 expr=7 s2=r5
+  b8.1 expr=9 s8=r6
+  b9.1 expr=6 s3=r7
+  b9.2 expr=15 r8=s3/1
+  b9.3 expr=15 s5=r8
+  b10.1 expr=20 s7=r12
+  b11.0 expr=18 r10=s4/1
+  b11.1 expr=17 r11 mixed:mixed.close_note#32edc2d8(s4/1,s1/0)
+  b11.3 expr=17 s7=r11
+  b12.1 expr=13 s4=r20
+fn dataloader:dataloader.Eq_for_Limit#17c2b706 arena=false ownership=true blocks=1 params=2
+  s0 val enum:1: 
+  s1 val enum:1: 
+  s2 local enum:1: 
+  s3 local scalar 
+  s4 local enum:1: 
+  s5 local scalar 
+  s6 temp scalar 
+  s7 temp scalar 
+  b0.0 expr=2 r0=s0/0
+  b0.1 expr=2 s2=r0
+  b0.2 expr=1 r5=s2/0
+  b0.4 expr=? s6=r19
+  b0.6 expr=1 s3=r6
+  b0.7 expr=9 r7=s1/0
+  b0.8 expr=9 s4=r7
+  b0.9 expr=8 r12=s4/0
+  b0.11 expr=? s7=r20
+  b0.13 expr=8 s5=r13
+  b0.14 expr=15 r14=s3/0
+  b0.15 expr=16 r15=s5/0
+fn dataloader:dataloader.load#ab945ff2 arena=false ownership=true blocks=6 params=3
+  s0 val scalar 
+  s1 read struct:9: 
+  s2 read closure view 
+  s3 local scalar 
+  s4 local struct:17: 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local enum:1: 
+  s8 temp other 
+  b0.2 expr=2 s3=r2
+  b1.0 expr=7 r3 dataloader:dataloader.fresh#c87debaa()
+  b1.1 expr=7 s4=r3
+  b1.3 expr=9 s5=r4
+  b1.4 expr=11 r24=s0/0
+  b1.5 expr=11 r7 dataloader:dataloader.queue#9f8e9315(mut s4/0,r24,mut s5/0)
+  b1.6 expr=11 s6=r7
+  b1.7 expr=20 r9=s6/0
+  b1.8 expr=18 r10 dataloader:dataloader.ready#388a6cc7(s4/0,r9)
+  b2.1 expr=25 s8=r15
+  b3.1 expr=21 r14 dataloader:dataloader.dispatch#f3625a52(mut s4/0,s2/0,r12)
+  b3.2 expr=21 s8=r14
+  b5.1 expr=29 r18=s6/0
+  b5.2 expr=27 r19 dataloader:dataloader.answer#ec0556e6(s4/0,r18)
+  b5.3 expr=27 s7=r19
+  b5.5 expr=31 r21 dataloader:dataloader.discard#69bb2cfa(take r20)
+fn mixed:mixed.Users.Live#22859dad arena=false ownership=true blocks=5 params=3
+  s0 read struct:11: 
+  s1 read struct:12: 
+  s2 read struct:13: linear 
+  s3 local enum:10: 
+  s4 temp enum:1: 
+  b0.0 expr=12 r8 mixed:mixed.Database.Cancel#cf099b1a(s0/0,s1/0,s2/0)
+  b1.2 expr=11 s4=r3
+  b2.1 expr=12 s3=r2
+  b3.2 expr=11 s4=r5
+fn mixed:mixed.translate#fb7166ad arena=false ownership=true blocks=6 params=1
+  s0 move enum:2: 
+  s1 local enum:2: 
+  s2 local enum:1: 
+  s3 temp enum:1: 
+  b0.1 expr=2 s1=r0
+  b1.0 expr=3 r3=s2/0
+  b1.1 expr=3 s3=r3
+  b2.1 expr=4 s3=r1
+  b3.1 expr=0 s2=r6
+fn dataloader:dataloader.header_words#464a74b2 arena=false ownership=true blocks=1 params=0
+fn dataloader:dataloader.frame_words#a6c20962 arena=false ownership=true blocks=1 params=0
+fn dataloader:dataloader.begin_group#8f1dc053 arena=false ownership=true blocks=1 params=1
+  s0 mut struct:1: 
+  b0.2 expr=1 r2=s0/1
+fn dataloader:dataloader.wave_step#0a9d4aef arena=false ownership=true blocks=5 params=8
+  s0 read struct:1: 
+  s1 read closure view 
+  s2 mut enum:51: 
+  s3 mut struct:6: 
+  s4 val scalar 
+  s5 mut struct:6: 
+  s6 read struct:2: 
+  s7 mut scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  b0.0 expr=1 r0=s4/0
+  b0.1 expr=1 s8=r0
+  b1.0 expr=3 r1=s3/1
+  b1.2 expr=3 s9=r2
+  b2.0 expr=6 r3=s5/1
+  b2.2 expr=6 s10=r4
+  b3.0 expr=9 r5=s7/0
+  b3.1 expr=9 s11=r5
+  b4.0 expr=14 r12=s1/0
+  b4.1 expr=14 indirect r12(s6/0,s0/0)
+  b4.3 expr=11 s2=r9
+fn dataloader:dataloader.flush_group#4c2317bf arena=false ownership=true blocks=1 params=1
+  s0 mut struct:1: 
+  b0.3 expr=5 r3=s0/1
+  b0.6 expr=1 r6=s0/1
+fn dataloader:dataloader.finish_group#cd7ed4ce arena=false ownership=true blocks=1 params=1
+  s0 mut struct:1: 
+  b0.2 expr=1 r2=s0/1
+fn mixed:mixed.start_list#4f404773 arena=false ownership=true blocks=1 params=2
+  s0 read struct:3: 
+  s1 read struct:7: linear 
+  s2 local str 
+  s3 local struct:8: 
+  s4 temp str 
+  s5 temp str 
+  b0.1 expr=1 s4=r0
+  b0.2 expr=1 r1 mixed:mixed.Audit.Here#a5ccd48d(s4/0,s1/0)
+  b0.5 expr=8 s2=r2
+  b0.6 expr=11 r3=s0/1
+  b0.7 expr=10 r5 std:std.Show_for_str#393b2e2c(s0/1,mut s2/0)
+  b0.8 expr=14 r6=s2/0
+  b0.9 expr=5 s5=r6
+  b0.10 expr=5 r7 mixed:mixed.Audit.Here#be00c5ed(s5/0,s1/0)
+  b0.12 expr=5 s3=r7
+  b0.13 expr=15 r8=s3/1
+fn mixed:mixed.authors#0d6436cd arena=false ownership=true blocks=1 params=5
+  s0 read struct:9: 
+  s1 read struct:10: 
+  s2 read struct:12: 
+  s3 read struct:13: linear 
+  s4 read struct:13: linear 
+  s5 local scalar 
+  s6 local enum:8: 
+  s7 temp closure view 
+  b0.0 expr=3 r0 closure mixed:mixed.authors#d7618edb(s1/0,s2/0,s3/0,s4/0)
+  b0.1 expr=0 s7=r0
+  b0.2 expr=0 r2 dataloader:dataloader.map#fc015370(s0/0,s7/0)
+fn mixed:mixed.present#0544bc4c arena=false ownership=true blocks=24 params=3
+  s0 read str 
+  s1 move struct:10: 
+  s2 read struct:12: linear 
+  s3 local str 
+  s4 local struct:2: 
+  s5 local struct:10: 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local enum:11: 
+  s11 local enum:11: 
+  s12 local enum:11: 
+  s13 temp struct:6: 
+  s14 local enum:9: 
+  s15 temp other 
+  s16 temp other 
+  s17 temp str 
+  s18 temp other 
+  s19 temp struct:10: 
+  s20 temp struct:10: 
+  b0.1 expr=4 s3=r0
+  b0.2 expr=6 r3 std:std.Show_for_str#393b2e2c(s0/0,mut s3/0)
+  b0.3 expr=9 r4=s3/0
+  b0.4 expr=1 s17=r4
+  b0.5 expr=1 r5 mixed:mixed.Audit.Here#a5ccd48d(s17/0,s2/0)
+  b0.8 expr=11 s18=r58
+  b0.11 expr=11 s4=r6
+  b0.13 expr=14 s5=r7
+  b0.14 expr=13 r8=s5/1
+  b0.16 expr=13 s7=r9
+  b0.19 expr=14 s8=r11
+  b0.20 expr=13 s6=r10
+  b1.0 expr=13 r16=s6/0
+  b1.1 expr=13 r17=s7/0
+  b2.1 expr=13 r20=s6/0
+  b2.3 expr=13 s9=r21
+  b2.4 expr=13 r22=s5/1
+  b2.5 expr=13 r23=s6/0
+  b2.7 expr=13 r25=s9/0
+  b2.8 expr=13 s8=r25
+  b2.9 expr=13 s11=r24
+  b2.11 expr=13 s10=r39
+  b3.1 expr=13 s16=r40
+  b4.0 expr=13 r26=s9/0
+  b4.1 expr=13 s6=r26
+  b5.1 expr=17 s12=r27
+  b5.2 expr=15 r34=s12/0
+  b6.0 expr=21 r28=s13/0
+  b6.4 expr=18 s15=r30
+  b7.3 expr=23 s15=r32
+  b8.0 expr=27 r33=s14/0
+  b9.0 expr=26 UnwindBegin
+  b11.0 expr=15 r57=s12/1
+  b11.1 expr=15 s13=r57
+  b12.0 expr=15 r35=s12/1
+  b14.1 expr=15 r36=s12/1
+  b14.2 expr=15 s14=r36
+  b17.0 expr=13 UnwindBegin
+  b19.1 expr=14 r44=s8/0
+  b19.2 expr=14 s19=r43
+  b20.0 expr=26 UnwindEnd
+  b21.1 expr=14 r49=s8/0
+  b21.2 expr=14 s20=r48
+  b22.0 expr=13 UnwindEnd
+fn mixed:mixed.graphql_Error_for_Problem#832d0b54 arena=false ownership=true blocks=9 params=1
+  s0 val enum:4: 
+  s1 local enum:4: 
+  s2 temp struct:1: 
+  b0.0 expr=1 r0=s0/0
+  b0.1 expr=1 s1=r0
+  b0.2 expr=0 r10=s1/0
+  b1.3 expr=2 s2=r3
+  b2.3 expr=5 s2=r6
+  b3.3 expr=8 s2=r9
+fn mixed:mixed.Output_for_User#1d553c22 arena=false ownership=true blocks=9 params=2
+  s0 read struct:8: 
+  s1 read str 
+  s2 temp str 
+  s3 temp enum:1: 
+  s4 temp str 
+  b0.0 expr=11 r0=s1/0
+  b0.1 expr=11 s2=r0
+  b0.3 expr=10 r7=s2/0
+  b1.1 expr=12 s4=r1
+  b1.2 expr=12 r2 graphql:graphql.internal.type_member#720fea00(s4/0)
+  b1.4 expr=12 s3=r2
+  b2.0 expr=15 r3=s0/1
+  b2.1 expr=14 r4 graphql:graphql.internal.member#7995ffc1(s0/1)
+  b2.2 expr=14 s3=r4
+  b3.0 expr=17 r5 graphql:graphql.internal.unprojected#b8ed22ad()
+  b3.1 expr=17 s3=r5
+  b5.1 expr=10 r10=s2/0
+fn mixed:mixed.Output_for_User#a1c0887f arena=false ownership=true blocks=1 params=1
+  s0 read struct:7: 
+  s1 local struct:8: 
+  s2 temp str 
+  b0.0 expr=1 r0 std:std.json.object#8a456fef()
+  b0.1 expr=1 s1=r0
+  b0.3 expr=6 r2=s0/1
+  b0.4 expr=3 s2=r1
+  b0.5 expr=3 r3 graphql:graphql.internal.put#d87a6dc9(mut s1/0,s2/0,s0/1)
+  b0.8 expr=8 r5 std:std.json.ObjectBuilder.finish#69e00f0f(take r4)
+fn mixed:mixed.Blog.read_job#a189b009 arena=false ownership=true blocks=33 params=7
+  s0 read struct:17: 
+  s1 read struct:50: 
+  s2 read struct:51: linear 
+  s3 read struct:52: 
+  s4 read struct:54: 
+  s5 read struct:51: linear 
+  s6 read struct:51: linear 
+  s7 local struct:2: 
+  s8 local scalar 
+  s9 local struct:2: 
+  s10 local scalar 
+  s11 local enum:16: 
+  s12 local enum:16: 
+  s13 local enum:16: 
+  s14 local enum:16: 
+  s15 local enum:16: 
+  s16 local enum:16: 
+  s17 local struct:2: 
+  s18 local struct:2: 
+  s19 temp enum:1: 
+  s20 temp enum:1: 
+  s21 temp enum:1: 
+  s22 temp enum:1: 
+  s23 temp str 
+  s24 temp struct:49: 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r53 graphql:graphql.work_key#13191153(s0/1,s1/0)
+  b1.1 expr=3 s8=r2
+  b1.2 expr=1 r40=s8/0
+  b2.1 expr=3 s7=r3
+  b3.1 expr=49 s17=r42
+  b4.0 expr=10 r5=s0/1
+  b4.2 expr=9 s23=r4
+  b4.3 expr=9 r54 graphql:graphql.work_argument#3843b35f(s0/1,s1/0,s23/0)
+  b5.1 expr=9 s10=r7
+  b5.2 expr=16 r9=s10/0
+  b5.3 expr=15 r10 mixed:mixed.Blog.Live#39634310(r9,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b5.5 expr=14 s21=r11
+  b6.1 expr=9 s9=r8
+  b7.1 expr=49 s17=r43
+  b8.0 expr=24 r12=s1/1
+  b8.1 expr=20 r55 mixed:mixed.Blog.Live#beb1fc2c(s0/3,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b9.2 expr=18 s19=r15
+  b10.1 expr=20 s11=r14
+  b11.1 expr=18 s12=r16
+  b12.0 expr=17 r20=s12/0
+  b12.1 expr=17 s13=r20
+  b13.0 expr=27 r57=s13/0
+  b13.1 expr=27 r18 graphql:graphql.work_error#c2b6d8ae(r57)
+  b13.3 expr=26 s19=r19
+  b14.1 expr=17 s21=r21
+  b15.0 expr=36 r22=s1/1
+  b15.1 expr=32 r56 mixed:mixed.Blog.Live#480d84b2(s0/3,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b16.2 expr=30 s20=r25
+  b17.1 expr=32 s14=r24
+  b18.1 expr=30 s15=r26
+  b19.0 expr=29 r30=s15/0
+  b19.1 expr=29 s16=r30
+  b20.0 expr=39 r58=s16/0
+  b20.1 expr=39 r28 graphql:graphql.work_error#c2b6d8ae(r58)
+  b20.3 expr=38 s20=r29
+  b21.1 expr=29 s21=r31
+  b22.0 expr=44 r32=s0/1
+  b22.1 expr=47 r34=s0/1
+  b22.2 expr=43 r35 graphql:graphql.work_parents#63f3c3f2(s0/1,s1/0,s0/1)
+  b22.3 expr=42 s24=r35
+  b22.4 expr=42 r36 mixed:mixed.Blog.Live#d12da3ae(s24/0,s2/0,s3/0,s4/0,s5/0,s6/0)
+  b22.6 expr=41 s21=r37
+  b23.2 expr=49 s21=r39
+  b29.1 expr=1 s22=r41
+  b30.1 expr=0 s18=r47
+  b31.0 expr=52 r45 graphql:graphql.work_error#c3cd801f(s18/0)
+  b31.3 expr=51 s22=r46
+fn mixed:mixed.next_read#28b238ba arena=false ownership=true blocks=27 params=7
+  s0 mut struct:12: 
+  s1 val scalar 
+  s2 val scalar 
+  s3 read struct:25: linear 
+  s4 read struct:26: 
+  s5 read struct:25: linear 
+  s6 read struct:25: linear 
+  s7 local str 
+  s8 local struct:8: 
+  s9 local enum:7: 
+  s10 local enum:7: 
+  s11 local enum:7: 
+  s12 local scalar 
+  s13 local enum:7: 
+  s14 temp other 
+  s15 temp scalar 
+  s16 temp other 
+  s17 temp enum:3: 
+  s18 temp other 
+  s19 temp enum:10: 
+  s20 temp str 
+  s21 temp enum:10: 
+  b0.0 expr=2 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=7 s14=r4
+  b2.0 expr=5 r2=s1/0
+  b2.2 expr=4 s19=r1
+  b2.3 expr=4 r3 mixed:mixed.interrupted#ecbc572b(r2,s19/0)
+  b4.2 expr=12 s7=r6
+  b4.3 expr=15 r7=s2/0
+  b4.4 expr=14 r9 std:std.Show_for_u64#0c737556(r7,mut s7/0)
+  b4.5 expr=17 r10=s7/0
+  b4.6 expr=9 s20=r10
+  b4.7 expr=9 r11 mixed:mixed.Audit.Here#be00c5ed(s20/0,s3/0)
+  b4.9 expr=9 s8=r11
+  b4.10 expr=23 r12=s2/0
+  b4.11 expr=24 r13=s0/1
+  b4.12 expr=26 r14=s0/1
+  b4.13 expr=21 r67 mixed:mixed.Users.Policy#ef11c0ea(r12,mut s0/1,mut s0/1,s4/0,s5/0,s6/0)
+  b5.1 expr=21 s15=r15
+  b6.1 expr=21 s9=r16
+  b7.1 expr=21 s10=r17
+  b8.0 expr=19 r23=s10/0
+  b8.1 expr=19 s11=r23
+  b9.0 expr=30 r18=s8/1
+  b9.1 expr=29 r19 mixed:mixed.close_note#32edc2d8(s8/1,s3/0)
+  b9.3 expr=35 r20=s11/0
+  b10.1 expr=19 s12=r24
+  b10.3 expr=39 r26=s12/0
+  b11.1 expr=50 s16=r34
+  b12.0 expr=43 r28=s8/1
+  b12.1 expr=42 r29 mixed:mixed.close_note#32edc2d8(s8/1,s3/0)
+  b12.3 expr=47 r32=s1/0
+  b12.6 expr=46 s21=r31
+  b12.7 expr=46 r33 mixed:mixed.interrupted#ecbc572b(r32,s21/0)
+  b14.1 expr=53 r36=s0/1
+  b14.2 expr=55 r37=s12/0
+  b14.3 expr=52 r38 dataloader:dataloader.ready#388a6cc7(s0/1,r37)
+  b15.1 expr=69 s18=r52
+  b16.0 expr=65 r42=s2/0
+  b16.1 expr=66 r43=s0/1
+  b16.2 expr=68 r44=s12/0
+  b16.3 expr=63 r70 mixed:mixed.Users.Policy#515680c1(r42,s0/1,r44,s4/0,s5/0,s6/0)
+  b18.2 expr=62 s17=r47
+  b19.1 expr=63 s13=r46
+  b20.0 expr=62 r48=s13/0
+  b20.2 expr=62 s17=r49
+  b22.0 expr=60 UnwindBegin
+  b24.1 expr=72 r54=s12/0
+  b25.0 expr=58 r57=s8/1
+  b25.1 expr=57 r58 mixed:mixed.close_note#32edc2d8(s8/1,s3/0)
+  b26.0 expr=60 UnwindEnd
+fn mixed:mixed.Users.Policy#8d63531e arena=false ownership=true blocks=1 params=4
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: linear 
+  s3 read struct:19: linear 
+  b0.0 expr=106 r1 mixed:mixed.Users.Live#63018daa(mut s0/0,s1/0,s2/0)
+fn mixed:mixed.Users.Policy#515680c1 arena=false ownership=true blocks=3 params=6
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 val scalar 
+  s3 read struct:18: 
+  s4 read struct:20: linear 
+  s5 read struct:20: linear 
+  s6 local struct:2: 
+  s7 local str 
+  s8 temp str 
+  b0.0 expr=92 r0=s0/0
+  b0.1 expr=94 r2=s2/0
+  b0.2 expr=90 r12 mixed:mixed.Users.Live#e603c3e3(r0,s1/0,r2,s3/0,s4/0)
+  b1.1 expr=90 s6=r3
+  b1.3 expr=99 s7=r5
+  b1.4 expr=102 r6=s0/0
+  b1.5 expr=101 r8 std:std.Show_for_u64#0c737556(r6,mut s7/0)
+  b1.6 expr=104 r9=s7/0
+  b1.7 expr=96 s8=r9
+  b1.8 expr=96 r10 mixed:mixed.Audit.Here#a5ccd48d(s8/0,s5/0)
+fn mixed:mixed.Users.Live#0ef55597 arena=false ownership=true blocks=5 params=2
+  s0 read struct:11: 
+  s1 read struct:12: linear 
+  s2 local enum:10: 
+  s3 temp enum:1: 
+  b0.0 expr=12 r8 mixed:mixed.Database.Sample#176ec2c9(s0/0,s1/0)
+  b1.2 expr=11 s3=r3
+  b2.1 expr=12 s2=r2
+  b3.2 expr=11 s3=r5
+fn mixed:mixed.authors#7c20cc68 arena=false ownership=true blocks=1 params=4
+  s0 read struct:9: 
+  s1 read struct:10: 
+  s2 read struct:12: linear 
+  s3 read struct:12: linear 
+  s4 local scalar 
+  s5 local enum:8: 
+  s6 temp closure view 
+  b0.0 expr=3 r0 closure mixed:mixed.authors#02b86584(s1/0,s2/0,s3/0)
+  b0.1 expr=0 s6=r0
+  b0.2 expr=0 r2 dataloader:dataloader.map#fc015370(s0/0,s6/0)
+fn mixed:mixed.Blog.read_job#451a0b0f arena=false ownership=true blocks=33 params=6
+  s0 read struct:17: 
+  s1 read struct:50: 
+  s2 read struct:51: linear 
+  s3 read struct:52: 
+  s4 read struct:51: linear 
+  s5 read struct:51: linear 
+  s6 local struct:2: 
+  s7 local scalar 
+  s8 local struct:2: 
+  s9 local scalar 
+  s10 local enum:16: 
+  s11 local enum:16: 
+  s12 local enum:16: 
+  s13 local enum:16: 
+  s14 local enum:16: 
+  s15 local enum:16: 
+  s16 local struct:2: 
+  s17 local struct:2: 
+  s18 temp enum:1: 
+  s19 temp enum:1: 
+  s20 temp enum:1: 
+  s21 temp enum:1: 
+  s22 temp str 
+  s23 temp struct:49: 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r53 graphql:graphql.work_key#13191153(s0/1,s1/0)
+  b1.1 expr=3 s7=r2
+  b1.2 expr=1 r40=s7/0
+  b2.1 expr=3 s6=r3
+  b3.1 expr=49 s16=r42
+  b4.0 expr=10 r5=s0/1
+  b4.2 expr=9 s22=r4
+  b4.3 expr=9 r54 graphql:graphql.work_argument#3843b35f(s0/1,s1/0,s22/0)
+  b5.1 expr=9 s9=r7
+  b5.2 expr=16 r9=s9/0
+  b5.3 expr=15 r10 mixed:mixed.Blog.Live#c97a1884(r9,s2/0,s3/0,s4/0,s5/0)
+  b5.5 expr=14 s20=r11
+  b6.1 expr=9 s8=r8
+  b7.1 expr=49 s16=r43
+  b8.0 expr=24 r12=s1/1
+  b8.1 expr=20 r55 mixed:mixed.Blog.Live#7ad093bc(s0/3,s2/0,s3/0,s4/0,s5/0)
+  b9.2 expr=18 s18=r15
+  b10.1 expr=20 s10=r14
+  b11.1 expr=18 s11=r16
+  b12.0 expr=17 r20=s11/0
+  b12.1 expr=17 s12=r20
+  b13.0 expr=27 r57=s12/0
+  b13.1 expr=27 r18 graphql:graphql.work_error#c2b6d8ae(r57)
+  b13.3 expr=26 s18=r19
+  b14.1 expr=17 s20=r21
+  b15.0 expr=36 r22=s1/1
+  b15.1 expr=32 r56 mixed:mixed.Blog.Live#a0a4a103(s0/3,s2/0,s3/0,s4/0,s5/0)
+  b16.2 expr=30 s19=r25
+  b17.1 expr=32 s13=r24
+  b18.1 expr=30 s14=r26
+  b19.0 expr=29 r30=s14/0
+  b19.1 expr=29 s15=r30
+  b20.0 expr=39 r58=s15/0
+  b20.1 expr=39 r28 graphql:graphql.work_error#c2b6d8ae(r58)
+  b20.3 expr=38 s19=r29
+  b21.1 expr=29 s20=r31
+  b22.0 expr=44 r32=s0/1
+  b22.1 expr=47 r34=s0/1
+  b22.2 expr=43 r35 graphql:graphql.work_parents#63f3c3f2(s0/1,s1/0,s0/1)
+  b22.3 expr=42 s23=r35
+  b22.4 expr=42 r36 mixed:mixed.Blog.Live#f7e15080(s23/0,s2/0,s3/0,s4/0,s5/0)
+  b22.6 expr=41 s20=r37
+  b23.2 expr=49 s20=r39
+  b29.1 expr=1 s21=r41
+  b30.1 expr=0 s17=r47
+  b31.0 expr=52 r45 graphql:graphql.work_error#c3cd801f(s17/0)
+  b31.3 expr=51 s21=r46
+fn mixed:mixed.Users.Policy#5644559d arena=false ownership=true blocks=7 params=7
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: 
+  s5 read struct:21: linear 
+  s6 read struct:21: linear 
+  s7 local str 
+  s8 temp other 
+  s9 temp str 
+  b0.1 expr=4 s7=r0
+  b0.2 expr=7 r1=s0/0
+  b0.3 expr=6 r3 std:std.Show_for_u64#0c737556(r1,mut s7/0)
+  b0.4 expr=9 r4=s7/0
+  b0.5 expr=1 s9=r4
+  b0.6 expr=1 r5 mixed:mixed.Audit.Here#a5ccd48d(s9/0,s6/0)
+  b0.9 expr=12 r7=s0/0
+  b1.1 expr=16 s8=r10
+  b4.1 expr=20 r12=s0/0
+  b4.2 expr=18 r19 mixed:mixed.Users.Live#08f5bce6(r12,mut s1/0,mut s2/0,s3/0,s4/0,s5/0)
+fn dataloader:dataloader.ready#388a6cc7 arena=false ownership=true blocks=6 params=2
+  s0 read struct:1: 
+  s1 val scalar 
+  s2 temp enum:7: 
+  s3 temp other 
+  b0.0 expr=1 r0=s0/2
+  b0.1 expr=4 r1=s1/0
+  b0.2 expr=1 r2=s0/3
+  b0.3 expr=1 s2=r2
+  b0.4 expr=0 r3=s2/0
+  b1.1 expr=0 s3=r5
+  b2.1 expr=0 s3=r4
+fn mixed:mixed.Users.Live#1b0b02d7 arena=false ownership=true blocks=1 params=4
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: 
+  s3 read struct:20: linear 
+  s4 local struct:16: 
+  s5 local enum:15: 
+  s6 temp closure view 
+  b0.0 expr=25 r0 closure mixed:mixed.Users.Live#08ce6028(s2/0,s3/0)
+  b0.2 expr=22 s6=r0
+  b0.3 expr=22 r2 dataloader:dataloader.dispatch#f3625a52(mut s0/0,s6/0,r1)
+fn mixed:mixed.Users.Live#7daa7020 arena=false ownership=true blocks=13 params=6
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 val scalar 
+  s3 read struct:18: 
+  s4 read struct:20: 
+  s5 read struct:21: linear 
+  s6 local enum:14: 
+  s7 local enum:5: 
+  s8 local struct:2: 
+  s9 local enum:13: 
+  s10 local enum:13: 
+  s11 local struct:2: 
+  s12 local enum:14: 
+  s13 temp enum:22: 
+  s14 temp enum:22: 
+  s15 temp enum:5: 
+  b0.0 expr=20 r1=s2/0
+  b0.1 expr=18 r2 dataloader:dataloader.answer#ec0556e6(s1/0,r1)
+  b0.2 expr=17 s9=r2
+  b1.1 expr=16 s7=r24
+  b1.2 expr=16 r5=s7/0
+  b2.1 expr=16 s8=r25
+  b4.1 expr=17 s10=r9
+  b5.2 expr=17 s14=r11
+  b6.1 expr=17 s6=r12
+  b7.2 expr=17 s14=r15
+  b8.1 expr=17 s11=r26
+  b9.1 expr=17 s12=r27
+  b10.1 expr=17 s13=r17
+  b11.1 expr=21 r21 mixed:mixed.translate#fb7166ad(take r20)
+  b11.2 expr=17 s15=r21
+fn dataloader:dataloader.queue#9f8e9315 arena=false ownership=true blocks=10 params=3
+  s0 mut struct:1: 
+  s1 val scalar 
+  s2 mut scalar 
+  s3 local scalar 
+  s4 local enum:17: 
+  s5 local scalar 
+  s6 temp other 
+  s7 temp other 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r30=s1/0
+  b0.2 expr=3 r2 std:std.BTreeMap.get_cloned#30acb0c8(s0/1,r30)
+  b0.3 expr=3 s4=r2
+  b0.4 expr=2 r3=s4/0
+  b1.1 expr=9 s6=r5
+  b2.0 expr=8 r4=s3/0
+  b3.1 expr=2 s3=r29
+  b5.2 expr=12 r8=s2/0
+  b6.1 expr=16 s7=r11
+  b9.2 expr=20 r14=s2/0
+  b9.4 expr=17 s2=r15
+  b9.6 expr=23 r17=s0/2
+  b9.8 expr=23 s5=r18
+  b9.9 expr=30 r19=s1/0
+  b9.10 expr=32 r20=s5/0
+  b9.11 expr=27 r21 std:std.BTreeMap.insert#88a1f79e(mut s0/1,take r19,take r20)
+  b9.13 expr=33 r23 std:std.Vec.push#c2453ba9(mut s0/1,take r22)
+  b9.14 expr=40 r24=s1/0
+  b9.15 expr=37 r25 std:std.Vec.push#d7d753bb(mut s0/1,take r24)
+  b9.16 expr=42 r26=s5/0
+fn dataloader:dataloader.dispatch#f3625a52 arena=false ownership=true blocks=75 params=3
+  s0 mut struct:1: 
+  s1 read closure view 
+  s2 val other 
+  s3 local scalar 
+  s4 local enum:17: 
+  s5 local enum:17: 
+  s6 local struct:18: 
+  s7 local enum:15: 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local struct:18: 
+  s15 local struct:18: 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local scalar 
+  s19 local scalar 
+  s20 local other 
+  s21 local other 
+  s22 local other 
+  s23 local scalar 
+  s24 local enum:19: 
+  s25 local enum:20: 
+  s26 local scalar 
+  s27 temp enum:7: 
+  s28 local enum:19: 
+  s29 local struct:9: 
+  s30 local enum:13: 
+  s31 local scalar 
+  s32 local scalar 
+  s33 local scalar 
+  s34 local scalar 
+  s35 local scalar 
+  s36 local scalar 
+  s37 temp enum:7: 
+  s38 temp other 
+  s39 temp other 
+  s40 temp other 
+  s41 temp other 
+  s42 temp other 
+  s43 temp struct:18: 
+  s44 temp other 
+  s45 temp enum:7: 
+  s46 temp other 
+  s47 temp other 
+  s48 temp other 
+  s49 temp other 
+  s50 temp struct:18: 
+  b0.0 expr=4 r0=s0/1
+  b0.1 expr=3 r1 std:std.Vec.is_empty#2879515d(s0/1)
+  b1.1 expr=11 s40=r11
+  b2.1 expr=2 s39=r8
+  b4.0 expr=7 r2=s2/0
+  b5.1 expr=6 s38=r5
+  b6.0 expr=8 r3 std:std.tasks.scope_cancelled#4c8b848f()
+  b8.1 expr=6 s38=r4
+  b12.1 expr=2 s39=r7
+  b16.1 expr=14 r13=s0/2
+  b16.3 expr=17 r15=s0/2
+  b16.6 expr=13 s3=r17
+  b16.7 expr=22 r18=s0/1
+  b16.8 expr=21 r169=s1/0
+  b16.9 expr=21 indirect r169(s0/1)
+  b16.10 expr=21 s4=r19
+  b16.11 expr=27 r20=s2/0
+  b17.1 expr=31 s41=r23
+  b18.0 expr=28 r21 std:std.tasks.scope_cancelled#4c8b848f()
+  b22.2 expr=35 s5=r25
+  b23.1 expr=36 s43=r53
+  b24.0 expr=39 r26=s3/0
+  b24.1 expr=39 s8=r26
+  b24.2 expr=40 r27=s0/2
+  b24.4 expr=40 s9=r28
+  b24.5 expr=39 r29=s8/0
+  b24.6 expr=38 s10=r29
+  b25.0 expr=38 r30=s10/0
+  b25.1 expr=38 r31=s9/0
+  b26.1 expr=38 r34=s10/0
+  b26.3 expr=38 s11=r35
+  b26.4 expr=38 r37=s10/0
+  b26.5 expr=38 s13=r37
+  b26.6 expr=38 r46=s13/0
+  b26.7 expr=38 s12=r46
+  b27.1 expr=38 s42=r47
+  b28.0 expr=38 r36=s11/0
+  b28.1 expr=38 s10=r36
+  b29.0 expr=47 r38=s12/0
+  b29.1 expr=51 r39=s7/0
+  b29.5 expr=44 r43=s0/2
+  b30.1 expr=54 r49=s0/1
+  b30.2 expr=53 r50 std:std.Vec.clear#227c0b16(mut s0/1)
+  b31.1 expr=33 s6=r164
+  b32.1 expr=33 s7=r165
+  b33.1 expr=33 s14=r54
+  b33.3 expr=60 s15=r55
+  b33.4 expr=59 r56=s15/1
+  b33.6 expr=59 s17=r57
+  b33.9 expr=60 s18=r59
+  b33.10 expr=59 s16=r58
+  b34.0 expr=59 r64=s16/0
+  b34.1 expr=59 r65=s17/0
+  b35.1 expr=59 r68=s16/0
+  b35.3 expr=59 s19=r69
+  b35.4 expr=59 r70=s15/1
+  b35.5 expr=59 r71=s16/0
+  b35.7 expr=59 r73=s19/0
+  b35.8 expr=59 s18=r73
+  b35.9 expr=59 s21=r72
+  b35.11 expr=59 s20=r113
+  b36.1 expr=59 s47=r114
+  b37.0 expr=59 r74=s19/0
+  b37.1 expr=59 s16=r74
+  b38.1 expr=63 s22=r75
+  b38.2 expr=61 r110=s22/1
+  b38.3 expr=61 s23=r110
+  b38.4 expr=61 r111=s22/1
+  b38.5 expr=61 s24=r111
+  b39.0 expr=66 r76=s0/1
+  b39.1 expr=65 r170=s23/0
+  b39.2 expr=65 r78 std:std.BTreeMap.get_cloned#30acb0c8(s0/1,r170)
+  b39.3 expr=65 s25=r78
+  b39.4 expr=64 r109=s25/0
+  b41.0 expr=73 r79=s26/0
+  b41.1 expr=74 r80=s3/0
+  b42.1 expr=76 s44=r82
+  b45.1 expr=79 r84=s0/2
+  b45.2 expr=82 r85=s26/0
+  b45.3 expr=79 r86=s0/3
+  b45.4 expr=79 s27=r86
+  b45.5 expr=78 r87=s27/0
+  b46.0 expr=102 r101=s26/0
+  b46.5 expr=99 r106=s0/2
+  b46.8 expr=98 s46=r107
+  b47.0 expr=87 r88=s26/0
+  b47.2 expr=90 s28=r89
+  b50.3 expr=91 s45=r92
+  b51.0 expr=97 r93=s30/0
+  b51.4 expr=94 s45=r96
+  b52.1 expr=88 s29=r166
+  b53.1 expr=88 s30=r167
+  b54.1 expr=84 r99=s0/2
+  b54.4 expr=83 s46=r100
+  b56.1 expr=64 s26=r168
+  b59.0 expr=59 UnwindBegin
+  b60.0 expr=108 r116=s3/0
+  b60.1 expr=108 s31=r116
+  b60.2 expr=109 r117=s0/2
+  b60.4 expr=109 s32=r118
+  b60.5 expr=108 r119=s31/0
+  b60.6 expr=107 s33=r119
+  b61.0 expr=107 r120=s33/0
+  b61.1 expr=107 r121=s32/0
+  b62.1 expr=107 r124=s33/0
+  b62.3 expr=107 s34=r125
+  b62.4 expr=107 r127=s33/0
+  b62.5 expr=107 s36=r127
+  b62.6 expr=107 r142=s36/0
+  b62.7 expr=107 s35=r142
+  b63.1 expr=107 s49=r143
+  b64.0 expr=107 r126=s34/0
+  b64.1 expr=107 s33=r126
+  b65.0 expr=114 r128=s0/2
+  b65.1 expr=117 r129=s35/0
+  b65.2 expr=114 r130=s0/3
+  b65.3 expr=114 s37=r130
+  b65.4 expr=113 r131=s37/0
+  b66.1 expr=127 s48=r139
+  b67.0 expr=122 r132=s35/0
+  b67.5 expr=119 r137=s0/2
+  b67.8 expr=118 s48=r138
+  b71.1 expr=129 r145=s0/1
+  b71.2 expr=128 r146 std:std.Vec.clear#227c0b16(mut s0/1)
+  b72.1 expr=60 r148=s18/0
+  b72.2 expr=60 s50=r147
+  b73.0 expr=59 UnwindEnd
+fn dataloader:dataloader.answer#ec0556e6 arena=false ownership=true blocks=5 params=2
+  s0 read struct:9: 
+  s1 val scalar 
+  s2 temp enum:15: 
+  s3 temp enum:1: 
+  b0.0 expr=1 r0=s0/2
+  b0.1 expr=4 r1=s1/0
+  b0.2 expr=1 r2=s0/3
+  b0.3 expr=1 s2=r2
+  b0.4 expr=0 r6=s2/0
+  b2.0 expr=9 r7=s3/0
+  b3.0 expr=0 r8=s2/1
+  b3.1 expr=0 s3=r8
+fn dataloader:dataloader.discard#69bb2cfa arena=false ownership=true blocks=2 params=1
+  s0 move struct:1: 
+  s1 local struct:1: 
+  b0.1 expr=2 s1=r0
+fn mixed:mixed.Database.Cancel#cf099b1a arena=false ownership=true blocks=3 params=3
+  s0 read struct:11: 
+  s1 read struct:12: 
+  s2 read struct:13: linear 
+  s3 local struct:2: 
+  b0.0 expr=2 r6 mixed:mixed.Database.Sample#176ec2c9(s0/0,s2/0)
+  b1.1 expr=2 s3=r1
+  b1.2 expr=6 r4 std:std.tasks.CancelToken.cancel#e62b9772(s1/0)
+fn dataloader:dataloader.map#fc015370 arena=false ownership=true blocks=7 params=2
+  s0 read struct:9: 
+  s1 read closure view 
+  s2 local struct:1: 
+  s3 temp struct:9: 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 temp other 
+  b0.0 expr=1 r0 std:std.Vec.new#d566b98e()
+  b0.1 expr=1 s2=r0
+  b0.2 expr=4 r1=s0/0
+  b0.3 expr=4 s3=r1
+  b0.4 expr=3 r2=s3/1
+  b0.6 expr=3 s5=r3
+  b0.8 expr=3 s4=r4
+  b1.0 expr=3 r5=s4/0
+  b1.1 expr=3 r6=s5/0
+  b2.1 expr=3 r9=s4/0
+  b2.3 expr=3 s6=r10
+  b2.4 expr=3 r12=s3/1
+  b2.5 expr=3 r13=s4/0
+  b2.7 expr=3 s8=r14
+  b2.8 expr=3 r19=s8/0
+  b2.9 expr=3 s7=r19
+  b3.1 expr=3 s9=r20
+  b4.0 expr=3 r11=s6/0
+  b4.1 expr=3 s4=r11
+  b5.0 expr=7 r25=s7/0
+  b5.1 expr=7 r24=s1/0
+  b5.2 expr=7 indirect r24(r25)
+  b5.3 expr=5 r17 std:std.Vec.push#3809cd20(mut s2/0,take r16)
+fn mixed:mixed.authors#d7618edb arena=false ownership=true blocks=5 params=5
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 read struct:8: 
+  s3 read struct:9: linear 
+  s4 read struct:9: linear 
+  s5 local enum:5: 
+  s6 temp enum:1: 
+  b0.0 expr=6 r0=s0/0
+  b0.1 expr=4 r8 mixed:mixed.Users.Policy#80262778(r0,s1/0,s2/0,s3/0,s4/0)
+  b1.2 expr=3 s6=r3
+  b2.1 expr=4 s5=r2
+  b3.0 expr=3 r4=s5/0
+  b3.2 expr=3 s6=r5
+fn mixed:mixed.Users.Policy#ef11c0ea arena=false ownership=true blocks=7 params=6
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: linear 
+  s5 read struct:20: linear 
+  s6 local str 
+  s7 temp other 
+  s8 temp str 
+  b0.1 expr=4 s6=r0
+  b0.2 expr=7 r1=s0/0
+  b0.3 expr=6 r3 std:std.Show_for_u64#0c737556(r1,mut s6/0)
+  b0.4 expr=9 r4=s6/0
+  b0.5 expr=1 s8=r4
+  b0.6 expr=1 r5 mixed:mixed.Audit.Here#a5ccd48d(s8/0,s5/0)
+  b0.9 expr=12 r7=s0/0
+  b1.1 expr=16 s7=r10
+  b4.1 expr=20 r12=s0/0
+  b4.2 expr=18 r19 mixed:mixed.Users.Live#d52311b0(r12,mut s1/0,mut s2/0,s3/0,s4/0)
+fn mixed:mixed.Users.Live#63018daa arena=false ownership=true blocks=1 params=3
+  s0 mut struct:1: 
+  s1 read struct:17: 
+  s2 read struct:19: linear 
+  s3 local struct:16: 
+  s4 local enum:15: 
+  s5 temp closure view 
+  b0.0 expr=25 r0 closure mixed:mixed.Users.Live#da3da5cb(s2/0)
+  b0.2 expr=22 s5=r0
+  b0.3 expr=22 r2 dataloader:dataloader.dispatch#f3625a52(mut s0/0,s5/0,r1)
+fn mixed:mixed.Users.Live#e603c3e3 arena=false ownership=true blocks=13 params=5
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 val scalar 
+  s3 read struct:18: 
+  s4 read struct:20: linear 
+  s5 local enum:14: 
+  s6 local enum:5: 
+  s7 local struct:2: 
+  s8 local enum:13: 
+  s9 local enum:13: 
+  s10 local struct:2: 
+  s11 local enum:14: 
+  s12 temp enum:21: 
+  s13 temp enum:21: 
+  s14 temp enum:5: 
+  b0.0 expr=20 r1=s2/0
+  b0.1 expr=18 r2 dataloader:dataloader.answer#ec0556e6(s1/0,r1)
+  b0.2 expr=17 s8=r2
+  b1.1 expr=16 s6=r24
+  b1.2 expr=16 r5=s6/0
+  b2.1 expr=16 s7=r25
+  b4.1 expr=17 s9=r9
+  b5.2 expr=17 s13=r11
+  b6.1 expr=17 s5=r12
+  b7.2 expr=17 s13=r15
+  b8.1 expr=17 s10=r26
+  b9.1 expr=17 s11=r27
+  b10.1 expr=17 s12=r17
+  b11.1 expr=21 r21 mixed:mixed.translate#fb7166ad(take r20)
+  b11.2 expr=17 s14=r21
+fn mixed:mixed.Database.Sample#176ec2c9 arena=false ownership=true blocks=11 params=2
+  s0 read struct:11: 
+  s1 read struct:12: linear 
+  s2 local struct:2: 
+  s3 temp slice view 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 temp other 
+  s10 temp other 
+  s11 temp other 
+  b0.0 expr=1 r1 mixed:mixed.Audit.Here#f00c23fd(s0/0,s1/0)
+  b0.2 expr=5 s11=r43
+  b0.5 expr=5 s2=r2
+  b0.6 expr=7 r3=s0/1
+  b0.9 expr=7 r6=s0/1
+  b0.11 expr=7 s3=r7
+  b0.12 expr=7 s5=r4
+  b0.14 expr=7 s4=r8
+  b1.0 expr=7 r9=s4/0
+  b1.1 expr=7 r10=s5/0
+  b2.1 expr=7 r13=s4/0
+  b2.3 expr=7 s6=r14
+  b2.4 expr=7 r16=s4/0
+  b2.5 expr=8 r17=s3/1
+  b2.6 expr=8 s8=r17
+  b2.7 expr=7 r34=s8/0
+  b2.8 expr=7 s7=r34
+  b3.1 expr=7 s10=r35
+  b4.0 expr=7 r15=s6/0
+  b4.1 expr=7 s4=r15
+  b5.1 expr=11 r19=s7/0
+  b6.0 expr=25 r26=s7/0
+  b6.1 expr=24 r27 mixed:mixed.named#dd222629(r26)
+  b6.3 expr=22 r29=s7/0
+  b6.7 expr=19 s9=r31
+  b7.2 expr=16 r23=s7/0
+  b7.6 expr=13 s9=r25
+  b10.1 expr=26 r38 std:std.Vec.reverse#e45fb331(mut s2/0)
+fn mixed:mixed.authors#02b86584 arena=false ownership=true blocks=5 params=4
+  s0 val scalar 
+  s1 read struct:6: 
+  s2 read struct:8: linear 
+  s3 read struct:8: linear 
+  s4 local enum:5: 
+  s5 temp enum:1: 
+  b0.0 expr=6 r0=s0/0
+  b0.1 expr=4 r8 mixed:mixed.Users.Policy#5a36eb64(r0,s1/0,s2/0,s3/0)
+  b1.2 expr=3 s5=r3
+  b2.1 expr=4 s4=r2
+  b3.0 expr=3 r4=s4/0
+  b3.2 expr=3 s5=r5
+fn mixed:mixed.Users.Live#08f5bce6 arena=false ownership=true blocks=1 params=6
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: 
+  s5 read struct:21: linear 
+  b0.0 expr=3 r0=s0/0
+  b0.1 expr=1 r2 dataloader:dataloader.queue#9f8e9315(mut s1/0,r0,mut s2/0)
+fn mixed:mixed.Users.Live#08ce6028 arena=false ownership=true blocks=5 params=3
+  s0 read struct:11: 
+  s1 read struct:12: 
+  s2 read struct:13: linear 
+  s3 local enum:10: 
+  s4 temp enum:1: 
+  b0.0 expr=26 r8 mixed:mixed.Database.Cancel#cf099b1a(s0/0,s1/0,s2/0)
+  b1.2 expr=25 s4=r3
+  b2.1 expr=26 s3=r2
+  b3.2 expr=25 s4=r5
+fn mixed:mixed.Users.Live#d52311b0 arena=false ownership=true blocks=1 params=5
+  s0 val scalar 
+  s1 mut struct:3: 
+  s2 mut scalar 
+  s3 read struct:18: 
+  s4 read struct:20: linear 
+  b0.0 expr=3 r0=s0/0
+  b0.1 expr=1 r2 dataloader:dataloader.queue#9f8e9315(mut s1/0,r0,mut s2/0)
+fn mixed:mixed.Users.Live#da3da5cb arena=false ownership=true blocks=5 params=2
+  s0 read struct:11: 
+  s1 read struct:12: linear 
+  s2 local enum:10: 
+  s3 temp enum:1: 
+  b0.0 expr=26 r8 mixed:mixed.Database.Sample#176ec2c9(s0/0,s1/0)
+  b1.2 expr=25 s3=r3
+  b2.1 expr=26 s2=r2
+  b3.2 expr=25 s3=r5
+fn mixed:mixed.Audit.Here#f00c23fd arena=false ownership=true blocks=28 params=2
+  s0 read struct:1: 
+  s1 read struct:4: linear 
+  s2 local struct:5: 
+  s3 local struct:6: 
+  s4 temp slice view 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local str 
+  s11 temp view view 
+  s12 local view view 
+  s13 local other 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local struct:14: 
+  s19 local scalar 
+  s20 local scalar 
+  s21 local struct:5: 
+  s22 temp other 
+  s23 temp scalar 
+  s24 temp other 
+  s25 temp other 
+  s26 temp view view 
+  s27 temp struct:6: 
+  s28 temp str 
+  b0.1 expr=42 s11=r1
+  b2.1 expr=42 r6 std:std.rt.shared_off_for#9b46d092(r5)
+  b2.2 expr=42 r7=s11/0
+  b2.3 expr=42 s26=r7
+  b2.4 expr=42 r8=s26/2
+  b2.7 expr=42 s12=r10
+  b2.8 expr=42 r11=s12/0
+  b2.9 expr=42 r12 std:std.sync.mutex_addrs_id#cded7758(s12/2)
+  b2.11 expr=42 s13=r12
+  b2.12 expr=42 r48=s13/1
+  b2.13 expr=42 s14=r48
+  b2.14 expr=42 r49=s13/1
+  b2.15 expr=42 s15=r49
+  b2.16 expr=42 r50=s13/1
+  b2.17 expr=42 s16=r50
+  b2.18 expr=42 r51=s13/1
+  b2.19 expr=42 s17=r51
+  b3.0 expr=42 r14=s14/0
+  b3.1 expr=42 r15=s15/0
+  b3.2 expr=42 r16=s17/0
+  b3.4 expr=42 r17 std:std.sync.mutex_lock_impl#9c707170(r14,r15,r16,r13)
+  b3.5 expr=42 r23 std:std.sync.mutex_unwind_blank#5def8cd6()
+  b3.6 expr=42 s18=r23
+  b3.7 expr=42 r24 std:std.sync.mutex_unwind_depth#badd72ad()
+  b3.8 expr=42 s19=r24
+  b3.10 expr=42 r26=s19/0
+  b4.1 expr=42 s23=r34
+  b5.1 expr=42 r30=s14/0
+  b5.2 expr=42 r31=s15/0
+  b5.3 expr=42 r32=s19/0
+  b5.4 expr=42 r33 std:std.sync.mutex_unwind_link_slot#60c52a67(r29,r30,r31,r32)
+  b5.5 expr=42 s23=r33
+  b7.1 expr=42 s20=r35
+  b7.2 expr=42 r39=s16/0
+  b7.4 expr=42 s21=r40
+  b9.0 expr=42 UnwindBegin
+  b11.0 expr=42 UnwindBegin
+  b13.0 expr=42 UnwindBegin
+  b14.0 expr=42 s22=r46
+  b15.0 expr=42 r62=s16/0
+  b16.0 expr=42 UnwindEnd
+  b17.0 expr=42 r75=s20/0
+  b17.1 expr=42 r76 std:std.rt.mutex_unwind_leave#21495793(r75)
+  b18.0 expr=42 UnwindEnd
+  b19.0 expr=42 r91=s14/0
+  b19.1 expr=42 r92=s15/0
+  b19.2 expr=42 r93=s17/0
+  b19.3 expr=42 r94 std:std.sync.mutex_unlock_impl#def55157(r91,r92,r93)
+  b20.0 expr=42 UnwindEnd
+  b21.0 expr=50 r99 std:std.Vec.new#76803cd1()
+  b21.1 expr=50 s3=r99
+  b21.2 expr=52 r100=s0/1
+  b21.5 expr=52 r103=s0/1
+  b21.7 expr=52 s4=r104
+  b21.8 expr=52 s6=r101
+  b21.10 expr=52 s5=r105
+  b22.0 expr=52 r106=s5/0
+  b22.1 expr=52 r107=s6/0
+  b23.1 expr=52 r110=s5/0
+  b23.3 expr=52 s7=r111
+  b23.4 expr=52 r113=s5/0
+  b23.5 expr=53 r114=s4/1
+  b23.6 expr=53 s9=r114
+  b23.7 expr=52 r122=s9/0
+  b23.8 expr=52 s8=r122
+  b24.1 expr=52 s25=r123
+  b25.0 expr=52 r112=s7/0
+  b25.1 expr=52 s5=r112
+  b26.1 expr=57 s10=r115
+  b26.2 expr=60 r116=s8/0
+  b26.3 expr=59 r118 std:std.Show_for_u64#0c737556(r116,mut s10/0)
+  b27.1 expr=63 r125=s3/0
+  b27.3 expr=48 s27=r125
+  b27.4 expr=48 s28=r126
+  b27.5 expr=48 r127 std:std.text.join#31c9d5c5(s27/0,s28/0)
+  b27.10 expr=42 s24=r128

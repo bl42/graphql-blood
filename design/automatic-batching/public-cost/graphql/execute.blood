@@ -1,0 +1,1003 @@
+namespace graphql
+
+pub struct Request {
+    pub query: str
+    pub operation_name: str = ""
+    pub variables: std.json.Value = .Null
+    pub read_only: bool = false
+}
+
+pub struct Response {
+    pub status: u16
+    pub body: str
+}
+
+pub fn Response.error(status: u16, message: str, code: str) -> Response {
+    Response { status, body: "{\"errors\":[${problem(message, code, [])}]}" }
+}
+
+pub struct Call {
+    pub directives: Vec<AppliedDirective> = []
+    pub parent: str
+    pub name: str
+    pub source: std.json.Value
+    pub args: std.json.Value
+}
+
+/// Supply request-local values to resolvers that opt in with `needs { Context }`.
+pub service Context {
+    fn get(key: str) -> Option<std.json.Value>
+}
+
+pub layer Context.Empty: Context {
+    fn get(key: str) -> Option<std.json.Value> { .None }
+}
+
+pub layer Context.Fixed(values: std.json.Value): Context {
+    fn get(key: str) -> Option<std.json.Value> {
+        let .Some(value) = values.get_view(key) else { return .None }
+        .Some(value.to_owned())
+    }
+}
+
+/// Both fields are sent to the caller. Map private failures before returning.
+pub struct FieldError {
+    pub message: str
+    pub code: str = "INTERNAL_SERVER_ERROR"
+}
+
+/// Translate a domain error to the information a GraphQL client may receive.
+pub trait Error {
+    fn public_error(e: Self) -> FieldError
+}
+
+impl Error for FieldError {
+    fn public_error(e: Self) -> FieldError { e.clone() }
+}
+
+pub service Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError }
+}
+
+/// Read fields from JSON objects, starting with the request context.
+pub layer Resolver.Properties: Resolver needs { Context } {
+    fn resolve(call: Call) -> std.json.Value {
+        if call.source.is_null() { return Context.get(call.name) ?? .Null }
+        call.source.get(call.name) ?? .Null
+    }
+}
+
+priv struct Selection {
+    argument_error: Option<str> = .None
+    directives: Vec<AppliedDirective> = []
+    location: Location
+    name: str
+    key: str
+    output: str
+    declared: str
+    abstract_parent: bool
+    args: std.json.Value
+    children: Vec<Selection>
+    included: bool
+    inputs: Vec<Argument>
+    visited: Vec<u64> = []
+    scalar: bool
+    branches: Vec<Branch> = []
+}
+
+priv struct Branch { name: str, fields: Vec<Selection> = [], visited: Vec<u64> = [] }
+
+priv struct Rejection {
+    related: Option<Location> = .None
+    errors: Vec<str> = []
+    location: Option<Location> = .None
+    message: str
+    code: str = "GRAPHQL_VALIDATION_FAILED"
+    status: u16 = 400
+}
+
+priv fn select_operation(ops: Vec<Operation>, name: str) -> u64 fails { Rejection } {
+    if ops.len() == 1 && (name.is_empty() || ops[0].name == name) { return 0 }
+    let selected: Option<u64> = .None
+    for i in 0..ops.len() {
+        let op = ops[i]
+        if ops.len() > 1 && op.name.is_empty() {
+            fail Rejection { message: "An anonymous operation must be the only operation.", location: .Some(op.location) }
+        }
+        for j in 0..i {
+            if ops[j].name == op.name {
+                fail Rejection { message: "Operations must have unique names.", location: .Some(ops[j].name_at), related: .Some(op.name_at) }
+            }
+        }
+        if op.name == name { selected = .Some(i) }
+    }
+    let .Some(op) = selected else {
+        fail Rejection { message: "Specify a valid operation name.", code: "OPERATION_RESOLUTION_FAILURE" }
+    }
+    op
+}
+
+priv fn validate_variables(schema: Schema, op: Operation, mut state: Validation) fails { Rejection } {
+    if op.variables.is_empty() { return }
+    // Ordinary argument compatibility implies the type is referenced. A
+    // variable embedded in a custom scalar has no typed argument position.
+    let check_membership = !schema.codecs.is_empty()
+    let available: Vec<str> = if check_membership { type_names(schema) } else { [] }
+    for i in 0..op.variables.len() {
+        let v = op.variables[i]
+        let name = base_type(v.type_name)
+        for j in 0..i {
+            if op.variables[j].name == v.name {
+                report(mut state, Rejection {message:"Duplicate variable ${v.name}.", related:.Some(v.name_at)}, op.variables[j].name_at)?
+                break
+            }
+        }
+        if !input_type(schema, name) || (check_membership && !available.contains(name)) {
+            report(mut state,Rejection {message:"Invalid variable declaration: ${v.name}."},v.location)?
+            continue
+        }
+        if v.fallback is .Some(default_value) {
+            let _ = input_value(schema, default_value, v.type_name, [], .Null) catch {
+                e => { report(mut state,e,v.location)?; continue },
+            }
+        }
+    }
+}
+
+priv fn bind_variables(schema: Schema, op: Operation, supplied: std.json.Value) -> std.json.Value fails { Rejection } {
+    if !supplied.is_null() && !supplied.is_object() {
+        fail Rejection { message: "Variables must be an object.", code: "BAD_USER_INPUT" }
+    }
+    let obj = std.json.object()
+    for v in op.variables {
+        if supplied.get_view(v.name).is_none() && v.fallback is .Some(fallback) {
+            obj.push(v.name, input_value(schema, fallback, v.type_name, [], .Null)? ?? .Null)
+            continue
+        }
+        let raw = supplied.get(v.name) ?? .Null
+        let value = coerce_input(schema, v.type_name, raw) catch {
+            CoercionError { message } => fail Rejection { message, code: "BAD_USER_INPUT", location: .Some(v.location) },
+        }
+        if supplied.get_view(v.name).is_some() || v.fallback.is_some() {
+            obj.push(v.name, value)
+        }
+    }
+    obj.finish()
+}
+
+priv fn nullable(t: str) -> str {
+    if t.ends_with("!") { return t[0..t.len()-1].clone() }
+    t.clone()
+}
+
+priv fn compatible(t: str, expected: str, has_default: bool) -> bool {
+    if t == expected { return true }
+    if expected.ends_with("!") && !t.ends_with("!") && !has_default { return false }
+    let a = nullable(t)
+    let b = nullable(expected)
+    if a.starts_with("[") && b.starts_with("[") { return compatible(a[1..a.len()-1], b[1..b.len()-1], false) }
+    a == b
+}
+
+priv fn scalar_literal(input: Input, vars: Vec<Variable>, values: std.json.Value, mut unresolved: bool) -> Option<std.json.Value> fails { Rejection } {
+    match input {
+        .Literal(v) => .Some(v.clone()),
+        .Symbol(s) => .Some(.Str(s.clone())),
+        .Variable(key) => {
+            for v in vars {
+                if v.name == key {
+                    if values.is_null() { unresolved = true }
+                    return (try values.get(key)).ok()
+                }
+            }
+            fail Rejection { message: "Undeclared variable $key." }
+        },
+        .Object(fields) => {
+            let obj = std.json.object()
+            let names: Set<str> = Set.new()
+            for f in fields {
+                if !names.insert(f.name.clone()) { fail Rejection { message: "Duplicate input field ${f.name}." } }
+                if scalar_literal(f.value, vars, values, mut unresolved)? is .Some(v) { obj.push(f.name, v) }
+            }
+            .Some(obj.finish())
+        },
+        .List(list) => {
+            let items = std.buf.new<std.json.Value>()
+            for child in list { items.push(scalar_literal(child, vars, values, mut unresolved)? ?? .Null) }
+            .Some(.List { items })
+        },
+    }
+}
+
+priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Variable>, values: std.json.Value, location_default: bool = false) -> Option<std.json.Value> fails { Rejection } {
+    let name = nullable(expected)
+    if name.starts_with("[") && !(input is .Variable(_)) && !(input is .Literal(.Null)) {
+        let inner = name[1..name.len()-1].clone()
+        let items = std.buf.new<std.json.Value>()
+        if input is .List(list) {
+            for item in list {
+                items.push(input_value(schema, item, inner, vars, values)? ?? .Null)
+            }
+        } else { items.push(input_value(schema, input, inner, vars, values)? ?? .Null) }
+        return .Some(.List { items })
+    }
+    if !schema.codecs.is_empty() && !(input is .Variable(_)) && !(input is .Literal(_)) {
+        for codec in schema.codecs {
+            if codec.name != name { continue }
+            let unresolved = false
+            let raw = scalar_literal(input, vars, values, mut unresolved)? ?? .Null
+            if unresolved { return .None }
+            let value = coerce_input(schema, expected, raw) catch {
+                CoercionError { message } => fail Rejection { message },
+            }
+            return .Some(value)
+        }
+    }
+    match input {
+        .List(_) => fail Rejection { message: "Unexpected list for $expected." },
+        .Symbol(symbol) => {
+            if named_type(schema, name) is .Some(t) && t.kind == "ENUM" && t.values.contains(symbol) {
+                return .Some(.Str(symbol.clone()))
+            }
+            fail Rejection { message: "Invalid enum value for $expected." }
+        },
+        .Object(fields) => {
+            let .Some(t) = named_type(schema, name) else { fail Rejection { message: "Expected $expected." } }
+            if t.kind != "INPUT_OBJECT" { fail Rejection { message: "Expected $expected." } }
+            if t.one_of {
+                if fields.len() != 1 || fields[0].value is .Literal(.Null) {
+                    fail Rejection { message: "Expected one non-null field for $name." }
+                }
+            }
+            .Some(coerce_fields(schema, fields, t.inputs, vars, values, t.one_of)?)
+        },
+        .Literal(value) => {
+            if (name == "Int" || name == "ID") && value.is_number() {
+                let token = value.encode()
+                if token.contains(".") || token.contains("e") || token.contains("E") {
+                    fail Rejection { message: "Expected an integer literal for $name." }
+                }
+            }
+            if !value.is_null() && named_type(schema, name) is .Some(t) && t.kind == "ENUM" {
+                fail Rejection { message: "Expected enum $name." }
+            }
+            let result = coerce_input(schema, expected, value) catch {
+                CoercionError { message } => fail Rejection { message },
+            }
+            .Some(result)
+        },
+        .Variable(name) => {
+            for v in vars {
+                if v.name == name {
+                    let t = v.type_name
+                    let fallback = v.fallback.is_some() && !(v.fallback is .Some(.Literal(.Null)))
+                    if !compatible(t, expected, fallback || location_default) {
+                        fail Rejection { message: "Variable $name has type $t; expected $expected.", related: .Some(v.location) }
+                    }
+                    let .Some(value) = values.get_view(name) else { return .None }
+                    if value.is_null() && expected.ends_with("!") {
+                        fail Rejection { message: "Variable $name cannot be null.", code: "BAD_USER_INPUT" }
+                    }
+                    return .Some(value.to_owned())
+                }
+            }
+            fail Rejection { message: "Undeclared variable $name." }
+        },
+    }
+}
+
+priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Parameter>, vars: Vec<Variable>, values: std.json.Value, one_of: bool = false) -> std.json.Value fails { Rejection } {
+    let obj = std.json.object()
+    let seen: Vec<str> = []
+    for arg in fields {
+        for i in 0..seen.len() {
+            if seen[i] == arg.name {
+                fail Rejection {message:"Duplicate argument ${arg.name}.", location:.Some(fields[i].location), related:.Some(arg.location)}
+            }
+        }
+        let known = false
+        for param in params {
+            if param.name == arg.name {
+                known = true
+                // §5.8.5: a OneOf member is a non-null position for variable use.
+                let parsed = try {
+                    if one_of { input_value(schema, arg.value, "${param.type_name}!", vars, values)? }
+                    else { input_value(schema, arg.value, param.type_name, vars, values, param.default_value.is_some())? }
+                } catch {
+                    e => fail located(e, arg.value_at),
+                }
+                if parsed is .Some(value) {
+                    obj.push(arg.name, value)
+                } else if param.default_value is .Some(v) { obj.push(arg.name, v) }
+            }
+        }
+        if !known { fail Rejection { message: "Unknown argument ${arg.name}.", location:.Some(arg.location) } }
+        seen.push(arg.name.clone())
+    }
+    for param in params {
+        if seen.contains(param.name) { continue }
+        if param.default_value is .Some(v) { obj.push(param.name, v) }
+        else if param.type_name.ends_with("!") {
+            fail Rejection { message: "Missing required argument ${param.name}." }
+        }
+    }
+    obj.finish()
+}
+
+priv fn located(error: Rejection, fallback: Location) -> Rejection {
+    let result = error.clone()
+    if result.location.is_none() { result.location = .Some(fallback) }
+    result
+}
+
+priv fn unique_directive(directives: Vec<Directive>, index: u64) fails { Rejection } {
+    for j in 0..index {
+        if directives[j].name == directives[index].name {
+            fail Rejection {message:"Duplicate directive @${directives[index].name}.",
+                location:.Some(directives[j].location), related:.Some(directives[index].location)}
+        }
+    }
+}
+
+priv fn included(schema: Schema, directives: Vec<Directive>, location: str, vars: Vec<Variable>, values: std.json.Value, mut applied: Vec<AppliedDirective>) -> bool fails { Rejection } {
+    let keep = true
+    for i in 0..directives.len() {
+        let directive = directives[i]
+        if directive.name != "skip" && directive.name != "include" {
+            let found = false
+            for def in schema.directives {
+                if def.name != directive.name { continue }
+                if !def.repeatable { unique_directive(directives, i)? }
+                if !def.locations.contains(location) {
+                    fail Rejection { message: "Invalid directive @${def.name} on $location.",location:.Some(directive.location) }
+                }
+                let args = coerce_fields(schema, directive.arguments, def.arguments, vars, values) catch {
+                    e => fail located(e, directive.location),
+                }
+                applied.push(AppliedDirective { name: def.name.clone(), args })
+                found = true
+            }
+            if !found { fail Rejection { message: "Unknown directive @${directive.name}.",location:.Some(directive.location) } }
+            continue
+        }
+        let allowed = location == "FIELD" || location == "FRAGMENT_SPREAD" || location == "INLINE_FRAGMENT"
+        unique_directive(directives, i)?
+        if directive.arguments.len() > 1 && directive.arguments[0].name == directive.arguments[1].name {
+            fail Rejection {message:"Duplicate argument ${directive.arguments[0].name}.",
+                location:.Some(directive.arguments[0].location), related:.Some(directive.arguments[1].location)}
+        }
+        if !allowed || directive.arguments.len() != 1 || directive.arguments[0].name != "if" {
+            fail Rejection { message: "Invalid directive ${directive.name}.",location:.Some(directive.location) }
+        }
+        let condition = input_value(schema, directive.arguments[0].value, "Boolean!", vars, values) catch {
+            e => fail located(e, directive.arguments[0].value_at),
+        }
+        let flag = condition ?? .Null
+        if flag.as_bool() == .Some(directive.name == "skip") { keep = false }
+    }
+    keep
+}
+
+/// Compare input expressions before coercion: two variables may happen to
+/// have equal values today but still describe different field arguments.
+priv fn same_arguments(a: Vec<Argument>, b: Vec<Argument>) -> bool {
+    if a.len() != b.len() { return false }
+    for left in a {
+        let found = false
+        for right in b {
+            if left.name != right.name { continue }
+            found = same_input(left.value, right.value)
+            break
+        }
+        if !found { return false }
+    }
+    true
+}
+
+priv fn same_input(a: Input, b: Input) -> bool {
+    match a {
+        .Variable(x) => b is .Variable(y) && x == y,
+        .Symbol(x) => b is .Symbol(y) && x == y,
+        .Literal(x) => b is .Literal(y) && x.encode() == y.encode(),
+        .Object(x) => b is .Object(y) && same_arguments(x, y),
+        .List(x) => {
+            let .List(y) = b else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !same_input(x[i], y[i]) { return false } }
+            true
+        },
+    }
+}
+
+priv struct Validation {
+    errors: Vec<str> = []
+    discarded: bool = false
+    introspection_lists: u64 = 0
+    subscription: bool = false
+    location: Option<Location> = .None
+    used: Vec<u64> = []
+    path: Vec<u64> = []
+    remaining: u64 = 1048576
+    fields: u64 = 0
+    visits: u64 = 0
+    skipped: bool = false
+    variables: Vec<str> = []
+}
+
+priv fn validate_annotations(schema: Schema, directives: Vec<Directive>, location: str, vars: Vec<Variable>, values: std.json.Value, mut state: Validation) fails { Rejection } {
+    if directives.is_empty() { return }
+    for d in directives {
+        for arg in d.arguments { mark_variables(arg.value, values, mut state.remaining, mut state.variables)? }
+    }
+    let applied: Vec<AppliedDirective> = []
+    let _ = included(schema, directives, location, vars, values, mut applied) catch {
+        e => { report(mut state,e,directives[0].location)?; return },
+    }
+}
+
+/// Charge each variable reference before materializing nested lists and objects.
+priv fn mark_variables(input: Input, values: std.json.Value, mut remaining: u64, mut names: Vec<str>) fails { Rejection } {
+    match input {
+        .Variable(name) => {
+            if !names.contains(name) { names.push(name.clone()) }
+            if values.get_view(name) is .Some(value) {
+                let bytes = value.encode().len()
+                if bytes > remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
+                remaining -= bytes
+            }
+        },
+        .Object(fields) => for f in fields { mark_variables(f.value, values, mut remaining, mut names)? },
+        .List(items) => for item in items { mark_variables(item, values, mut remaining, mut names)? },
+        _ => {},
+    }
+}
+
+priv fn fragment_index(fragments: Vec<Fragment>, name: str) -> u64 fails { Rejection } {
+    for i in 0..fragments.len() {
+        if fragments[i].name == name { return i }
+    }
+    fail Rejection { message: "Unknown fragment $name." }
+}
+
+/// A group includes excluded fields until conflict validation is complete.
+/// Its first included occurrence determines its position in the response.
+priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, abstract_parent: bool, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
+    for i in 0..plan.len() {
+        if plan[i].key != field.alias { continue }
+        if plan[i].name != field.name || !same_arguments(plan[i].inputs, field.arguments) ||
+            !matching_wrappers(plan[i].declared, declared) || (plan[i].scalar && plan[i].declared != declared) {
+            fail Rejection { message: "Conflicting fields for response key ${field.alias}.",location:.Some(plan[i].location),related:.Some(field.location) }
+        }
+        if abstract_parent { plan[i].abstract_parent = true }
+        if keep && !plan[i].included {
+            plan[i].included = true
+            plan[i].location = field.location
+            for j in i + 1..plan.len() { plan.swap(j - 1, j) }
+            return plan.len() - 1
+        }
+        return i
+    }
+    plan.push(Selection { location: field.location, directives: def.directives.clone(), name: field.name.clone(), key: field.alias.clone(), output: def.type_name.clone(),
+        declared: declared.clone(), abstract_parent, args, children: [], scalar: !field.selected, inputs: field.arguments.clone(), included: keep })
+    plan.len() - 1
+}
+
+/// Walk borrowed fragment bodies directly. The recursion path detects cycles
+/// across fields; visited only deduplicates spreads in this selection set.
+priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, fragments: Vec<Fragment>,
+    vars: Vec<Variable>, values: std.json.Value, enabled: bool, depth: u64,
+    mut state: Validation, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
+    if depth > 64 { fail Rejection { message: "Expanded selection depth exceeds 64." } }
+    for field in fields {
+        state.visits += 1
+        state.location = .Some(field.location)
+        let root = state.subscription
+        let lists = state.introspection_lists
+        let path_length = state.path.len()
+        if state.visits > 4096 { fail Rejection { message: "Fragment expansion exceeds 4096 selections.", status: 413 } }
+        collect_selection(schema, parent, runtime, field, fragments, vars, values, enabled, depth,
+            mut state, mut visited, mut plan) catch {
+            e => {
+                while state.path.len() > path_length { let _ = state.path.pop() ?? 0 }
+                report(mut state, e, field.location)?
+            },
+        }
+        state.subscription = root
+        state.introspection_lists = lists
+    }
+}
+
+priv fn field_definition(schema: Schema, parent: str, field: Field) -> Definition fails { Rejection } {
+    if field.name == "__typename" { return Definition { name: "__typename", type_name: "String!" } }
+    let .Some(d) = lookup(schema, parent, field.name) else {
+        fail Rejection { message: "Cannot query field ${field.name} on type $parent.", location: .Some(field.location) }
+    }
+    d
+}
+
+priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Field, fragments: Vec<Fragment>,
+    vars: Vec<Variable>, values: std.json.Value, enabled: bool, depth: u64,
+    mut state: Validation, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
+    if state.subscription {
+        for d in field.directives {
+            if d.name == "include" || d.name == "skip" {
+                fail Rejection { message: "Conditional subscription roots are not allowed.", location: .Some(d.location) }
+            }
+        }
+    }
+    if !vars.is_empty() {
+        let available = state.remaining
+        for arg in field.arguments { mark_variables(arg.value, values, mut available, mut state.variables)? }
+        for d in field.directives {
+            for arg in d.arguments { mark_variables(arg.value, values, mut available, mut state.variables)? }
+        }
+    }
+    let applied: Vec<AppliedDirective> = []
+    let location = match field.spread {
+        .Some(.Inline(_)) => "INLINE_FRAGMENT",
+        .Some(.Named(_)) => "FRAGMENT_SPREAD",
+        .None => "FIELD",
+    }
+    let allowed = included(schema, field.directives, location, vars, values, mut applied)?
+    for directive in applied {
+        let bytes = directive.args.encode().len()
+        if bytes > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
+        state.remaining -= bytes
+    }
+    let keep = enabled && allowed
+    if !keep { state.skipped = true }
+    if field.spread is .Some(spread) {
+        match spread {
+            .Inline(condition) => {
+                let scope = if condition.is_empty() { parent } else { condition }
+                if !overlaps(schema, parent, scope) { fail Rejection { message: "Cannot spread $scope on $parent." } }
+                collect_spread(schema, scope, runtime, field.children, fragments, vars, values, keep, depth + 1, mut state, mut visited, mut plan)?
+            },
+            .Named(name) => {
+                let index = fragment_index(fragments, name)?
+                let fragment = fragments[index]
+                if !overlaps(schema, parent, fragment.condition) { fail Rejection { message: "Cannot spread $name on $parent." } }
+                if state.path.contains(index) { fail Rejection { message: "Cycle through fragment $name." } }
+                // A skipped spread must not prevent a later included occurrence.
+                let visit = if keep { index } else { index + fragments.len() }
+                if visited.contains(index) || visited.contains(visit) { return }
+                visited.push(visit)
+                validate_annotations(schema, fragment.directives, "FRAGMENT_DEFINITION", vars, values, mut state)?
+                if !state.used.contains(index) { state.used.push(index) }
+                state.path.push(index)
+                collect_spread(schema, fragment.condition, runtime, fragment.fields, fragments, vars, values, keep, depth + 1, mut state, mut visited, mut plan)?
+                let _ = state.path.pop() ?? 0
+            },
+        }
+    } else {
+        state.fields += 1
+        if state.fields > 512 { fail Rejection { message: "Expanded operation exceeds 512 fields.", status: 413 } }
+        let def = field_definition(schema, parent, field)?
+        let child = base_type(def.type_name)
+        if leaf(schema, child) == field.selected {
+            fail Rejection { message: "Invalid selection set for ${field.name}." }
+        }
+        let declared = def.type_name.clone()
+        if parent != runtime && field.name != "__typename" && lookup(schema, runtime, field.name) is .Some(actual) {
+            let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null)?
+            def = actual.clone()
+        }
+        let argument_error: Option<str> = .None
+        let args = coerce_fields(schema, field.arguments, def.arguments, vars, values) catch {
+            e => {
+                if values.is_null() || vars.is_empty() { fail e }
+                // A runtime conversion failure must not hide a static validation
+                // error later in this argument list. Recheck without bindings.
+                let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null)?
+                argument_error = .Some(e.message)
+                std.json.Value.Null
+            },
+        }
+        if !def.arguments.is_empty() {
+            let size = args.encode().len()
+            if size > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
+            state.remaining -= size
+        }
+        let index = merge_field(mut plan, field, def, declared, parent != runtime, move args, keep)?
+        if keep && argument_error.is_some() { plan[index].argument_error = argument_error }
+        if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
+        if field.selected {
+            let nested_meta = parent == "__Type" && (field.name == "fields" || field.name == "interfaces" ||
+                field.name == "possibleTypes" || field.name == "inputFields")
+            if nested_meta {
+                state.introspection_lists += 1
+                if state.introspection_lists >= 3 { fail Rejection { message: "Maximum introspection depth exceeded." } }
+            }
+            state.subscription = false
+            if abstract_type(schema, child) && named_type(schema, child) is .Some(t) && !t.values.is_empty() {
+                // An implementation can narrow the interface return type. Move
+                // earlier concrete selections into the matching branch once.
+                let existing = plan[index].branches.len()
+                let output = base_type(def.type_name)
+                for member in t.values {
+                    let known = for j in 0..existing {
+                        if plan[index].branches[j].name == member { break true }
+                    } else { false }
+                    if known { continue }
+                    let branch = Branch { name:member.clone() }
+                    if member == output {
+                        branch.fields = std.mem.take(mut plan[index].children)
+                        branch.visited = std.mem.take(mut plan[index].visited)
+                    }
+                    plan[index].branches.push(branch)
+                }
+            }
+            if !plan[index].branches.is_empty() {
+                let branches = std.mem.take(mut plan[index].branches)
+                for j in 0..branches.len() {
+                    if !implements_type(schema, branches[j].name, child) { continue }
+                    let nested = std.mem.take(mut branches[j].visited)
+                    let concrete = branches[j].name.clone()
+                    collect(schema, child, concrete, field.children, fragments, vars, values, keep, depth + 1,
+                        mut state, mut nested, mut branches[j].fields)?
+                    branches[j].visited = nested
+                }
+                check_shapes(branches)?
+                plan[index].branches = branches
+                return
+            }
+            let nested = std.mem.take(mut plan[index].visited)
+            collect(schema, child, child, field.children, fragments, vars, values, keep, depth + 1,
+                mut state, mut nested, mut plan[index].children)?
+            plan[index].visited = nested
+        }
+    }
+}
+
+/// A spread can be valid for the declared scope yet unreachable for this
+/// concrete object. Check its contents without adding fields to the response.
+priv fn collect_spread(schema: Schema, scope: str, runtime: str, fields: Vec<Field>, fragments: Vec<Fragment>,
+    vars: Vec<Variable>, values: std.json.Value, enabled: bool, depth: u64,
+    mut state: Validation, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
+    if implements_type(schema, runtime, scope) {
+        collect(schema, scope, runtime, fields, fragments, vars, values, enabled, depth, mut state, mut visited, mut plan)?
+    } else {
+        state.discarded = true
+        let discarded: Vec<Selection> = []
+        let local: Vec<u64> = []
+        collect(schema, scope, scope, fields, fragments, vars, values, false, depth, mut state, mut local, mut discarded)?
+    }
+}
+
+/// Runtime collection can discard mutually unreachable spreads. §5.3.2
+/// still compares their fields, including across repeated parent selections.
+/// Group these by declared scope, without binding arguments or dispatching
+/// to concrete implementations. The ordinary walk already checked cycles.
+priv fn declared_shapes(schema: Schema, parent: str, fields: Vec<Field>, fragments: Vec<Fragment>,
+    mut groups: Vec<Branch>, mut visits: u64, depth: u64 = 1) fails { Rejection } {
+    if depth > 64 { fail Rejection { message: "Expanded selection depth exceeds 64." } }
+    let index = for i in 0..groups.len() {
+        if groups[i].name == parent { break i }
+    } else { groups.len() }
+    if index == groups.len() { groups.push(Branch { name: parent.clone() }) }
+    for field in fields {
+        visits += 1
+        if visits > 4096 {
+            fail Rejection { message: "Fragment expansion exceeds 4096 selections.", status: 413, location: .Some(field.location) }
+        }
+        if field.spread is .Some(spread) {
+            match spread {
+                .Inline(condition) => {
+                    let scope = if condition.is_empty() { parent } else { condition }
+                    declared_shapes(schema, scope, field.children, fragments, mut groups, mut visits, depth + 1)?
+                },
+                .Named(name) => {
+                    let id = fragment_index(fragments, name)?
+                    if groups[index].visited.contains(id) { continue }
+                    groups[index].visited.push(id)
+                    declared_shapes(schema, fragments[id].condition, fragments[id].fields, fragments, mut groups, mut visits, depth + 1)?
+                },
+            }
+            continue
+        }
+        let def = field_definition(schema, parent, field)?
+        let slot = merge_field(mut groups[index].fields, field, def, def.type_name,
+            abstract_type(schema, parent), move std.json.Value.Null, false)?
+        if field.selected {
+            declared_shapes(schema, base_type(def.type_name), field.children, fragments,
+                mut groups[index].fields[slot].branches, mut visits, depth + 1)?
+        }
+    }
+}
+
+priv fn check_declared_shapes(groups: Vec<Branch>) fails { Rejection } {
+    check_shapes(groups)?
+    for group in groups {
+        for field in group.fields {
+            if !field.branches.is_empty() { check_declared_shapes(field.branches)? }
+        }
+    }
+}
+
+priv fn overlaps(schema: Schema, a: str, b: str) -> bool {
+    if implements_type(schema, a, b) || implements_type(schema, b, a) { return true }
+    if abstract_type(schema, a) && named_type(schema, a) is .Some(t) {
+        for member in t.values { if implements_type(schema, member, b) { return true } }
+    }
+    false
+}
+
+priv fn matching_wrappers(left: str, right: str) -> bool {
+    if left.ends_with("!") != right.ends_with("!") { return false }
+    if !left.starts_with("[") { return !right.starts_with("[") }
+    if !right.starts_with("[") { return false }
+    let a = nullable(left)
+    let b = nullable(right)
+    matching_wrappers(a[1..a.len()-1], b[1..b.len()-1])
+}
+
+// The containing branches identify concrete parents. Nested selections can
+// converge on the same object even when the outer branches differ.
+priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>, different_parents: bool, exclusive: bool = false) fails { Rejection } {
+    for a in left {
+        for b in right {
+            if a.key != b.key { continue }
+            let distinct = exclusive || (different_parents && !a.abstract_parent && !b.abstract_parent)
+            if !distinct && (a.name != b.name || !same_arguments(a.inputs, b.inputs)) {
+                fail Rejection { message: "Conflicting fields for response key ${a.key}.",location:.Some(a.location),related:.Some(b.location) }
+            }
+            if !matching_wrappers(a.declared, b.declared) || ((a.scalar || b.scalar) && a.declared != b.declared) {
+                fail Rejection { message: "Incompatible return types for ${a.key}.",location:.Some(a.location),related:.Some(b.location) }
+            }
+            if a.scalar { continue }
+            let left_type = base_type(a.output)
+            let right_type = base_type(b.output)
+            compare_shapes(a.children, b.children, left_type != right_type, distinct)?
+            for x in a.branches {
+                compare_shapes(x.fields, b.children, x.name != right_type, distinct)?
+                for y in b.branches { compare_shapes(x.fields, y.fields, x.name != y.name, distinct)? }
+            }
+            for y in b.branches { compare_shapes(a.children, y.fields, left_type != y.name, distinct)? }
+        }
+    }
+}
+
+priv fn check_shapes(branches: Vec<Branch>) fails { Rejection } {
+    for i in 0..branches.len() {
+        for j in 0..i {
+            compare_shapes(branches[i].fields, branches[j].fields, true)?
+        }
+    }
+}
+
+priv fn prune(mut plan: Vec<Selection>) {
+    plan.retain { field => field.included }
+    for field in mut plan {
+        prune(mut field.children)
+        for branch in mut field.branches { prune(mut branch.fields) }
+    }
+}
+
+priv fn problem(message: str, code: str, path: Vec<str>, at: Option<Location> = .None, related: Option<Location> = .None) -> str {
+    let location = ""
+    if at is .Some(p) {
+        location.push(",\"locations\":[{\"line\":${p.line},\"column\":${p.column}}")
+        if related is .Some(q) { location.push(",{\"line\":${q.line},\"column\":${q.column}}") }
+        location.push("]")
+    }
+    if !path.is_empty() { location.push(",\"path\":[${std.text.join(path, ",")}]") }
+    "{\"message\":${std.json.encode(message)}$location,\"extensions\":{\"code\":${std.json.encode(code)}}}"
+}
+
+priv fn report(mut state: Validation, error: Rejection, fallback: Location) fails { Rejection } {
+    if !error.errors.is_empty() || error.status != 400 || error.code != "GRAPHQL_VALIDATION_FAILED" { fail error.clone() }
+    let entry = problem(error.message,error.code,[],.Some(error.location ?? fallback),error.related)
+    if !state.errors.contains(entry) { state.errors.push(entry) }
+    if state.errors.len() >= 100 { fail Rejection {message:"Validation limit reached.",errors:std.mem.take(mut state.errors)} }
+}
+
+priv fn request_error(error: Rejection) -> Response {
+    if error.errors.is_empty() {
+        return Response {status:error.status,body:"{\"errors\":[${problem(error.message,error.code,[],error.location,error.related)}]}"}
+    }
+    Response {status:error.status,body:"{\"errors\":[${std.text.join(error.errors,",")}]}"}
+}
+
+priv fn rejection(status: u16, message: str, code: str, location: Option<Location>) -> Response {
+    Response { status, body: "{\"errors\":[${problem(message, code, [], location)}]}" }
+}
+
+priv fn complete(schema: Schema, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+    if value.is_null() {
+        if output.ends_with("!") {
+            errors.push(problem("Cannot return null for a non-nullable field.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
+        }
+        return "null"
+    }
+    if output.starts_with("[") && value.is_array() {
+        let end = output.len() - (if output.ends_with("!") { 2 } else { 1 })
+        let item = output[1..end].clone()
+        let items: Vec<str> = []
+        for i in 0..value.len() {
+            path.push("$i")
+            let result = complete(schema, item, value.at(i) ?? .Null, selection, mut path, mut errors)
+            let _ = path.pop() ?? ""
+            if result == "null" && item.ends_with("!") { return "null" }
+            items.push(result)
+        }
+        return "[${std.text.join(items, ",")}]"
+    }
+    if !output.starts_with("[") {
+        if !selection.branches.is_empty() || abstract_type(schema, base_type(output)) {
+            let concrete = base_type(output)
+            let actual = if abstract_type(schema, concrete) { (value.get("__typename") ?? .Null).as_str() ?? "" } else { concrete.clone() }
+            for branch in selection.branches {
+                if branch.name == actual && implements_type(schema, actual, concrete) {
+                    return resolve_object(schema, actual, value, branch.fields, mut path, mut errors)
+                }
+            }
+            errors.push(problem("Invalid runtime type for $output.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
+            return "null"
+        }
+        if !selection.scalar {
+            return resolve_object(schema, base_type(output), value, selection.children, mut path, mut errors)
+        }
+        if serialize_scalar(schema, output, value) is .Some(scalar) { return scalar.encode() }
+    }
+    errors.push(problem("Invalid result for $output.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
+    "null"
+}
+
+priv fn resolve_object(schema: Schema, parent: str, source: std.json.Value, plan: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+    let entries: Vec<str> = []
+    for field in plan {
+        let key = std.json.encode(field.key)
+        path.push(key.clone())
+        let result = if field.argument_error is .Some(message) {
+            errors.push(problem(message, "BAD_USER_INPUT", path, .Some(field.location)))
+            "null"
+        } else if field.name == "__typename" {
+            std.json.encode(parent)
+        } else if parent.starts_with("__") || field.name.starts_with("__") {
+            let value = introspect(schema, parent, source, field)
+            complete(schema, field.output, value, field, mut path, mut errors)
+        } else {
+            let call = Call { parent: parent.clone(), name: field.name.clone(), source: source.clone(), args: field.args.clone(), directives: field.directives.clone() }
+            match (try Resolver.resolve(call)) {
+                .Ok(value) => complete(schema, field.output, value, field, mut path, mut errors),
+                .Err(e) => {
+                    errors.push(problem(e.message, e.code, path, .Some(field.location)))
+                    "null"
+                },
+            }
+        }
+        let _ = path.pop() ?? ""
+        if result == "null" && field.output.ends_with("!") { return "null" }
+        entries.push("$key:$result")
+    }
+    "{${std.text.join(entries, ",")}}"
+}
+
+priv struct Plan { root: str, fields: Vec<Selection> }
+
+pub struct ValidationError { pub response: Response }
+
+/// Check every operation and fragment without executing resolvers or supplying variables.
+pub fn Schema.validate(schema: Schema, source: str) fails { ValidationError } {
+    let _ = validate_request(schema, Request { query: source.clone() }, false, true) catch {
+        e => fail ValidationError { response: request_error(e) },
+    }
+}
+
+priv fn validate_request(schema: Schema, request: Request, stream: bool = false, check_only: bool = false) -> Plan fails { Rejection } {
+    if request.query.len() > 65536 { fail Rejection { message: "Operation too large.", status: 413 } }
+    let doc = parse(request.query) catch {
+        SyntaxError { message, location } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED", location: .Some(location) },
+    }
+    if doc.operations.is_empty() { fail Rejection { message: "Document contains no operations.",location:.Some(doc.fragments[0].location) } }
+    // Finish document validation before reporting selection or binding errors.
+    let deferred: Option<Rejection> = .None
+    let selected = select_operation(doc.operations, if check_only { doc.operations[0].name } else { request.operation_name }) catch {
+        e => {
+            if e.code != "OPERATION_RESOLUTION_FAILURE" { fail e }
+            deferred = .Some(e)
+            0u64
+        },
+    }
+    let op = doc.operations[selected]
+    if deferred.is_none() && request.read_only && op.kind != "Query" {
+        fail Rejection { message: "GET only supports queries.", code: "BAD_REQUEST", status: 405 }
+    }
+    if deferred.is_none() && !check_only && stream != (op.kind == "Subscription") {
+        fail Rejection { message: "Use subscribe for subscriptions and execute for queries and mutations.", location: .Some(op.location) }
+    }
+    for i in 0..doc.fragments.len() {
+        let fragment = doc.fragments[i]
+        for j in 0..i {
+            if doc.fragments[j].name == fragment.name {
+                fail Rejection {message:"Duplicate fragment ${fragment.name}.",location:.Some(doc.fragments[j].name_at),related:.Some(fragment.name_at)}
+            }
+        }
+    }
+    let state = Validation {}
+    let shape_visits: u64 = 0
+    let plan: Vec<Selection> = []
+    let fields: Vec<Selection> = []
+    for i in 0..doc.operations.len() {
+        let current = doc.operations[i]
+        let root = root_type(schema, current.kind)
+        let before = state.errors.len()
+        if current.kind != "Query" && !object_names(schema).contains(root) {
+            report(mut state,Rejection {message:"Missing ${current.kind} root."},current.location)?
+            continue
+        }
+        validate_variables(schema, current, mut state)?
+        if state.errors.len() != before { continue }
+        let values: std.json.Value = if !check_only && i == selected && deferred.is_none() {
+            bind_variables(schema, current, request.variables) catch {
+                Rejection { message, code, status, location, .. } => {
+                    deferred = .Some(Rejection {message, code, status, location})
+                    std.json.Value.Null
+                },
+            }
+        } else { .Null }
+        fields.clear()
+        let visited: Vec<u64> = []
+        state.fields = 0
+        state.discarded = false
+        state.variables.clear()
+        state.subscription = current.kind == "Subscription"
+        for variable in current.variables {
+            validate_annotations(schema, variable.directives, "VARIABLE_DEFINITION", [], .Null, mut state)?
+        }
+        if !current.directives.is_empty() {
+            let kind = if current.kind == "Query" { "QUERY" } else if state.subscription { "SUBSCRIPTION" } else { "MUTATION" }
+            validate_annotations(schema, current.directives, kind, current.variables, values, mut state)?
+        }
+        collect(schema, root, root, current.fields, doc.fragments, current.variables, values, true, 1, mut state, mut visited, mut fields) catch {
+            e => {
+                if !e.errors.is_empty() || e.location.is_some() { fail e }
+                fail Rejection {message:e.message,code:e.code,status:e.status,location:state.location}
+            },
+        }
+        // A rejected parent can hide variable and fragment uses in its subtree.
+        // Suppress dependent diagnostics but still check the next operation.
+        if state.errors.len() != before { continue }
+        if state.discarded {
+            let groups: Vec<Branch> = []
+            try {
+                declared_shapes(schema, root, current.fields, doc.fragments, mut groups, mut shape_visits)?
+                check_declared_shapes(groups)?
+            } catch {
+                e => { report(mut state,e,current.location)?; continue },
+            }
+        }
+        for v in current.variables {
+            if !state.variables.contains(v.name) { report(mut state,Rejection { message: "Unused variable ${v.name}." },v.location)? }
+        }
+        if current.kind == "Subscription" && (fields.len() != 1 || fields[0].name.starts_with("__") || !fields[0].included) {
+            report(mut state,Rejection {message:"A subscription requires one non-introspection root field."},current.location)?
+        }
+        if i == selected { plan = std.mem.take(mut fields) }
+    }
+    if state.errors.is_empty() && state.used.len() != doc.fragments.len() {
+        for i in 0..doc.fragments.len() {
+            if !state.used.contains(i) { report(mut state,Rejection {message:"Unused fragment definition."},doc.fragments[i].location)? }
+        }
+    }
+    if !state.errors.is_empty() { fail Rejection {message:"Invalid document.",errors:state.errors} }
+    if deferred is .Some(error) { fail error }
+    if state.skipped { prune(mut plan) }
+    Plan { root: root_type(schema, op.kind), fields: plan }
+}
+
+priv fn response(data: str, errors: Vec<str>) -> Response {
+    let extra = if errors.is_empty() { "" } else { ",\"errors\":[${std.text.join(errors, ",")}]" }
+    Response { status: 200, body: "{\"data\":$data$extra}" }
+}
+
+pub fn execute(schema: Schema, request: Request) -> Response needs { Resolver } {
+    if schema.typed { return internal.invalid_schema() }
+    let plan = validate_request(schema, request) catch {
+        e => return request_error(e),
+    }
+    let errors: Vec<str> = []
+    let path: Vec<str> = []
+    let data = resolve_object(schema, plan.root, .Null, plan.fields, mut path, mut errors)
+    response(data, errors)
+}

@@ -1,0 +1,86 @@
+namespace mixed
+
+@derive(Copy)
+pub enum Problem { Failed }
+impl graphql.Error for Problem {
+    fn public_error(e:Self) -> graphql.FieldError { graphql.FieldError {message:"Unavailable"} }
+}
+
+@derive(graphql.Output)
+pub struct User {pub name:str}
+pub service Names {fn get(id:i32) -> User fails {Problem}}
+pub enum Offline { Lost }
+pub service Database {
+    fn get_many(ids:Vec<i32>) -> Vec<(i32,Result<User,Problem>)> fails {Offline}
+    fn batches() -> u64
+}
+pub layer Database.Sample:Database {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn batches() -> u64 {std.sync.Shared.with_mutex(count,|mut n:u64| {n})}
+    fn get_many(ids:Vec<i32>) -> Vec<(i32,Result<User,Problem>)> {
+        std.sync.Shared.with_mutex(count,|mut n:u64| {n+=1})
+        [(id,Result<User,Problem>.Ok(User {name:"user:$id"})) for id in ids]
+    }
+}
+pub layer Names.Live:Names needs {Database} {
+    fn get(id:i32) -> User fails {Problem} {
+        dataloader.load(id) {ids=>try Database.get_many(ids)}.map_err(public_failure)?
+    }
+}
+priv fn public_failure(move e:dataloader.Failure<Problem,Offline>) -> Problem {.Failed}
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn current(id:i32) -> User fails {Problem}
+    @graphql.query
+    fn previous(id:i32) -> User fails {Problem}
+}
+pub layer Blog.Live:Blog needs {Names} {
+    fn current(id:i32) -> User fails {Problem} {Names.get(id)?}
+    fn previous(id:i32) -> User fails {Problem} {
+        if id==0 {return User {name:"anonymous"}}
+        Names.get(id)?
+    }
+}
+pub layer Blog.Fake:Blog {
+    fn current(id:i32) -> User {User {name:"test:$id"}}
+    fn previous(id:i32) -> User {User {name:"test:$id"}}
+}
+pub fn main() -> u8 {
+    let app=Blog.compile(graphql.Limits {max_items:2,max_keys:1}) ?? return 12
+    let single=Blog.compile(graphql.Limits {max_items:1,max_keys:1}) ?? return 13
+    let request=graphql.Request {query:"{a:previous(id:1){name} b:current(id:1){name}}"}
+    let fake=provide {Blog.Fake} {app.execute(request)}
+    if fake.body!=r#"{"data":{"a":{"name":"test:1"},"b":{"name":"test:1"}}}"# {return 14}
+    provide {std.sys.SystemStdio,Database.Sample,Names.Live,Blog.Live} {
+        let schema=Blog.schema() ?? return 8
+        if !schema.sdl().contains("previous(") {return 9}
+        let manual=provide {graphql.Context.Empty,graphql.Resolver.Properties} {graphql.execute(schema,request)}
+        std.sys.Stdio.write_out("manual status=${manual.status} calls=${Database.batches()} ${manual.body}\n") ?? return 10
+        if manual.status!=500 || !manual.body.contains("INTERNAL_SERVER_ERROR") || Database.batches()!=0 {return 11}
+        let short=single.execute(request)
+        if short.status!=400 || !short.body.contains("OPERATION_LIMIT") || Database.batches()!=0 {return 15}
+        let budget=Blog.compile(graphql.Limits {max_items:1,max_keys:0}) ?? return 20
+        let res=budget.execute(request)
+        std.sys.Stdio.write_out("status=${res.status} ${res.body}\n") ?? return 1
+        if res.status!=400 || !res.body.contains("OPERATION_LIMIT") || res.body.contains("\"data\"") {return 2}
+        let none=Blog.compile(graphql.Limits {max_items:2,max_keys:0}) ?? return 21
+        let denied=none.execute(request)
+        std.sys.Stdio.write_out("status=${denied.status} ${denied.body}\n") ?? return 3
+        if denied.status!=200 || !denied.body.contains("OPERATION_LIMIT") || !denied.body.contains("\"path\":[\"a\"]") || Database.batches()!=0 {return 4}
+        let ready=none.execute(graphql.Request {query:"{previous(id:0){name}}"})
+        if ready.body!=r#"{"data":{"previous":{"name":"anonymous"}}}"# || Database.batches()!=0 {return 5}
+        let ok=app.execute(request)
+        std.sys.Stdio.write_out("status=${ok.status} calls=${Database.batches()} ${ok.body}\n") ?? return 6
+        if ok.body!=r#"{"data":{"a":{"name":"user:1"},"b":{"name":"user:1"}}}"# || Database.batches()!=1 {return 7}
+        for i in 0u64..2 {
+            let again=app.execute(request)
+            std.sys.Stdio.write_out("compiled=${again.status} calls=${Database.batches()} ${again.body}\n") ?? return 16
+            if again.body!=ok.body || Database.batches()!=i+2 {return 17}
+        }
+        let denied_key=app.execute(graphql.Request {query:"{a:previous(id:1){name} b:current(id:2){name}}"})
+        if denied_key.status!=200 || !denied_key.body.contains(r#""path":["b"]"#) || Database.batches()!=3 {return 18}
+        std.sys.Stdio.write_out("stopped=${denied_key.status} calls=${Database.batches()} ${denied_key.body}\n") ?? return 19
+        0
+    }
+}

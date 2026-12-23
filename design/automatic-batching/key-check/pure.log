@@ -1,0 +1,8 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=4 incoming=4 closed-inputs=true
+verified=509 leaves=0 linked=509 detailed=7
+binding fn_a54dea9536bb90a64d998cf21a8696b6 fn_c7a7c21f2ea8adc9e3417ffcd2e467e4 fn_dc7b09de3d88b8b76aae1e6c464669e0 1 0
+screened people:people.report#a54dea95 sources=1 cuts=2
+    people/main.blood:28:61 (people:people.report#c7a7c21f) live:
+    people/main.blood:25:36 (people:people.Accounts.Live#9c62bbcb) live:
+groups=1 refused=0

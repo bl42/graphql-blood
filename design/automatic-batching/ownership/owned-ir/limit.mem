@@ -1,0 +1,45 @@
+==2785470== Memcheck, a memory error detector
+==2785470== Copyright (C) 2002-2026, and GNU GPL'd, by Julian Seward et al.
+==2785470== Using Valgrind-3.27.1 and LibVEX; rerun with -h for copyright info
+==2785470== Command: ./owned-ir/grouped limit
+==2785470== Parent PID: 3770446
+==2785470== 
+==2785470== 
+==2785470== HEAP SUMMARY:
+==2785470==     in use at exit: 384 bytes in 6 blocks
+==2785470==   total heap usage: 29 allocs, 23 frees, 3,160 bytes allocated
+==2785470== 
+==2785470== 192 bytes in 3 blocks are definitely lost in loss record 1 of 2
+==2785470==    at 0x48D87D0: malloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2785470==    by 0x406B618: blood$std.rt.rt_host_alloc_aligned$84fd9c3dc8cf589c4480b8d05bce8f2d (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x406EF45: blood$std.rt.buf_alloc_checked_aligned$2c2d630a4516f7f4d2d98027f62c7d5f (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x405ABD2: blood$std.rt.str_alloc$9c55c54132ccf693c9d917a4034b8c89 (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x405B3AE: blood$std.rt.str_join_alloc$68d3f29975fb40ac5ed80060b02eb917 (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x405BCE3: blood$std.rt.str_push_slow_place$1b074a23330149ab4e1bcf8ca9f25c8c (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4071AA9: resume.summarise (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4070F05: group.summarise (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4040CA4: blood$cli_cli.probe_bd2b1f8337a3e757c2f5ba374b9854e5d781d500bc7e72656e$5d4329254e007a1f21906d3dcd5d768e (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x403FB46: blood$cli_cli.main$2c5ddcfa37f6eac66f0225817ed6c96b (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4013749: main (in $BUILD/ownership/owned-ir/grouped)
+==2785470== 
+==2785470== 192 bytes in 3 blocks are definitely lost in loss record 2 of 2
+==2785470==    at 0x48D87D0: malloc (in $STORE/valgrind-3.27.1/libexec/valgrind/vgpreload_memcheck-amd64-linux.so)
+==2785470==    by 0x406B618: blood$std.rt.rt_host_alloc_aligned$84fd9c3dc8cf589c4480b8d05bce8f2d (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x406EF45: blood$std.rt.buf_alloc_checked_aligned$2c2d630a4516f7f4d2d98027f62c7d5f (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x405ABD2: blood$std.rt.str_alloc$9c55c54132ccf693c9d917a4034b8c89 (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x400FC79: blood$std.rt.str_clone_val_slow$fff51c27f847ed7202b924d4c4ecf4de (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4071ACC: resume.summarise (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4070F05: group.summarise (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4040CA4: blood$cli_cli.probe_bd2b1f8337a3e757c2f5ba374b9854e5d781d500bc7e72656e$5d4329254e007a1f21906d3dcd5d768e (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x403FB46: blood$cli_cli.main$2c5ddcfa37f6eac66f0225817ed6c96b (in $BUILD/ownership/owned-ir/grouped)
+==2785470==    by 0x4013749: main (in $BUILD/ownership/owned-ir/grouped)
+==2785470== 
+==2785470== LEAK SUMMARY:
+==2785470==    definitely lost: 384 bytes in 6 blocks
+==2785470==    indirectly lost: 0 bytes in 0 blocks
+==2785470==      possibly lost: 0 bytes in 0 blocks
+==2785470==    still reachable: 0 bytes in 0 blocks
+==2785470==         suppressed: 0 bytes in 0 blocks
+==2785470== 
+==2785470== For lists of detected and suppressed errors, rerun with: -s
+==2785470== ERROR SUMMARY: 2 errors from 2 contexts (suppressed: 0 from 0)

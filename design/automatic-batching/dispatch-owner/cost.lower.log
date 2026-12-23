@@ -1,0 +1,5 @@
+path Blog.Compiled.execute mask=4
+path Blog.Compiled.execute mask=0
+group Blog.Compiled.execute: timing.Blog.Compiled.execute timing.Blog.read_job timing.Blog.Live timing.Users.Live
+  sources=1 suspensions=1 group=296 B state=48 B
+group Blog.Compiled.execute: no direct reads

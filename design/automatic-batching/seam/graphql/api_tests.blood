@@ -1,0 +1,154 @@
+namespace graphql
+
+priv struct CustomRow { pub title: Option<str> }
+
+impl Output for CustomRow {
+    fn project(row: Self) -> std.json.Value {
+        let obj = std.json.object()
+        if row.title.is_none() { obj.push("title", .Null) }
+        obj.finish()
+    }
+}
+
+@derive(Api)
+priv service Projection {
+    @query
+    fn row(missing: bool) -> CustomRow
+}
+
+priv layer Projection.Test: Projection {
+    fn row(missing: bool) -> CustomRow {
+        CustomRow { title: if missing { .Some("omitted") } else { .None } }
+    }
+}
+
+test "missing output keys are errors while explicit nullable values succeed" {
+    provide { Projection.Test } {
+        let absent = Projection.execute(Request { query: "{ row(missing:true) { title } }" })
+        assert absent.body.contains("INTERNAL_SERVER_ERROR")
+        assert absent.body.contains(r#""path":["row","title"]"#)
+        let present = Projection.execute(Request { query: "{ row(missing:false) { title } }" })
+        assert present.body == r#"{"data":{"row":{"title":null}}}"#
+    }
+}
+
+@derive(std.Json, Output)
+priv struct Book {
+    @std.Json(rename: "label")
+    pub title: str
+    pub pages: i32
+    @std.Json(omit_empty: true)
+    pub tags: Vec<str> = []
+    priv secret: str = "private"
+}
+
+priv struct Denied { detail: str }
+
+impl Error for Denied {
+    fn public_error(e: Self) -> FieldError { FieldError { message: "Forbidden", code: "FORBIDDEN" } }
+}
+
+@derive(Api)
+priv service Books {
+    @query
+    fn book(title: str) -> Option<Book>
+    @query
+    fn titles(limit: Option<i32>) -> Vec<str>
+    @query
+    fn scores(values: Vec<Option<f64>>) -> Vec<Option<f64>>
+    @mutation
+    fn publish(title: str) -> bool fails { Denied }
+    priv fn helper() -> str
+}
+
+priv layer Books.Test: Books needs { Context } {
+    fn book(title: str) -> Option<Book> {
+        if title == "" { return .None }
+        .Some(Book { title: title.clone(), pages: 42 })
+    }
+    fn titles(limit: Option<i32>) -> Vec<str> {
+        if limit == .Some(0) { return [] }
+        ["A", "B"]
+    }
+    fn scores(values: Vec<Option<f64>>) -> Vec<Option<f64>> { values.clone() }
+    fn helper() -> str { "private" }
+    fn publish(title: str) -> bool fails { Denied } {
+        if !(Context.get("editor") is .Some(.Bool(true))) { fail Denied { detail: "private" } }
+        !title.is_empty()
+    }
+}
+
+test "typed execution excludes helpers and ignores JSON serialization policies" {
+    provide { Context.Empty, Books.Test } {
+        let result = Books.execute(Request { query: r#"{book(title:"A"){title tags}}"# })
+        assert result.body == r#"{"data":{"book":{"title":"A","tags":[]}}}"#
+        assert Books.execute(Request { query: "{helper}" }).status == 400
+    }
+}
+
+test "typed errors expose only an explicit public projection" {
+    for raw in [r#"{"editor":false}"#, r#"{"editor":null}"#] {
+        let ctx = std.json.Value.parse(raw)?
+        provide { Context.Fixed(ctx), Books.Test } {
+            let result = Books.execute(Request { query: r#"mutation {publish(title:"a")}"# })
+            assert result.body.contains("FORBIDDEN")
+            assert !result.body.contains("private")
+        }
+    }
+}
+
+test "an API with only root resolvers admits after directives and before an application error" {
+    provide {Context.Empty, Books.Test} {
+        let limits=Limits {max_resolvers:1,frame_bytes:0,window:0}
+        let titles=Books.execute_with(Request {query:"{titles a:titles @skip(if:true)}"},limits)
+        assert titles.body==r#"{"data":{"titles":["A","B"]}}"#
+        let refused=Books.execute_with(Request {query:r#"mutation {a:publish(title:"one") b:publish(title:"two")}"#},limits)
+        assert refused.status==400 && refused.body.contains("OPERATION_LIMIT")
+        assert !refused.body.contains("FORBIDDEN")
+    }
+}
+test "cancelled projected requests never start execution" {
+    provide {Context.Empty, Books.Test,std.tasks.PoolTasks} {
+        scope {
+            std.tasks.scope_token().cancel()
+            let response=Books.execute(Request {query:"{titles}"})
+            assert response.status==503 && response.body.contains("OPERATION_CANCELLED")
+            assert !response.body.contains("\"data\"")
+        }
+    }
+}
+
+test "mismatched manual schema reports unhandled root fields" {
+    let schema = Schema.new([Definition { name: "unrelated", type_name: "String" }])?
+    provide { Context.Empty, Books.Test, Books.Resolver } {
+        assert execute(schema, Request { query: "{unrelated}" }).body.contains("INTERNAL_SERVER_ERROR")
+    }
+}
+
+test "typed fields expose only the selected object properties" {
+    provide { Context.Empty, Books.Test } {
+        let response = Books.execute(Request { query: r#"{ book(title:"A") { pages } none:book(title:"") { title } titles empty:titles(limit:0) }"# })
+        assert response.body == r#"{"data":{"book":{"pages":42},"none":null,"titles":["A","B"],"empty":[]}}"#
+        assert Books.execute(Request { query: "{ book { title } }" }).status == 400
+        assert Books.execute(Request { query: r#"{ book(title:"A") { secret } }"# }).status == 400
+    }
+}
+
+test "typed list inputs preserve nullable elements" {
+    provide { Context.Empty, Books.Test } {
+        let response = Books.execute(Request { query: "{ scores(values:[1.5, null]) }" })
+        assert response.body == r#"{"data":{"scores":[1.5,null]}}"#
+    }
+}
+
+test "typed mutation requires the mutation root and preserves field failures" {
+    provide { Context.Empty, Books.Test } {
+        assert Books.execute(Request { query: r#"{publish(title:"a")}"# }).status == 400
+        let response = Books.execute(Request { query: r#"mutation {publish(title:"a")}"# })
+        assert response.body.contains("FORBIDDEN")
+    }
+    let ctx = std.json.Value.parse(r#"{"editor":true}"#)?
+    provide { Context.Fixed(ctx), Books.Test } {
+        assert Books.execute(Request { query: r#"mutation {publish(title:"a")}"# }).body == r#"{"data":{"publish":true}}"#
+    }
+}

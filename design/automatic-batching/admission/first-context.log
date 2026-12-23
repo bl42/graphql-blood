@@ -1,0 +1,35 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=15 incoming=15 closed-inputs=true
+verified=1320 leaves=0 linked=1320 detailed=33
+refused client:client.clean#b4f99b95 sources=1 cuts=2
+    client/probes.blood:4:30 (client:client.clean#4c34502c) live:
+    graphql/shim.blood:9:15 (graphql:graphql.external#e3820175) live:
+  ! dataloader:dataloader.dispatch#2fb8f828: CallFn: unknown or potentially suspending callback
+refused client:client.locked#d84e242e sources=1 cuts=3
+    client/probes.blood:8:41 (client:client.locked#381f7ab5) live:
+    graphql/shim.blood:15:37 (graphql:graphql.under_lock#62396660) live: s5:owned s6:owned s7:owned s8:owned s11:owned s12:owned
+    graphql/shim.blood:9:15 (graphql:graphql.external#e3820175) live:
+  ! graphql/shim.blood:15:37 (graphql:graphql.under_lock#62396660): inlined callback under a cleanup (possible held lock)
+  ! dataloader:dataloader.dispatch#2fb8f828: CallFn: unknown or potentially suspending callback
+refused client:client.retained#2ee7d0c2 sources=1 cuts=2
+    client/probes.blood:15:18 (client:client.retained#0f187ce5) live: s2:owned
+    graphql/shim.blood:9:15 (graphql:graphql.external#e3820175) live:
+  ! client/probes.blood:15:18 (client:client.retained#0f187ce5): initialized owner s2 requires a typed cancellation drop
+  ! dataloader:dataloader.dispatch#2fb8f828: CallFn: unknown or potentially suspending callback
+refused client:client.nested#9a37a53f sources=1 cuts=1
+    client/probes.blood:21:15 (client:client.nested#40b80611) live:
+  ! dataloader:dataloader.dispatch#2fb8f828: CallFn: unknown or potentially suspending callback
+  ! client:client.nested#f93e9616: fetch calls another load
+binding fn_80537972a215c705f2b3be740ea0d479 fn_79048edc15f29241285e919284cdf63b fn_231b2b24a7e58005a5e7533cc3926e04 1 0
+refused client:client.via_fn#80537972 sources=0 cuts=0
+  ! client:client.via_fn#79048edc: CallFn: unknown or potentially suspending callback
+binding fn_ac338ffd9ef8a73d0cc38669d2d510f7 fn_9ce34af3c66ecaac5f54139f0c1fabcb fn_231b2b24a7e58005a5e7533cc3926e04 1 0
+refused client:client.via_std#ac338ffd sources=0 cuts=0
+  ! std:std.Vec.map#b052efe7: CallFn: unknown or potentially suspending callback
+refused client:client.via_constructed#6140f0ef sources=0 cuts=0
+  ! client:client.via_constructed#e4169600: unrecognized callback
+  ! std:std.Vec.map#b052efe7: CallFn: unknown or potentially suspending callback
+binding fn_d3bd59c420122e2d6fe9e2cad774598c fn_5122c477e75b156308780ef97ece0669 fn_231b2b24a7e58005a5e7533cc3926e04 1 0
+refused client:client.via_apply#d3bd59c4 sources=0 cuts=0
+  ! graphql:graphql.indirect#857a258d: CallFn: unknown or potentially suspending callback
+groups=8 refused=8

@@ -1,0 +1,46 @@
+namespace demo
+
+test "a command reads the installed tenant, writes only visible reviewers and sees its own change" {
+    provide {sql.sqlite.Memory} {
+        seed()?
+        let saved=assign("east",[2,7,2,1])?
+        assert saved=="east:2,east:2,east:1 -> saved:2"
+        assert assigned("east")?==[2i32,2,1]
+        assert assigned("west")?==[1i32]
+    }
+}
+
+test "a missing or entirely denied list leaves the existing assignment intact" {
+    provide {sql.sqlite.Memory} {
+        seed()?
+        let missing=try assign("east",[1,9,2])
+        assert missing is .Err(.Missing)
+        let denied=try assign("east",[7])
+        assert denied is .Err(.Denied)
+        assert assigned("east")?==[3i32]
+    }
+}
+
+test "a constraint failure after deleting old rows and inserting a new row rolls back both writes" {
+    provide {sql.sqlite.Memory} {
+        seed()?
+        let failed=try assign("east",[2,6])
+        assert failed is .Err(.Unavailable)
+        assert assigned("east")?==[3i32]
+        assert sql.scalar<str>("SELECT name FROM people WHERE tenant = ? AND id = ?",[sql.text("east"),sql.int(2)])?=="east:2"
+        let saved=assign("east",[1])?
+        assert saved=="east:1 -> saved:1"
+        assert assigned("east")?==[1i32]
+    }
+}
+
+test "a second transaction starts fresh and never changes another tenant with the same IDs" {
+    provide {sql.sqlite.Memory} {
+        seed()?
+        let _=assign("east",[2])?
+        assert assign("east",[2,1])?=="saved:2,east:1 -> saved:2"
+        assert assign("west",[2])?=="west:2 -> saved:2"
+        assert assigned("west")?==[2i32]
+        assert assigned("east")?==[2i32,1]
+    }
+}

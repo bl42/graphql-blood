@@ -1,0 +1,15 @@
+==2961091== Memcheck, a memory error detector
+==2961091== Copyright (C) 2002-2026, and GNU GPL'd, by Julian Seward et al.
+==2961091== Using Valgrind-3.27.1 and LibVEX; rerun with -h for copyright info
+==2961091== Command: ./run-ir/grouped controls
+==2961091== Parent PID: 2961083
+==2961091== 
+==2961091== 
+==2961091== HEAP SUMMARY:
+==2961091==     in use at exit: 0 bytes in 0 blocks
+==2961091==   total heap usage: 4,969 allocs, 4,969 frees, 1,465,144 bytes allocated
+==2961091== 
+==2961091== All heap blocks were freed -- no leaks are possible
+==2961091== 
+==2961091== For lists of detected and suppressed errors, rerun with: -s
+==2961091== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

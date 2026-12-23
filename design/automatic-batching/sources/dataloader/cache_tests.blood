@@ -1,0 +1,35 @@
+namespace dataloader
+
+priv service Directory { fn users(keys: Vec<str>) -> Vec<Row<str,str>> }
+priv layer Directory.Test: Directory {
+    fn users(keys: Vec<str>) -> Vec<Row<str,str>> {
+        assert std.text.join(keys,",") == "a,b"
+        [Row {key:"b",result:.Err("private")},Row {key:"a",result:.Ok("first")}]
+    }
+}
+
+test "standalone bulk reads preserve duplicates and skip cached keys" {
+    provide { Directory.Test } {
+        let users = Cache.new<str,str>()
+        let rows = users.load_many(["a","b","a"]) { keys => Directory.users(keys) }?
+        assert rows.len() == 3 && rows[0] == .Ok("first") && rows[1] == .Err("private") && rows[2] == rows[0]
+        let cached = users.load_many(["b"]) { keys => Directory.users(keys) }?
+        assert cached[0] == .Err("private")
+    }
+}
+
+test "independent loaders deduplicate keys and isolate cached rows" {
+    let ids = Cache.new<str,str>()
+    let emails = Cache.new<str,str>()
+    ids.request("a")
+    ids.request("b")
+    ids.request("a")
+    emails.request("a")
+    assert std.text.join(ids.pending(),",") == "a,b"
+    ids.resolve(move [Row {key:"b",result:.Err("private")},Row {key:"a",result:.Ok("first")}])
+    emails.resolve(move [Row {key:"a",result:.Ok("other")}])
+    assert ids.get("a")? == .Ok("first") && emails.get("a")? == .Ok("other")
+    assert ids.get("b")? == .Err("private")
+    ids.request("a")
+    assert ids.pending().is_empty()
+}

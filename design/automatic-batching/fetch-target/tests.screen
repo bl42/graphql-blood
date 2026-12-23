@@ -1,0 +1,104 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=6 incoming=6 closed-inputs=true
+verified=516 leaves=0 linked=516 detailed=12
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_27e1aff8375c6ac1525e01468e157e71 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_27e1aff8375c6ac1525e01468e157e71 2 0
+screened people:people.balances#083bc208 sources=4 cuts=13
+    people/main.blood:10:25 (people:people.balances#80b4da4e) live:
+    people/repository.blood:37:34 (people:people.Directory.Live#d7e8ad4c) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_bba0578c543b6aedd9c775986829e1c3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:11:23 (people:people.balances#80b4da4e) live:
+    people/repository.blood:38:32 (people:people.Directory.Live#7567a893) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_db1fdbb083ac6e5af9564c6c7e370ad3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:12:26 (people:people.balances#80b4da4e) live:
+    people/repository.blood:39:35 (people:people.Directory.Live#6623a0fc) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_1da0bb86069045ce9ffb093c31ea3819 fn_353f2e1d9ffbeb0ef0d73c3540c285d6
+    people/main.blood:13:18 (people:people.balances#80b4da4e) live:
+    people/repository.blood:40:52 (people:people.Directory.Live#6be27d4c) live:
+    people/repository.blood:24:28 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/repository.blood:25:9 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=6 incoming=6 closed-inputs=true
+verified=516 leaves=0 linked=516 detailed=12
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_f113e4dbdc07798a7209137b1bbe3bff 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_f113e4dbdc07798a7209137b1bbe3bff 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_f113e4dbdc07798a7209137b1bbe3bff 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_f113e4dbdc07798a7209137b1bbe3bff 2 0
+screened people:people.balances#083bc208 sources=4 cuts=13
+    people/main.blood:10:25 (people:people.balances#80b4da4e) live:
+    people/repository.blood:37:34 (people:people.Directory.Live#d7e8ad4c) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_bba0578c543b6aedd9c775986829e1c3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:11:23 (people:people.balances#80b4da4e) live:
+    people/repository.blood:38:32 (people:people.Directory.Live#7567a893) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_db1fdbb083ac6e5af9564c6c7e370ad3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:12:26 (people:people.balances#80b4da4e) live:
+    people/repository.blood:39:35 (people:people.Directory.Live#6623a0fc) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_1da0bb86069045ce9ffb093c31ea3819 fn_353f2e1d9ffbeb0ef0d73c3540c285d6
+    people/main.blood:13:18 (people:people.balances#80b4da4e) live:
+    people/repository.blood:40:52 (people:people.Directory.Live#6be27d4c) live:
+    people/repository.blood:24:28 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/repository.blood:25:9 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=6 incoming=6 closed-inputs=true
+verified=516 leaves=0 linked=516 detailed=12
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_80987c59f7751beb801082874a6dbbb0 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_80987c59f7751beb801082874a6dbbb0 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_80987c59f7751beb801082874a6dbbb0 2 0
+screened people:people.balances#083bc208 sources=4 cuts=13
+    people/main.blood:10:25 (people:people.balances#80b4da4e) live:
+    people/repository.blood:37:34 (people:people.Directory.Live#d7e8ad4c) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_bba0578c543b6aedd9c775986829e1c3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:11:23 (people:people.balances#80b4da4e) live:
+    people/repository.blood:38:32 (people:people.Directory.Live#7567a893) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_db1fdbb083ac6e5af9564c6c7e370ad3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:12:26 (people:people.balances#80b4da4e) live:
+    people/repository.blood:39:35 (people:people.Directory.Live#6623a0fc) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_1da0bb86069045ce9ffb093c31ea3819 fn_353f2e1d9ffbeb0ef0d73c3540c285d6
+    people/main.blood:13:18 (people:people.balances#80b4da4e) live:
+    people/repository.blood:40:52 (people:people.Directory.Live#6be27d4c) live:
+    people/repository.blood:24:28 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/repository.blood:25:9 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=6 incoming=6 closed-inputs=true
+verified=516 leaves=0 linked=516 detailed=12
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_ae5281eb4f5cd41c66be71893a27ce6e 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_ae5281eb4f5cd41c66be71893a27ce6e 2 0
+binding fn_083bc20851f9ca28e53613b708e5c2c6 fn_80b4da4ec50a1f3f4fef81c8d41d9715 fn_ae5281eb4f5cd41c66be71893a27ce6e 2 0
+screened people:people.balances#083bc208 sources=4 cuts=13
+    people/main.blood:10:25 (people:people.balances#80b4da4e) live:
+    people/repository.blood:37:34 (people:people.Directory.Live#d7e8ad4c) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_bba0578c543b6aedd9c775986829e1c3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:11:23 (people:people.balances#80b4da4e) live:
+    people/repository.blood:38:32 (people:people.Directory.Live#7567a893) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_db1fdbb083ac6e5af9564c6c7e370ad3 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/main.blood:12:26 (people:people.balances#80b4da4e) live:
+    people/repository.blood:39:35 (people:people.Directory.Live#6623a0fc) live:
+    people/repository.blood:19:9 (people:people.Balances.Read#23995968) live:
+    fetch-proof fn_239959684b9ba13007ba63e72a0747d4 fn_1da0bb86069045ce9ffb093c31ea3819 fn_353f2e1d9ffbeb0ef0d73c3540c285d6
+    people/main.blood:13:18 (people:people.balances#80b4da4e) live:
+    people/repository.blood:40:52 (people:people.Directory.Live#6be27d4c) live:
+    people/repository.blood:24:28 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+    people/repository.blood:25:9 (people:people.Balances.Read#7392e1a7) live:
+    fetch-proof fn_7392e1a74e33f210fe767d0d2531124f fn_4b80cd44613d6f733dfdf1f942b1fab9 fn_8bbd5220094497b267ab1a95677a1fcf
+groups=1 refused=0

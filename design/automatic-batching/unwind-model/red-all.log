@@ -1,0 +1,42 @@
+query-v2 test scope=reaching release=true
+mixed.a cancelled read-free traversal unwinds only the active caller after two completed policies (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a cancelled read-free traversal unwinds only the active caller after two completed policies#54dd3453b0f2 (mixed/unwind_tests.blood:82)
+0 != 1
+
+  rerun: blood test 'mixed.a cancelled read-free traversal unwinds only the active caller after two completed policies' --engine native --release
+mixed.a key stop unwinds every parked child and caller once and leaves the already completed list alone (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a key stop unwinds every parked child and caller once and leaves the already completed list alone#45face908fa8 (mixed/unwind_tests.blood:53)
+0 != 8
+
+  rerun: blood test 'mixed.a key stop unwinds every parked child and caller once and leaves the already completed list alone' --engine native --release
+mixed.a real missing user unwinds the failed child and failed resolver in order (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a real missing user unwinds the failed child and failed resolver in order#4d0300903434 (mixed/unwind_tests.blood:32)
+0 != 5
+
+  rerun: blood test 'mixed.a real missing user unwinds the failed child and failed resolver in order' --engine native --release
+mixed.an item rejection unwinds the current and pending callers but no child (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.an item rejection unwinds the current and pending callers but no child#3fd9c3cdd709 (mixed/unwind_tests.blood:43)
+0 != 2
+
+  rerun: blood test 'mixed.an item rejection unwinds the current and pending callers but no child' --engine native --release
+mixed.an ordinary denial unwinds the failing policy while the list can return successfully (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.an ordinary denial unwinds the failing policy while the list can return successfully#5c462c4faa92 (mixed/unwind_tests.blood:23)
+0 != 1
+
+  rerun: blood test 'mixed.an ordinary denial unwinds the failing policy while the list can return successfully' --engine native --release
+mixed.cancellation after dispatch abandons all two hundred pending readers before their caller (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.cancellation after dispatch abandons all two hundred pending readers before their caller#6e6f3c4d39e9 (mixed/unwind_tests.blood:67)
+0 != 201
+
+  rerun: blood test 'mixed.cancellation after dispatch abandons all two hundred pending readers before their caller' --engine native --release
+mixed.completed failures are never abandoned again when another list stops (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.completed failures are never abandoned again when another list stops#aac24b208599 (mixed/unwind_tests.blood:97)
+0 != 4
+
+  rerun: blood test 'mixed.completed failures are never abandoned again when another list stops' --engine native --release
+mixed.successful cache hits stay completed when a later key is refused (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.successful cache hits stay completed when a later key is refused#95d2b9618767 (mixed/unwind_tests.blood:109)
+0 != 3
+
+  rerun: blood test 'mixed.successful cache hits stay completed when a later key is refused' --engine native --release
+listed=0 picked=8 executed=8 passed=0 failed=8 skipped=0 refused=0

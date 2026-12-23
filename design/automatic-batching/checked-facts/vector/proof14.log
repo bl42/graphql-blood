@@ -1,0 +1,23 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=5 incoming=5 closed-inputs=true
+verified=1415 leaves=0 linked=1415 detailed=16
+verified cli:cli.pair#211060b0 second=cli/cancel.blood:14:17 owner=s8 initialized=true live=true definition=17
+checked local=receipt type=Vec<str>
+verified cli:cli.pair#4e071895 second=cli/cancel.blood:14:17 owner=s7 initialized=true live=true definition=17
+checked local=receipt type=Vec<str>
+binding fn_c25c70643bbdc86fcdbd08a2d582871b fn_68ef194b13a15827f80d3e5ce6fafec2 fn_04744e63e604be416d89bb9f4f5ed9f0 2,3,4,5 0,1,2,3
+screened cli:cli.summarise#c25c7064 sources=1 cuts=5
+    cli/cancel.blood:18:69 (cli:cli.summarise#68ef194b) live:
+    cli/cancel.blood:11:14 (cli:cli.pair#211060b0) live: s0:owned s1:scope s2:scope s3:scope s4:scope
+    cli/main.blood:61:18 (cli:cli.Users.Policy#af787eab) live: s4:scope
+    cli/main.blood:54:9 (cli:cli.Users.Live#2d590630) live:
+    cli/cancel.blood:14:17 (cli:cli.pair#211060b0) live: s8:owned
+binding fn_a536259d39127971c835be03fbf40f6e fn_da148fd4ee69ef53440cc764faf4201e fn_782fdd167669749ffe3ae6a89614f36a 2,3,4 0,1,2
+screened cli:cli.summarise#a536259d sources=1 cuts=5
+    cli/cancel.blood:18:69 (cli:cli.summarise#da148fd4) live:
+    cli/cancel.blood:11:14 (cli:cli.pair#4e071895) live: s0:owned s1:scope s2:scope s3:scope
+    cli/main.blood:61:18 (cli:cli.Users.Policy#ebcd414d) live: s3:scope
+    cli/main.blood:54:9 (cli:cli.Users.Live#8139d540) live:
+    cli/cancel.blood:14:17 (cli:cli.pair#4e071895) live: s7:owned
+groups=2 refused=0
+typed cases=2 emitted local=receipt type=Vec<str>

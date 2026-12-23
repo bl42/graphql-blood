@@ -1,0 +1,4 @@
+[load] rejected type_mismatch: use `dataloader.load(key) { ids => ... }`; the compiler supplies the source identity (lab/forged.blood) at lab/forged.blood:7:20
+ --> lab/forged.blood:7:20
+  |
+7 |         dataloader.load(id,other) { ids => try Database.find_users(ids) }.map_err(Problem.from_read)?

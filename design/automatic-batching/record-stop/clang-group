@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Research adapter for the native Blood test runner, pinned to the reviewed checkout.
+
+Capture the exact IR/object mapping while compiling, run the same pass used on
+standalone binaries just before linking the test executable, and leave the native
+test runner and assertions alone. Require all the relevant IR to be available.
+"""
+from pathlib import Path
+import json,os,re,subprocess,sys
+
+base=Path(__file__).resolve().parent
+fixture=os.environ.get("LAB_FIXTURE","native-stop")
+case=base.parent/fixture
+packages,entry={
+    "tx-auto":(b"demo|domain|data|directory|dataloader",rb"directory_directory\.reviewers"),
+    "site-id":(b"people|dataloader",rb"people_people\.(?:names|compare)"),
+    "sources":(b"people|dataloader",rb"people_people\.accounts"),
+    "sources-installed":(b"people|dataloader",rb"people_people\.accounts"),
+    "fetch-target":(b"people|dataloader",rb"people_people\.balances"),
+    "first-query":(b"forum|dataloader",rb"forum_forum\.Blog\.Compiled\.execute"),
+    "dispatch-owner":(b"forum|dataloader",rb"forum_forum\.Blog\.Compiled\.execute"),
+    "dispatch-before":(b"forum|dataloader",rb"forum_forum\.Blog\.Compiled\.execute"),
+    "dispatch-native-stop":(b"graphql|dataloader",rb"graphql_graphql\.Feed\.Compiled\.execute"),
+    "native-stop":(b"graphql|dataloader",rb"graphql_graphql\.Feed\.Compiled\.execute"),
+}[fixture]
+llvm=Path(subprocess.check_output(["llvm-config","--bindir"],text=True).strip())
+args=sys.argv[1:]
+def clang():
+    os.execvp("clang",["clang",*args])
+if "-o" not in args:
+    clang()
+target=Path(args[args.index("-o")+1])
+if not str(target).startswith((str(base/".k2-test"),str(base/".k2-cohort"))):
+    clang()
+dir=base/target.relative_to(base).parts[0]
+if "-c" in args:
+    if args[-1].endswith(".ll"):
+        obj=target.name.split(".tmp.")[0]
+        (dir/(obj+".inputs")).write_text(json.dumps(args))
+    clang()
+label=os.environ["LAB_LOG"]
+def log(msg):
+    with (case/label).open("a") as stream:
+        print(msg,file=stream)
+def run(*cmd):
+    process=subprocess.run(cmd,stderr=subprocess.PIPE,text=True)
+    if process.stderr:
+        log(process.stderr.strip())
+    if process.returncode:
+        print(process.stderr[:1500],file=sys.stderr)
+        sys.exit(process.returncode)
+
+rsp=next((s for s in args if s.startswith("@")),None)
+if rsp is None:
+    raise SystemExit("Expected a test link response file")
+objects=Path(rsp[1:]).read_text().splitlines()
+replace={}
+active=False
+flags=None
+for path in objects:
+    tag=dir/(Path(path).name+".inputs")
+    if not tag.is_file():
+        raise SystemExit(f"Unobserved object: {path}")
+    inputs=json.loads(tag.read_text())
+    ll=Path(inputs[-1])
+    body=ll.read_bytes()
+    if not re.search(rb"^define .*@(?:blood\$(?:"+packages+rb")_|qfnthunk_)",body,re.M):
+        continue
+    active|=bool(re.search(rb"^define .*@blood\$"+entry+rb"_",body,re.M))
+    replace[path]=ll
+    current=inputs[:inputs.index("-o")]
+    if flags is not None and flags!=current:
+        raise SystemExit("IR modules have different target flags")
+    flags=current
+if not active:
+    log(f"direct: {len(objects)} objects; no selected entry")
+    clang()
+log(f"grouped: {len(replace)} of {len(objects)} modules")
+merged=dir/"before.bc"
+after=dir/"grouped.ll"
+obj=dir/"grouped.o"
+run(llvm/"llvm-link",*replace.values(),"-o",merged)
+run(case.parent/"wide/lower",case/"tests.symbols",merged,after,case/"tests.screen")
+run(llvm/"opt","-passes=verify","-disable-output",after)
+run("clang",*flags,"-Wno-unused-command-line-argument","-o",obj,"--",after)
+inputs=dir/"grouped.rsp"
+inputs.write_text("\n".join([path for path in objects if path not in replace]+[str(obj)])+"\n")
+args[args.index(rsp)]="@"+str(inputs)
+clang()

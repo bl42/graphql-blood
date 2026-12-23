@@ -1,0 +1,39 @@
+namespace people
+
+@derive(Copy, Eq)
+priv enum Route { Current, Alias, Archived, First, Second }
+
+priv fn balances(routes: Vec<Route>, credits: u64) -> Vec<u64>
+    needs { Directory } fails { dataloader.Stopped } {
+    dataloader.map(routes, dataloader.Limits { max_keys: credits }) { route =>
+        match route {
+            .Current => Directory.current(42),
+            .Alias => Directory.alias(42),
+            .Archived => Directory.archived(42),
+            _ => Directory.independent(42, route == .Second),
+        }
+    }?
+}
+
+priv fn show(label: str, routes: Vec<Route>, credits: u64) -> u8 needs { Directory, std.sys.Stdio } {
+    let full = balances(routes, credits) ?? return 1
+    let values = std.text.join(["$value" for value in full], ",")
+    let reduced = try balances(routes, credits - 1)
+    let result = match reduced {
+        .Ok(actual) if actual == full => "allowed",
+        .Err(.Limit(.Keys)) => "limited",
+        _ => return 2,
+    }
+    std.sys.Stdio.write_out("$label credits=$credits values=$values one-less=$result\n") ?? return 3
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, Balances.Read, Directory.Live } {
+        if show("current", [.Current, .Alias, .Current], 1) != 0 { return 4 }
+        if show("archive-last", [.Current, .Alias, .Archived], 2) != 0 { return 5 }
+        if show("archive-first", [.Archived, .Alias, .Current], 2) != 0 { return 6 }
+        if show("two-expressions", [.Second, .First, .Second], 2) != 0 { return 7 }
+        show("combined", [.Current, .First, .Alias, .Second, .Archived, .Current], 4)
+    }
+}

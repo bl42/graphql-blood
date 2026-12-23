@@ -1,0 +1,295 @@
+namespace graphql
+
+// Scratch scheduling experiment. Validation, typed stores, path construction,
+// bubbling and response serialization are the original executor's.
+pub struct Progress {
+    pub frame:Frame
+    priv ready:Vec<Task>=[]
+    priv writes:Vec<Task>=[]
+    priv first:bool=true
+    priv interruption:Option<dataloader.Interrupted>=.None
+    priv ordinal:u64=0
+}
+@derive(Copy)
+pub struct Work {
+    pub task:u64
+    pub source:u64
+}
+priv fn stopped_error(why:dataloader.Stopped) -> FieldError {
+    match why {
+        .Cancelled=>FieldError {message:"Operation cancelled",code:"OPERATION_CANCELLED"},
+        .Limit(_) | .OuterLimit(_)=>FieldError {message:"Operation limit exceeded",code:"OPERATION_LIMIT"},
+    }
+}
+priv struct ReadMask {
+    first:u64=0
+    extra:Vec<u64>=[]
+}
+@inline(never)
+pub fn set_word(mut f:Frame,index:u64,bits:u64) {
+    if index==0 {f.read_mask.first=bits;return}
+    f.read_mask.extra.push(bits)
+}
+priv fn needs_group(idx:u64,mask:ReadMask) -> bool {
+    if idx==0 {return false}
+    if idx<64 {return ((mask.first>>idx)&1)!=0}
+    ((mask.extra[idx/64-1]>>(idx%64))&1)!=0
+}
+priv fn possible_read(field:Selection,mask:ReadMask,op:|str| -> u64) -> bool {
+    if !field.children.is_empty() {
+        let parent=base_type(field.output)
+        for child in field.children {
+            if needs_group(op("$parent.${child.name}"),mask) || possible_read(child,mask,op) {return true}
+        }
+    }
+    for branch in field.branches {
+        for child in branch.fields {
+            if needs_group(op("${branch.name}.${child.name}"),mask) || possible_read(child,mask,op) {return true}
+        }
+    }
+    false
+}
+pub fn uses_reads(f:Frame,op:|str| -> u64) -> bool {
+    if f.rejected.is_some() || (f.read_mask.first==0 && f.read_mask.extra.is_empty()) {return false}
+    for task in f.stack {
+        if needs_group(task.op,f.read_mask) || possible_read(task.field,f.read_mask,op) {return true}
+    }
+    false
+}
+priv fn resolver_cost(t:Task) -> u64 {
+    if t.op==0 || t.gather {0u64} else if t.batch {1u64} else {t.parents.len()}
+}
+pub fn prepare_work(move f:Frame,limits:Limits,required:u64) -> Progress {
+    let writes:Vec<Task>=[]
+    if f.rejected.is_none() {
+        if !f.stack.is_empty() && f.stack[0].parent=="Mutation" {
+            writes=std.mem.take(mut f.stack)
+        }
+        if limits.window==0 || limits.frame_bytes<required {
+            f.rejected=.Some(Response.error(400,"Operation limit exceeded","OPERATION_LIMIT"))
+        }
+    }
+    Progress {frame:f,writes}
+}
+priv fn mark_result(mut f:Frame) {
+    f.previous=f.cursor
+    f.owner_failed=false
+}
+priv fn stop_completed(mut f:Frame,why:dataloader.Stopped) {
+    if f.owner_failed {
+        f.concurrent_stop=.Some(why)
+    } else {
+        let after=f.cursor
+        f.cursor=f.previous
+        item_error(mut f,stopped_error(why))
+        f.cursor=std.num.max(f.cursor,after)
+    }
+    f.halted=true
+    f.slots[0].dead=true
+}
+priv fn interrupt_at(mut f:Frame,move t:Task,cursor:u64,why:dataloader.Stopped) {
+    f.current=.Some(t)
+    f.cursor=cursor
+    f.end=cursor+1
+    item_error(mut f,stopped_error(why))
+    f.halted=true
+    f.slots[0].dead=true
+}
+pub fn is_write(p:Progress) -> bool { !p.ready.is_empty() }
+pub fn next_tree(mut p:Progress) -> bool {
+    if p.frame.rejected.is_some() || p.frame.slots[0].dead {return false}
+    if p.first {
+        p.first=false
+        if p.writes.is_empty() {return true}
+    }
+    let task=p.writes.pop() ?? return false
+    if std.tasks.scope_cancelled() {
+        interrupt_at(mut p.frame,move task,0,.Cancelled)
+        return false
+    }
+    let cost=resolver_cost(task)
+    if cost>p.frame.remaining {
+        interrupt_at(mut p.frame,move task,0,.Limit(.Items))
+        return false
+    }
+    p.frame.remaining-=cost
+    p.ready.push(task)
+    true
+}
+pub fn write_job() -> Work { Work {task:0,source:0} }
+pub fn just<T>(move item:T) -> Vec<Option<T>> { [.Some(item)] }
+pub fn after_write() -> Option<dataloader.Interrupted> {
+    if std.tasks.scope_cancelled() {.Some(dataloader.Interrupted {at:0,reason:.Cancelled})} else {.None}
+}
+pub fn work_error<E:Error>(e:E) -> FieldError {E.public_error(e)}
+pub fn accept_projected(mut p:Progress,schema:Schema) {
+    if p.frame.current is .Some(t) {
+        if t.field.name=="__typename" {
+            let name=t.parent.clone()
+            accept(mut p.frame,move std.json.Value.Str(name),schema)
+            return
+        }
+        if t.parent.starts_with("__") || t.field.name.starts_with("__") {
+            let value=introspect(schema,t.parent,p.frame.slots[t.parents[p.frame.cursor]].source,t.field)
+            accept(mut p.frame,move value,schema)
+            return
+        }
+    }
+    let v=projected_property(p.frame) catch {e=>{item_error(mut p.frame,e);return}}
+    accept(mut p.frame,move v,schema)
+}
+pub fn ready_work(mut p:Progress,op:|str| -> u64) -> Vec<Work> {
+    if p.frame.rejected.is_some() || p.frame.slots[0].dead { return [] }
+    let count=0u64
+    let jobs=0u64
+    // Finish a prefix of parents before a trailing set of independent
+    // reads. Keep producers together when readers are interleaved between
+    // them, or two sets of cousins would cause two different flushes.
+    let after=0u64
+    let early_count=0u64
+    let early_jobs=0u64
+    let scanning=p.frame.stack.len()>1
+    let exposes=false
+    for j in 0..p.frame.stack.len() {
+        let i=p.frame.stack.len()-1-j
+        if !p.frame.errors.is_empty() {
+            let live_parents=[index for index in p.frame.stack[i].parents if live(p.frame.slots,index)]
+            p.frame.stack[i].parents=live_parents
+        }
+        if p.frame.stack[i].parents.is_empty() {continue}
+        let node=op(p.frame.stack[i].coordinate)
+        p.frame.stack[i].op=node
+        let size=p.frame.stack[i].parents.len()
+        let cost=if p.frame.stack[i].admitted {0u64} else {resolver_cost(p.frame.stack[i])}
+        if cost>p.frame.remaining {
+            let t=p.frame.stack[i].clone()
+            let at=p.frame.remaining
+            interrupt_at(mut p.frame,move t,at,.Limit(.Items))
+            return []
+        }
+        p.frame.remaining-=cost
+        p.frame.stack[i].admitted=true
+        let t=p.frame.stack[i]
+        if scanning {
+            if needs_group(node,p.frame.read_mask) {
+                if exposes {
+                    after=i+1
+                    early_count=count
+                    early_jobs=jobs
+                }
+                scanning=false
+            } else if !exposes && t.field.argument_error.is_none() {
+                exposes=possible_read(t.field,p.frame.read_mask,op)
+            }
+        } else if after!=0 && !needs_group(node,p.frame.read_mask) &&
+            t.field.argument_error.is_none() && possible_read(t.field,p.frame.read_mask,op) {after=0}
+        count+=size
+        jobs+=if t.batch || (t.op==0 && t.field.argument_error.is_none()) {1u64} else {size}
+    }
+    if after!=0 {
+        count=early_count
+        jobs=early_jobs
+    }
+    let work=Vec.with_capacity<Work>(jobs)
+    p.ready.reserve(p.frame.stack.len()-after)
+    p.frame.slots.reserve(count)
+    while p.frame.stack.len()>after {
+        let t=p.frame.stack.pop() ?? break
+        if t.parents.is_empty() {continue}
+        let task=p.ready.len()
+        if t.batch || (t.op==0 && t.field.argument_error.is_none()) {work.push(Work {task,source:0})}
+        else {for parent in t.parents {work.push(Work {task,source:p.frame.slots[parent].store_index})}}
+        p.ready.push(t)
+    }
+    work
+}
+pub fn work_key(p:Progress,w:Work) -> u64 fails {FieldError} {
+    let task=p.ready[w.task]
+    if task.field.argument_error is .Some(message) {fail FieldError {message:message.clone(),code:"BAD_USER_INPUT"}}
+    task.op
+}
+// This fixture transfers sole control of the operation credits for one phase.
+pub fn take_budget(mut p:Progress) -> u64 {std.mem.replace(mut p.frame.remaining,0)}
+pub fn return_budget(mut p:Progress,left:u64) {p.frame.remaining=left}
+pub fn work_argument<T:std.Json>(p:Progress,w:Work,name:str) -> T fails {FieldError} {
+    internal.decode_value<T>(p.ready[w.task].field.args,name)?
+}
+
+// A wave owns the decoded values for all its parents. Their addresses remain
+// stable until the read callbacks are finished and the next wave is prepared.
+pub struct Prepared<T> {pub values:Vec<T>=[],pub at:Vec<u64>=[]}
+pub fn prepared<T>() -> Prepared<T> {Prepared<T> {}}
+pub fn prepare_input<T:std.Json>(mut p:Progress,mut dst:Prepared<T>,op:u64,name:str) {
+    dst.values.clear()
+    dst.at.clear()
+    for i in 0..p.ready.len() {
+        if p.ready[i].op!=op || p.ready[i].field.argument_error.is_some() {continue}
+        let result=try internal.decode_value<T>(p.ready[i].field.args,name)
+        match move result {
+            .Ok(v)=>{
+                while dst.at.len()<i {dst.at.push(std.u64.MAX)}
+                dst.at.push(dst.values.len())
+                dst.values.push(v)
+            },
+            .Err(e)=>p.ready[i].field.argument_error=.Some(e.message),
+        }
+    }
+}
+pub fn work_parents<T:std.Clone>(p:Progress,w:Work,store:Vec<T>) -> Vec<T> {
+    [store[p.frame.slots[i].store_index].clone() for i in p.ready[w.task].parents]
+}
+pub fn seal_selection(mut p:Progress) {
+    let .Some(done)=std.mem.replace(mut p.frame.current,.None) else {return}
+    if p.interruption.is_some() {p.frame.children.clear();return}
+    if !p.frame.children.is_empty() {
+        let children=std.mem.take(mut p.frame.children)
+        let name=base_type(done.field.output)
+        if done.field.branches.is_empty() {
+            schedule(mut p.frame,name,move done.field.children,move children)
+        } else {
+            for branch in move done.field.branches {
+                let group:Vec<u64>=[]
+                for i in children {
+                    let kind=p.frame.slots[i].source.get("__typename") ?? .Null
+                    if kind.as_str()==.Some(branch.name.clone()) {group.push(i)}
+                }
+                schedule(mut p.frame,branch.name,move branch.fields,move group)
+            }
+        }
+    }
+}
+pub fn begin_results(mut p:Progress,interruption:Option<dataloader.Interrupted>) {
+    p.ready.reverse()
+    p.interruption=interruption
+    p.ordinal=0
+}
+pub fn incomplete(mut p:Progress) {
+    if p.interruption is .Some(stop) && stop.at+1==p.ordinal {
+        item_error(mut p.frame,stopped_error(stop.reason))
+        p.frame.slots[0].dead=true
+        p.frame.halted=true
+    }
+    if p.frame.current is .Some(t) && t.op==0 {p.frame.cursor=t.parents.len()}
+    else {p.frame.cursor=p.frame.end}
+}
+pub fn finish_result(mut p:Progress) {
+    if p.interruption is .Some(stop) && stop.at+1==p.ordinal {
+        stop_completed(mut p.frame,stop.reason)
+    }
+}
+pub fn select_result(mut p:Progress) {
+    p.ordinal+=1
+    if p.frame.current is .Some(task) {
+        if p.frame.cursor<task.parents.len() {
+            p.frame.end=p.frame.cursor+1
+            mark_result(mut p.frame)
+            return
+        }
+    }
+    seal_selection(mut p)
+    let task=p.ready.pop() ?? return
+    p.frame.end=if task.batch {task.parents.len()} else {1u64}
+    p.frame.current=.Some(task)
+    p.frame.cursor=0
+    mark_result(mut p.frame)
+}

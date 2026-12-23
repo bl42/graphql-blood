@@ -1,0 +1,262 @@
+namespace graphql
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ID { pub value: str }
+
+impl Output for ID {
+    fn project(id: Self) -> std.json.Value { .Str(id.value.clone()) }
+}
+
+/// Only explicitly marked operations are exposed.
+pub trait query {}
+pub trait mutation {}
+pub trait field {}
+
+/// A compiled value owns the schema and server policy. Each execute resolves
+/// the current service evidence; the value itself captures no application layer.
+@deriver(derive_api,
+    outputs: ["struct {T}.RunState","enum {T}.Answer","fn {T}.op_index","fn {T}.next_jobs",
+        "fn {T}.read_job","fn {T}.write_job","fn {T}.commit_jobs",
+        "fn {T}.schema", "struct {T}.Compiled", "fn {T}.compile", "fn {T}.Compiled.execute",
+        "layer {T}.Http", "fn {T}.Compiled.serve", "fn {T}.execute", "fn {T}.serve"],
+    uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
+        Progress,Work,prepare_work,set_word,uses_reads,ready_work,work_key,work_argument,work_parents,work_error,begin_results,select_result,finish_result,
+        Prepared,prepared,prepare_input,
+        seal_selection,next_tree,is_write,write_job,just,accept_projected,dataloader.waves,dataloader.groups_reads,
+        dataloader.required_frame,dataloader.Interrupted,incomplete,after_write,
+        has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, needs_keys, collecting, internal.lookup_field,
+        Schema, Resolver, Request, Response, Limits, internal.defaults, internal.read_limits, execute, internal.empty, internal.field,
+        internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
+        internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
+        internal.declare, internal.enum_value, internal.input_field,
+        field, internal.store, internal.retain, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
+        internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
+        HttpHandler, Frame, start, advance, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
+        wrong_resolver, serve_handler, field_argument, projected_property, accept_stored, accept_optional_object, std.json.Value, FieldError])
+pub trait Api {}
+
+priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: Vec<std.meta.Def>, depth: u64) -> str fails { std.meta.Refused } {
+    if depth > 32 { fail std.meta.Refused { field: "", reason: "GraphQL type nesting too deep" } }
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(item) {
+        let t = api_type(s, item, input, mut objects, depth + 1)?
+        if !t.ends_with("!") { fail std.meta.Refused { field: "", reason: "Nested Option is ambiguous" } }
+        return t[0..t.len() - 1].clone()
+    }
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(item) {
+        let t = api_type(s, item, input, mut objects, depth + 1)?
+        return "[$t]!"
+    }
+    match std.meta.ty_node(s, ty) {
+        .Str => "String!",
+        .Bool => "Boolean!",
+        .Scalar(.I32) => "Int!",
+        .Scalar(.F64) => "Float!",
+        .Named { def, .. } => {
+            let info = std.meta.def_info(s, def)
+            if info.path == "graphql.ID" { return "ID!" }
+            if !info.generic_path.is_empty() || !schema_name(info.name) || is_scalar(info.name) || info.name == "Query" || info.name == "Mutation" {
+                fail std.meta.Refused { field: info.name, reason: "Expected a named GraphQL output object" }
+            }
+            for other in objects {
+                if def.id == other.id { return "${info.name}!" }
+                if std.meta.def_info(s, other).name == info.name {
+                    fail std.meta.Refused { field: info.name, reason: "Duplicate GraphQL type name" }
+                }
+            }
+            objects.push(def)
+            if !input && info.shape is .Enum { variants, .. } {
+                for v in variants {
+                    if v.fields.is_empty() { continue }
+                    let _ = union_member(s, v)?
+                    let _ = api_type(s, v.fields[0].ty, false, mut objects, depth + 1)?
+                }
+            }
+            "${info.name}!"
+        },
+        _ => fail std.meta.Refused { field: "", reason: "Use str, bool, i32, f64, Option, Vec or an output struct" },
+    }
+}
+
+priv fn union_member(s: std.meta.Schema, v: std.meta.Variant) -> str fails { std.meta.Refused } {
+    let error = std.meta.Refused { field: v.name.clone(), reason: "Union variants require one concrete object" }
+    if v.private || !v.positional || v.fields.len() != 1 { fail error }
+    let .Named { def, args } = std.meta.ty_node(s, v.fields[0].ty) else { fail error }
+    let info = std.meta.def_info(s, def)
+    if !args.is_empty() || !(info.shape is .Struct { .. }) || info.path == "graphql.ID" { fail error }
+    info.name
+}
+
+priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec<std.meta.Def>,
+    mut inputs: Vec<std.meta.Def>, mut stmts: Vec<std.meta.Expr>) fails { std.meta.Refused } {
+    let declare = std.meta.declared_use(s, "graphql.internal.declare")?
+    let member = std.meta.declared_use(s, "graphql.internal.input_field")?
+    let label = std.meta.declared_use(s, "graphql.internal.enum_value")?
+    for d in outputs {
+        let info = std.meta.def_info(s, d)
+        if info.shape is .Enum { .. } {
+            let found = false
+            for other in inputs { if other.id == d.id { found = true } }
+            if !found { inputs.push(d) }
+        }
+    }
+    let i: u64 = 0
+    while i < inputs.len() {
+        let info = std.meta.def_info(s, inputs[i])
+        i += 1
+        match info.shape {
+            .Enum { variants, .. } => {
+                let union = !variants.is_empty() && !variants[0].fields.is_empty()
+                stmts.push(describe(mut b, declare, [info.name.clone(), if union { "UNION" } else { "ENUM" }]))
+                for v in variants {
+                    if union {
+                        let name = union_member(s, v)?
+                        stmts.push(describe(mut b, label, [name]))
+                        continue
+                    }
+                    if v.private || !v.fields.is_empty() { fail std.meta.Refused { field: v.name.clone(), reason: "Expected a public unit variant" } }
+                    stmts.push(describe(mut b, label, [v.name.clone()]))
+                }
+            },
+            .Struct { fields, .. } => {
+                stmts.push(describe(mut b, declare, [info.name.clone(), "INPUT_OBJECT"]))
+                for f in fields {
+                    if f.private { fail std.meta.Refused { field: f.name.clone(), reason: "Input fields must be public" } }
+                    let t = api_type(s, f.ty, true, mut inputs, 0)?
+                    stmts.push(describe(mut b, member, [f.name.clone(), t]))
+                }
+            },
+            _ => fail std.meta.Refused { field: info.name, reason: "Expected an input struct or enum" },
+        }
+    }
+}
+
+priv fn invoke(mut b: std.meta.Builder, callee: std.meta.Def, args: Vec<std.meta.CallArg>, types: Vec<std.meta.Ty> = [], member: str = "") -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Call { callee, type_args: types.clone(), has_member: !member.is_empty(), member: member.clone(), args: args.clone() })
+}
+
+priv fn propagate(mut b: std.meta.Builder, value: std.meta.Expr) -> std.meta.Expr {
+    std.meta.push_expr(mut b, .Propagate { value })
+}
+
+priv fn describe(mut b: std.meta.Builder, helper: std.meta.Def, labels: Vec<str>) -> std.meta.Expr {
+    let local = std.meta.local(mut b, "schema")
+    let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(local)]
+    for label in labels { args.push(std.meta.read_arg(std.meta.str_lit(mut b, label))) }
+    invoke(mut b, helper, args)
+}
+
+priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let service_info = std.meta.def_info(s, s.target)
+    let .Service { ops, mounts, .. } = service_info.shape else {
+        fail std.meta.Refused { field: "", reason: "Apply graphql.Api to a service" }
+    }
+    if !mounts.is_empty() { fail std.meta.Refused { field: "", reason: "Service mounts are unsupported" } }
+    let source = std.meta.declared_use(s, "dataloader.using")?
+    for op in ops {
+        for attr in op.attrs {
+            if attr.by.id == source.id {
+                fail std.meta.Refused { field: op.sig.name.clone(), reason: "Remove @dataloader.using; call the selected repository method directly and put dataloader.load(key) { ids => ... } in its layer" }
+            }
+        }
+        if std.meta.instance_item(s, op.sig.return_type, "dataloader.Load").is_some() && binding(s, op)?.is_some() {
+            fail std.meta.Refused { field: op.sig.name.clone(), reason: "Return T instead of dataloader.Load<T>; return ready values directly and move key lookups into dataloader.load(key) { ids => ... } in the repository layer" }
+        }
+    }
+    typed_plan(s,ops)?
+}
+
+priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, immediate: std.meta.Expr,rows:Vec<Binding>,stored:Vec<str>,objects:Vec<std.meta.Def>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let (emitted,scheduled)=schedule_items(s,mut b,rows,stored,objects)?
+    let index=exp_as_fn(mut b,2)
+    let runner={
+        let base=std.meta.local(mut b,"frame")
+        let words:Vec<std.meta.Expr>=[]
+        for i in 0..(1+rows.len()/64) {
+            let mask=invoke(mut b,std.meta.declared_use(s,"dataloader.groups_reads")?,[])
+            let at=std.meta.u64_lit(mut b,i)
+            words.push(helper(s,mut b,"set_word",[std.meta.inout_arg(base),std.meta.read_arg(at),std.meta.read_arg(mask)])?)
+        }
+        let active=helper(s,mut b,"uses_reads",[std.meta.read_arg(base),index])?
+        let branch=std.meta.if_expr(mut b,active,scheduled,immediate)
+        std.meta.block_tail(mut b,words,branch)
+    }
+    let call=std.meta.param(mut b,0)
+    let input=std.meta.field_expr(mut b,call,"schema")
+    let request_param=std.meta.param(mut b,1)
+    let frame=exp_named(s,mut b,"graphql.Frame")?
+    let policy=std.meta.field_expr(mut b,call,"limits")
+    let opened=helper(s,mut b,"start",[std.meta.read_arg(input),std.meta.read_arg(request_param),std.meta.read_arg(policy),index])?
+    runner=std.meta.let_expr(mut b,"frame",frame,opened,runner)
+    let service_info = std.meta.def_info(s, s.target)
+    let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
+    let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let init = invoke(mut b, std.meta.declared_use(s, "graphql.internal.empty")?, [])
+    let local = std.meta.local(mut b, "schema")
+    let draft = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.internal.Draft")?, args: [] })
+    let finish = invoke(mut b, std.meta.declared_use(s, "graphql.internal.finish_typed")?, [std.meta.CallArg { convention: .Move, value: local }])
+    let checked = propagate(mut b, finish)
+    let block = std.meta.block_tail(mut b, stmts, checked)
+    let body = std.meta.let_expr(mut b, "schema", draft, init, block)
+    let request = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Request")?, args: [] })
+    let response = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Response")?, args: [] })
+    let built = invoke(mut b, std.meta.emitted_def(7), [])
+    let valid = propagate(mut b, built)
+    let service = std.meta.declared_use(s, "graphql.HttpHandler")?
+    let limits=exp_named(s,mut b,"graphql.Limits")?
+    let compiled=std.meta.push_ty(mut b,.Emitted {item:8})
+    let make=std.meta.push_expr(mut b,.StructInit {ty:std.meta.emitted_def(8),type_args:[],fields:[
+        std.meta.FieldInit {name:"schema",value:valid},std.meta.FieldInit {name:"limits",value:call},
+    ]})
+    let normal=helper(s,mut b,"internal.defaults",[])?
+    let build_program=invoke(mut b,std.meta.emitted_def(9),[std.meta.read_arg(normal)])
+    let program=propagate(mut b,build_program)
+    let run=invoke(mut b,std.meta.emitted_def(10),[std.meta.read_arg(program),std.meta.read_arg(call)])
+    let current=std.meta.local(mut b,"api")
+    let handle=invoke(mut b,std.meta.emitted_def(10),[std.meta.read_arg(current),std.meta.read_arg(request_param)])
+    let invalid = invoke(mut b, std.meta.declared_use(s, "graphql.internal.invalid_schema")?, [])
+    let any = std.meta.wild_pat(mut b)
+    let rejected = std.meta.arm(mut b, any, invalid)
+    let handled = std.meta.push_expr(mut b, .Try { body: run, arms: [rejected], pass_on: false })
+    let needs: Vec<std.meta.Ty> = [target]
+    for name in ["std.sys.Net", "std.sys.Poll", "std.sys.Clock"] {
+        needs.push(std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, name)?, args: [] }))
+    }
+    let port = std.meta.push_ty(mut b, .Scalar(.U16))
+    let unit = std.meta.push_ty(mut b, .Unit)
+    let listen = invoke(mut b, std.meta.declared_use(s, "graphql.serve_handler")?, [std.meta.read_arg(request_param)])
+    let started = propagate(mut b, listen)
+    let handler=invoke(mut b,std.meta.emitted_def(11),[std.meta.read_arg(call)])
+    let server = std.meta.push_expr(mut b, .ProvideItems { items: [.Wiring {item:std.meta.read_arg(handler)}], body: started })
+    let serve=invoke(mut b,std.meta.emitted_def(12),[std.meta.read_arg(program),std.meta.read_arg(call)])
+    let default_server=propagate(mut b,serve)
+    let items: Vec<std.meta.Item> = [
+        .Fn { name: "${service_info.name}.schema", params: [], return_type: schema, needs: [], overflow: .Default, body },
+        .Struct {name:"${service_info.name}.Compiled",fields:[
+            std.meta.StructField {name:"schema",ty:schema,private:true},
+            std.meta.StructField {name:"limits",ty:limits,private:true},
+        ]},
+        .Fn { name:"${service_info.name}.compile", params:[exp_param("limits",limits)],
+            return_type:compiled,needs:[],overflow:.Default,body:make },
+        .Fn { name:"${service_info.name}.Compiled.execute", params:[exp_param("self",compiled),exp_param("request",request)],
+            return_type:response,needs:[target],overflow:.Default,body:runner },
+        .Layer { name: "${service_info.name}.Http", params: [exp_param("api",compiled)], needs: [target], target: .Some(service),
+            ops: [std.meta.ImplFn { name: "run", overflow: .Default, body: handle }] },
+        .Fn { name: "${service_info.name}.Compiled.serve", params: [
+            exp_param("self",compiled),exp_param("port",port),
+        ], return_type: unit, needs:needs.clone(), overflow: .Default, body: server },
+        .Fn { name: "${service_info.name}.execute", params:[exp_param("request",request)],
+            return_type:response, needs:[target],overflow:.Default,body:handled },
+        .Fn { name: "${service_info.name}.serve", params:[exp_param("port",port)],
+            return_type:unit, needs, overflow:.Default,body:default_server },
+    ]
+    emitted.append_move(move items)
+    std.meta.items(b, emitted)
+}
+
+@budget(max_steps: 12000000)
+pub fn derive_api(s: std.meta.Schema) -> std.meta.DerivePlan {
+    api_plan(s) catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}

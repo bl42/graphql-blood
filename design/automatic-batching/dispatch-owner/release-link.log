@@ -1,0 +1,5 @@
+grouped: 32 of 48 modules
+path Blog.Compiled.execute mask=376
+group Blog.Compiled.execute: forum.Blog.Compiled.execute forum.Blog.read_job forum.Blog.Live forum.Users.Policy forum.Users.Live forum.Blog.Live forum.Users.Policy forum.Users.Live forum.Blog.Guard forum.Blog.Live forum.Users.Policy forum.Users.Live forum.Blog.Live forum.Users.Policy forum.Users.Live forum.Blog.Live forum.Users.Policy forum.Users.Live
+  sources=2 suspensions=5 group=576 B state=112 B
+direct: 34 objects; no selected entry

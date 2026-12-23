@@ -1,0 +1,33 @@
+namespace dataloader
+
+@derive(Copy,Eq)
+priv enum Access { Missing, Forbidden }
+@derive(Copy,Eq)
+priv enum Backend { Down }
+
+priv fn lookup(ids:Vec<u64>) -> Vec<(u64,Result<str,Access>)> fails {Backend} {
+    let key=ids[0]
+    match key {
+        1=>[(key,.Ok("one")),(2,.Err(.Forbidden))],
+        2=>[(key,.Err(.Missing))],
+        3=>[],
+        4=>[(key,.Ok("first")),(key,.Err(.Forbidden))],
+        5=>[(key+1,.Ok("other"))],
+        _=>fail .Down,
+    }
+}
+
+test "singleton reads distinguish absence, an incomplete reply, a duplicate and a failed connection" {
+    let a=load(1u64) {ids=>try lookup(ids)}
+    assert a==.Ok("one")
+    let b=load(2u64) {ids=>try lookup(ids)}
+    assert b==.Err(.Item(.Missing))
+    let c=load(3u64) {ids=>try lookup(ids)}
+    assert c==.Err(.Malformed(.Missing))
+    let d=load(4u64) {ids=>try lookup(ids)}
+    assert d==.Err(.Malformed(.Duplicate))
+    let e=load(5u64) {ids=>try lookup(ids)}
+    assert e==.Err(.Malformed(.Missing))
+    let f=load(6u64) {ids=>try lookup(ids)}
+    assert f==.Err(.Outage(.Down))
+}

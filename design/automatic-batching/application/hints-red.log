@@ -1,0 +1,6 @@
+query-v2 test scope=reaching release=true
+app.cancellation cannot be handled as an empty optional label list (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in app:app.cancellation cannot be handled as an empty optional label list#2ea6aeccf180 (app/hints_tests.blood:29)
+
+  rerun: blood test 'app.cancellation cannot be handled as an empty optional label list' --engine native --release
+listed=0 picked=3 executed=3 passed=2 failed=1 skipped=0 refused=0

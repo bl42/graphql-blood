@@ -1,0 +1,15 @@
+namespace directory
+
+pub fn reviewers(ids:Vec<domain.UserId>) -> Vec<Option<domain.User>>
+    needs {domain.Users} fails {domain.UserError} {
+    let replies=dataloader.map(ids) {id=>try domain.Users.by_id(id)}
+    let visible:Vec<Option<domain.User>>=[]
+    for reply in move replies {
+        match move reply {
+            .Ok(user)=>visible.push(.Some(user.clone())),
+            .Err(.Denied)=>visible.push(.None),
+            .Err(problem)=>fail problem,
+        }
+    }
+    visible
+}

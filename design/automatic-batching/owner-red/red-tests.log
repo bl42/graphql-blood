@@ -1,0 +1,10 @@
+query-v2 test scope=reaching release=true
+forum.a later denial cannot hide cancellation of the first live batch position (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in forum:forum.a later denial cannot hide cancellation of the first live batch position#8073f83f4c48 (forum/batch_tests.blood:8)
+
+  rerun: blood test 'forum.a later denial cannot hide cancellation of the first live batch position' --engine native --release
+forum.a successful null at the owner still receives the stop when another parent is missing (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in forum:forum.a successful null at the owner still receives the stop when another parent is missing#922b1083a370 (forum/batch_tests.blood:30)
+
+  rerun: blood test 'forum.a successful null at the owner still receives the stop when another parent is missing' --engine native --release
+listed=0 picked=4 executed=4 passed=2 failed=2 skipped=0 refused=0

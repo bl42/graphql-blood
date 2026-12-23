@@ -1,0 +1,99 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7137 leaves=0 linked=7137 detailed=10
+binding fn_2373318212a464b41c096dcc4159ace5 fn_b521fbd9565c16a5ad62e14b0aefe545 fn_d4d7612d73478f697761f4b215eec03a 1,2,3,4,5,6,7,8,9 0,1,2,3,4,5,6,7,8
+screened directory:directory.reviewers#23733182 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#b521fbd9) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#d74e690c) live:
+    data/users.blood:18:9 (data:data.Live#b633835b) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7140 leaves=0 linked=7140 detailed=10
+binding fn_2373318212a464b41c096dcc4159ace5 fn_b521fbd9565c16a5ad62e14b0aefe545 fn_d4d7612d73478f697761f4b215eec03a 1,2,3,4,5,6,7,8,9 0,1,2,3,4,5,6,7,8
+screened directory:directory.reviewers#23733182 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#b521fbd9) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#d74e690c) live:
+    data/users.blood:18:9 (data:data.Live#b633835b) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7229 leaves=0 linked=7229 detailed=11
+binding fn_135bab06363b739a0b6b88170ab055db fn_846c5546e7f7a8b289133fc8b3dfa34b fn_953b190a853a291d5a910e40b53964a6 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+screened directory:directory.reviewers#135bab06 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#846c5546) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#fee3768d) live:
+    data/users.blood:18:9 (data:data.Live#dceaea62) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7137 leaves=0 linked=7137 detailed=10
+binding fn_2373318212a464b41c096dcc4159ace5 fn_b521fbd9565c16a5ad62e14b0aefe545 fn_d4d7612d73478f697761f4b215eec03a 1,2,3,4,5,6,7,8,9 0,1,2,3,4,5,6,7,8
+screened directory:directory.reviewers#23733182 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#b521fbd9) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#d74e690c) live:
+    data/users.blood:18:9 (data:data.Live#b633835b) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7137 leaves=0 linked=7137 detailed=10
+binding fn_2373318212a464b41c096dcc4159ace5 fn_b521fbd9565c16a5ad62e14b0aefe545 fn_d4d7612d73478f697761f4b215eec03a 1,2,3,4,5,6,7,8,9 0,1,2,3,4,5,6,7,8
+screened directory:directory.reviewers#23733182 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#b521fbd9) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#d74e690c) live:
+    data/users.blood:18:9 (data:data.Live#b633835b) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7229 leaves=0 linked=7229 detailed=11
+binding fn_135bab06363b739a0b6b88170ab055db fn_846c5546e7f7a8b289133fc8b3dfa34b fn_953b190a853a291d5a910e40b53964a6 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+screened directory:directory.reviewers#135bab06 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#846c5546) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#fee3768d) live:
+    data/users.blood:18:9 (data:data.Live#dceaea62) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7228 leaves=0 linked=7228 detailed=11
+binding fn_135bab06363b739a0b6b88170ab055db fn_846c5546e7f7a8b289133fc8b3dfa34b fn_953b190a853a291d5a910e40b53964a6 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+screened directory:directory.reviewers#135bab06 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#846c5546) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#fee3768d) live:
+    data/users.blood:18:9 (data:data.Live#dceaea62) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7230 leaves=0 linked=7230 detailed=11
+binding fn_135bab06363b739a0b6b88170ab055db fn_846c5546e7f7a8b289133fc8b3dfa34b fn_953b190a853a291d5a910e40b53964a6 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+screened directory:directory.reviewers#135bab06 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#846c5546) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#fee3768d) live:
+    data/users.blood:18:9 (data:data.Live#dceaea62) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7228 leaves=0 linked=7228 detailed=11
+binding fn_135bab06363b739a0b6b88170ab055db fn_846c5546e7f7a8b289133fc8b3dfa34b fn_953b190a853a291d5a910e40b53964a6 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+screened directory:directory.reviewers#135bab06 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#846c5546) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#fee3768d) live:
+    data/users.blood:18:9 (data:data.Live#dceaea62) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7228 leaves=0 linked=7228 detailed=11
+binding fn_135bab06363b739a0b6b88170ab055db fn_846c5546e7f7a8b289133fc8b3dfa34b fn_953b190a853a291d5a910e40b53964a6 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+screened directory:directory.reviewers#135bab06 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#846c5546) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#fee3768d) live:
+    data/users.blood:18:9 (data:data.Live#dceaea62) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=205 incoming=205 closed-inputs=true
+verified=7228 leaves=0 linked=7228 detailed=11
+binding fn_135bab06363b739a0b6b88170ab055db fn_846c5546e7f7a8b289133fc8b3dfa34b fn_953b190a853a291d5a910e40b53964a6 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+screened directory:directory.reviewers#135bab06 sources=1 cuts=3
+    directory/reviewers.blood:5:46 (directory:directory.reviewers#846c5546) live:
+    domain/users.blood:26:9 (domain:domain.Authorize#fee3768d) live:
+    data/users.blood:18:9 (data:data.Live#dceaea62) live:
+groups=1 refused=0

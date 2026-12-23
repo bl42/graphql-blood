@@ -1,0 +1,96 @@
+namespace lab
+
+@derive(Copy, Eq, std.Ord)
+pub struct UserId { pub value:u64 }
+@derive(Eq)
+pub struct User { pub name:str, pub manager:Option<UserId> }
+@derive(Copy, Eq)
+pub enum Problem { Denied, Missing, Unavailable, BadRows }
+@derive(Copy)
+pub enum StoreError { Offline }
+pub fn Problem.from_read(move why:dataloader.Failure<Problem,StoreError>) -> Problem {
+    match move why {
+        .Item(e)=>e,
+        .Malformed(_)=>.BadRows,
+        .Outage(_)=>.Unavailable,
+    }
+}
+@derive(Copy)
+pub struct Post { priv author_id:UserId, priv visible:bool }
+
+pub service Users { fn by_id(id:UserId) -> User fails {Problem} }
+pub service Blog {
+    fn author(parent:Post) -> User fails {Problem}
+    fn boss(parent:Post) -> User fails {Problem}
+}
+pub service Database { fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,Problem>)> fails {StoreError} }
+pub layer Database.Example(account:str):Database needs {Audit} {
+    fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,Problem>)> {
+        Audit.fetch(account,ids)
+        let out:Vec<(UserId,Result<User,Problem>)> = []
+        for id in ids {
+            let manager:Option<UserId> = match id.value {
+                1 => .Some(UserId {value:2}),
+                5 => .Some(UserId {value:7}),
+                6 => .Some(UserId {value:6}),
+                _ => .None,
+            }
+            let row:Result<User,Problem> = if id.value==9 { .Err(.Missing) } else { .Ok(User { name:"$account:${id.value}",manager }) }
+            out.push((id, row))
+        }
+        out.reverse()
+        out
+    }
+}
+pub layer Users.Live:Users needs { Database } {
+    fn by_id(id:UserId) -> User fails { Problem } {
+        dataloader.load(id) { ids => try Database.find_users(ids) }.map_err(Problem.from_read)?
+    }
+}
+pub layer Users.Policy:Users needs { Users, Audit } {
+    fn by_id(id:UserId) -> User fails { Problem } {
+        Audit.note(.Policy)
+        if id.value==8 { fail .Denied }
+        Users.by_id(id)?
+    }
+}
+pub layer Blog.Live:Blog needs { Users, Audit } {
+    fn author(parent:Post) -> User fails { Problem } {
+        Users.by_id(parent.author_id)?
+    }
+    fn boss(parent:Post) -> User fails { Problem } {
+        let user=Users.by_id(parent.author_id)?
+        Audit.note(.Between)
+        let .Some(id)=user.manager else { return user }
+        let lead=Users.by_id(id)?
+        Audit.note(.After)
+        User {name:"${user.name}->${lead.name}", manager:lead.manager}
+    }
+}
+pub layer Blog.Guard:Blog needs { Blog, Audit } {
+    fn author(parent:Post) -> User fails { Problem } {
+        Audit.note(.Guard)
+        if !parent.visible { fail .Denied }
+        Blog.author(parent)?
+    }
+    fn boss(parent:Post) -> User fails { Problem } {
+        Audit.note(.Guard)
+        if !parent.visible { fail .Denied }
+        Blog.boss(parent)?
+    }
+}
+pub fn summary(ids:Vec<Post>) -> Vec<Result<User,Problem>> needs {Blog} {
+    dataloader.map(ids) { post=> try Blog.author(post) } ?? []
+}
+priv fn single() -> u8 {
+    provide { Audit.Example, Database.Example("west"), Users.Live, Users.Policy, Blog.Live, Blog.Guard } {
+        let posts=[Post {author_id:UserId {value:i},visible:i!=3} for i in 1u64..10]
+        let results=summary(posts)
+        let leader=try Blog.boss(posts[0])
+        if results[2] is .Err(.Denied) && results[7] is .Err(.Denied) && results[8] is .Err(.Missing) &&
+            results[0] is .Ok(u) && u.name=="west:1" && leader is .Ok(v) && v.name=="west:1->west:2" { 0 } else { 1 }
+    }
+}
+test "service guard and source policy apply at both read sites" {
+    assert single()==0
+}

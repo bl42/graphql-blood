@@ -1,0 +1,134 @@
+namespace lab
+
+@derive(Copy)
+pub enum Event { Guard, Policy, Between, After }
+pub struct Log {
+    pub guards:u64 = 0
+    pub policies:u64 = 0
+    pub between:u64 = 0
+    pub after:u64 = 0
+    pub groups:Vec<str> = []
+    pub keys:u64 = 0
+}
+pub service Audit {
+    fn note(kind:Event)
+    fn fetch(account:str, ids:Vec<UserId>)
+    fn snapshot() -> Log
+}
+pub layer Audit.Example:Audit {
+    let state:std.sync.Shared<std.sync.Mutex<Log>> = std.sync.Shared.new_mutex<Log>(Log {})
+    fn note(kind:Event) {
+        std.sync.Shared.with_mutex(state,|mut log:Log| {
+            match kind {
+                .Guard => log.guards+=1,
+                .Policy => log.policies+=1,
+                .Between => log.between+=1,
+                .After => log.after+=1,
+            }
+        })
+    }
+    fn fetch(account:str, ids:Vec<UserId>) {
+        std.sync.Shared.with_mutex(state,|mut log:Log| {
+            log.keys+=ids.len()
+            let label=if ids.len()>12 { "${ids.len()} ids" } else {
+                std.text.join(["${k.value}" for k in ids],",")
+            }
+            log.groups.push("$account:$label")
+        })
+    }
+    fn snapshot() -> Log { std.sync.Shared.with_mutex(state,|mut log:Log| { log.clone() }) }
+}
+
+priv fn leaders(items:Vec<Post>) -> Vec<Result<User,Problem>> needs { Blog } {
+    dataloader.map(items) { p => try Blog.boss(p) } ?? []
+}
+
+priv fn recovered(post:Post) -> User needs {Blog} fails {Problem} {
+    Blog.author(post) catch {
+        Problem.Missing => Blog.author(Post { author_id:UserId {value:11}, visible:true })?,
+        error => fail error,
+    }
+}
+priv fn backups(items:Vec<Post>) -> Vec<Result<User,Problem>> needs {Blog} {
+    dataloader.map(items) { p => try recovered(p) } ?? []
+}
+
+priv fn example(account:str, mode:u64) -> u8 needs {std.sys.Stdio,Blog,Audit} {
+        let keys:Vec<u64>=[1,5,1,3,8,9,6]
+        let posts=[Post {author_id:UserId {value:i},visible:i!=3} for i in keys]
+        let results=match mode {
+            0=>summary(posts),
+            1=>leaders(posts),
+            _=>backups(posts),
+        }
+        let names=[match row {
+            .Ok(user)=>user.name.clone(),
+            .Err(.Denied)=>"denied",
+            .Err(.Missing)=>"missing",
+            _=>"error",
+        } for row in results]
+        let text=std.text.join(names," ")
+        let log=Audit.snapshot()
+        let groups=std.text.join(log.groups,"|")
+        let _=std.sys.Stdio.write_out("$mode $text; groups=$groups; guard=${log.guards} policy=${log.policies} between=${log.between} after=${log.after}\n") ?? ()
+        let expected=match mode {
+            0=>"$account:1 $account:5 $account:1 denied denied missing $account:6",
+            1=>"$account:1->$account:2 $account:5->$account:7 $account:1->$account:2 denied denied missing $account:6->$account:6",
+            _=>"$account:1 $account:5 $account:1 denied denied $account:11 $account:6",
+        }
+        if text!=expected { return 1 }
+        if log.guards!= (if mode==2 {8u64} else {7u64}) { return 2 }
+        if log.policies!= (match mode {0=>6u64,1=>10u64,_=>7u64}) { return 3 }
+        let called=if mode==1 { 4u64 } else {0u64}
+        if log.between!=called || log.after!=called { return 4 }
+        let batches=match mode {
+            0=>"$account:1,5,9,6",
+            1=>"$account:1,5,9,6|$account:2,7",
+            _=>"$account:1,5,9,6|$account:11",
+        }
+        if groups!=batches { return 5 }
+        0
+}
+
+pub fn old_main() -> u8 needs {std.sys.Env,std.sys.Stdio} {
+    provide {std.sys.SystemStdio,std.sys.SystemEnv,Dictionary.Live} {
+        if std.sys.Env.arg(0) is .Some(mode) {
+            if mode=="both" {return installations()}
+            if mode=="same" {return provide {Labels.Live,Alias.Live} {by_alias(true)}}
+            if mode=="separate" {return provide {Labels.Live,Alias.Live} {provide {Labels.Live} {by_alias(false)}}}
+        }
+        let err=0u8
+        for account in ["west","an-east-account-longer-than-inline-strings"] {
+            for mode in 0u64..3 {
+                let code=provide { Audit.Example, Database.Example(account), Users.Live, Users.Policy, Blog.Live, Blog.Guard } {
+                    example(account,mode)
+                }
+                if code!=0 && (err==0 || code<err) { err=code }
+            }
+        }
+        for order in [true,false] {
+            for outer in ["primary","alternate"] {
+                let inner=if outer=="primary" {"alternate"} else {"primary"}
+                let providers=provide { Audit.Example, Database.Example(outer), Users.Live, Users.Policy, Blog.Live, Blog.Guard } {
+                    provide {Database.Example(inner), Users.Live, Users.Policy} { routes(outer,inner,false,order) }
+                }
+                let shared=provide {Audit.Example, Database.Example(outer), Users.Live, Users.Policy, Blog.Live, Blog.Guard} {
+                    routes(outer,outer,true,order)
+                }
+                let equal=provide {Audit.Example,Database.Example(outer),Users.Live,Users.Policy,Blog.Live,Blog.Guard} {
+                    provide {Database.Example(outer),Users.Live,Users.Policy} {routes(outer,outer,false,order)}
+                }
+                for rc in [providers,shared,equal] {if rc!=0 && (err==0 || rc<err) {err=rc}}
+            }
+        }
+        let fake=provide {Audit.Example, Users.Fake, Blog.Live, Blog.Guard} { check_fake() }
+        if fake!=0 {return fake}
+        let waves=provide {Audit.Example, Database.Example("p"), Users.Live, Users.Policy, Blog.Live, Blog.Guard} {repeated()}
+        if waves!=0 {return waves}
+        for n in [0u64,1,100,10000] {
+            let bulk=provide {Audit.Example, Database.Example("p"), Users.Live, Users.Policy, Blog.Live, Blog.Guard} {large(n)}
+            if bulk!=0 {return bulk}
+        }
+        err
+    }
+}

@@ -1,0 +1,42 @@
+namespace mixed
+
+test "a cleanup failure during key rejection cannot replace the stop or suppress remaining cleanups" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy} {
+        let result=try checked_list(0,dataloader.Limits {max_keys:2},true)
+        let t=Audit.trace()
+        assert result==.Err(.Stopped(.Limit(.Keys)))
+        assert tail_actions(t)==["close:inner","close:abandon","close:outer"]
+        assert t.queries.is_empty() && balanced(t.events)
+    }
+}
+test "a cleanup failure during cancellation cannot replace the stop or suppress remaining cleanups" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Database.Sample,Database.Cancel(token),Users.Live,Users.Policy} {
+                let result=try checked_list(1,dataloader.Limits {},true)
+                let t=Audit.trace()
+                assert result==.Err(.Stopped(.Cancelled))
+                assert tail_actions(t)==["close:inner","close:abandon","close:outer"]
+                assert t.queries.len()==1 && count(t.events,"abandon:")==200 && balanced(t.events)
+            }
+        }
+    }
+}
+test "returning an item error as data does not abandon the successful group caller" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy} {
+        let result=checked_list(2,dataloader.Limits {},false)?
+        let t=Audit.trace()
+        assert result==.Err(.Missing)
+        assert tail_actions(t)==["close:inner","close:outer"] && balanced(t.events)
+    }
+}
+test "a cleanup failure on normal return is propagated and activates the remaining failure cleanup" {
+    provide {Audit.Here,Database.Sample,Users.Live,Users.Policy} {
+        let result=try checked_list(1,dataloader.Limits {},true)
+        let t=Audit.trace()
+        assert result==.Err(.CloseFailed)
+        assert tail_actions(t)==["close:inner","close:abandon","close:outer"]
+        assert count(t.events,"abandon:")==0 && balanced(t.events)
+    }
+}

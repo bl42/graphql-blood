@@ -1,0 +1,5 @@
+forum:forum.a cancelled archive fetch belongs to its own alias even when an author waits first
+forum:forum.a cancelled author fetch keeps its own position when the archive is selected first
+forum:forum.a cached author cannot own the interruption of the first uncached author
+forum:forum.a later window retains original list indices and earlier denials
+specializations: 1

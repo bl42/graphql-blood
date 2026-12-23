@@ -1,0 +1,10 @@
+namespace people
+
+// One read expression with two possible fetch targets and the same key.
+priv fn one(id: u64, fetch: |Vec<u64>| -> Result<Vec<(u64, Result<u64, ()>)>, ()>) -> u64 {
+    dataloader.load(id, fetch).ok() ?? 0
+}
+pub layer Directory.Live: Directory {
+    fn current(id: u64) -> u64 { one(id, current_rows) }
+    fn archived(id: u64) -> u64 { one(id, archived_rows) }
+}

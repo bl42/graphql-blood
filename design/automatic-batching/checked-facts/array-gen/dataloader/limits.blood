@@ -1,0 +1,17 @@
+namespace dataloader
+
+@derive(Copy,Eq)
+pub enum Limit { Items, Keys, Frames, Window }
+@derive(Copy,Eq)
+pub enum Stopped { Cancelled, Limit(Limit) }
+
+@derive(Copy)
+pub struct Limits {
+    pub window:u64=1024
+    pub max_items:u64=65536
+    pub max_keys:u64=65536
+    pub frame_bytes:u64=2097152
+}
+
+@derive(Copy)
+pub struct Interrupted {pub at:u64,pub reason:Stopped}

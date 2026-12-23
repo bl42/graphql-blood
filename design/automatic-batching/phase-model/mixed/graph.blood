@@ -1,0 +1,104 @@
+namespace mixed
+
+// Resume the chosen service bodies of the fixture. Validation, collection,
+// preparation, position mapping, explicit batch completion, error handling,
+// null propagation and JSON serialization remain the derived executor's.
+priv fn complete_list(note:str,move replies:Vec<Result<User,Problem>>) -> Vec<Option<User>> needs {Audit} fails {Problem} {
+    defer Audit.note("outer:$note")
+    errdefer Audit.note("abandon:$note")
+    defer Audit.note("inner:$note")
+    present(note,move replies)?
+}
+priv fn resume_job(move suspended:Parent) -> Blog.Answer needs {Audit} {
+    let Parent {resume,results,..}=move suspended
+    match move resume {
+        .Review(note)=>{
+            let users=complete_list(note,move results) catch {e=>return .Failed(graphql.work_error(e))}
+            .V3(users)
+        },
+        .Author=>{
+            let row=results.pop() ?? return .Failed(graphql.FieldError {message:"Missing answer"})
+            match move row {
+                .Ok(user)=>.V4(user),
+                .Err(e)=>.Failed(graphql.work_error(e)),
+            }
+        },
+        .Featured=>.V5(results),
+        .Report=>.Failed(graphql.FieldError {message:"Unreachable report"}),
+    }
+}
+priv fn prepare_job(mut g:Group,s:Blog.RunState,job:graphql.Work,at:u64,mut out:Vec<Option<Blog.Answer>>,
+    mut parked:Vec<Parent>) needs {Blog,Audit} fails {dataloader.Interrupted} {
+    let op=graphql.work_key(s.plan,job) catch {e=>{out[at]=.Some(.Failed(e));return}}
+    if op==Blog.op_index("Post.reviewers") {
+        let note=start_list(s.store_Post[job.source])
+        let n=s.store_Post[job.source].reviewer_ids.len()
+        reserve(mut g,at,n) catch {e=>{abandon(note);fail e}}
+        let task=Parent {at,resume:.Review(note),ids:s.store_Post[job.source].reviewer_ids.clone()}
+        if n==0 {out[at]=.Some(resume_job(move task))}
+        else {parked.push(move task)}
+    } else if op==Blog.op_index("Post.featured") {
+        Audit.note("batch")
+        let parents=graphql.work_parents(s.plan,job,s.store_Post)
+        reserve(mut g,at,parents.len())?
+        parked.push(Parent {at,resume:.Featured,ids:[p.owner for p in parents]})
+    } else if op==Blog.op_index("Post.author") {
+        // A normal scalar resolver shares the source but does not charge
+        // another traversal item. The executor admitted it before the wave.
+        parked.push(Parent {at,resume:.Author,ids:[s.store_Post[job.source].owner]})
+    } else {out[at]=.Some(Blog.read_job(s,job))}
+}
+priv fn close_parents(mut parents:Vec<Parent>) needs {Audit} {
+    while !parents.is_empty() {
+        let item=parents.pop() ?? break
+        if move item.resume is .Review(note) {abandon(note)}
+    }
+}
+priv fn run_wave(mut g:Group,s:Blog.RunState,work:Vec<graphql.Work>,mut out:Vec<Option<Blog.Answer>>)
+    needs {Blog,Users,Audit} fails {dataloader.Interrupted} {
+    let base=0u64
+    while base<work.len() {
+        let n=std.num.min(g.width,work.len()-base)
+        let parents=Vec.with_capacity<Parent>(n)
+        defer close_parents(mut parents)
+        for i in base..base+n {
+            if std.tasks.scope_cancelled() {fail interrupted(i,.Cancelled)}
+            prepare_job(mut g,s,work[i],i,mut out,mut parents)?
+            if std.tasks.scope_cancelled() {fail interrupted(i,.Cancelled)}
+        }
+        children(mut g,mut parents)?
+        parents.reverse()
+        while !parents.is_empty() {
+            let i=parents[parents.len()-1].at
+            if std.tasks.scope_cancelled() {fail interrupted(i,.Cancelled)}
+            let state=parents.pop() ?? break
+            out[i]=.Some(resume_job(move state))
+            if std.tasks.scope_cancelled() {fail interrupted(i,.Cancelled)}
+        }
+        base+=n
+    }
+}
+priv fn execute(request:graphql.Request,limits:graphql.Limits) -> graphql.Response needs {Blog,Users,Audit} {
+    let api=Blog.compile(limits) ?? return graphql.Response.error(500,"Invalid schema","INTERNAL_SERVER_ERROR")
+    let frame=graphql.start(api.schema,request,api.limits,Blog.op_index)
+    // These are the only three grouping operations on this specialized query API.
+    let mask=(1u64<<Blog.op_index("Post.reviewers"))|(1u64<<Blog.op_index("Post.author"))|(1u64<<Blog.op_index("Post.featured"))
+    graphql.set_word(mut frame,0,mask)
+    if !graphql.uses_reads(frame,Blog.op_index) {return api.execute(request)}
+    let s=Blog.RunState {plan:graphql.prepare_work(move frame,limits,stride()),store_Post:[]}
+    let g=open_group(graphql.internal.read_limits(limits))
+    while graphql.next_tree(mut s.plan) {
+        loop {
+            let work=Blog.next_jobs(mut s)
+            if work.is_empty() {break}
+            let out:Vec<Option<Blog.Answer>>=[.None for _ in work]
+            g.items=graphql.take_budget(mut s.plan)
+            let stop=(try run_wave(mut g,s,work,mut out)).err()
+            graphql.return_budget(mut s.plan,g.items)
+            let halted=stop.is_some()
+            Blog.commit_jobs(mut s,move out,api.schema,move stop)
+            if halted {break}
+        }
+    }
+    graphql.finish_frame(s.plan.frame)
+}

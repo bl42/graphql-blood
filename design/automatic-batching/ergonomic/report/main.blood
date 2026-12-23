@@ -1,0 +1,25 @@
+namespace report
+
+pub fn reviewers(posts:Vec<Vec<domain.UserId>>,limits:dataloader.Limits)
+    -> Vec<Result<Vec<Option<domain.User>>,domain.UserError>>
+    needs {domain.Users} fails {dataloader.Stopped} {
+    dataloader.group(limits) {
+        dataloader.map(posts) {ids=>try directory.reviewers(ids)}
+    }?
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,fixture.Tenant("east"),data.Live,domain.Authorize} {
+        let first=[domain.UserId {value:id} for id in [2i32,7,2]]
+        let more=[domain.UserId {value:id} for id in [1i32,9,1]]
+        let rows=reviewers([first.clone(),more,[]],dataloader.Limits {max_keys:3,max_items:9}) ?? return 1
+        let t=fixture.Stats.result()
+        let queries=std.text.join(t.queries,"|")
+        std.sys.Stdio.write_out("posts=${rows.len()} checks=${t.checked} dispatches=$queries\n") ?? return 2
+        if rows!=[.Ok([.Some(domain.User {name:"east:2"}),.None,.Some(domain.User {name:"east:2"})]),.Err(.Missing),.Ok([])] {return 3}
+        if t.checked!=6 || queries!="2,1,9" {return 4}
+        let again=try directory.reviewers(first)
+        if rows[0]!=again || fixture.Stats.result().queries!=["2,1,9","2","2"] {return 5}
+        0
+    }
+}

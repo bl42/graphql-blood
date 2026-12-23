@@ -1,0 +1,15 @@
+==2961339== Memcheck, a memory error detector
+==2961339== Copyright (C) 2002-2026, and GNU GPL'd, by Julian Seward et al.
+==2961339== Using Valgrind-3.27.1 and LibVEX; rerun with -h for copyright info
+==2961339== Command: ./snap-ir/grouped
+==2961339== Parent PID: 2961329
+==2961339== 
+==2961339== 
+==2961339== HEAP SUMMARY:
+==2961339==     in use at exit: 0 bytes in 0 blocks
+==2961339==   total heap usage: 15 allocs, 15 frees, 1,360 bytes allocated
+==2961339== 
+==2961339== All heap blocks were freed -- no leaks are possible
+==2961339== 
+==2961339== For lists of detected and suppressed errors, rerun with: -s
+==2961339== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)

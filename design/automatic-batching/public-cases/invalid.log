@@ -1,0 +1,13 @@
+[check] rejected privacy_violation: priv struct literal (app.bypass) at app/invalid.blood:4:5 (expr 0)
+ --> app/invalid.blood:4:5
+  |
+4 |     web.Blog.Compiled {schema:schema.clone(),limits:graphql.Limits {}}
+[check] rejected sealed_field_write: limits (app.change_policy) at app/invalid.blood:7:5 (expr 2)
+ --> app/invalid.blood:7:5
+  |
+7 |     api.limits.max_items=100000
+[check] rejected sealed_field_write: schema (app.change_schema) at app/invalid.blood:10:5 (expr 1)
+  --> app/invalid.blood:10:5
+   |
+10 |     api.schema=move wrong
+error: 3 definition(s) refused

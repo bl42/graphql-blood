@@ -1,0 +1,30 @@
+namespace app
+
+test "a reusable program always validates against its own schema and policy" {
+    let app=web.Blog.compile(graphql.Limits {max_items:1,max_keys:0})?
+    provide {fixture.Tenant("one"),data.Live,domain.Authorize,web.Live} {
+        let wrong=app.execute(graphql.Request {query:"{shadow}"})
+        assert wrong.status==400 && wrong.body.contains("GRAPHQL_VALIDATION_FAILED")
+        let denied=app.execute(graphql.Request {query:"{a:posts{title} b:posts{title}}"})
+        assert denied.status==400 && denied.body.contains("OPERATION_LIMIT")
+        let names=app.execute(graphql.Request {query:r#"{__type(name:"Query"){fields{name}}}"#})
+        assert names.status==200 && names.body.contains("posts") && !names.body.contains("shadow")
+        let blocked=app.execute(graphql.Request {query:"{posts{author{name}}}"})
+        assert blocked.status==200 && blocked.body.contains("OPERATION_LIMIT")
+        assert fixture.Stats.result().checked==0
+    }
+}
+
+test "a compiled program resolves every operation through its current tenant" {
+    let app=web.Blog.compile(graphql.Limits {})?
+    let operation=graphql.Request {query:"{posts{author{name}}}"}
+    for name in ["one","two","one"] {
+        provide {fixture.Tenant(name),data.Live,domain.Authorize,web.Live} {
+            let reply=app.execute(operation)
+            assert reply.body.contains("\"name\":\"$name:1\"")
+            assert reply.body.contains("NOT_FOUND") && reply.body.contains("FORBIDDEN")
+            assert reply.body==web.Blog.execute(operation).body
+            assert fixture.Stats.result().checked==10
+        }
+    }
+}

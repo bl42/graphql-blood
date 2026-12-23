@@ -1,0 +1,23 @@
+namespace app
+
+test "reviewers preserve the input order, hide inaccessible people and expose no private keys" {
+    let api=web.Blog.compile(graphql.Limits {})?
+    for who in ["west","east"] {
+        provide {fixture.Tenant(who),data.Live,domain.Authorize,web.Live} {
+            let skipped=api.execute(graphql.Request {query:"{posts{title reviewers @skip(if:true){name}}}"})
+            assert skipped.status==200 && fixture.Stats.result().checked==0
+            let invalid=api.execute(graphql.Request {query:"{posts{reviewer_ids}}"})
+            assert invalid.status==400 && fixture.Stats.result().checked==0
+            let reply=api.execute(graphql.Request {query:"{posts{r:reviewers{name}}}"})
+            let doc=std.json.Value.parse(reply.body)?
+            assert reply.status==200 && doc.get_view("errors").is_none()
+            let rows=doc.get("data")?.get("posts")?
+            assert rows.len()==5 && rows.at(4)?.get("r")?.len()==0
+            assert rows.at(0)?.get("r")?.encode()=="[{\"name\":\"$who:2\"},null,{\"name\":\"$who:2\"}]"
+            assert rows.at(1)?.get("r")?.encode()=="[{\"name\":\"$who:1\"}]"
+            assert rows.at(2)?==rows.at(0)? && rows.at(3)?==rows.at(4)?
+            let stats=fixture.Stats.result()
+            assert stats.checked==7 && !std.text.join(stats.queries,"|").contains("7")
+        }
+    }
+}

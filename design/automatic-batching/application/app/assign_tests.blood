@@ -1,0 +1,37 @@
+namespace app
+
+test "assigning reviewers applies the same visibility rule before writing and then reads fresh values" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize,web.Assign} {
+        let r=web.Changes.execute(graphql.Request {query:"mutation {choose:assign(ids:[2,7,2,1])}"})
+        assert r.status==200 && r.body==r#"{"data":{"choose":"east:2,east:2,east:1 -> saved:2"}}"#
+        let t=fixture.Stats.result()
+        assert t.writes==1 && t.checked==5 && !std.text.join(t.queries,",").contains("7")
+    }
+}
+test "a missing reviewer prevents a write" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize,web.Assign} {
+        let r=web.Changes.execute(graphql.Request {query:"mutation {choose:assign(ids:[1,9,2])}"})
+        assert r.body.contains("NOT_FOUND") && r.body.contains(r#""path":["choose"]"#)
+        let t=fixture.Stats.result()
+        assert t.writes==0 && t.checked==3
+    }
+}
+test "a mutation may validate two hundred independent IDs before its first write" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize,web.Assign} {
+        let ids=std.text.join(["$i" for i in 100u64..300],",")
+        let r=web.Changes.execute(graphql.Request {query:"mutation {choose:assign(ids:[$ids])}"})
+        assert r.status==200 && r.body.contains("east:100,east:101") && r.body.contains("east:299 -> saved:100")
+        let t=fixture.Stats.result()
+        assert t.writes==1 && t.checked==201
+    }
+}
+test "an assignment needs at least one visible reviewer" {
+    for ids in ["[]","[7,7]"] {
+        provide {fixture.Tenant("east"),data.Live,domain.Authorize,web.Assign} {
+            let r=web.Changes.execute(graphql.Request {query:"mutation{choose:assign(ids:$ids)}"})
+            assert r.status==200 && r.body.contains("FORBIDDEN")
+            let t=fixture.Stats.result()
+            assert t.writes==0 && t.queries.is_empty() && t.checked==(if ids=="[]" {0u64} else {2u64})
+        }
+    }
+}

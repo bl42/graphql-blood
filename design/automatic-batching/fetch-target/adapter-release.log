@@ -1,0 +1,12 @@
+cc-stage kept $BUILD/record-stop/.k2-cohort.blood-tmp-3245077-12151861408959089004/tmp-3245077-467280469944386077
+cc-stage kept $BUILD/record-stop/.k2-cohort.blood-tmp-3245077-10086351651721330949/tmp-3245077-11735136417538488173
+query-v2 test scope=workspace release=true
+people.two independent reads with one forwarded callback still spend two credits (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in people:people.two independent reads with one forwarded callback still spend two credits#80987c59f775 (people/identity_tests.blood:25)
+
+  rerun: blood test 'people.two independent reads with one forwarded callback still spend two credits' --engine native --release
+people.two methods passing the current directory to one helper share one credit (depth 0, Direct) release
+  fail cases=1: blood failure: test people.two methods passing the current directory to one helper share one credit returned error unknown (tag 1), propagated by '?' or 'fail'
+
+  rerun: blood test 'people.two methods passing the current directory to one helper share one credit' --engine native --release
+listed=0 picked=7 executed=7 passed=5 failed=2 skipped=0 refused=0

@@ -1,0 +1,6 @@
+query-v2 test scope=workspace guard=on
+people.two independent directories with the same provider and fetch must both spend a key (depth 0, Direct) guarded
+  fail cases=1: blood failure: assert failed in people:people.two independent directories with the same provider and fetch must both spend a key#add3b18fb736 (people/sources_tests.blood:12)
+
+  rerun: blood test 'people.two independent directories with the same provider and fetch must both spend a key' --engine native --guard
+listed=0 picked=6 executed=6 passed=5 failed=1 skipped=0 refused=0

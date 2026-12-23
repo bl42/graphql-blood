@@ -1,0 +1,43 @@
+namespace forum
+
+test "a skipped author never reaches the user repository" {
+    provide {Sample, Users.Live, Users.Policy, Blog.Live} {
+        let api = Blog.compile(graphql.Limits { max_items: 1, max_keys: 0 })?
+        let reply = api.execute(graphql.Request {
+            query: "{ posts { title author @skip(if: true) { name } } }"
+        })
+        assert reply.status == 200
+        let doc = std.json.Value.parse(reply.body)?
+        assert doc.get("data")?.get("posts")?.len() == 5
+        assert !reply.body.contains("errors") && !reply.body.contains("author")
+        assert Counts.checks() == 0 && Counts.reads().is_empty()
+    }
+}
+
+test "each alias preserves its policy or lookup failure and the same feed positions" {
+    provide {Sample, Users.Live, Users.Policy, Blog.Live} {
+        let response = feed()?
+        assert response.status == 200
+        let doc = std.json.Value.parse(response.body)?
+        let posts = doc.get("data")?.get("feed")?
+        assert posts.len() == 5
+        assert posts.at(0)?.encode() == r#"{"by":{"name":"east:1"},"again":{"name":"east:1"}}"#
+        assert posts.at(1)?.encode() == r#"{"by":{"name":"east:2"},"again":{"name":"east:2"}}"#
+        assert posts.at(2)? == posts.at(0)?
+        assert posts.at(3)?.encode() == "null" && posts.at(4)?.encode() == "null"
+        let errors = doc.get("errors")?
+        assert errors.len() == 4
+        let actual: Vec<str> = []
+        for i in 0..errors.len() {
+            let error = errors.at(i)?
+            let path = error.get("path")?.encode()
+            let code = error.get("extensions")?.get("code")?.encode()
+            actual.push("$path:$code")
+        }
+        for alias in ["by", "again"] {
+            assert actual.contains("[\"feed\",3,\"$alias\"]:\"FORBIDDEN\"")
+            assert actual.contains("[\"feed\",4,\"$alias\"]:\"NOT_FOUND\"")
+        }
+        assert Counts.checks() == 10 && !std.text.join(Counts.reads(), ",").contains("7")
+    }
+}

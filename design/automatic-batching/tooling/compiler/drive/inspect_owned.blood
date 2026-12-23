@@ -1,0 +1,133 @@
+namespace blood.drive
+
+// The only fixture the typed emitter knows is a linear pair of reads
+// separated by one aggregate. This entry point can never authorize the LLVM
+// experiment. Derive a layout from the checked CFG, and demand matching
+// occupancy, type and liveness from *every* linked specialization.
+@derive(Eq)
+priv struct PairFact {local:str,ty:str}
+priv struct FrameExperiment {
+    active:bool
+    fact:Option<PairFact>=.None
+    proved:u64=0
+    api:str=""
+    application:str=""
+}
+
+priv fn capture_frame_inputs(mut frames:FrameExperiment,delta:blood.ingest.IngestDelta) fails {NotFound} {
+    for op in delta.ops {
+        let .Upsert {unit}=op else {continue}
+        if unit.path=="cli/main.blood" {frames.api=unit.text.clone()}
+        if unit.path=="cli/cancel.blood" {frames.application=unit.text.clone()}
+    }
+    if frames.api.is_empty() || frames.application.is_empty() {fail NotFound {}}
+}
+
+// Map the defining expression of the owned BIR slot back to a unique
+// checked local. Do not guess the element type from the number of literals.
+priv fn named_fill(g:blood.cfg.Cfg,expr:u32) -> blood.cfg.CfgLocal fails {NotFound} {
+    let local:Option<blood.cfg.CfgLocal>=.None
+    for ins in g.ops.rows {
+        let .Fill {dst,src}=ins else {continue}
+        let place=g.place(dst)
+        let .Local {local:idx}=place.root else {continue}
+        if !place.steps.is_empty() {continue}
+        let row=g.locals.rows[blood.Ordinal.index(idx)]
+        if row.pres_local.is_none() {continue}
+        for j in 0..g.ops.rows.len() {
+            if g.ops.rows[j].defined_temp()!=.Some(src) || g.op_span(blood.Ordinal.of(j))!=.Some(expr) {continue}
+            if local.is_some() {fail NotFound {}}
+            local=.Some(row)
+        }
+    }
+    local ?? fail NotFound {}
+}
+priv fn owned_type(mut cs:blood.query.QuerySession,id:blood_core.DefId,owner:u32,u:compiler.UnitInput,expr:u32) -> PairFact
+    needs {std.sys.Fs,std.sys.Stdio} fails {NotFound,blood.query.QueryFault,std.sys.IoError} {
+    let .Some(raw)=cs.output(blood.query.member_product(id,.Access),.CheckedUnit)? else {fail NotFound {}}
+    let unit=blood_core.unpacked<blood.query.AccessUnit>(raw) ?? fail NotFound {}
+    let (g,slots)=match move unit {
+        .Solved(m)=>match move m.kind {
+            .Template {cfg,slot_lineages} | .Concrete {cfg,slot_lineages,..} | .Deferred {cfg,slot_lineages}=>(cfg,slot_lineages),
+            _=>fail NotFound {},
+        },
+        .Value(v)=>(v.cfg,v.slot_lineages),
+    }
+    let .Some(m)=cs.member_at(id)? else {fail NotFound {}}
+    let row=named_fill(g,expr) ?? {
+        std.sys.Stdio.write_out("refused: ambiguous retained local for expr $expr (${g.locals.rows.len()} CFG locals)\n")?
+        fail NotFound {}
+    }
+    let name=row.pres_local ?? fail NotFound {}
+    let local=m.sidecar.locals.get_cloned(name.to_u64()) ?? fail NotFound {}
+    let target=u.types[u.function.slots[owner.to_u64()].ty.to_u64()]
+    let ty=match g.type_node(row.ty) {
+        .Some(.Array {elem,len})=>{
+            if !(g.type_node(elem) is .Some(.Str)) {fail NotFound {}}
+            let .Array {len:actual,elem:element}=target else {fail NotFound {}}
+            if actual!=len || !(u.types[element.to_u64()] is .Str) {fail NotFound {}}
+            if len!=2 {
+                std.sys.Stdio.write_out("refused: $local is [str;$len]; the two-read fixture only supports [str;2] and Vec<str>\n")?
+                fail NotFound {}
+            }
+            "[str;$len]"
+        },
+        .Some(.Named {slot,args})=>{
+            if slot.forwarded || slot.slots.len()!=1 || args.len()!=1 || !(g.type_node(args[0]) is .Some(.Str)) {fail NotFound {}}
+            let .Some(lin)=slots[slot.slots[0].to_u64()] else {fail NotFound {}}
+            let .Some(vec)=cs.member_at(blood.query.as_id(lin))? else {fail NotFound {}}
+            if !(vec.trust is .Std) || caption(vec.name)!="std:std.Vec" {fail NotFound {}}
+            let .Struct {def}=target else {fail NotFound {}}
+            let field=for item in u.structs {
+                if item.def==def && item.fields.len()==1 && !item.linear {break item.fields[0].ty}
+            } else {fail NotFound {}}
+            let .Buf {elem}=u.types[field.to_u64()] else {fail NotFound {}}
+            if !(u.types[elem.to_u64()] is .Str) {fail NotFound {}}
+            "Vec<str>"
+        },
+        _=>fail NotFound {},
+    }
+    PairFact {local,ty}
+}
+priv fn prove_pair(mut cs:blood.query.QuerySession,mut frames:FrameExperiment,id:blood_core.DefId,u:compiler.UnitInput,names:Map<str,str>,mut body:BodyInfo)
+    needs {std.sys.Fs,std.sys.Stdio} fails {NotFound,blood.query.QueryFault,std.sys.IoError} {
+    let f=u.function
+    if f.uses_arena || f.counted.is_none() || !body.unclosed.is_empty() {fail NotFound {}}
+    let cuts=Vec.new<u64>()
+    for i in 0..body.calls.len() {
+        let label=names.get_cloned(body.calls[i].target) ?? fail NotFound {}
+        if label.starts_with("cli:cli.Users.Policy#") {cuts.push(i)}
+    }
+    if cuts.len()!=2 || body.calls[cuts[0]].target!=body.calls[cuts[1]].target {fail NotFound {}}
+    if !body.calls[cuts[0]].cut.obligations.is_empty() || !body.calls[cuts[0]].cut.hazards.is_empty() {fail NotFound {}}
+    let i=cuts[1]
+    let cut=body.calls[i].cut
+    if cut.obligations.len()!=1 || !cut.obligations[0].used || !cut.hazards.is_empty() {fail NotFound {}}
+    let owner=cut.obligations[0].slot
+    if cut.note!=" s$owner:owned" || !(f.slots[owner.to_u64()].kind is .Local) || f.slots[owner.to_u64()].guarded {fail NotFound {}}
+    let origin=body.calls[i].origin ?? fail NotFound {}
+    let init:Option<(u32,u32,u64)>=.None
+    let hit=false
+    for block in f.blocks {
+        for j in 0..block.insts.len() {
+            let ins=block.insts[j]
+            if ins.op is .StorePlace {place,..} && place.root==owner {
+                if init.is_some() || !place.projections.is_empty() {fail NotFound {}}
+                init=.Some((ins.origin ?? fail NotFound {},block.id,j))
+            } else if ins.op is .Call {callee,..} && ins.origin==.Some(origin) && audit_sym(u,callee)==body.calls[i].target {
+                let .Some((_,begin,at))=init else {fail NotFound {}}
+                if hit || block.id!=begin || at>=j {fail NotFound {}}
+                hit=true
+            }
+        }
+    }
+    let .Some((expr,_,_))=init else {fail NotFound {}}
+    if !hit {fail NotFound {}}
+    std.sys.Stdio.write_out("verified ${body.label} second=${body.calls[i].loc} owner=s$owner initialized=true live=true definition=$expr\n")?
+    let fact=owned_type(mut cs,id,owner,u,expr)?
+    if frames.fact is .Some(previous) && previous!=fact {fail NotFound {}}
+    std.sys.Stdio.write_out("checked local=${fact.local} type=${fact.ty}\n")?
+    frames.fact=.Some(fact)
+    frames.proved+=1
+    body.calls[i].cut.obligations.clear()
+}

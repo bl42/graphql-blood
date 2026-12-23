@@ -1,0 +1,1 @@
+manual status=200 calls=2 {"data":{"a":{"name":"user:1"},"b":{"name":"user:1"}}}

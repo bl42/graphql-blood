@@ -1,0 +1,160 @@
+namespace refuse
+
+@derive(Copy)
+pub enum Problem { BadRows }
+pub struct Input {pub name:str,pub n:u64}
+priv fn find(ids:Vec<u64>,tenant:u64) -> Vec<(u64,Result<u64,Problem>)> {
+    [(id,Result<u64,Problem>.Ok(id+tenant)) for id in ids]
+}
+priv fn value(result:Result<u64,dataloader.Failure<Problem,()>>) -> u64 { match result { .Ok(n)=>n,.Err(_)=>0 } }
+priv fn fetch(id:u64) -> u64 {
+    value(dataloader.load(id) { ids=>.Ok(find(ids,10)) })
+}
+priv fn lookup(row:Input) -> u64 {fetch(row.n)}
+priv fn baseline(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) {row=>lookup(row)} ?? return 0
+    result[0]
+}
+priv fn capture(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) { row=>
+        let tenant=row.n+5
+        value(dataloader.load(row.n) { ids=>.Ok(find(ids,tenant)) })
+    } ?? return 0
+    result[0]
+}
+priv fn mutation(rows:Vec<Input>) -> u64 {
+    let i=1u64
+    let result=dataloader.map(rows) { row=>
+        i+=1
+        let r=lookup(row)
+        i+=1
+        r+i
+    } ?? return 0
+    result[0]
+}
+priv fn loan(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) { row=>
+        let local=row.name.clone()
+        let prefix=local[0..2]
+        let r=lookup(row)
+        r+prefix.byte(1).to_u64()
+    } ?? return 0
+    result[0]
+}
+priv fn finish(mut x:u64) { x+=1 }
+priv fn cleanup(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) { row=>
+        let x=row.n
+        defer finish(mut x)
+        lookup(row)+x
+    } ?? return 0
+    result[0]
+}
+priv fn owned(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) { row=>
+        let resource=std.sync.Shared.new_mutex<u64>(row.n)
+        let r=lookup(row)
+        std.sync.Shared.release_mutex(move resource)
+        r
+    } ?? return 0
+    result[0]
+}
+priv fn hold(row:Input) -> u64 {
+    let mutex=std.sync.Mutex.new<u64>(1)
+    let y=mutex.with {mut x=>x+=1;lookup(row)+x}
+    let _=std.sync.Mutex.into_inner(move mutex)
+    y
+}
+priv fn locked(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) { row=>hold(row) } ?? return 0
+    result[0]
+}
+priv fn critical(row:Input,mu:std.sync.Mutex<u64>) -> u64 {
+    mu.with {mut x=>x+=1;lookup(row)+x}
+}
+priv fn shared(rows:Vec<Input>) -> u64 {
+    let mu=std.sync.Mutex.new<u64>(10)
+    let result=try dataloader.map(rows) {row=>critical(row,mu)}
+    let _=std.sync.Mutex.into_inner(move mu)
+    match result { .Ok(items)=>items[0],.Err(_)=>0 }
+}
+priv fn capture_borrowed(tenant:str,id:u64) -> u64 {
+    value(dataloader.load(id) { ids=>.Ok(find(ids,tenant.len())) })
+}
+priv fn borrowed(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) {row=>capture_borrowed(row.name,row.n)} ?? return 0
+    result[0]
+}
+priv fn resolved(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) {row=>
+        let extra={
+            let local=row.name.clone()
+            let prefix=local[0..2]
+            prefix.byte(1).to_u64()
+        }
+        lookup(row)+extra
+    } ?? return 0
+    result[0]
+}
+priv fn independent_lock(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) { row=>
+        let count={
+            let mutex=std.sync.Mutex.new<u64>(1)
+            let y=mutex.with {mut x=>x+=1;x}
+            let _=std.sync.Mutex.into_inner(move mutex)
+            y
+        }
+        count+lookup(row)
+    } ?? return 0
+    result[0]
+}
+priv fn nested(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) {row=>
+        let ids:Vec<u64>=[row.n]
+        let found=dataloader.map(ids) {id=>fetch(id)} ?? return 0u64
+        found[0]
+    } ?? return 0
+    result[0]
+}
+priv fn inner(ids:Vec<u64>) -> Vec<(u64,Result<u64,Problem>)> {
+    find(ids,fetch(ids[0]))
+}
+priv fn reentrant(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) {row=>
+        value(dataloader.load(row.n) { ids=>.Ok(inner(ids)) })
+    } ?? return 0
+    result[0]
+}
+priv fn hidden(row:Input,read:|Input| -> u64) -> u64 {read(row)}
+priv fn indirect(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) {row=>hidden(row,lookup)} ?? return 0
+    result[0]
+}
+pub service Tenant {fn get(id:u64) -> u64}
+pub layer Tenant.Live(tenant:u64): Tenant {
+    fn get(id:u64) -> u64 {
+        value(dataloader.load(id) { ids=>.Ok(find(ids,tenant)) })
+    }
+}
+priv fn dynamic(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) {row=>
+        provide {Tenant.Live(row.n)} {Tenant.get(row.n)}
+    } ?? return 0
+    result[0]
+}
+priv fn arena(rows:Vec<Input>) -> u64 {
+    let result=dataloader.map(rows) { row=>
+        provide {std.mem.Arena} {
+            let arr=std.slice.new<u64>(1,11)
+            let r=lookup(row)
+            r+arr[0]
+        }
+    } ?? return 0
+    result[0]
+}
+pub fn main() -> u8 {
+    let rows:Vec<Input>=[Input {n:1,name:"hello there"}]
+    let total=baseline(rows)+capture(rows)+mutation(rows)+loan(rows)+cleanup(rows)+owned(rows)+locked(rows)+independent_lock(rows)+
+        nested(rows)+reentrant(rows)+indirect(rows)+dynamic(rows)+arena(rows)+shared(rows)+borrowed(rows)+resolved(rows)
+    if total>0 {0} else {1}
+}

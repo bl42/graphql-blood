@@ -1,0 +1,4 @@
+Package {
+    name:"web"
+    deps:[Dep {name:"domain"},Dep {name:"graphql",caps:[.Clock,.Fs,.Net,.Process,.Random,.Scheduler]}]
+}

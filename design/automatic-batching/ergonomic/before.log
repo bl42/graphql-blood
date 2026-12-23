@@ -1,0 +1,11 @@
+query-v2 test scope=workspace release=true
+app.reviewers preserve the input order, hide inaccessible people and expose no private keys (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in app:app.reviewers preserve the input order, hide inaccessible people and expose no private keys#521fad10cafe (app/review_tests.blood:8)
+400 != 200
+
+  rerun: blood test 'app.reviewers preserve the input order, hide inaccessible people and expose no private keys' --engine native --release
+report.a report keeps per-post problems distinct from a group stop (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in report:report.a report keeps per-post problems distinct from a group stop#1f8ba6db5dee (report/behavior_tests.blood:9)
+
+  rerun: blood test 'report.a report keeps per-post problems distinct from a group stop' --engine native --release
+listed=0 picked=7 executed=7 passed=5 failed=2 skipped=0 refused=0

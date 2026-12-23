@@ -1,0 +1,17 @@
+namespace web
+
+@derive(graphql.Api)
+pub service Changes {
+    @graphql.query
+    fn ready() -> bool
+    @graphql.mutation
+    fn assign(ids:Vec<i32>) -> str fails {LookupError}
+}
+
+pub layer Assign:Changes needs {domain.Users,domain.Assignments} {
+    fn ready() -> bool {true}
+    fn assign(ids:Vec<i32>) -> str fails {LookupError} {
+        let keys=[domain.UserId {value:id} for id in ids]
+        directory.assign(keys) catch {reason=>fail LookupError {reason}}
+    }
+}

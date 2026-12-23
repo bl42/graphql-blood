@@ -1,0 +1,12 @@
+namespace report
+
+test "an omitted report window starts the normal command and an explicit zero leaves its work untouched" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize} {
+        let ids:Vec<Vec<domain.UserId>>=[[domain.UserId {value:1}]]
+        let rows=reviewers(ids,dataloader.Limits {max_items:.Some(2)})?
+        assert rows==[.Ok([.Some(domain.User {name:"east:1"})])]
+        let refused=try reviewers(ids,dataloader.Limits {window:.Some(0)})
+        assert refused==.Err(.Limit(.Window))
+        assert fixture.Stats.result().checked==1
+    }
+}

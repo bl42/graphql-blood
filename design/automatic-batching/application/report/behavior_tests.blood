@@ -1,0 +1,22 @@
+namespace report
+
+test "a report keeps per-post problems distinct from a group stop" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize} {
+        let one=domain.UserId {value:1}
+        let hidden=domain.UserId {value:7}
+        let missing=domain.UserId {value:9}
+        let rows=reviewers([[one,hidden,one],[missing],[]],dataloader.Limits {})?
+        assert rows==[.Ok([.Some(domain.User {name:"east:1"}),.None,.Some(domain.User {name:"east:1"})]),.Err(.Missing),.Ok([])]
+        assert fixture.Stats.result().checked==4
+    }
+}
+
+test "a refused report spends no authorization or read work" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize} {
+        let one=domain.UserId {value:1}
+        let result=try reviewers([[one]],dataloader.Limits {window:.Some(0)})
+        assert result==.Err(.Limit(.Window))
+        let stats=fixture.Stats.result()
+        assert stats.checked==0 && stats.queries.is_empty()
+    }
+}

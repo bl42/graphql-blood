@@ -1,0 +1,48 @@
+namespace cli
+
+pub layer Database.Cancel(token:std.tasks.CancelToken):Database needs {Audit,std.tasks.Tasks} {
+    fn get(ids:Vec<u64>) -> Vec<(u64,Result<User,UserError>)> {
+        Audit.sent(ids.len())
+        if ids[0]>=100 {token.cancel()}
+        [(id,Result<User,UserError>.Ok(name(id))) for id in ids]
+    }
+}
+priv fn pair(id:u64) -> str needs {Users} fails {UserError} {
+    let user=Users.by_id(id)?
+    let note="account number $id has a heap backed attribute"
+    let receipt=[user.name.clone(),note,"extra retained heap-backed attribute $id"]
+    let partner=Users.by_id(id+100)?
+    "${receipt[0]}:${receipt[1]}:${receipt[2]}:${partner.name}"
+}
+priv fn summarise(ids:Vec<u64>,limit:u64) -> Vec<Result<str,UserError>> needs {Users} fails {dataloader.Stopped} {
+    dataloader.map(ids,dataloader.Limits {max_keys:limit}) {id=>try pair(id)}?
+}
+priv fn probe(which:u64) -> u8 needs {Users,Audit,std.sys.Stdio} {
+    let outcome=try summarise([1,2,3,4],if which==1 {6u64} else {8u64})
+    let t=Audit.totals()
+    let result=match outcome {.Ok(_)=>"values",.Err(.Cancelled)=>"cancel",.Err(.Limit(_))=>"limit"}
+    std.sys.Stdio.write_out("case=$which outcome=$result checks=${t.checks} done=${t.after} calls=${t.calls}\n") ?? return 20
+    if which==0 {
+        let .Ok(items)=outcome else {return 21}
+        if items.len()!=4 || t.calls!=2 || t.after!=8 {return 22}
+        for i in 0..4 {
+            let n=i+1
+            if items[i]!=.Ok("${name(n).name}:account number $n has a heap backed attribute:${name(n+100).name}") {return 23}
+        }
+    } else if which==1 {
+        if outcome!=.Err(.Limit(.Keys)) || t.calls!=1 || t.checks!=7 || t.after!=3 {return 24}
+    } else if outcome!=.Err(.Cancelled) || t.calls!=2 || t.after!=4 {return 25}
+    0
+}
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.sys.SystemEnv,std.tasks.PoolTasks} {
+        let mode=std.sys.Env.arg(0) ?? "ok"
+        if mode=="cancel" {
+            return scope {
+                let token=std.tasks.scope_token()
+                provide {Audit.Here,Database.Cancel(token),Users.Live,Users.Policy} {probe(2)}
+            }
+        }
+        provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {probe(if mode=="limit" {1} else {0})}
+    }
+}

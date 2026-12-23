@@ -1,0 +1,21 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=4 incoming=4 closed-inputs=true
+verified=556 leaves=0 linked=556 detailed=12
+binding fn_9cc9a1311526900c0fe34cd07675d561 fn_2c426e22c53e7cfd3f2abddbe8f4d73a fn_d284952862272271da50904f34f2cb8d 2,3 0,1
+binding fn_9cc9a1311526900c0fe34cd07675d561 fn_2c426e22c53e7cfd3f2abddbe8f4d73a fn_d284952862272271da50904f34f2cb8d 2,3 0,1
+binding fn_9cc9a1311526900c0fe34cd07675d561 fn_2c426e22c53e7cfd3f2abddbe8f4d73a fn_d284952862272271da50904f34f2cb8d 2,3 0,1
+screened people:people.names#9cc9a131 sources=2 cuts=6
+    people/main.blood:30:19 (people:people.names#2c426e22) live: s0:owned s1:owned s2:scope
+    people/main.blood:15:28 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:16:9 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:31:68 (people:people.names#2c426e22) live: s3:owned
+    people/main.blood:25:49 (people:people.alias#11a400f6) live:
+    people/main.blood:31:28 (people:people.names#2c426e22) live: s3:owned
+binding fn_439df250ed26068b710c933f64207f45 fn_c2d5afad9a5b90f6b1c1dbe4463560bd fn_d284952862272271da50904f34f2cb8d 2 0
+screened people:people.compare#439df250 sources=3 cuts=5
+    people/main.blood:38:37 (people:people.compare#c2d5afad) live: r2:owned
+    people/main.blood:19:9 (people:people.Directory.Live#73c77b03) live:
+    people/main.blood:38:9 (people:people.compare#c2d5afad) live: s0:owned s1:scope
+    people/main.blood:15:28 (people:people.Directory.Live#a81cf2cd) live:
+    people/main.blood:16:9 (people:people.Directory.Live#a81cf2cd) live:
+groups=2 refused=0

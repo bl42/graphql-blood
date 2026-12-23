@@ -1,0 +1,112 @@
+namespace blood.drive
+
+// Separate inspection utility. Records the reviewed definitions for the
+// experiment once, on the trusted checkout. Production requires a sealed
+// compiler contract, independent of any application-written declaration.
+priv fn cert_id(n:blood_core.DefName) -> str { "${n.pkg.len()}:${n.pkg}${n.ns.len()}:${n.ns}${n.label.len()}:${n.label}" }
+priv fn inventory_digest(mut inventory:Vec<str>) -> str {
+    inventory.sort()
+    let bytes=std.bytes.Bytes.new()
+    for row in inventory {
+        bytes.push_u64_le(row.len())
+        bytes.push_str(row)
+    }
+    blood.digest("laboratory.read.abi.v1",bytes.view_of()).hex()
+}
+priv fn fingerprint(m:blood.query.MemberInput,names:Vec<str>) -> str {
+    let bytes=std.bytes.Bytes.new()
+    let encoded=blood.ingest.slot_form_encode(m.form)
+    bytes.push_u64_le(encoded.len())
+    bytes.push_bytes(encoded.view_of())
+    bytes.push_byte(blood.realm_byte(m.trust))
+    bytes.push_byte(if m.visibility is .Public {1u8} else {0u8})
+    bytes.push_u64_le(names.len())
+    for name in names {
+        bytes.push_u64_le(name.len())
+        bytes.push_str(name)
+    }
+    blood.digest("laboratory.verified.member.v1",bytes.view_of()).hex()
+}
+priv fn cert_line(mut pin:blood.query.PinnedCheckout,row:blood_core.DefEntry) -> str needs {std.sys.Fs} fails {NotFound} {
+    let .Some(m)=pin.member(row.id) else {fail NotFound {}}
+    let deps:Vec<str>=[]
+    for arg in m.targets {
+        let name=match arg {
+            .Follow {lineage}=>{
+                let .Some(n)=pin.name(blood.query.as_id(lineage)) else {fail NotFound {}}
+                cert_id(n)
+            },
+            .Pinned {def}=>"pin:${def.hex()}",
+        }
+        deps.push(name)
+    }
+    "${cert_id(row.name)} ${fingerprint(m,deps)}"
+}
+pub fn reviewed_main() -> u8 {
+    provide {std.sys.SystemFs,std.sys.SystemStdio} {
+        let owner=blood.store_v2.recover_tip(".blood/store-main/k2") ?? return 3
+        let pin=blood.query.PinnedCheckout.open(move owner) ?? return 4
+        let rows=pin.entries() ?? return 5
+        let inventory:Vec<str>=[]
+        for row in rows {
+            if row.name.pkg!="dataloader" {continue}
+            let line=cert_line(mut pin,row) ?? return 6
+            inventory.push(line)
+        }
+        if !pin.verify() || inventory.is_empty() {return 7}
+        let digest=inventory_digest(mut inventory)
+        std.sys.Stdio.write_out("inventory=${inventory.len()} digest=$digest\n${std.text.join(inventory,"\n")}\n") ?? return 8
+        0
+    }
+}
+
+// Acceptance uses the query's actual evaluated pin. The candidate does not
+// choose an inventory file. Only rediscover ids after validating all bodies,
+// names, visibility, realms and resolved dependencies against a fixed ABI.
+priv const REVIEWED_READ_ABI:str="5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4"
+// Separate, reviewed laboratory driver: queue records the first waiting lane
+// for this dispatch, and dispatch returns that lane if it observes a stop.
+priv const REVIEWED_WAITER_ABI:str="6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1"
+priv fn verified_primitives(mut cs:blood.query.QuerySession,catalog:Vec<blood_core.DefEntry>) -> Map<blood_core.DefId,str>
+    needs {std.sys.Fs,std.sys.Stdio} fails {blood.query.QueryFault,NotFound,std.sys.IoError} {
+    let inventory:Vec<str>=[]
+    let ids=Map.new<blood_core.DefId,str>()
+    let names=Map.new<blood_core.DefName,blood_core.DefId>()
+    for row in catalog {
+        if row.name.pkg!="dataloader" {continue}
+        if names.contains(row.name) {fail NotFound {}}
+        names.insert(row.name.clone(),row.id)
+    }
+    for n in names.keys_view() {
+        let id=names.get_cloned(n) ?? fail NotFound {}
+        let .Some(m)=cs.member_at(id)? else {fail NotFound {}}
+        if m.name!=n {fail NotFound {}}
+        let deps:Vec<str>=[]
+        for arg in m.targets {
+            let ref=match arg {
+                .Follow {lineage}=>{
+                    let dep=blood.query.as_id(lineage)
+                    let name=cs.binding(dep) ?? fail NotFound {}
+                    if name.pkg=="dataloader" {
+                        if names.get_cloned(name)!=.Some(dep) {fail NotFound {}}
+                    } else {
+                        let .Some(target)=cs.member_at(dep)? else {fail NotFound {}}
+                        if !(target.trust is .Std) {fail NotFound {}}
+                    }
+                    cert_id(name)
+                },
+                .Pinned {def}=>"pin:${def.hex()}",
+            }
+            deps.push(ref)
+        }
+        inventory.push("${cert_id(n)} ${fingerprint(m,deps)}")
+        if n.ns=="dataloader" && (n.label=="load" || n.label=="map" || n.label=="waves") {ids.insert(id,n.label.clone())}
+    }
+    let checksum=inventory_digest(mut inventory)
+    if (checksum!=REVIEWED_READ_ABI && checksum!=REVIEWED_WAITER_ABI) || ids.len()!=3 {
+        std.sys.Stdio.write_out("refused: unverified DataLoader implementation; restore the reviewed compiler/package pair before grouping reads (inventory=$checksum)\n")?
+        fail NotFound {}
+    }
+    std.sys.Stdio.write_out("reviewed inventory=${inventory.len()} ids=${ids.len()} digest=$checksum\n")?
+    ids
+}

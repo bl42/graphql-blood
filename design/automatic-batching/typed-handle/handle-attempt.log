@@ -1,0 +1,4 @@
+[load] rejected unbound_name: graphql.internal.Runner (app/mismatch_tests.blood) at app/mismatch_tests.blood:7:19
+ --> app/mismatch_tests.blood:7:19
+  |
+7 |         let reply=graphql.internal.Runner.run(schema,op,graphql.Limits {})

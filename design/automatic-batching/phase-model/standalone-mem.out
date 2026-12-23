@@ -1,0 +1,2 @@
+no hints -> v1:1; calls=1 checks=3 writes=1
+unavailable; calls=1,2 checks=4 writes=0

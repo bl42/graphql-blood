@@ -1,0 +1,81 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=7 incoming=7 closed-inputs=true
+verified=1336 leaves=0 linked=1336 detailed=50
+screened refuse:refuse.baseline#cce275dd sources=1 cuts=3
+    refuse/cases.blood:15:43 (refuse:refuse.baseline#6fceff8a) live:
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+refused refuse:refuse.capture#72052448 sources=1 cuts=1
+    refuse/cases.blood:21:15 (refuse:refuse.capture#71592da8) live: s1:owned
+  ! refuse/cases.blood:21:15 (refuse:refuse.capture#71592da8): item/local source capture; include varying data in the key
+refused refuse:refuse.mutation#b8d8fb99 sources=1 cuts=3
+    refuse/cases.blood:29:15 (refuse:refuse.mutation#fefbd908) live: s1:exclusive
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+  ! exclusive or unproven group capture
+  ! refuse/cases.blood:29:15 (refuse:refuse.mutation#fefbd908): exclusive s1 lives across this read
+refused refuse:refuse.loan#5f6738a0 sources=1 cuts=3
+    refuse/cases.blood:39:15 (refuse:refuse.loan#94d512b5) live: s1:owned s2:loan
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+  ! refuse/cases.blood:39:15 (refuse:refuse.loan#94d512b5): loan s2 lives across this read
+  ! refuse/cases.blood:39:15 (refuse:refuse.loan#94d512b5): initialized owner s1 requires a typed cancellation drop
+refused refuse:refuse.cleanup#e1c2fb96 sources=1 cuts=3
+    refuse/cases.blood:49:9 (refuse:refuse.cleanup#a3b7c092) live: s1:owned
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+  ! refuse/cases.blood:49:9 (refuse:refuse.cleanup#a3b7c092): deferred cleanup
+refused refuse:refuse.owned#cc91c921 sources=1 cuts=3
+    refuse/cases.blood:56:15 (refuse:refuse.owned#cf32b5c0) live: s1:linear
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+  ! refuse/cases.blood:56:15 (refuse:refuse.owned#cf32b5c0): linear s1 lives across this read
+refused refuse:refuse.locked#670323f6 sources=1 cuts=4
+    refuse/cases.blood:69:44 (refuse:refuse.locked#a214a63e) live:
+    refuse/cases.blood:64:35 (refuse:refuse.hold#3c0f1f08) live: s1:linear s7:owned s8:owned s9:owned s10:owned s13:owned s14:owned
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+  ! refuse/cases.blood:64:35 (refuse:refuse.hold#3c0f1f08): linear s1 lives across this read
+  ! refuse/cases.blood:64:35 (refuse:refuse.hold#3c0f1f08): inlined callback under a cleanup (possible held lock)
+screened refuse:refuse.independent_lock#0cb8afc8 sources=1 cuts=3
+    refuse/cases.blood:107:15 (refuse:refuse.independent_lock#0b831a9a) live: s4:owned
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+refused refuse:refuse.nested#4593dda7 sources=0 cuts=0
+  ! refuse/cases.blood:114:19 (refuse:refuse.nested#24dfe2c5): nested group
+refused refuse:refuse.reentrant#cc57fdbd sources=1 cuts=1
+    refuse/cases.blood:124:15 (refuse:refuse.reentrant#9f78f9ba) live:
+  ! refuse:refuse.reentrant#c4c89927: fetch calls another load
+refused refuse:refuse.indirect#b166c14b sources=0 cuts=0
+  ! refuse:refuse.indirect#3335abee: unrecognized callback
+  ! refuse:refuse.hidden#1cb4cb4f: CallFn: unknown or potentially suspending callback
+refused refuse:refuse.dynamic#47634562 sources=1 cuts=2
+    refuse/cases.blood:141:39 (refuse:refuse.dynamic#5fbf6d75) live:
+    refuse/cases.blood:136:15 (refuse:refuse.Tenant.Live#bd24ea3f) live:
+  ! refuse/cases.blood:141:39 (refuse:refuse.dynamic#5fbf6d75): dynamic provider
+  ! refuse/cases.blood:136:15 (refuse:refuse.Tenant.Live#bd24ea3f): item/local source capture; include varying data in the key
+refused refuse:refuse.arena#e954f314 sources=1 cuts=3
+    refuse/cases.blood:149:19 (refuse:refuse.arena#f4c1ce6f) live: r9:owned s1:loan
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+  ! refuse/cases.blood:149:19 (refuse:refuse.arena#f4c1ce6f): active arena
+  ! refuse/cases.blood:149:19 (refuse:refuse.arena#f4c1ce6f): loan s1 lives across this read
+  ! refuse/cases.blood:149:19 (refuse:refuse.arena#f4c1ce6f): arena
+refused refuse:refuse.shared#a23c46b3 sources=1 cuts=4
+    refuse/cases.blood:77:47 (refuse:refuse.shared#b557bdc4) live:
+    refuse/cases.blood:73:26 (refuse:refuse.critical#14686b3b) live: s5:owned s6:owned s7:owned s8:owned s11:owned s12:owned
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+  ! refuse/cases.blood:73:26 (refuse:refuse.critical#14686b3b): inlined callback under a cleanup (possible held lock)
+refused refuse:refuse.borrowed#fe9038df sources=1 cuts=2
+    refuse/cases.blood:85:43 (refuse:refuse.borrowed#490716c3) live:
+    refuse/cases.blood:82:11 (refuse:refuse.capture_borrowed#919b2cc4) live:
+  ! refuse/cases.blood:82:11 (refuse:refuse.capture_borrowed#919b2cc4): item/local source capture; include varying data in the key
+screened refuse:refuse.resolved#a842fc9c sources=1 cuts=3
+    refuse/cases.blood:95:9 (refuse:refuse.resolved#f95c7126) live: s3:owned
+    refuse/cases.blood:13:35 (refuse:refuse.lookup#012c6957) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+screened refuse:refuse.nested#24dfe2c5 sources=1 cuts=2
+    refuse/cases.blood:114:44 (refuse:refuse.nested#19a8f489) live:
+    refuse/cases.blood:11:11 (refuse:refuse.fetch#1d234a40) live:
+groups=17 refused=13

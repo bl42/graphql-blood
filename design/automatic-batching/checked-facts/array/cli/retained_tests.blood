@@ -1,0 +1,54 @@
+namespace cli
+
+test "a second read retains the first result and both heap strings for each occurrence" {
+    provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {
+        let values=summarise([1,2,3,4],8)?
+        for i in 0..4 {
+            let n=i+1
+            assert values[i]==.Ok("${name(n).name}:account number $n has a heap backed attribute:${name(n+100).name}")
+        }
+        let stats=Audit.totals()
+        assert stats.calls==2 && stats.keys==8 && stats.checks==8 && stats.after==8
+    }
+}
+test "a key limit reached with suspended owners prevents dispatch and publication" {
+    provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {
+        let result=try summarise([1,2,3,4],6)
+        let stats=Audit.totals()
+        assert result==.Err(.Limit(.Keys))
+        assert stats.calls==1 && stats.keys==4 && stats.checks==7 && stats.after==3
+    }
+}
+test "cancelling the dependent fetch never resumes a waiting caller" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Database.Cancel(token),Users.Live,Users.Policy} {
+                let result=try summarise([1,2,3,4],8)
+                let stats=Audit.totals()
+                assert result==.Err(.Cancelled)
+                assert stats.calls==2 && stats.keys==8 && stats.checks==8 && stats.after==4
+            }
+        }
+    }
+}
+test "two-stage grouping retains denials, missing users, cache hits, and duplicate callers" {
+    let ids:Vec<u64>=[1,8,9,1,101,9,8]
+    let expected=provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {
+        [try pair(id) for id in ids]
+    }
+    provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {
+        let actual=summarise(ids,4)?
+        let stats=Audit.totals()
+        assert actual==expected
+        assert stats.calls==2 && stats.keys==4 && stats.checks==10 && stats.after==6
+    }
+}
+test "empty groups and denied occurrences consume no keys" {
+    provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {
+        assert summarise([],0)?.is_empty()
+        assert summarise([8,8],0)?==[.Err(.Denied),.Err(.Denied)]
+        let stats=Audit.totals()
+        assert stats.calls==0 && stats.checks==2 && stats.after==0
+    }
+}

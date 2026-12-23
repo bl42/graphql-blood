@@ -1,0 +1,8 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=4 incoming=4 closed-inputs=true
+verified=559 leaves=0 linked=559 detailed=7
+binding fn_9b71f08270525cdb0fb13413394e1e61 fn_50e7ac5ac4bffb92051010c85c9f1298 fn_231b2b24a7e58005a5e7533cc3926e04 1,2,3 0,1,2
+screened client:client.safe_fetch#9b71f082 sources=1 cuts=2
+    client/probes.blood:54:30 (client:client.safe_fetch#50e7ac5a) live:
+    client/probes.blood:94:19 (client:client.Names.Live#736b06d9) live:
+groups=1 refused=0

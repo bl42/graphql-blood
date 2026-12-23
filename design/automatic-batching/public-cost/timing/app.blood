@@ -1,0 +1,56 @@
+namespace timing
+
+@derive(graphql.Output)
+pub struct Post {pub title:str,priv author_id:str}
+@derive(graphql.Output)
+pub struct User {pub name:str}
+@derive(Copy)
+pub enum Problem {BadRows}
+impl graphql.Error for Problem {
+    fn public_error(e:Self) -> graphql.FieldError {graphql.FieldError {message:"Invalid rows"}}
+}
+pub struct Totals {pub calls:u64=0,pub keys:u64=0,pub changed:bool=false}
+pub service Data {
+    fn posts() -> Vec<Post>
+    fn count(n:u64)
+    fn snapshot() -> Totals
+}
+pub layer Data.Example(size:u64,distinct:u64,cost:u64,origin:u64):Data {
+    let meter:std.sync.Shared<std.sync.Mutex<Totals>>=std.sync.Shared.new_mutex<Totals>(Totals {})
+    fn posts() -> Vec<Post> {
+        [Post {title:"Post $i",author_id:"user-${i%distinct}"} for i in 0..size]
+    }
+    fn count(n:u64) {
+        let here=std.perf.thread_id()
+        std.sync.Shared.with_mutex(meter,|mut t:Totals| {
+            t.calls+=1
+            t.keys+=n
+            if origin!=here {t.changed=true}
+        })
+        if cost!=0 {
+            let begin=std.perf.now_ns()
+            while std.perf.now_ns()-begin<cost {}
+        }
+    }
+    fn snapshot() -> Totals {std.sync.Shared.with_mutex(meter,|mut t:Totals| {t.clone()})}
+}
+priv fn record(id:str) -> User {User {name:"Name $id"}}
+
+@derive(graphql.Api)
+pub service Legacy {
+    @graphql.query
+    fn feed() -> Vec<Post>
+    @graphql.field
+    fn author(parent:Post) -> dataloader.Load<User> fails {Problem}
+    fn authors(keys:Vec<str>) -> Vec<dataloader.Row<User,Problem>>
+}
+pub layer Legacy.Live:Legacy needs {Data} {
+    fn feed() -> Vec<Post> {Data.posts()}
+    fn author(parent:Post) -> dataloader.Load<User> fails {Problem} {
+        .Key(parent.author_id.clone())
+    }
+    fn authors(keys:Vec<str>) -> Vec<dataloader.Row<User,Problem>> {
+        Data.count(keys.len())
+        [dataloader.Row<User,Problem> {key:id.clone(),result:.Ok(record(id))} for id in keys]
+    }
+}

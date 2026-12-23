@@ -1,0 +1,11 @@
+verified exact JSON: 40
+plain    n=  20 u=  20 delay=    0 direct: 504888/s    2.0us   16a    16.1KiB 0f; legacy: 529265/s    1.9us   17a    16.1KiB 0f; stock: 491288/s    2.1us   16a    16.1KiB 0f; grouped: 493192/s    2.0us   16a    16.1KiB 0f;
+feed     n=   1 u=   1 delay=    0 direct: 740397/s    1.4us   16a    11.6KiB 1f; legacy: 582278/s    1.7us   35a    14.7KiB 1f; stock: 549543/s    1.9us   33a    14.5KiB 1f; grouped: 554932/s    1.8us   33a    14.9KiB 1f;
+feed     n=  20 u=  20 delay=    0 direct: 287270/s    3.5us   20a    25.0KiB 20f; legacy: 163511/s    6.2us   58a    42.0KiB 1f; stock: 179154/s    5.6us  192a    46.4KiB 20f; grouped: 200377/s    5.0us   58a    40.4KiB 1f;
+feed     n= 100 u=  10 delay=    0 direct:  85491/s   11.8us   21a    76.1KiB 100f; legacy:  51435/s   19.5us   61a   131.2KiB 1f; stock:  48810/s   20.5us  835a   173.1KiB 100f; grouped:  80316/s   12.5us   54a   104.7KiB 1f;
+feed     n= 100 u= 100 delay=    0 direct:  85026/s   11.8us   21a    76.1KiB 100f; legacy:  41943/s   24.5us   88a   194.9KiB 1f; stock:  48535/s   20.6us  835a   173.1KiB 100f; grouped:  53655/s   18.7us   83a   136.1KiB 1f;
+sibling  n= 100 u=  10 delay=    0 direct:  57281/s   17.5us   25a   101.4KiB 200f; legacy:  31566/s   31.9us   68a   162.0KiB 1f; stock:  28866/s   34.8us 1640a   294.3KiB 200f; grouped:  55368/s   18.2us   59a   153.2KiB 1f;
+cousin   n= 100 u= 100 delay=    0 direct:  47537/s   21.1us   36a   201.7KiB 200f; legacy:  24273/s   42.1us  103a   320.5KiB 1f; stock:  25849/s   39.0us 1651a   395.6KiB 200f; grouped:  34868/s   28.9us   99a   286.0KiB 1f;
+feed     n=1000 u=1000 delay=    0 direct:   9326/s  111.1us   24a   623.5KiB 1000f; legacy:   4394/s  233.9us  113a  1279.9KiB 1f; stock:   5181/s  199.3us 8041a  1542.2KiB 1000f; grouped:   4857/s  212.3us  168a  1101.2KiB 1f;
+feed     n= 100 u=  10 delay=25000 direct:    397/s 2518.9us   21a    76.1KiB 100f; legacy:  22535/s   44.4us   61a   131.2KiB 1f; stock:    396/s 2529.4us  835a   173.1KiB 100f; grouped:  26778/s   37.4us   54a   104.7KiB 1f;
+sibling  n= 100 u=  10 delay=25000 direct:    199/s 5034.1us   25a   101.4KiB 200f; legacy:  17631/s   57.0us   68a   162.0KiB 1f; stock:    198/s 5058.0us 1640a   294.3KiB 200f; grouped:  23259/s   43.1us   59a   153.2KiB 1f;

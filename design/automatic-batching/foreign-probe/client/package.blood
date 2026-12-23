@@ -1,0 +1,1 @@
+Package {name:"client",entry:"client.main",ffi:Ffi {symbols:["abs"]},deps:[Dep {name:"dataloader"},Dep {name:"graphql"}]}

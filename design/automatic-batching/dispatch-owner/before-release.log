@@ -1,0 +1,16 @@
+cc-stage kept $BUILD/record-stop/.k2-cohort.blood-tmp-3102264-873531332057848562/tmp-3102264-16733382144692920340
+cc-stage kept $BUILD/record-stop/.k2-cohort.blood-tmp-3102264-1002937221225345086/tmp-3102264-16700918500076385970
+query-v2 test scope=workspace release=true
+forum.a cached author cannot own the interruption of the first uncached author (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in forum:forum.a cached author cannot own the interruption of the first uncached author#649a3d3f3f01 (forum/cancel_tests.blood:32)
+
+  rerun: blood test 'forum.a cached author cannot own the interruption of the first uncached author' --engine native --release
+forum.a cancelled archive fetch belongs to its own alias even when an author waits first (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in forum:forum.a cancelled archive fetch belongs to its own alias even when an author waits first#b2da6222bf7d (forum/cancel_tests.blood:8)
+
+  rerun: blood test 'forum.a cancelled archive fetch belongs to its own alias even when an author waits first' --engine native --release
+forum.a cancelled author fetch keeps its own position when the archive is selected first (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in forum:forum.a cancelled author fetch keeps its own position when the archive is selected first#df1a56712d76 (forum/cancel_tests.blood:21)
+
+  rerun: blood test 'forum.a cancelled author fetch keeps its own position when the archive is selected first' --engine native --release
+listed=0 picked=7 executed=7 passed=4 failed=3 skipped=0 refused=0

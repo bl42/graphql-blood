@@ -1,0 +1,39 @@
+namespace people
+
+// Here a signed identifier and its magnitude refer to the same account.
+// A tempting reuse of a list helper reenters the scheduler from the index.
+priv fn normalize(values:Vec<i32>) -> Vec<i64> {
+    dataloader.map(values) {n=>if n<0 {0i64-n.to_i64()} else {n.to_i64()}} ?? []
+}
+priv fn magnitude(value:i32) -> i64 {
+    normalize([value])[0]
+}
+@derive(Copy)
+priv struct Account { id:i32 }
+impl std.Ord for Account {
+    fn cmp(a:Self,b:Self) -> Ordering {
+        std.Ord.cmp(magnitude(a.id),magnitude(b.id))
+    }
+    fn unordered(_a:Self) -> bool {false}
+}
+priv fn rows(ids:Vec<Account>) -> Result<Vec<(Account,Result<i64,()>)>,()> {
+    let found:Vec<(Account,Result<i64,()>)>=[]
+    for k in ids {
+        let id=if k.id>0 {0i32-k.id} else {k.id}
+        found.push((Account {id},.Ok(0i64-id.to_i64())))
+    }
+    .Ok(found)
+}
+pub service Accounts { fn number(key:Account) -> i64 }
+pub layer Accounts.Live:Accounts {
+    fn number(key:Account) -> i64 {dataloader.load(key) {ids=>rows(ids)}.ok() ?? 0}
+}
+priv fn report(ids:Vec<i32>) -> Vec<i64> needs {Accounts} {
+    dataloader.map(ids,dataloader.Limits {max_keys:3}) {id=>Accounts.number(Account {id})} ?? []
+}
+pub fn main() -> u8 {
+    provide {Accounts.Live} {
+        if report([1,-2,-1,std.i32.MIN,2])!=[1i64,2,1,2147483648,2] {return 1}
+    }
+    0
+}

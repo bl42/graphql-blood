@@ -1,0 +1,87 @@
+namespace graphql
+
+/// One per loader in the generated request runner. Keep the order of
+/// occurrences separate from the order of repository rows.
+pub struct LoadCache<T> {
+    priv epoch: u64 = 0
+    priv cache: dataloader.Cache<T,FieldError>
+    priv slots: Map<str,Result<dataloader.Load<T>,FieldError>>
+}
+
+pub fn load_cache<T>() -> LoadCache<T> { LoadCache { cache: dataloader.Cache.new<T,FieldError>(), slots: Map.new() } }
+
+priv fn load_slot(f: Frame) -> str {
+    let .Some(t) = f.current else { return "" }
+    "${t.key}:${t.parents[f.cursor]}"
+}
+
+pub fn needs_keys<T>(f: Frame, c: LoadCache<T>) -> bool {
+    c.epoch != f.epoch || !c.slots.contains(load_slot(f))
+}
+
+pub fn collecting(f: Frame) -> bool {
+    if f.current is .Some(t) { return t.gather }
+    false
+}
+
+priv fn reset_epoch<T>(f: Frame, mut c: LoadCache<T>) {
+    if c.epoch != f.epoch {
+        c = load_cache<T>()
+        c.epoch = f.epoch
+    }
+}
+
+pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<T>) {
+    reset_epoch(f, mut c)
+    if item is .Key(key) { c.cache.request(key) }
+    c.slots.insert(load_slot(f), .Ok(item))
+    f.cursor += 1
+}
+
+pub fn enqueue_error<T,E: Error>(mut f: Frame, mut c: LoadCache<T>, e: E) {
+    reset_epoch(f, mut c)
+    c.slots.insert(load_slot(f), .Err(E.public_error(e)))
+    f.cursor += 1
+}
+
+pub fn has_misses<T>(c: LoadCache<T>) -> bool { c.cache.has_pending() }
+pub fn misses<T>(c: LoadCache<T>) -> Vec<str> { c.cache.pending() }
+
+pub fn reject_load<T,E: Error>(mut c: LoadCache<T>, e: E) {
+    c.cache.reject(E.public_error(e))
+}
+
+pub fn fill_load<T,E: Error>(mut c: LoadCache<T>, move rows: Vec<dataloader.Row<T,E>>) {
+    let mapped: Vec<dataloader.Row<T,FieldError>> = Vec.with_capacity(rows.len())
+    for row in move rows {
+        let result: Result<T,FieldError> = match move row.result {
+            .Ok(value) => .Ok(value),
+            .Err(e) => .Err(E.public_error(e)),
+        }
+        mapped.push(dataloader.Row {key:row.key,result})
+    }
+    c.cache.resolve(move mapped)
+}
+
+pub fn rewind_load(mut f: Frame) {
+    f.completing_load = true
+    f.cursor = 0
+    f.end = f.cursor + 1
+}
+
+pub fn loaded_value<T: std.Clone>(f: Frame, mut c: LoadCache<T>) -> T fails { FieldError } {
+    let .Some(item) = c.slots.remove(load_slot(f)) else { fail FieldError {message:"Missing loader decision"} }
+    match move item {
+        .Err(e) => fail e,
+        .Ok(.Ready(v)) => v,
+        .Ok(.Key(key)) => read_loaded(c.cache,key)?,
+    }
+}
+
+priv fn read_loaded<T: std.Clone>(cache: dataloader.Cache<T,FieldError>, key: str) -> T fails { FieldError } {
+    let result = cache.get(key) catch {
+        dataloader.Invalid.Missing => fail FieldError {message:"Missing loader result"},
+        dataloader.Invalid.Duplicate => fail FieldError {message:"Duplicate loader result"},
+    }
+    match result { .Ok(v) => v.clone(), .Err(e) => fail e.clone() }
+}

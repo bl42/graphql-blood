@@ -1,0 +1,11 @@
+case=0 n=10000 batches=1 keys=3 checked=10000 finished=6000 elapsed=0ms
+case=1 n=10000 batches=1 keys=3 checked=10000 finished=6000 elapsed=0ms
+case=2 n=10000 batches=313 keys=10000 checked=10000 finished=10000 elapsed=1ms
+case=3 n=0 batches=0 keys=0 checked=0 finished=0 elapsed=0ms
+case=4 n=10 batches=0 keys=0 checked=0 finished=0 elapsed=0ms
+case=5 n=10 batches=0 keys=0 checked=0 finished=0 elapsed=0ms
+case=6 n=10 batches=0 keys=0 checked=0 finished=0 elapsed=0ms
+case=7 n=10 batches=0 keys=0 checked=3 finished=0 elapsed=0ms
+case=8 n=10 batches=2 keys=2 checked=3 finished=2 elapsed=0ms
+case=9 n=10 batches=0 keys=0 checked=0 finished=0 elapsed=0ms
+case=10 n=10 batches=1 keys=3 checked=10 finished=0 elapsed=20ms

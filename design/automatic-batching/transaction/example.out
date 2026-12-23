@@ -1,0 +1,1 @@
+committed: east:2,east:2,east:1 -> saved:2; after rollback: east=2,2,1 west=1

@@ -1,0 +1,15 @@
+query-v2 test scope=reaching release=true
+mixed.a standalone group uses the package item budget for omitted fields and may explicitly raise it (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.a standalone group uses the package item budget for omitted fields and may explicitly raise it#9c898bf7dfb8 (mixed/standalone_tests.blood:21)
+
+  rerun: blood test 'mixed.a standalone group uses the package item budget for omitted fields and may explicitly raise it' --engine native --release
+mixed.optional lookup fallback never swallows cancellation or commits a write after it (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.optional lookup fallback never swallows cancellation or commits a write after it#73a9a7deac63 (mixed/standalone_tests.blood:36)
+
+  rerun: blood test 'mixed.optional lookup fallback never swallows cancellation or commits a write after it' --engine native --release
+mixed.the same command recovers its own optional key cap outside an operation (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in mixed:mixed.the same command recovers its own optional key cap outside an operation#231c512870be (mixed/standalone_tests.blood:9)
+"4 hints" != "no hints"
+
+  rerun: blood test 'mixed.the same command recovers its own optional key cap outside an operation' --engine native --release
+listed=0 picked=33 executed=33 passed=30 failed=3 skipped=0 refused=0

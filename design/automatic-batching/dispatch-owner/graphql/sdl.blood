@@ -1,0 +1,574 @@
+namespace graphql
+
+pub fn Parser.description(mut p: Parser) -> str fails { SyntaxError } {
+    if p.peek() != '"' { return "" }
+    p.literal()?.as_str() ?? ""
+}
+
+pub fn Parser.annotation(mut p: Parser, name: str, key: str, fallback: str) -> str fails { SyntaxError } {
+    if p.name()? != name { fail p.error("Expected @$name") }
+    if !p.take('(') { return fallback.clone() }
+    if p.name()? != key { fail p.error("Expected $key") }
+    p.expect(":")?
+    if p.peek() != '"' { fail p.error("Expected string") }
+    let value = p.description()?
+    p.expect(")")?
+    value
+}
+
+priv struct PendingDefault { parent: str, field: str, name: str, index: u64, value: Input }
+priv struct PendingDirectives { coordinate: str, location: str, list: Vec<Directive> }
+priv struct Implementation { name: str, interface_name: str }
+priv struct DirectiveExtension { name: str, deprecated: Option<str> }
+
+/// Built-ins affect schema construction immediately. Resolve the others once
+/// every definition and argument default is available, including extensions.
+priv fn annotations_for(mut p: Parser, coordinate: str, location: str, mut pending: Vec<PendingDirectives>) -> Option<str> fails { SyntaxError } {
+    let builtin: Option<str> = .None
+    let list: Vec<Directive> = []
+    while p.take('@') {
+        let start = p.at
+        let name = p.name()?
+        if name == "deprecated" || name == "specifiedBy" || name == "oneOf" {
+            if builtin.is_some() { fail p.error("Duplicate built-in directive") }
+            if name == "oneOf" && location == "INPUT_OBJECT" { builtin = .Some("") }
+            else if name == "specifiedBy" && location == "SCALAR" {
+                if p.peek() != '(' { fail p.error("Missing specifiedBy URL") }
+                p.at = start
+                builtin = .Some(p.annotation(name, "url", "")?)
+            } else if name == "deprecated" && (location == "FIELD_DEFINITION" || location == "ARGUMENT_DEFINITION" ||
+                location == "INPUT_FIELD_DEFINITION" || location == "ENUM_VALUE" || location == "DIRECTIVE_DEFINITION") {
+                p.at = start
+                builtin = .Some(p.annotation(name, "reason", "No longer supported")?)
+            } else { fail p.error("Invalid @$name on $location") }
+        } else { list.push(Directive { name, arguments: p.arguments(true)? }) }
+    }
+    if !list.is_empty() {
+        for entry in mut pending {
+            if entry.coordinate == coordinate {
+                entry.list.append_move(move list)
+                return builtin
+            }
+        }
+        pending.push(PendingDirectives { coordinate: coordinate.clone(), location: location.clone(), list })
+    }
+    builtin
+}
+
+priv fn print_input(input: Input) -> str {
+    match input {
+        .Literal(v) => v.encode(),
+        .Symbol(s) => s.clone(),
+        .Variable(name) => "$$$name",
+        .List(items) => "[${std.text.join([print_input(i) for i in items], ", ")}]",
+        .Object(fields) => {
+            let parts: Vec<str> = []
+            for field in fields { parts.push("${field.name}: ${print_input(field.value)}") }
+            "{${std.text.join(parts, ", ")}}"
+        },
+    }
+}
+
+priv fn parameters(mut p: Parser, owner: str, parent: str, field: str, close: u8, mut defaults: Vec<PendingDefault>, mut annotations: Vec<PendingDirectives>) -> Vec<Parameter> fails { SyntaxError } {
+    let list: Vec<Parameter> = []
+    loop {
+        let description = p.description()?
+        let name = p.name()?
+        p.expect(":")?
+        let t = p.type_ref(0)?
+        let has_default = p.take('=')
+        let default_literal = ""
+        if has_default {
+            let value = p.input(0, true)?
+            default_literal = print_input(value)
+            defaults.push(PendingDefault { parent: parent.clone(), field: field.clone(), name: name.clone(), index: list.len(), value })
+        }
+        let deprecated = if field.is_empty() {
+            annotations_for(mut p, "$owner.$name", "INPUT_FIELD_DEFINITION", mut annotations)?
+        } else { annotations_for(mut p, "$owner($name:)", "ARGUMENT_DEFINITION", mut annotations)? }
+        if deprecated.is_some() && t.ends_with("!") && !has_default { fail p.error("Required inputs cannot be deprecated") }
+        list.push(Parameter { name, type_name: t, description, deprecated, default_literal })
+        if p.take(close) { break }
+    }
+    list
+}
+
+/// Only omitted fields depend on their defaults. Explicit null breaks a cycle.
+priv fn defaults_ready(schema: Schema, pending: Vec<PendingDefault>, input: Input, t: str) -> bool {
+    let name = nullable(t)
+    if name.starts_with("[") {
+        let item = name[1..name.len()-1].clone()
+        if input is .List(items) {
+            for value in items { if !defaults_ready(schema, pending, value, item) { return false } }
+            return true
+        }
+        return defaults_ready(schema, pending, input, item)
+    }
+    let .Object(fields) = input else { return true }
+    let .Some(def) = named_type(schema, name) else { return true }
+    for param in def.inputs {
+        let supplied = false
+        for field in fields {
+            if field.name != param.name { continue }
+            supplied = true
+            if !defaults_ready(schema, pending, field.value, param.type_name) { return false }
+        }
+        if supplied || param.default_value.is_some() { continue }
+        for d in pending {
+            if d.field.is_empty() && d.parent == name && d.name == param.name { return false }
+        }
+    }
+    true
+}
+
+priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>) -> Schema fails { SyntaxError } {
+    let p = Parser { source: source.clone(), at: 0 }
+    p.ignore()
+    let schema = Schema { fields: [], codecs }
+    let defaults: Vec<PendingDefault> = []
+    let annotations: Vec<PendingDirectives> = []
+    let implementations: Vec<Implementation> = []
+    let names: Vec<str> = []
+    let objects: Vec<str> = []
+    let extensions: Vec<str> = []
+    let additions: Vec<TypeDefinition> = []
+    let schema_defined = false
+    let directive_extensions: Vec<DirectiveExtension> = []
+    while p.at < source.len() {
+        let described = p.peek() == '"'
+        let description = p.description()?
+        let kind = p.name()?
+        let extending = kind == "extend"
+        if extending {
+            kind = p.name()?
+            if described { fail p.error("Invalid extension") }
+        }
+        if kind == "schema" {
+            if !extending {
+                if schema_defined { fail p.error("Duplicate schema definition") }
+                schema_defined = true
+                schema.description = description
+            }
+            if !schema.explicit_roots {
+                schema.explicit_roots = true
+                schema.query_root = ""
+                schema.mutation_root = ""
+                schema.subscription_root = ""
+            }
+            let annotated = p.peek() == '@'
+            let _ = annotations_for(mut p, "", "SCHEMA", mut annotations)?
+            if extending && annotated && p.peek() != '{' { continue }
+            p.expect("{")?
+            loop {
+                let operation = p.name()?
+                p.expect(":")?
+                let target = p.name()?
+                if operation == "query" && schema.query_root.is_empty() { schema.query_root = target }
+                else if operation == "mutation" && schema.mutation_root.is_empty() { schema.mutation_root = target }
+                else if operation == "subscription" && schema.subscription_root.is_empty() { schema.subscription_root = target }
+                else { fail p.error("Invalid or duplicate root $operation") }
+                if p.take('}') { break }
+            }
+            continue
+        }
+        if kind == "directive" {
+            p.expect("@")?
+            let key = p.name()?
+            if extending {
+                if p.peek() != '@' { fail p.error("Expected directive annotation") }
+                let deprecated = annotations_for(mut p, "@$key", "DIRECTIVE_DEFINITION", mut annotations)?
+                directive_extensions.push(DirectiveExtension { name: key, deprecated })
+                continue
+            }
+            let args: Vec<Parameter> = if p.take('(') { parameters(mut p, "@$key", "@", key, ')', mut defaults, mut annotations)? } else { [] }
+            let deprecated = annotations_for(mut p, "@$key", "DIRECTIVE_DEFINITION", mut annotations)?
+            let next = p.name()?
+            let repeatable = next == "repeatable"
+            if repeatable { next = p.name()? }
+            if next != "on" { fail p.error("Expected on") }
+            let _ = p.take('|')
+            let locations: Vec<str> = [p.name()?]
+            while p.take('|') { locations.push(p.name()?) }
+            schema.directives.push(DirectiveDefinition { name: key, arguments: args, repeatable, locations, description, deprecated })
+            continue
+        }
+        let name = p.name()?
+        let declared: Vec<TypeDefinition> = []
+        if extending {
+            if kind == "type" { extensions.push(name.clone()) }
+        }
+        else {
+            if names.contains(name) { fail p.error("Duplicate type $name") }
+            names.push(name.clone())
+            if kind == "type" { objects.push(name.clone()) }
+        }
+        if kind == "type" || kind == "interface" {
+            if kind == "type" && !description.is_empty() {
+                declared.push(TypeDefinition { name: name.clone(), kind: "OBJECT", description: description.clone() })
+            }
+            if kind == "interface" {
+                declared.push(TypeDefinition { name: name.clone(), kind: "INTERFACE", description })
+            }
+            let implements = p.source[p.at..p.source.len()].starts_with("implements")
+            if implements {
+                if p.name()? != "implements" { fail p.error("Expected implements") }
+                let _ = p.take('&')
+                loop {
+                    implementations.push(Implementation { name: name.clone(), interface_name: p.name()? })
+                    if !p.take('&') { break }
+                }
+            }
+            let annotated = p.peek() == '@'
+            let _ = annotations_for(mut p, name, if kind == "type" { "OBJECT" } else { "INTERFACE" }, mut annotations)?
+            if (!extending || annotated || implements) && p.peek() != '{' {
+                if extending { additions.append_move(move declared) }
+                else { schema.types.append_move(move declared) }
+                continue
+            }
+            p.expect("{")?
+            loop {
+                let doc = p.description()?
+                let key = p.name()?
+                let args: Vec<Parameter> = if p.take('(') { parameters(mut p, "$name.$key", name, key, ')', mut defaults, mut annotations)? } else { [] }
+                p.expect(":")?
+                let t = p.type_ref(0)?
+                let deprecated = annotations_for(mut p, "$name.$key", "FIELD_DEFINITION", mut annotations)?
+                schema.fields.push(Definition { parent: name.clone(), name: key, type_name: t, arguments: args, description: doc, deprecated })
+                if p.take('}') { break }
+            }
+        } else if kind == "input" {
+            let annotated = p.peek() == '@'
+            let one_of = annotations_for(mut p, name, "INPUT_OBJECT", mut annotations)?.is_some()
+            if extending && one_of { fail p.error("Input extensions cannot introduce @oneOf") }
+            if (!extending || annotated) && p.peek() != '{' {
+                let t = TypeDefinition { name, kind: "INPUT_OBJECT", one_of, description }
+                if extending { additions.push(t) } else { schema.types.push(t) }
+                continue
+            }
+            p.expect("{")?
+            let inputs = parameters(mut p, name, name, "", '}', mut defaults, mut annotations)?
+            declared.push(TypeDefinition { name, kind: "INPUT_OBJECT", inputs, description, one_of })
+        } else if kind == "enum" {
+            let annotated = p.peek() == '@'
+            let _ = annotations_for(mut p, name, "ENUM", mut annotations)?
+            if (!extending || annotated) && p.peek() != '{' {
+                let t = TypeDefinition { name, kind: "ENUM", description }
+                if extending { additions.push(t) } else { schema.types.push(t) }
+                continue
+            }
+            p.expect("{")?
+            let values: Vec<str> = []
+            let enum_metadata: Vec<EnumValue> = []
+            loop {
+                let doc = p.description()?
+                let label = p.name()?
+                let deprecated = annotations_for(mut p, "$name.$label", "ENUM_VALUE", mut annotations)?
+                values.push(label.clone())
+                enum_metadata.push(EnumValue { name: label, description: doc, deprecated })
+                if p.take('}') { break }
+            }
+            declared.push(TypeDefinition { name, kind: "ENUM", values, enum_metadata, description })
+        } else if kind == "union" {
+            let annotated = p.peek() == '@'
+            let _ = annotations_for(mut p, name, "UNION", mut annotations)?
+            if (!extending || annotated) && p.peek() != '=' {
+                let t = TypeDefinition { name, kind: "UNION", description }
+                if extending { additions.push(t) } else { schema.types.push(t) }
+                continue
+            }
+            p.expect("=")?
+            let _ = p.take('|')
+            let values: Vec<str> = [p.name()?]
+            while p.take('|') { values.push(p.name()?) }
+            declared.push(TypeDefinition { name, kind: "UNION", values, description })
+        } else if kind == "scalar" {
+            if extending && p.peek() != '@' { fail p.error("Expected scalar directive") }
+            let specified_by = annotations_for(mut p, name, "SCALAR", mut annotations)? ?? ""
+            declared.push(TypeDefinition { name, kind: "SCALAR", description, specified_by })
+        } else { fail p.error("Unsupported definition $kind") }
+        if extending { additions.append_move(move declared) }
+        else { schema.types.append_move(move declared) }
+    }
+    for ext in directive_extensions {
+        let found = false
+        for d in mut schema.directives {
+            if d.name != ext.name { continue }
+            found = true
+            if ext.deprecated.is_some() {
+                if d.deprecated.is_some() { fail p.error("Duplicate @deprecated") }
+                d.deprecated = ext.deprecated.clone()
+            }
+        }
+        if !found { fail p.error("Cannot extend unknown directive @${ext.name}") }
+    }
+    let populated = object_names(schema)
+    for name in objects {
+        if !populated.contains(name) { fail p.error("Empty object $name") }
+    }
+    if schema.explicit_roots && !schema_defined {
+        if objects.contains("Query") && schema.query_root.is_empty() { schema.query_root = "Query" }
+        if objects.contains("Mutation") && schema.mutation_root.is_empty() { schema.mutation_root = "Mutation" }
+        if objects.contains("Subscription") && schema.subscription_root.is_empty() { schema.subscription_root = "Subscription" }
+    }
+    for addition in additions {
+        let found = false
+        for t in mut schema.types {
+            if t.name != addition.name || t.kind != addition.kind { continue }
+            found = true
+            if t.kind == "SCALAR" && !addition.specified_by.is_empty() {
+                if !t.specified_by.is_empty() { fail p.error("Invalid scalar extension") }
+                t.specified_by = addition.specified_by.clone()
+            }
+            t.inputs.append_cloned(addition.inputs)
+            t.values.append_cloned(addition.values)
+            t.enum_metadata.append_cloned(addition.enum_metadata)
+        }
+        if !found { fail p.error("Unknown extension target ${addition.name}") }
+    }
+    for extension in extensions {
+        if !objects.contains(extension) { fail p.error("Cannot extend unknown object $extension") }
+    }
+    for entry in implementations {
+        let found = false
+        let derived = type_kind(schema, entry.name) == "INTERFACE"
+        for t in mut schema.types {
+            if derived && t.name == entry.name {
+                if t.parents.contains(entry.interface_name) { fail p.error("Duplicate interface") }
+                t.parents.push(entry.interface_name.clone())
+            }
+            if t.name == entry.interface_name && t.kind == "INTERFACE" {
+                if !derived { t.values.push(entry.name.clone()) }
+                found = true
+            }
+        }
+        if !found { fail p.error("Unknown interface ${entry.interface_name}") }
+    }
+    let configured: Set<str> = Set.new()
+    for codec in schema.codecs {
+        if !configured.insert(codec.name.clone()) || is_scalar(codec.name) || type_kind(schema, codec.name) != "SCALAR" {
+            fail p.error("Invalid scalar registration ${codec.name}")
+        }
+    }
+    validate_schema(schema) catch { CoercionError { message } => fail p.error(message) }
+    let unresolved: u64 = 0
+    for d in defaults { if d.field.is_empty() { unresolved += 1 } }
+    while unresolved > 0 {
+        let before = unresolved
+        for d in defaults {
+            if !d.field.is_empty() { continue }
+            for i in 0..schema.types.len() {
+                if schema.types[i].name != d.parent { continue }
+                for j in 0..schema.types[i].inputs.len() {
+                    let param = schema.types[i].inputs[j]
+                    if param.name != d.name || param.default_value.is_some() { continue }
+                    if !defaults_ready(schema, defaults, d.value, param.type_name) { continue }
+                    let value = input_value(schema, d.value, param.type_name, [], .Null) catch {
+                        Rejection { message, .. } => fail p.error(message),
+                    }
+                    schema.types[i].inputs[j].default_value = value
+                    unresolved -= 1
+                }
+            }
+        }
+        if before == unresolved { fail p.error("Cyclic input field defaults") }
+    }
+    for d in defaults {
+        if d.field.is_empty() { continue }
+        if d.parent == "@" {
+            for i in 0..schema.directives.len() {
+                if schema.directives[i].name != d.field { continue }
+                let value = input_value(schema, d.value, schema.directives[i].arguments[d.index].type_name, [], .Null) catch {
+                    Rejection { message, .. } => fail p.error(message),
+                }
+                schema.directives[i].arguments[d.index].default_value = value
+            }
+        } else {
+            for i in 0..schema.fields.len() {
+                if schema.fields[i].parent != d.parent || schema.fields[i].name != d.field { continue }
+                let value = input_value(schema, d.value, schema.fields[i].arguments[d.index].type_name, [], .Null) catch {
+                    Rejection { message, .. } => fail p.error(message),
+                }
+                schema.fields[i].arguments[d.index].default_value = value
+            }
+        }
+    }
+    for annotation in annotations {
+        let applied: Vec<AppliedDirective> = []
+        let _ = included(schema, annotation.list, annotation.location, [], .Null, mut applied) catch {
+            Rejection { message, .. } => fail p.error(message),
+        }
+        if annotation.location == "FIELD_DEFINITION" {
+            for field in mut schema.fields {
+                if "${field.parent}.${field.name}" == annotation.coordinate { field.directives = applied.clone() }
+            }
+        }
+        schema.annotations.push(Annotation { coordinate: annotation.coordinate.clone(), directives: applied })
+    }
+    schema
+}
+
+pub fn Schema.parse(source: str, move codecs: Vec<ScalarCodec> = []) -> Schema fails { SchemaError } {
+    let parsed = read_sdl(source, move codecs) catch { SyntaxError { message, .. } => fail SchemaError { message } }
+    validate_schema(parsed) catch { CoercionError { message } => fail SchemaError { message } }
+    parsed
+}
+
+priv fn print_scalar_literal(value: std.json.Value) -> str {
+    if value is .Object {keys, values} {
+        let parts: Vec<str> = []
+        for i in 0..keys.len() { parts.push("${keys[i]}: ${print_scalar_literal(values[i])}") }
+        return "{${std.text.join(parts, ", ")}}"
+    }
+    if value is .List(items) {
+        let parts: Vec<str> = []
+        for i in 0..items.len() { parts.push(print_scalar_literal(items[i])) }
+        return "[${std.text.join(parts, ", ")}]"
+    }
+    value.encode()
+}
+
+priv fn print_value(schema: Schema, t: str, value: std.json.Value) -> str {
+    if value.is_null() { return "null" }
+    let name = nullable(t)
+    if name.starts_with("[") && value is .List(items) {
+        let values: Vec<str> = []
+        for i in 0..items.len() { values.push(print_value(schema, name[1..name.len()-1], items[i])) }
+        return "[${std.text.join(values, ", ")}]"
+    }
+    if named_type(schema, name) is .Some(def) {
+        if def.kind == "SCALAR" {
+            for codec in schema.codecs {
+                if codec.name == name {
+                    let serialize = codec.serialize
+                    if serialize(value) is .Some(raw) { return print_scalar_literal(raw) }
+                }
+            }
+        }
+        if def.kind == "ENUM" { return value.as_str() ?? "null" }
+        if def.kind == "INPUT_OBJECT" {
+            let values: Vec<str> = []
+            for f in def.inputs {
+                if value.get_view(f.name) is .Some(v) { values.push("${f.name}: ${print_value(schema, f.type_name, v)}") }
+            }
+            return "{${std.text.join(values, ", ")}}"
+        }
+    }
+    value.encode()
+}
+
+priv fn print_directives(schema: Schema, directives: Vec<AppliedDirective>) -> str {
+    let text = ""
+    for a in directives {
+        text.push(" @${a.name}")
+        let args: Vec<str> = []
+        for d in schema.directives {
+            if d.name != a.name { continue }
+            for p in d.arguments {
+                if a.args.get_view(p.name) is .Some(v) { args.push("${p.name}: ${print_value(schema, p.type_name, v)}") }
+            }
+        }
+        if !args.is_empty() { text.push("(${std.text.join(args, ", ")})") }
+    }
+    text
+}
+
+priv fn print_annotations(schema: Schema, coordinate: str) -> str {
+    for entry in schema.annotations {
+        if entry.coordinate == coordinate { return print_directives(schema, entry.directives) }
+    }
+    ""
+}
+
+priv fn print_params(schema: Schema, owner: str, params: Vec<Parameter>, separator: str, input: bool = false) -> str {
+    let parts: Vec<str> = []
+    for p in params {
+        let text = "${p.name}: ${p.type_name}"
+        if !p.description.is_empty() { text = "${std.json.encode(p.description)} $text" }
+        if !p.default_literal.is_empty() { text.push(" = ${p.default_literal}") }
+        else if p.default_value is .Some(v) { text.push(" = ${print_value(schema, p.type_name, v)}") }
+        let coordinate = if input { "$owner.${p.name}" } else { "$owner(${p.name}:)" }
+        text.push(print_annotations(schema, coordinate))
+        if p.deprecated is .Some(reason) { text.push(" @deprecated(reason: ${std.json.encode(reason)})") }
+        parts.push(text)
+    }
+    std.text.join(parts, separator)
+}
+
+priv fn interfaces(schema: Schema, name: str) -> Vec<str> {
+    if named_type(schema, name) is .Some(t) && t.kind == "INTERFACE" { return t.parents.clone() }
+    [t.name.clone() for t in schema.types if t.kind == "INTERFACE" && t.values.contains(name)]
+}
+
+pub fn Schema.sdl(schema: Schema) -> str {
+    let blocks: Vec<str> = []
+    if schema.explicit_roots {
+        let roots = "schema${print_annotations(schema, "")} {\n  query: ${schema.query_root}"
+        if !schema.description.is_empty() { roots = "${std.json.encode(schema.description)}\n$roots" }
+        if !schema.mutation_root.is_empty() { roots.push("\n  mutation: ${schema.mutation_root}") }
+        if !schema.subscription_root.is_empty() { roots.push("\n  subscription: ${schema.subscription_root}") }
+        roots.push("\n}")
+        blocks.push(roots)
+    }
+    for d in schema.directives {
+        let text = ""
+        if !d.description.is_empty() { text.push("${std.json.encode(d.description)}\n") }
+        text.push("directive @${d.name}")
+        let coordinate = "@${d.name}"
+        if !d.arguments.is_empty() { text.push("(${print_params(schema, coordinate, d.arguments, ", ")})") }
+        text.push(print_annotations(schema, coordinate))
+        if d.deprecated is .Some(reason) { text.push(" @deprecated(reason: ${std.json.encode(reason)})") }
+        if d.repeatable { text.push(" repeatable") }
+        text.push(" on ${std.text.join(d.locations, " | ")}")
+        blocks.push(text)
+    }
+    for t in schema.types {
+        let text = if t.description.is_empty() { "" } else { "${std.json.encode(t.description)}\n" }
+        let tags = print_annotations(schema, t.name)
+        if t.kind == "INPUT_OBJECT" {
+            let directive = if t.one_of { " @oneOf" } else { "" }
+            text.push("input ${t.name}$directive$tags {\n  ${print_params(schema, t.name, t.inputs, "\n  ", true)}\n}")
+        } else if t.kind == "ENUM" {
+            text.push("enum ${t.name}$tags {")
+            for label in t.values {
+                let item = label.clone()
+                item.push(print_annotations(schema, "${t.name}.$label"))
+                for meta in t.enum_metadata {
+                    if meta.name != label { continue }
+                    if !meta.description.is_empty() { item = "${std.json.encode(meta.description)} $item" }
+                    if meta.deprecated is .Some(reason) { item.push(" @deprecated(reason: ${std.json.encode(reason)})") }
+                }
+                text.push("\n  $item")
+            }
+            text.push("\n}")
+        }
+        else if t.kind == "UNION" { text.push("union ${t.name}$tags = ${std.text.join(t.values, " | ")}") }
+        else if t.kind == "SCALAR" {
+            text.push("scalar ${t.name}$tags")
+            if !t.specified_by.is_empty() { text.push(" @specifiedBy(url: ${std.json.encode(t.specified_by)})") }
+        } else { continue }
+        blocks.push(text)
+    }
+    for name in object_names(schema) {
+        let prefix = if type_kind(schema, name) == "INTERFACE" { "interface" } else { "type" }
+        let text = "$prefix $name"
+        if named_type(schema, name) is .Some(t) && !t.description.is_empty() { text = "${std.json.encode(t.description)}\n$text" }
+        let implemented = interfaces(schema, name)
+        if !implemented.is_empty() { text.push(" implements ${std.text.join(implemented, " & ")}") }
+        text.push(print_annotations(schema, name))
+        text.push(" {\n")
+        for field in schema.fields {
+            if field.parent != name { continue }
+            if !field.description.is_empty() { text.push("  ${std.json.encode(field.description)}\n") }
+            text.push("  ${field.name}")
+            let owner = "$name.${field.name}"
+            if !field.arguments.is_empty() { text.push("(${print_params(schema, owner, field.arguments, ", ")})") }
+            text.push(": ${field.type_name}")
+            text.push(print_directives(schema, field.directives))
+            if field.deprecated is .Some(reason) { text.push(" @deprecated(reason: ${std.json.encode(reason)})") }
+            text.push("\n")
+        }
+        text.push("}")
+        blocks.push(text)
+    }
+    std.text.join(blocks, "\n\n")
+}

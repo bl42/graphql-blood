@@ -1,0 +1,124 @@
+namespace graphql.internal
+
+pub fn defaults() -> graphql.Limits { graphql.Limits {} }
+pub fn read_limits(policy:graphql.Limits) -> dataloader.Capacity {
+    dataloader.Capacity {max_items:policy.max_items,max_keys:policy.max_keys,window:policy.window,frame_bytes:policy.frame_bytes}
+}
+
+/// Runtime helpers referenced by code generated in downstream packages.
+pub struct Draft { priv fields: Vec<graphql.Definition>, priv batches: Vec<str> = [], priv loaders: Vec<str> = [], priv types: Vec<graphql.TypeDefinition> = [] }
+
+pub fn declare(mut draft: Draft, name: str, kind: str) {
+    draft.types.push(graphql.TypeDefinition { name: name.clone(), kind: kind.clone() })
+}
+
+pub fn input_field(mut draft: Draft, name: str, t: str) {
+    let i = draft.types.len() - 1
+    draft.types[i].inputs.push(graphql.Parameter { name: name.clone(), type_name: t.clone() })
+}
+
+pub fn enum_value(mut draft: Draft, name: str) {
+    let i = draft.types.len() - 1
+    draft.types[i].values.push(name.clone())
+}
+
+pub fn enum_output(name: str) -> std.json.Value { .Str(name.clone()) }
+
+pub fn union_output<T: graphql.Output>(name: str, member: T) -> std.json.Value {
+    let value = T.project(member)
+    let .Object { keys, values } = move value else { return .Null }
+    keys.push("__typename")
+    values.push(.Str(name.clone()))
+    .Object { keys, values }
+}
+
+pub trait Derived {}
+
+pub fn store<T: Derived>() -> Vec<T> { [] }
+
+/// The wrapper shape of values retained by a generated store. An absent
+/// parent and the first parent (index zero) must always be distinct.
+pub enum Stored {
+    Absent,
+    Parent { index: u64 },
+    List { items: Vec<Stored> },
+}
+
+pub fn retain<T: Derived + std.Clone>(mut values: Vec<T>, value: T) -> Stored {
+    let id = values.len()
+    values.push(value.clone())
+    .Parent(id)
+}
+
+pub fn snapshot<T: std.Clone>(value: T) -> T { value.clone() }
+
+pub struct Items { priv values: Vec<Stored> = [] }
+pub fn items() -> Items { Items {} }
+pub fn append(mut items: Items, move value: Stored) { items.values.push(value) }
+pub fn array(move items: Items) -> Stored { .List { items: move items.values } }
+pub fn absent() -> Stored { .Absent }
+
+pub fn batch(mut draft: Draft, key: str) { draft.batches.push(key.clone()) }
+pub fn lookup_field(mut draft: Draft, key: str) { draft.loaders.push(key.clone()) }
+
+pub fn finish_typed(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
+    graphql.typed_schema(move draft.fields, move draft.batches, move draft.types, move draft.loaders)?
+}
+
+pub fn empty() -> Draft { Draft { fields: [] } }
+
+pub fn finish(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
+    graphql.Schema.new(move draft.fields, move draft.types)?
+}
+
+pub fn invalid_schema() -> graphql.Response {
+    graphql.Response.error(500, "Invalid derived schema", "INTERNAL_SERVER_ERROR")
+}
+
+pub fn field(mut schema: Draft, parent: str, name: str, output: str) {
+    schema.fields.push(graphql.Definition { parent: parent.clone(), name: name.clone(), type_name: output.clone() })
+}
+
+pub fn argument(mut schema: Draft, name: str, input: str) {
+    let i = schema.fields.len() - 1
+    schema.fields[i].arguments.push(graphql.Parameter { name: name.clone(), type_name: input.clone() })
+}
+
+pub fn decode<T: std.Json>(call: graphql.Call, name: str) -> T fails { graphql.FieldError } {
+    decode_value<T>(call.args, name)?
+}
+
+pub fn decode_value<T: std.Json>(args: std.json.Value, name: str) -> T fails { graphql.FieldError } {
+    let value = args.get(name) ?? .Null
+    std.json.decode<T>(value.encode()) catch {
+        std.json.Bad { .. } => fail graphql.FieldError { message: "Invalid argument $name", code: "BAD_USER_INPUT" },
+    }
+}
+
+pub fn encode<T: graphql.Output>(value: T) -> std.json.Value {
+    T.project(value)
+}
+
+pub fn member<T: graphql.Output>(value: T) -> Option<std.json.Value> { .Some(T.project(value)) }
+pub fn unprojected() -> Option<std.json.Value> { .None }
+pub fn type_member(name: str) -> Option<std.json.Value> { .Some(.Str(name.clone())) }
+
+pub fn reject<E: graphql.Error>(e: E) -> std.json.Value fails { graphql.FieldError } {
+    fail E.public_error(e)
+}
+
+pub fn key(call: graphql.Call) -> str { "${call.parent}.${call.name}" }
+
+pub fn property(call: graphql.Call) -> std.json.Value fails { graphql.FieldError } {
+    if call.parent == "Query" || call.parent == "Mutation" {
+        fail graphql.FieldError { message: "No resolver for ${call.parent}.${call.name}" }
+    }
+    call.source.get(call.name) catch {
+        NotFound { .. } => fail graphql.FieldError { message: "Missing output field ${call.parent}.${call.name}" },
+    }
+}
+
+pub fn put<T: graphql.Output>(mut object: std.json.ObjectBuilder, key: str, value: T) {
+    object.keys.push(key.clone())
+    object.values.push(T.project(value))
+}

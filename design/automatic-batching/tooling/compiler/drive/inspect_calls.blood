@@ -1,0 +1,218 @@
+namespace blood.drive
+
+priv fn origin_id(d:blood.Def, m:blood.query.MemberInput, ref:std.meta.Def) -> Option<blood_core.DefId> {
+    let .External {slot} = d.refs[ref.id] else { return .None }
+    let .Follow {lineage} = m.targets[slot.to_u64()] else { return .None }
+    .Some(blood.query.as_id(lineage))
+}
+
+priv fn caption(n:blood_core.DefName) -> str { "${n.pkg}:${n.ns}.${n.label}" }
+
+priv fn inspect_calls(mut pin:blood.query.PinnedCheckout, row:blood_core.DefEntry) needs {std.sys.Fs, std.sys.Stdio} fails {std.sys.IoError, NotFound} {
+    let .Some(member)=pin.member(row.id) else { fail NotFound {} }
+    let d=blood.ingest.hydrate_slot_def(member.form,member.targets) ?? fail NotFound {}
+    std.sys.Stdio.write_out("${caption(row.name)} id=${row.id.hi}/${row.id.lo}\n")?
+    if d.kind is .Layer {ops,..} {
+        for op in ops { std.sys.Stdio.write_out("  fn ${op.name} root=${op.func.body.id}\n")? }
+    }
+    for i in 0..d.refs.len() {
+        let t = match d.refs[i] {
+            .External {slot} => {
+                let name=match member.targets[slot.to_u64()] {
+                    .Pinned {..} => "pinned",
+                    .Follow {lineage} => {
+                        let id=blood.query.as_id(lineage)
+                        let display=match pin.name(id) { .Some(n)=>caption(n), .None=>"unbound" }
+                        "$display ${id.hi}/${id.lo}"
+                    }
+                }
+                "slot $slot $name"
+            },
+            .SelfRef=>"self",
+            .Open=>"open",
+            .Member {index}=>"member $index",
+        }
+        std.sys.Stdio.write_out("  ref $i $t\n")?
+    }
+    for i in 0..d.exprs.len() {
+        let desc = match d.exprs[i] {
+            .Block {stmts,tail,..} => "block ${stmts.len()} tail=${tail.id}",
+            .Call {callee,member:name,args,..} => {
+                let actual=["${a.value.id}" for a in args]
+                "call #${callee.id} $name(${std.text.join(actual,",")})"
+            },
+            .Field {field,base} => "field $field on ${base.id}",
+            .Def {target,..} => "def #${target.id}",
+            .Param {index} => "param $index",
+            .Propagate {value} => "propagate ${value.id}",
+            .Let {value,name,body,..} => "let $name=${value.id} body=${body.id}",
+            .Local {name} => "local $name",
+            .Try {body,..} => "try ${body.id}",
+            _ => "...",
+        }
+        std.sys.Stdio.write_out("  $i $desc\n")?
+    }
+}
+
+priv fn cfg_info(mut cs:blood.query.QuerySession, cfg:blood.cfg.Cfg, slots:Vec<Option<blood.ingest.Lineage>>) needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,NotFound} {
+    std.sys.Stdio.write_out("  cfg: ${cfg.blocks.rows.len()} blocks, ${cfg.locals.rows.len()} locals, ${cfg.ops.rows.len()} ops\n")?
+    for i in 0..cfg.ops.rows.len() {
+        let .Call {callee,args,..}=cfg.ops.rows[i] else { continue }
+        let (index,op) = match callee {
+            .Slot {slot} => (slot.to_u64(),"fn"),
+            .Op {slot,op} => (slot.to_u64(),"op $op"),
+            _ => { std.sys.Stdio.write_out("    local call\n")?; continue }
+        }
+        let .Some(lin)=slots[index] else { fail NotFound {} }
+        let id=blood.query.as_id(lin)
+        let .Some(n)=cs.binding(id) else { fail NotFound {} }
+        let span = match cfg.op_span(blood.Ordinal.of(i)) { .Some(k)=>"$k", .None=>"?" }
+        std.sys.Stdio.write_out("    expr=$span ${caption(n)} $op args=${args.len()} id=${id.hi}/${id.lo}\n")?
+    }
+}
+
+priv fn cfg_read(mut cs:blood.query.QuerySession, row:blood_core.DefEntry) needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,NotFound,blood.query.QueryFault,std.Malformed} {
+    let product=blood.query.member_product(row.id,.Access)
+    let .Some(raw)=cs.output(product,.CheckedUnit)? else { fail NotFound {} }
+    let unit=blood_core.unpacked<blood.query.AccessUnit>(raw)?
+    std.sys.Stdio.write_out("${caption(row.name)}\n")?
+    match unit {
+        .Value(b)=>cfg_info(mut cs,b.cfg,b.slot_lineages)?,
+        .Solved(m)=>match m.kind {
+            .ImplOps {ops,slot_lineages}=>{
+                for op in ops {
+                    let g=blood_core.unpacked<blood.cfg.Cfg>(op)?
+                    cfg_info(mut cs,g,slot_lineages)?
+                }
+            },
+            .Template {cfg,slot_lineages} | .Concrete {cfg,slot_lineages,..} | .Deferred {cfg,slot_lineages} => cfg_info(mut cs,cfg,slot_lineages)?,
+            _=>(),
+        }
+    }
+}
+
+priv fn graph_read(mut cs:blood.query.QuerySession, row:blood_core.DefEntry) needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,NotFound,blood.query.QueryFault} {
+    let linked=cs.selected_link(blood.query.member_product(row.id,.Link))?
+    let bound=Map.new<blood.link.UnitId,str>()
+    for unit in linked.units {
+        if unit.name.pkg=="std" { continue }
+        if unit.id is .Symbol {sym} {
+            let symbol=compiler.symbol_hex(sym,compiler.FN_HEX_DIGITS)
+            let binding=blood.ingest.vis_label(unit.name.label)
+            std.sys.Stdio.write_out("symbol $symbol ${unit.name.pkg} ${unit.name.ns} $binding ${unit.key.id.hi}/${unit.key.id.lo}\n")?
+        }
+        bound.insert(unit.id,caption(unit.name))
+    }
+    std.sys.Stdio.write_out("units=${linked.units.len()} graph=${linked.graph.len()}\n")?
+    for node in linked.graph {
+        let .Some(n)=bound.get_cloned(node.summary.id) else { continue }
+        let inputs:Vec<str> = []
+        for e in node.summary.callees {
+            let (lin,idx)=match e {
+                .Inst {req} => (req.template,match req.op { .Some(i)=>"[$i]",.None=>"" }),
+                .Concrete {def} => (def,""),
+                _=>continue,
+            }
+            let .Some(dep)=cs.binding(blood.query.as_id(lin)) else { fail NotFound {} }
+            if dep.pkg=="std" { continue }
+            inputs.push("${caption(dep)}$idx")
+        }
+        std.sys.Stdio.write_out("$n -> ${std.text.join(inputs,", ")}\n")?
+    }
+}
+
+pub fn cfg_main() -> u8 {
+    provide {std.sys.SystemEnv,std.sys.SystemFs,std.sys.SystemProcess,std.sys.SystemStdio,std.os.Libc} {
+        let args=std.os.args()
+        if args.len()<2 { return 2 }
+        let db=args[0]
+        let owner=blood.store_v2.recover_tip("$db/k2") ?? return 3
+        let rows=owner.admit_catalog() ?? return 4
+        let targets=[row.clone() for row in rows if args.contains(caption(row.name))]
+        let frames=FrameExperiment {active:args.contains("--checked-pair")}
+        let audit=args.contains("--audit") || frames.active
+        let units=args.contains("--units") || audit
+        let graph=args.contains("--graph") || units
+        if targets.len() + (if graph { 2u64 } else { 1u64 }) !=args.len() { return 5 }
+        let identity=blood.emit.BinaryIdentity.from_hash(blood.Hash {a:1,b:1,c:1,d:1},"") ?? return 6
+        let q=qv2_request(db,.Check {names:[]},identity)
+        q.mode=.Cold
+        let disk=blood.drive_core.system_disk()
+        let here=blood.drive_core.call_cwd() ?? return 11
+        let program=match query_v2_discover_for(mut disk,here,true) {
+            .Ok(p)=>p,
+            .Err(why)=>{ std.sys.Stdio.eprintln(why);return 12 }
+        }
+        let store=(resolve_std_store(mut disk,db) ?? return 13) ?? return 14
+        let manifest=(k2_std_manifest(mut disk,store) ?? return 15) ?? return 16
+        let lib=query_std(mut disk,store,manifest.image) ?? return 17
+        if lib.mount(mut program) is .Some(reason) { std.sys.Stdio.eprintln(reason);return 18 }
+        qv2_pkg_parameters(program.names,program.pkgs,lib.packages,mut q)
+        let sites=ImportSites {}
+        if audit {
+            let stats=StatCacheV3 {}
+            let cap=query_v2_capture(mut disk,here,program,mut stats,false)
+            let std_cache=lib.pack_path(.Cold)
+            lib.load(mut disk,std_cache) ?? return 22
+            if frames.active {
+                let decls:Vec<V2Decl>=[]
+                // Rebind the exact snapshot we will emit. Compare the importer's
+                // final, scoped forms and their remapped definition targets.
+                let edits=import_query_edits(mut owner,lib,cap.delta,.WhenClean,[],1,program.names,mut decls,mut sites) ?? return 25
+                if !edits.is_empty() {
+                    std.sys.Stdio.eprintln("refused: ${edits.len()} changed definitions; check the current checkout first")
+                    return 26
+                }
+                capture_frame_inputs(mut frames,cap.delta) ?? return 25
+            } else {restore_sites(mut sites,lib,cap.delta,.WhenClean,1,program.names)}
+        }
+        let rt=blood.query.CloseTarget { triple:blood.drive_core.host_target_triple(),dev_image:units }
+        let wanted=qv2_runtime_labels()
+        for r in rows {
+            let name=blood.declared_join(r.name.ns,r.name.label)
+            if r.name.pkg=="std" && wanted.contains(name) { rt.runtime.push(blood.query.RuntimeRoot { name,id:r.id }) }
+        }
+        q.parameters.insert(blood.query.close_target_key(),blood_core.packed(rt))
+        let phase:blood_core.Phase=if graph { .Link } else { .Access }
+        q.scope=.Roots([blood.query.member_product(t.id,phase) for t in targets])
+        let cs=blood.query.QuerySession.inspect(move owner,q) ?? return 7
+        defer cs.close()
+        if !cs.is_clean() {
+            std.sys.Stdio.eprintln(qv2_render_verdict(cs.result.issues.view_of(),.Compact,"inspect",Map.new()).text)
+            return 8
+        }
+        for t in targets {
+            if audit {
+                if !(audit_read(mut cs,t,sites,rows,mut frames) ?? return 20) {return 21}
+                if frames.active {
+                    let output=std.sys.Env.var("PAIR_OUTPUT") ?? return 27
+                    if !write_checked_pair(frames,output) {return 28}
+                }
+            }
+            else if units { unit_read(mut cs,t) ?? return 19 }
+            else if graph { graph_read(mut cs,t) ?? return 10 }
+            else { cfg_read(mut cs,t) ?? return 9 }
+        }
+        0u8
+    }
+}
+
+pub fn inspect_calls_main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        let args=std.os.args()
+        if args.len()<2 { return 2 }
+        let owner=blood.store_v2.recover_tip(args[0]) ?? return 3
+        let pin=blood.query.PinnedCheckout.open(move owner) ?? return 4
+        let rows=pin.entries() ?? return 5
+        let shown:u64=0
+        for row in rows {
+            if args.contains(caption(row.name)) {
+                inspect_calls(mut pin,row) ?? return 6
+                shown+=1
+            }
+        }
+        if !pin.verify() { return 7 }
+        if shown != args.len()-1 { return 8 }
+        0u8
+    }
+}

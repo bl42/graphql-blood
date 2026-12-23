@@ -1,0 +1,26 @@
+namespace fixture
+
+pub struct Log { pub queries:Vec<str>=[],pub checked:u64=0 }
+pub service Stats { fn result() -> Log }
+
+pub layer Tenant(name:str): domain.Viewer, data.Database, Stats {
+    let log:std.sync.Shared<std.sync.Mutex<Log>>=std.sync.Shared.new_mutex<Log>(Log {})
+    fn tenant() -> str {name.clone()}
+    fn allows(id:domain.UserId) -> bool {
+        std.sync.Shared.with_mutex(log,|mut t:Log| {t.checked+=1})
+        id.value!=7
+    }
+    fn find_users(ids:Vec<domain.UserId>) -> Vec<(domain.UserId,Result<domain.User,domain.UserError>)> {
+        std.sync.Shared.with_mutex(log,|mut t:Log| {
+            t.queries.push(std.text.join(["${id.value}" for id in ids],","))
+        })
+        let rows:Vec<(domain.UserId,Result<domain.User,domain.UserError>)>=[]
+        for id in ids {
+            if id.value==9 {rows.push((id,.Err(.Missing)))}
+            else {rows.push((id,.Ok(domain.User {name:"$name:${id.value}"})))}
+        }
+        rows.reverse()
+        rows
+    }
+    fn result() -> Log {std.sync.Shared.with_mutex(log,|mut t:Log| {t.clone()})}
+}

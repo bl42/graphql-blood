@@ -1,0 +1,2 @@
+refused: group missing from the inspection report
+  %callb_5 = call fastcc { i64, i64, i64 } @"blood$dataloader_dataloader.map_06458b9b5d41a509940af9d2c8cc77fc763612$fcf3db4e0c1522e63c77603fd022aca2"(ptr %arg_0, ptr %slot_5, ptr %slot_6)

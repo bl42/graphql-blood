@@ -1,0 +1,153 @@
+namespace mixed
+
+pub struct Trace {pub events:Vec<str>=[],pub queries:Vec<str>=[]}
+pub struct Ticket {pub label:str}
+pub service Audit {
+    fn open(label:str) -> Ticket
+    fn note(text:str)
+    fn sent(ids:Vec<u64>)
+    fn trace() -> Trace
+}
+pub layer Audit.Here:Audit {
+    let state:std.sync.Shared<std.sync.Mutex<Trace>>=std.sync.Shared.new_mutex<Trace>(Trace {})
+    fn open(label:str) -> Ticket {
+        std.sync.Shared.with_mutex(state,|mut t:Trace| {
+            let name="${t.events.len()}:$label"
+            t.events.push("open:$name")
+            Ticket {label:name}
+        })
+    }
+    fn note(text:str) {std.sync.Shared.with_mutex(state,|mut t:Trace| {t.events.push(text.clone())})}
+    fn sent(ids:Vec<u64>) {
+        std.sync.Shared.with_mutex(state,|mut t:Trace| {
+            t.queries.push(std.text.join(["$id" for id in ids],","))
+        })
+    }
+    fn trace() -> Trace {std.sync.Shared.with_mutex(state,|mut t:Trace| {t.clone()})}
+}
+priv fn named(id:u64) -> User {User {name:"reviewer $id with an owned name"}}
+pub layer Database.Sample:Database needs {Audit} {
+    fn many(ids:Vec<u64>) -> Vec<(u64,Result<User,Problem>)> {
+        Audit.sent(ids)
+        let rows:Vec<(u64,Result<User,Problem>)>=[]
+        for id in ids {
+            if id==9 {rows.push((id,.Err(.Missing)))}
+            else {rows.push((id,.Ok(named(id))))}
+        }
+        rows.reverse()
+        rows
+    }
+}
+pub layer Database.Cancel(token:std.tasks.CancelToken):Database needs {Database,std.tasks.Tasks} {
+    fn many(ids:Vec<u64>) -> Vec<(u64,Result<User,Problem>)> fails {Offline} {
+        let rows=Database.many(ids)?
+        token.cancel()
+        rows
+    }
+}
+priv fn count(events:Vec<str>,prefix:str) -> u64 {
+    let n=0u64
+    for e in events {if e.starts_with(prefix) {n+=1}}
+    n
+}
+priv fn check_report(which:u64) -> u8 needs {Audit,Users,std.sys.Stdio} {
+    let items=sample(if which==23 {1} else {0})
+    let policy=match which {
+        19=>dataloader.Limits {window:.Some(1),max_keys:.Some(3),max_items:.Some(9)},
+        20=>dataloader.Limits {max_keys:.Some(2)},
+        21=>dataloader.Limits {max_items:.Some(8)},
+        _=>dataloader.Limits {},
+    }
+    let result=try report(items,policy)
+    let t=Audit.trace()
+    if !balanced(t.events) {return 29}
+    let groups=std.text.join(t.queries,"|")
+    let starts=count(t.events,"check:")
+    let ends=count(t.events,"read:")
+    let status=match result {.Ok(_)=>"ok",.Err(.Cancelled)=>"cancel",.Err(.Limit(.Keys))=>"keys",.Err(.Limit(.Items))=>"items",_=>"other"}
+    std.sys.Stdio.write_out("cli $which $status starts=$starts ends=$ends groups=$groups\n") ?? return 1
+    if which==20 {return if result==.Err(.Limit(.Keys)) && t.queries.is_empty() && ends==0 {0} else {2}}
+    if which==21 {return if result==.Err(.Limit(.Items)) && t.queries.is_empty() && starts==0 {0} else {3}}
+    if which==22 {return if result==.Err(.Cancelled) && groups=="1,2,3" && ends==0 {0} else {4}}
+    let .Ok(values)=result else {return 5}
+    if values.len()!=items.len() {return 6}
+    for j in 0..items.len() {
+        if values[j].len()!=items[j].reviewer_ids.len() {return 7}
+        for i in 0..values[j].len() {
+            let id=items[j].reviewer_ids[i]
+            if id==8 {if values[j][i]!=.Err(.Denied) {return 8}}
+            else if values[j][i]!=.Ok(named(id)) {return 9}
+        }
+    }
+    if which==23 {return if t.queries.len()==1 && starts==200 && ends==200 {0} else {10}}
+    if starts!=6 || ends!=5 || groups!=(if which==19 {"1|2|3"} else {"1,2,3"}) {return 11}
+    let one=Users.by_id(1) ?? return 12
+    if one!=named(1) || Audit.trace().queries.len()!=t.queries.len()+1 {return 13}
+    0
+}
+priv fn exercise(which:u64) -> u8 needs {Audit,Users,Blog,std.sys.Stdio} {
+    if which>=18 {return check_report(which)}
+    let query=match which {
+        1 | 6 | 14=>"{posts(set:1){reviewers{name}}}",
+        2 | 8=>"{posts(set:0){r:reviewers{name} again:reviewers{name} author{name} featured{name}}}",
+        7=>"{posts(set:2){r:reviewers{name}}}",
+        9=>"{posts(set:0){title reviewers @skip(if:true){name}}}",
+        10=>"{posts(set:2){featured{name}}}",
+        11=>"{posts(set:0){featured{name}}}",
+        12=>"{posts(set:0){featured{name}}}",
+        15=>"{posts(set:0){author{name} r:reviewers{name}}}",
+        16=>"{posts(set:3){reviewers{name}}}",
+        17=>"{posts(set:0){r:reviewers{name} author{name}}}",
+        _=>"{posts(set:0){r:reviewers{name}}}",
+    }
+    let limits=match which {
+        0=>graphql.Limits {max_items:10,max_keys:3},
+        1=>graphql.Limits {max_items:202,max_keys:200},
+        2=>graphql.Limits {max_items:26,max_keys:3},
+        3=>graphql.Limits {max_keys:2},
+        4=>graphql.Limits {max_items:9},
+        6=>graphql.Limits {max_items:201},
+        8=>graphql.Limits {window:1,max_items:26,max_keys:3},
+        9=>graphql.Limits {max_items:1,window:0,max_keys:0,frame_bytes:0},
+        10 | 11=>graphql.Limits {max_items:5,max_keys:3},
+        12=>graphql.Limits {max_items:4},
+        13=>graphql.Limits {frame_bytes:1},
+        14=>graphql.Limits {window:32,max_items:202,max_keys:200},
+        15=>graphql.Limits {window:1,max_keys:2},
+        16=>graphql.Limits {max_items:10001,max_keys:4,window:7},
+        17=>graphql.Limits {max_items:13,max_keys:3},
+        _=>graphql.Limits {},
+    }
+    let reply=execute(graphql.Request {query},limits)
+    let t=Audit.trace()
+    if !balanced(t.events) {return 29}
+    let starts=count(t.events,"start")
+    let ends=count(t.events,"resume:")
+    let checks=count(t.events,"check:")
+    let reads=count(t.events,"read:")
+    let batch=count(t.events,"batch")
+    let posts=count(t.events,"posts")
+    let groups=std.text.join(t.queries,"|")
+    std.sys.Stdio.write_out("$which\t${reply.status}\t$posts\t$starts\t$ends\t$checks\t$reads\t$batch\t$groups\t${reply.body}\n") ?? return 14
+    0
+}
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.sys.SystemEnv,std.tasks.PoolTasks} {
+        let mode=std.sys.Env.arg(0) ?? "phases"
+        if mode=="standalone" {return standalone_trace()}
+        if mode!="nested" {return mutation_trace(mode=="control")}
+        let failed=0u8
+        for i in 0u64..24 {
+            let rc=if i==5 || i==22 {
+                scope {
+                    let token=std.tasks.scope_token()
+                    provide {Audit.Here,Database.Sample,Database.Cancel(token),Users.Live,Users.Policy,Blog.Live} {exercise(i)}
+                }
+            } else {
+                provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,Blog.Live} {exercise(i)}
+            }
+            if rc!=0 {std.sys.Stdio.write_out("failed $i: $rc\n") ?? return 20;failed+=1}
+        }
+        failed
+    }
+}

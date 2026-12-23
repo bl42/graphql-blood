@@ -1,0 +1,229 @@
+namespace forum
+
+// These are native contracts, checked against a lowered executable. The stock
+// compiler is the negative control for grouped behavior.
+priv fn exercise(which:u64) -> u8 needs {Audit,Blog,std.sys.Stdio} {
+    let query=match which {
+        0=>"{a:user(id:1){name} b:user(id:1){name} c:user(id:4){name} d:user(id:1){name} e:user(id:5){name}}",
+        1=>"{a:user(id:1){name} b:user(id:2){name}}",
+        2=>"{a:user(id:8){name} b:user(id:1){name} c:user(id:2){name} d:user(id:3){name}}",
+        3=>"{feed:posts{by:author{name}}}",
+        4 | 5 | 6=>r#"mutation {a:rename(label:"x"){author{name}} b:rename(label:"y"){author{name}} c:rename(label:"z"){author{name}}}"#,
+        7=>"{user(id:1){name} posts{reviewer{name}}}",
+        9=>"{posts{title author @skip(if:true){name}}}",
+        10=>"{posts{title}}",
+        11=>"{post:page{picks{by:author{name}}}}",
+        12=>"{v:lookup(id:1)}",
+        13=>"{v:lookup(id:9)}",
+        14=>"{first:user(id:8){name} second:user(id:1){name} untouched:user(id:2){name}}",
+        15=>"{source:user(id:1){name} posts{first:author{name} history:reviewer{name}}}",
+        16=>"{first:user(id:10){name} second:user(id:10){name} last:user(id:4){name}}",
+        17=>"{bad:unknown(id:7)}",
+        18=>"{...F} fragment F on Query{page{picks{comments{a:author{name} b:author{name}}}}}",
+        19=>"{posts{title}}",
+        20=>"{feed:posts{comments{body}}}",
+        21=>r#"mutation {a:rename(label:"x"){title} b:rename(label:"y"){title}}"#,
+        22=>r#"mutation {a:rename(label:"x"){title} b:rename(label:"y"){author{name}}}"#,
+        23=>r#"mutation {a:rename(label:"x"){title} b:rename(label:"y"){title}}"#,
+        24=>r#"mutation {a:rename(label:"x"){author{name}} b:rename(label:"y"){title}}"#,
+        25=>"{page{picks{a:badge(mode:0) b:badge(mode:1)}}}",
+        26=>"{posts{title}}",
+        27=>r#"query Q($take:Boolean!=false){page{picks{a:author @include(if:$take){name} title}}}"#,
+        28=>r#"query Q($take:Boolean!=true){page{picks{a:author @include(if:$take){name} title}}}"#,
+        29=>"{__typename}",
+        30 | 34=>r#"mutation {a:rename(label:"x"){title} b:rename(label:"y"){title}}"#,
+        31 | 35=>r#"mutation {a:rename(label:"x"){author{name}} b:rename(label:"y"){title}}"#,
+        32=>r#"mutation {a:rename(label:"stop"){title} b:rename(label:"y"){title}}"#,
+        33=>r#"mutation {a:rename(label:"stop"){author{name}} b:rename(label:"y"){title}}"#,
+        _=>"{a:user(id:9){name} b:user(id:1){name} c:user(id:9){name}}",
+    }
+    let limits=match which {
+        0=>graphql.Limits {window:2,max_items:5,max_keys:3},
+        1=>graphql.Limits {max_items:1},
+        2 | 5=>graphql.Limits {max_keys:1},
+        3=>graphql.Limits {max_items:3},
+        4 | 9 | 11=>graphql.Limits {frame_bytes:1},
+        8=>graphql.Limits {window:1,max_keys:1},
+        14=>graphql.Limits {window:1},
+        15=>graphql.Limits {max_keys:3},
+        16=>graphql.Limits {window:1,max_keys:2},
+        17=>graphql.Limits {window:0},
+        19=>graphql.Limits {max_items:0},
+        20=>graphql.Limits {max_items:3},
+        21 | 22=>graphql.Limits {max_items:1},
+        25=>graphql.Limits {max_items:2},
+        26=>graphql.Limits {window:0},
+        27 | 28=>graphql.Limits {frame_bytes:1},
+        29=>graphql.Limits {max_items:0,max_keys:0,frame_bytes:0,window:0},
+        30 | 32 | 34=>graphql.Limits {max_items:2,max_keys:0,window:0,frame_bytes:0},
+        31 | 33 | 35=>graphql.Limits {max_items:3,max_keys:0},
+        _=>graphql.Limits {},
+    }
+    let app=Blog.compile(limits) ?? return 91
+    let reply=app.execute(graphql.Request {query})
+    let t=Audit.snapshot()
+    let calls=std.text.join(t.groups,"|")
+    let notes=std.text.join(t.notes,"|")
+    let body=reply.body
+    std.sys.Stdio.write_out("control $which calls=$calls effects=$notes status=${reply.status} $body\n") ?? return 1
+    if which==9 || which==26 || which==27 {
+        if !t.notes.is_empty() || reply.status!=200 || !body.contains("Post 1") || body.contains("author") {return 20}
+        return 0
+    }
+    if which==29 {
+        if !t.notes.is_empty() || reply.status!=200 || body!=r#"{"data":{"__typename":"Query"}}"# {return 29}
+        return 0
+    }
+    if which==17 {
+        if !t.notes.is_empty() || reply.status!=400 || !body.contains("GRAPHQL_VALIDATION_FAILED") {return 21}
+        return 0
+    }
+    if which==16 {
+        if reply.status!=200 || !body.contains(r#""last":{"name":"a:4"}"#) || calls!="live:a:10|live:a:4" {return 22}
+        if !body.contains(r#""path":["first"]"#) || !body.contains(r#""path":["second"]"#) || body.contains("FORBIDDEN") {return 23}
+        return 0
+    }
+    if which==18 {
+        if reply.status!=200 || body.contains("errors") || calls!="live:a:1,4,2" || count_of(t.notes,"policy:")!=12 {return 24}
+        return 0
+    }
+    if which==0 {
+        if reply.status!=200 || body.contains("errors") || !body.contains(r#""e":{"name":"a:5"}"#) {return 2}
+        if calls!="live:a:1|live:a:4|live:a:5" || count_of(t.notes,"policy:")!=5 {return 3}
+        return 0
+    }
+    let code=if which==6 || which==7 || which==10 || (which>=12 && which<=14) || which==23 || which==24 || which>=30 {"OPERATION_CANCELLED"} else {"OPERATION_LIMIT"}
+    if !body.contains(code) || body.contains("SQL") {return 4}
+    if which==1 || which==4 || which==6 || which==10 || which==11 || which==19 || which==21 || which==22 || which==28 {
+        if !t.notes.is_empty() || body.contains("\"data\"") || body.contains("\"path\"") {return 5}
+        if reply.status!=(if which==6 || which==10 {503u16} else {400u16}) {return 6}
+        return 0
+    }
+    if reply.status!=200 || !body.starts_with("{\"data\":null,") {return 7}
+    let n=if which==15 {3u64} else if which==2 || which==8 || which==14 || which==25 {2u64} else {1u64}
+    let parsed=std.json.Value.parse(body) ?? return 8
+    if (parsed.get("errors") ?? return 9).len()!=n {return 10}
+    match which {
+        2=>{
+            if notes!="policy:8|policy:1|policy:2" || !t.groups.is_empty() {return 11}
+            if !body.contains(r#""path":["a"]"#) || !body.contains(r#""path":["c"]"#) || !body.contains("FORBIDDEN") {return 12}
+        },
+        3=>{
+            if !t.notes.is_empty() || !body.contains(r#""path":["feed",3,"by"]"#) {return 13}
+        },
+        5=>{
+            if t.version!="y" || count_of(t.notes,"write:")!=2 || !body.contains(r#""path":["b","author"]"#) {return 14}
+            if calls!="live:a:1|live:x:1|live:x:1|live:x:1|live:y:1" {return 15}
+        },
+        7=>{
+            if calls!="live:a:1" || !body.contains(r#""path":["user"]"#) || notes.contains("old-policy:") {return 16}
+        },
+        12 | 13=>{
+            if !body.contains(r#""path":["v"]"#) || t.groups.len()!=1 {return 25}
+            if which==13 && (!body.contains("NOT_FOUND") || !body.contains(r#""extensions":{"stopped":"OPERATION_CANCELLED"}"#)) {return 26}
+        },
+        14=>{
+            if calls!="live:a:1" || !body.contains("FORBIDDEN") || !body.contains(r#""path":["second"]"#) || notes.contains("policy:2") {return 27}
+        },
+        15=>{
+            if calls!="live:a:1" || !body.contains(r#""path":["posts",0,"history"]"#) {return 28}
+            if !body.contains(r#""path":["posts",4,"first"]"#) || !body.contains(r#""path":["posts",5,"first"]"#) {return 34}
+        },
+        20=>{
+            if !body.contains(r#""path":["feed",3,"comments"]"#) || !t.notes.is_empty() {return 30}
+        },
+        23 | 24 | 30 | 31=>{
+            if count_of(t.notes,"write:")!=1 || t.version!="x" || !body.contains(r#""path":["a"]"#) {return 31}
+            if calls!="live:a:1|live:x:1" || notes.contains("guard:") {return 32}
+            if which>=30 && notes!="policy:1|live:a:1|cancel|write:x|policy:1|live:x:1" {return 36}
+        },
+        32 | 33 | 34 | 35=>{
+            if calls!="live:a:1" || !body.contains(r#""path":["a"]"#) || !body.contains(r#""extensions":{"stopped":"OPERATION_CANCELLED"}"#) {return 37}
+            if which>=34 {
+                if notes!="policy:1|live:a:1" || !body.contains("Unable to read users") {return 38}
+            } else if notes!="policy:1|live:a:1|cancel|write:stop" || !body.contains("FORBIDDEN") {return 39}
+        },
+        25=>{
+            if !body.contains(r#""path":["page","picks",0,"b"]"#) || !t.notes.contains("batch:0:3") || t.notes.contains("batch:1:3") {return 33}
+            if !body.contains(r#""path":["page","picks",2,"a"],"extensions":{"code":"FORBIDDEN"}"#) {return 35}
+        },
+        _=>{
+            if calls!="live:a:9" || notes!="policy:9|live:a:9|policy:1" {return 17}
+            if !body.contains(r#""path":["a"]"#) || !body.contains("NOT_FOUND") || !body.contains(r#""path":["b"]"#) {return 18}
+        },
+    }
+    0
+}
+pub layer Blog.Stop(token:std.tasks.CancelToken):Blog needs {Blog,std.tasks.Tasks} {
+    fn rename(label:str) -> Post fails {UserError} {
+        let value=Blog.rename(label)?
+        token.cancel()
+        value
+    }
+    ..
+}
+pub layer Users.Stop(token:std.tasks.CancelToken):Users needs {Users,std.tasks.Tasks} {
+    fn by_id(id:UserId) -> User fails {UserError} {
+        let result=try Users.by_id(id)
+        if id.value!=8 {token.cancel()}
+        result?
+    }
+    ..
+}
+
+pub layer Database.Interrupt(token:std.tasks.CancelToken):Database needs {Audit,std.tasks.Tasks} {
+    fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> fails {StoreError} {
+        let _=Audit.fetched(ids,"live")
+        token.cancel()
+        fail .TimedOut("SQL private diagnostic")
+    }
+    fn archived_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> {
+        let _=Audit.fetched(ids,"old")
+        []
+    }
+}
+pub layer Database.StopAfterRead(token:std.tasks.CancelToken):Database needs {Database,Audit,std.tasks.Tasks} {
+    fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> fails {StoreError} {
+        let rows=Database.find_users(ids)?
+        if Audit.snapshot().groups.len()==1 {
+            Audit.note("cancel")
+            token.cancel()
+        }
+        rows
+    }
+    ..
+}
+pub fn controls() -> u8 needs {std.tasks.Tasks,std.sys.Stdio} {
+    let result=0u8
+    for which in 0u64..36 {
+        let rc=if which>=30 && which<34 {
+            scope {
+                let token=std.tasks.scope_token()
+                provide {Audit.Example("a"), Database.Example, Database.StopAfterRead(token), Users.Live, Users.Policy, Blog.Live, Blog.Guard} {exercise(which)}
+            }
+        } else if which==6 || which==7 || which==10 || which>=34 {
+            scope {
+                let tok=std.tasks.scope_token()
+                if which==6 || which==10 {tok.cancel()}
+                provide {Audit.Example("a"), Database.Interrupt(tok), Users.Live, Users.Policy, Blog.Live, Blog.Guard} {exercise(which)}
+            }
+        } else if which>=12 && which<=14 {
+            scope {
+                let token=std.tasks.scope_token()
+                provide {Audit.Example("a"),Database.Example,Users.Live,Users.Policy,Users.Stop(token),Blog.Live,Blog.Guard} {exercise(which)}
+            }
+        } else if which==23 || which==24 {
+            scope {
+                let token=std.tasks.scope_token()
+                provide {Audit.Example("a"),Database.Example,Users.Live,Users.Policy,Blog.Live,Blog.Guard,Blog.Stop(token)} {exercise(which)}
+            }
+        } else {
+            provide {Audit.Example("a"), Database.Example, Users.Live, Users.Policy, Blog.Live, Blog.Guard} {exercise(which)}
+        }
+        if rc!=0 {
+            std.sys.Stdio.write_out("failed $which: $rc\n") ?? return 19
+            if result==0 {result=rc}
+        }
+    }
+    result
+}

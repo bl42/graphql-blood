@@ -1,0 +1,21 @@
+namespace directory
+
+// A command shared by ordinary callers and a GraphQL root mutation.
+// No cache or outstanding read crosses the call to replace.
+pub fn assign(ids:Vec<domain.UserId>) -> str
+    needs {domain.Users,domain.Assignments} fails {domain.UserError} {
+    let checked=dataloader.group() {try reviewers(ids)} ?? fail .Unavailable
+    let visible=checked?
+    let names:Vec<str>=[]
+    let accepted:Vec<domain.UserId>=[]
+    for i in 0..visible.len() {
+        if visible[i] is .Some(user) {
+            accepted.push(ids[i])
+            names.push(user.name.clone())
+        }
+    }
+    if accepted.is_empty() {fail .Denied}
+    domain.Assignments.replace(accepted)?
+    let saved=domain.Users.by_id(accepted[0])?
+    "${std.text.join(names,",")} -> ${saved.name}"
+}

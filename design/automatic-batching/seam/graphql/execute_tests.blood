@@ -1,0 +1,437 @@
+namespace graphql
+
+test "independent declaration errors do not hide field errors in other operations" {
+    let s = fixture()
+    let doc = r"query A($x:Missing,$y:Unknown) {echo(text:$x) b:echo(text:$y)}
+        query B @wrong {bad}
+        query C {other}"
+    let result = try s.validate(doc)
+    let .Err(e) = result else { assert false; return }
+    let errors = std.json.Value.parse(e.response.body)?.get("errors")?
+    assert errors.len() == 5
+    assert errors.at(0)?.encode().contains("declaration") && errors.at(1)?.encode().contains("declaration")
+    assert errors.at(2)?.encode().contains("@wrong") && errors.at(3)?.encode().contains("bad") && errors.at(4)?.encode().contains("other")
+}
+
+test "an invalid parent does not cause spurious unused variable errors" {
+    let r = run_request(Request {query:r"query($v:String!){missing{echo(text:$v)}}"})
+    assert r.body.contains("missing") && !r.body.contains("Unused variable")
+}
+
+test "validation caps nested diagnostics at one hundred across the document" {
+    let query = "{viewer{"
+    for i in 0..110 { query.push("bad$i ") }
+    query.push("} other}")
+    let r = run_request(Request {query})
+    let errors = std.json.Value.parse(r.body)?.get("errors")?
+    assert errors.len() == 100 && errors.at(0)?.encode().contains("bad0")
+}
+
+test "standalone validation and execution report independent errors with precise locations" {
+    let query = "{\n  missing\n  viewer { bad }\n  echo(wrong:1)\n  secret @unknown\n  echo(text:3)\n}"
+    let s = fixture()
+    let checked = try s.validate(query)
+    let .Err(e) = checked else { assert false; return }
+    let r = run_request(Request {query})
+    assert e.response.body == r.body && r.status == 400
+    let body = std.json.Value.parse(r.body)?
+    assert body.get_view("data").is_none()
+    let errors = body.get("errors")?
+    assert errors.len() == 5
+    for i in 0..5 {
+        let at = errors.at(i)?.get("locations")?.at(0)?
+        assert at.get("line")?.encode() == "${i+2}"
+        assert at.get("column")?.encode() == ["3","12","8","10","13"][i]
+    }
+}
+
+test "conflicting fields report both locations and repeated spreads deduplicate diagnostics" {
+    let r = run_request(Request {query:"{x:secret\n x:viewer{name} ...F ...F} fragment F on Query{unknown}"})
+    let errors = std.json.Value.parse(r.body)?.get("errors")?
+    assert errors.len() == 2
+    assert errors.at(0)?.get("locations")?.encode() == r#"[{"line":1,"column":2},{"line":2,"column":2}]"#
+}
+
+test "unused fragment and invalid operation directives have source positions" {
+    for q in ["{secret}\n  fragment F on Query{secret}", "query Q\n  @bad {secret}"] {
+        let r = run_request(Request {query:q.clone()})
+        assert r.body.contains(r#""locations":[{"line":2,"column":3}]"#)
+    }
+}
+
+test "document errors take precedence over operation selection and variable coercion" {
+    for query in [r"query Q($x:String!){echo(text:$x) missing}", r"query A{missing} query B{__typename}"] {
+        let r = run_request(Request {query:query.clone()})
+        assert r.body.contains("GRAPHQL_VALIDATION_FAILED") && r.body.contains("missing")
+    }
+}
+
+test "null at a defaulted non-null argument is a field error and skipped fields stay silent" {
+    let schema = Schema.parse(r#"type Query {echo(text:String! = "fallback"): String}"#)?
+    let vars = std.json.Value.parse(r#"{"v":null}"#)?
+    provide { Context.Empty, Example } {
+        let query = r#"query Q($v:String){bad:echo(text:$v) ok:echo ignored:echo(text:$v) @skip(if:true)}"#
+        let r = execute(schema, Request {query:query.clone(), variables:vars.clone()})
+        assert r.status == 200 && r.body.contains(r#""data":{"bad":null,"ok":"fallback"}"#)
+        assert r.body.contains(r#""path":["bad"]"#) && !r.body.contains("ignored")
+        assert execute(schema, Request {query}).body == r#"{"data":{"bad":"fallback","ok":"fallback"}}"#
+        let invalid = execute(schema, Request {query:r"query Q($v:String){echo(text:$v unknown:1)}", variables:vars})
+        assert invalid.status == 400 && invalid.body.contains("GRAPHQL_VALIDATION_FAILED")
+    }
+}
+
+test "numeric result coercion distinguishes empty strings from whitespace" {
+    let schema = Schema.parse("type Query {i:Int f:Float empty:Int}")?
+    let ctx = std.json.Value.parse(r#"{"i":" ","f":"\t","empty":""}"#)?
+    provide { Context.Fixed(ctx), Resolver.Properties } {
+        let r = execute(schema, Request {query:"{i f empty}"})
+        let data = std.json.Value.parse(r.body)?.get("data")?
+        assert data.get("i")?.as_i64() == .Some(0) && data.get("f")?.as_f64() == .Some(0.0) && data.get("empty")?.is_null()
+    }
+}
+
+test "standalone validation checks all operations without binding variables or requiring an operation name" {
+    let s = fixture()
+    s.validate(r"query Q($v:String!){echo(text:$v)} mutation M{save}")?
+    assert (try s.validate("query A{viewer{name}} query B{unknown}")).is_err()
+    assert (try s.validate("query A{secret} query A{secret}")).is_err()
+    assert (try s.validate("fragment F on Query{secret}")).is_err()
+    assert (try s.validate("")).is_err()
+}
+
+test "September 2026 empty selection sets remain distinct from absent selections" {
+    for doc in ["{}", "query Empty {}", "{... on Query {}}", "{...F} fragment F on Query {}"] {
+        assert run_request(Request {query:doc.clone()}).body == r#"{"data":{}}"#
+    }
+    assert run_request(Request {query:"{viewer{} users{}}"}).body == r#"{"data":{"viewer":null,"users":[{},{}]}}"#
+    assert run_request(Request {query:"{viewer}"}).status == 400
+    assert run_request(Request {query:"{secret{}}"}).body.contains("GRAPHQL_VALIDATION_FAILED")
+}
+
+test "introspection limits list recursion across aliases and fragments even when skipped" {
+    let q = r#"{__type(name:"Query"){a:fields{type{...More}}}}
+        fragment More on __Type {interfaces{inputFields @skip(if:true){name}}}"#
+    let r = run_request(Request {query:q})
+    assert r.status == 400 && r.body.contains("Maximum introspection depth")
+    assert run_request(Request {query:r#"{__type(name:"Query"){fields{type{interfaces{name}}}}}"#}).status == 200
+}
+
+test "integer-valued JSON numbers bind to Int and ID while float literals remain distinct" {
+    let schema = Schema.parse("type Query { echo(text:Int!): Int! }")?
+    let ids = Schema.parse("type Query { echo(text:ID!): ID! }")?
+    let variables = std.json.Value.parse(r#"{"v":42.0}"#)?
+    provide { Context.Empty, Example } {
+        assert execute(schema, Request {query:r"query($v:Int!){echo(text:$v)}", variables:variables.clone()}).body == r#"{"data":{"echo":42}}"#
+        assert execute(ids, Request {query:r"query($v:ID!){echo(text:$v)}", variables}).body == r#"{"data":{"echo":"42"}}"#
+        assert execute(schema, Request {query:"{echo(text:42.0)}"}).status == 400
+        assert execute(ids, Request {query:"{echo(text:42.0)}"}).status == 400
+    }
+}
+
+test "invalid variable declarations and supplied values point at the definition" {
+    for doc in [r#"query Q(
+  $v:String!){echo(text:$v)}"#, r#"query Q(
+  $v:Missing){__typename}"#, r#"query Q(
+  $v:String){__typename}"#] {
+        let r = run_request(Request {query:doc.clone()})
+        assert r.status == 400 && r.body.contains(r#""locations":[{"line":2,"column":3}]"#)
+    }
+}
+
+test "executable descriptions are accepted on operations and variables" {
+    let result = run_request(Request { query: r#""Read" query Q("Text" $s:String!="hi"){echo(text:$s)}"# })
+    assert result.body == r#"{"data":{"echo":"hi"}}"#
+}
+
+test "GraphQL variable-width Unicode escapes validate scalar range and preserve escaped backslashes" {
+    let r = run_request(Request { query: r#"{echo(text:"\u{1F3B1}\u{22}\u{A}\\u{41}")}"# })
+    assert std.json.Value.parse(r.body)?.get("data")?.get("echo")?.as_str() == .Some("🎱\"\n\\u{41}")
+    let padded = run_request(Request {query:r#"{echo(text:"\u{000000041}\u{000001F3B1}")}"#})
+    assert padded.body == r#"{"data":{"echo":"A🎱"}}"#
+    for text in [r"\u{}", r"\u{D800}", r"\u{110000}", r"\u{00000110000}", r"\u{FFFFFFFFFFFFFF}", r"\u{qq}"] {
+        assert run_request(Request { query: "{echo(text:\"$text\")}" }).status == 400
+    }
+}
+
+test "result coercion converts scalar outputs but never widens variable inputs" {
+    let schema = Schema.parse("type Query { i:Int s:String b:Boolean f:Float bad:Int }")?
+    let context = std.json.Value.parse(r#"{"i":"42","s":true,"b":1,"f":"1.5","bad":2.5}"#)?
+    provide { Context.Fixed(context), Resolver.Properties } {
+        let result = execute(schema, Request { query: "{i s b f bad}" })
+        let body = std.json.Value.parse(result.body)?
+        assert body.get("data")?.encode() == r#"{"i":42,"s":"true","b":true,"f":1.5,"bad":null}"#
+        assert body.get("errors")?.len() == 1
+    }
+    assert run_request(Request { query: "{echo(text:true)}" }).status == 400
+}
+
+test "nested repeated variable expansion respects the operation budget" {
+    let schema = Schema.parse("type Query{echo(text:[String!]!): [String!]!}")?
+    let text = "12345678"
+    for _ in 0..15 { text.push(text.clone()) }
+    let vars = std.json.object()
+    vars.push("v", .Str(text))
+    provide { Context.Empty, Example } {
+        let result = execute(schema, Request { query: r"query($v:String!){echo(text:[$v,$v,$v,$v,$v])}", variables: vars.finish() })
+        assert result.status == 413
+    }
+}
+
+priv fn fixture() -> Schema {
+    Schema { fields: [
+        Definition { name: "echo", type_name: "String!", arguments: [Parameter { name: "text", type_name: "String!" }] },
+        Definition { name: "viewer", type_name: "User" },
+        Definition { name: "users", type_name: "[User]" },
+        Definition { parent: "User", name: "name", type_name: "String!" },
+        Definition { name: "secret", type_name: "String" },
+        Definition { parent: "Mutation", name: "save", type_name: "Boolean!" },
+    ] }
+}
+
+priv layer Example: Resolver needs { Context } {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        match call.name {
+            "echo" => call.args.get("text") ?? .Null,
+            "viewer" => Context.get("viewer") ?? .Null,
+            "users" => std.json.Value.parse(r#"[{"name":"Alice"},{}]"#) ?? .Null,
+            "secret" => fail FieldError { message: "Access denied", code: "FORBIDDEN" },
+            "save" => .Bool(true),
+            _ => call.source.get(call.name) ?? .Null,
+        }
+    }
+}
+
+priv fn run_request(req: Request) -> Response {
+    provide { Context.Empty, Example } { execute(fixture(), req) }
+}
+
+test "fragment definitions can precede and follow operations and share variables" {
+    let doc = r#"fragment Shared on Query { ...Words ... on Query { t:__typename } }
+        query A($x:String!="a"){ ...Shared } query B($x:String!="b"){ ...Shared ...Words }
+        fragment Words on Query { echo(text:$x) }"#
+    assert run_request(Request { query: doc.clone(), operation_name: "B" }).body == r#"{"data":{"echo":"b","t":"Query"}}"#
+    assert run_request(Request { query: doc, operation_name: "A" }).body == r#"{"data":{"echo":"a","t":"Query"}}"#
+}
+
+test "fragment directives preserve first included order and exclude skipped children" {
+    let query = r#"query($show:Boolean! = false){
+        ...Fields @include(if:$show) ... @skip(if:false){ t:__typename }
+        ...Fields ... on Query @skip(if:true) { viewer { extra:name } }
+        viewer { __typename }
+    } fragment Fields on Query {viewer{name}}"#
+    let ctx = std.json.Value.parse(r#"{"viewer":{"name":"Ben"}}"#)?
+    provide { Context.Fixed(ctx), Example } {
+        let res = execute(fixture(), Request { query })
+        assert res.body == r#"{"data":{"t":"Query","viewer":{"name":"Ben","__typename":"User"}}}"#
+    }
+}
+
+test "fragment validation rejects cycles, unknown spreads, unused definitions and incompatible types" {
+    for query in ["{...A} fragment A on Query {...B} fragment B on Query {...A}",
+        "{...A @skip(if:true)}", "{...A} fragment A on Query {secret} fragment A on Query {secret}",
+        "{secret} fragment A on Query {secret}", "{... on User {name}}", "{... on String {__typename}}",
+        "{...A} fragment A on Unknown {__typename}", "{... @skip(if:true){missing}}",
+        "{...A} fragment A on Query {viewer{...A}}", "{...A} fragment A on Query { ...A @skip(if:true) }"] {
+        let res = run_request(Request { query: query.clone() })
+        assert res.status == 400 && res.body.contains("GRAPHQL_VALIDATION_FAILED")
+    }
+}
+
+test "fragment conflicts compare original arguments and skipped nested selections" {
+    for query in [r#"query($a:String!="x",$b:String!="x"){echo(text:$a) echo(text:$b)}"#,
+        r#"{echo(text:"x") ... on Query {echo(text:"y") @skip(if:true)}}"#,
+        "{viewer{x:name} viewer @skip(if:true){x:__typename}}", "{x:secret ...F} fragment F on Query{x:viewer{name}}"] {
+        let res = run_request(Request { query: query.clone() })
+        assert res.status == 400 && res.body.contains("GRAPHQL_VALIDATION_FAILED")
+    }
+}
+
+test "fragment merging accepts reordered arguments and emits one result" {
+    let schema = Schema { fields: [Definition { name: "echo", type_name: "String!",
+        arguments: [Parameter { name: "text", type_name: "String!" }, Parameter { name: "flag", type_name: "Boolean" }] }] }
+    provide { Context.Empty, Example } {
+        let res = execute(schema, Request { query: r#"{echo(text:"x",flag:true) echo(flag:true,text:"x")}"# })
+        assert res.body == r#"{"data":{"echo":"x"}}"#
+    }
+}
+
+test "fragment reuse is scoped to each parent and deduplicates diamonds" {
+    let doc = "{a:viewer{...F0} b:viewer{...F0}}"
+    for i in 0..24 { doc.push(" fragment F$i on User {...F${i+1} ...F${i+1}}") }
+    doc.push(" fragment F24 on User {name}")
+    let ctx = std.json.Value.parse(r#"{"viewer":{"name":"Ben"}}"#)?
+    provide { Context.Fixed(ctx), Example } {
+        assert execute(fixture(), Request { query: doc }).body == r#"{"data":{"a":{"name":"Ben"},"b":{"name":"Ben"}}}"#
+    }
+}
+
+test "fragment expansion bounds include skipped selections and effective depth" {
+    let body = "fragment F on User {"
+    for i in 0..63 { body.push("f$i:name ") }
+    body.push("} {")
+    for i in 0..8 { body.push("u$i:viewer{...F} ") }
+    assert run_request(Request { query: "$body}" }).status == 200
+    assert run_request(Request { query: "$body secret @skip(if:true)}" }).status == 413
+    let chain = "{...F0}"
+    for i in 0..62 { chain.push(" fragment F$i on Query {...F${i+1}}") }
+    assert run_request(Request { query: "$chain fragment F62 on Query {__typename}" }).status == 200
+    assert run_request(Request { query: "$chain fragment F62 on Query {... on Query {__typename}}" }).status == 400
+}
+
+test "fragment variables are checked per operation without binding unrelated required values" {
+    let first = r#"query A($s:String!="A"){...F} fragment F on Query {echo(text:$s)}"#
+    let good = r#"query B($s:String!){...F}"#
+    assert run_request(Request { query: "$first $good", operation_name: "A" }).body == r#"{"data":{"echo":"A"}}"#
+    for bad in ["query B{...F}", r#"query B($s:Int!){...F}"#, "query B{...Missing}",
+        r#"query B($s:String!=false){...F}"#, r#"query B($s:String!,$s:String!){...F}"#] {
+        assert run_request(Request { query: "$first $bad", operation_name: "A" }).status == 400
+    }
+}
+
+test "fragment spreads are collected once across compatible parent occurrences" {
+    let doc = "fragment F on User {"
+    for i in 0..22 { doc.push("f$i:name ") }
+    doc.push("} {")
+    for _ in 0..24 { doc.push("viewer{...F} ") }
+    doc.push("}")
+    assert run_request(Request { query: doc }).body == r#"{"data":{"viewer":null}}"#
+}
+
+test "fragment merging yields one error per path and preserves distinct aliases" {
+    let result = run_request(Request { query: "{secret ...F other:secret} fragment F on Query {secret}" })
+    assert result.body.contains(r#""data":{"secret":null,"other":null}"#)
+    assert std.json.Value.parse(result.body)?.get("errors")?.len() == 2
+}
+
+test "named operation, default argument, alias, directive and context" {
+    let ctx = std.json.Value.parse(r#"{"viewer":{"name":"Ben"}}"#)?
+    let response = provide { Context.Fixed(ctx), Example } { execute(fixture(), Request {
+        query: r#"query A { secret } query B($x: String! = "ok") { out: echo(text: $x) viewer { __typename name } secret @skip(if: true) }"#,
+        operation_name: "B",
+    }) }
+    assert response.status == 200
+    assert response.body == r#"{"data":{"out":"ok","viewer":{"__typename":"User","name":"Ben"}}}"#
+}
+
+test "context distinguishes a missing value from an explicit null" {
+    let values = std.json.Value.parse(r#"{"viewer":null}"#)?
+    provide { Context.Fixed(values) } {
+        assert Context.get("viewer") is .Some(.Null)
+        assert Context.get("unknown").is_none()
+    }
+    provide { Context.Empty } {
+        assert Context.get("viewer").is_none()
+    }
+}
+
+test "syntax and selection errors omit data" {
+    for query in ["{", "{ missing }", "{ echo }", "{ viewer }", "{ viewer { unknown } }", "{ secret @skip(if:true) missing }"] {
+        let response = run_request(Request { query: query.clone() })
+        assert response.status == 400
+        assert !response.body.contains("\"data\"")
+    }
+}
+
+test "list variables, literals and singleton coercion" {
+    let schema = Schema { fields: [
+        Definition { name: "echo", type_name: "[String!]!", arguments: [Parameter { name: "text", type_name: "[String!]!" }] },
+    ] }
+    provide { Context.Empty, Example } {
+        for query in [r#"{echo(text:["a","b"])}"#, r#"query($xs:[String!]! = ["a","b"]){echo(text:$xs)}"#] {
+            assert execute(schema, Request { query: query.clone() }).body == r#"{"data":{"echo":["a","b"]}}"#
+        }
+        assert execute(schema, Request { query: r#"{echo(text:"a")}"# }).body == r#"{"data":{"echo":["a"]}}"#
+    }
+}
+
+test "reject bare enum tokens in string arguments" {
+    assert run_request(Request { query: "{ echo(text: hello) }" }).status == 400
+}
+
+test "unused variables and null defaults at non-null locations are invalid" {
+    for doc in [r"query Q($unused:Int){__typename}", r#"query Q($x:String=null){echo(text:$x)}"#] {
+        assert run_request(Request { query: doc.clone() }).status == 400
+    }
+}
+
+test "validation syntax and resolver errors carry one-based source locations" {
+    for query in ["{\n  unknown}", "{\n  ?}", "{\n  private:secret}"] {
+        let r = run_request(Request { query: query.clone() })
+        assert r.body.contains(r#""locations":[{"line":2,"column":3}]"#)
+    }
+}
+
+test "operation selection must be unambiguous" {
+    let doc = "query A { secret } query B { secret }"
+    for name in ["", "C"] {
+        let response = run_request(Request { query: doc.clone(), operation_name: name.clone() })
+        assert response.body.contains("OPERATION_RESOLUTION_FAILURE")
+    }
+}
+
+test "invalid variable defaults are rejected even when replaced" {
+    let response = run_request(Request {
+        query: r"query($s:String! = false) { echo(text:$s) }",
+        variables: std.json.Value.parse(r#"{"s":"safe"}"#)?,
+    })
+    assert response.status == 400
+    assert response.body.contains("GRAPHQL_VALIDATION_FAILED")
+}
+
+test "bound selection count even for shallow queries" {
+    let doc = "{"
+    for i in 0..513 { doc.push("a$i:secret ") }
+    doc.push("}")
+    assert run_request(Request { query: doc }).status == 400
+}
+
+test "root non-null failure bubbles to data" {
+    let schema = Schema { fields: [Definition { name: "secret", type_name: "String!" }] }
+    provide { Context.Empty, Example } {
+        let result = execute(schema, Request { query: "{secret}" })
+        assert result.status == 200
+        assert result.body.contains(r#""data":null"#)
+        assert result.body.contains("FORBIDDEN")
+    }
+}
+
+test "large repeated variables exceed the argument budget" {
+    let text = "12345678"
+    for _ in 0..15 { text.push(text.clone()) }
+    let vars = std.json.object()
+    vars.push("s", .Str(text))
+    let result = run_request(Request {
+        query: r"query($s:String!){ a:echo(text:$s) b:echo(text:$s) c:echo(text:$s) d:echo(text:$s) e:echo(text:$s) }",
+        variables: vars.finish(),
+    })
+    assert result.status == 413
+}
+
+test "read only requests refuse mutations" {
+    let response = run_request(Request { query: "mutation { save }", read_only: true })
+    assert response.status == 405
+    assert run_request(Request { query: "mutation { save }" }).body == r#"{"data":{"save":true}}"#
+}
+
+test "errors retain partial data, aliases and list indices" {
+    let response = run_request(Request { query: "{ x: secret users { name } }" })
+    assert response.status == 200
+    assert response.body.contains(r#""data":{"x":null,"users":[{"name":"Alice"},null]}"#)
+    assert response.body.contains(r#""path":["users",1,"name"]"#)
+    assert response.body.contains(r#""path":["x"]"#)
+    assert response.body.contains("FORBIDDEN")
+}
+
+test "null variable fails before execution" {
+    let response = run_request(Request { query: r"query Q($t:String!) { echo(text:$t) }", variables: std.json.Value.parse(r#"{"t":null}"#)? })
+    assert response.status == 400
+    assert response.body.contains("BAD_USER_INPUT")
+}
+
+test "arbitrary variable contents round trip as data" (seed: u64) {
+    let text = "hello \"$seed\" \n } # 🩸"
+    let variables = std.json.object()
+    variables.push("t", .Str(text.clone()))
+    let response = run_request(Request { query: r"query Q($t:String!) { echo(text:$t) }", variables: variables.finish() })
+    assert std.json.Value.parse(response.body)?.get("data")?.get("echo")?.as_str() == .Some(text)
+}

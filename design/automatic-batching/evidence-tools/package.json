@@ -1,0 +1,9 @@
+{
+  "name": "graphql-blood-design-tools",
+  "private": true,
+  "description": "Optional independent oracle and offline document rendering",
+  "dependencies": {
+    "graphql": "17.1.0",
+    "markdown-it": "14.1.0"
+  }
+}

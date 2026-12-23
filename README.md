@@ -1,5 +1,7 @@
 # graphql-blood
 
+**Design branch:** [Automatic batching for Blood services](design/automatic-batching/README.md) includes the proposal, executable examples, compiler experiments and offline reader. The library below remains at the [baseline revision](https://github.com/bl42/graphql-blood/tree/3f7022eecf0e6ba0eb1121feed3fcdf51159b11e). For current library work, use [main](https://github.com/bl42/graphql-blood/tree/main).
+
 A native [Blood](https://github.com/anomalyco/blood) GraphQL server inspired by Apollo Server. Write a schema in Blood, provide a resolver layer, and run the same operation in a test or over HTTP. No Node.js runtime.
 
 **Experimental.** Since [0.0.1](https://github.com/bl42/graphql-blood/tree/v0.0.1), the development branch has added typed services, validated schema construction and request-scoped `Context` in place of the old `context` fields. See [compatibility and testing](COMPATIBILITY.md) for the supported GraphQL subset. The example listens on loopback over plain HTTP. Keep it off the public internet. Blood is pre-alpha and its TLS and cryptography are unaudited.

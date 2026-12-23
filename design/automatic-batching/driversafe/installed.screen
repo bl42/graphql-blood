@@ -1,0 +1,15 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=8 incoming=8 closed-inputs=true
+verified=1332 leaves=0 linked=1332 detailed=13
+binding fn_645f79fc933b15db6894de56dfd7627f fn_30509da43a2bd5b86ef207ba1f1151f5 fn_231b2b24a7e58005a5e7533cc3926e04 1,2 0,1
+screened client:client.safe_callback#645f79fc sources=1 cuts=2
+    client/probes.blood:48:18 (client:client.safe_callback#30509da4) live:
+    client/probes.blood:94:19 (client:client.Names.Live#20fa67c6) live:
+binding fn_807d9fb4fe4ebda3b6ba12b81baf7ce6 fn_96021a627e591dfb22c409e26b0d412e fn_231b2b24a7e58005a5e7533cc3926e04 1,2 0,1
+screened client:client.safe_fetch#807d9fb4 sources=1 cuts=2
+    client/probes.blood:54:30 (client:client.safe_fetch#96021a62) live:
+    client/probes.blood:94:19 (client:client.Names.Live#20fa67c6) live:
+screened client:client.observe#07b40b86 sources=1 cuts=2
+    client/probes.blood:101:19 (client:client.observe#6c9061f3) live:
+    client/probes.blood:94:19 (client:client.Names.Live#20fa67c6) live:
+groups=3 refused=0

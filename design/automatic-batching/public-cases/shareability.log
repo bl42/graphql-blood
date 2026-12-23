@@ -1,0 +1,17 @@
+[access] rejected trait_impl: no impl of `Shareable` for `T0` (app:app.check_codec) at app/shareable.blood:7:48 (expr 0)
+ --> app/shareable.blood:7:48
+  |
+7 | pub fn check_codec(codec:graphql.ScalarCodec) {send(codec)}
+[access] rejected trait_impl: no impl of `Shareable` for `T0` (app:app.check_func) at app/shareable.blood:10:68 (expr 0)
+  --> app/shareable.blood:10:68
+   |
+10 | pub fn check_func(f:fn(std.json.Value) -> Option<std.json.Value>) {send(f)}
+[access] rejected trait_impl: no impl of `Shareable` for `T0` (app:app.check_program) at app/shareable.blood:4:44 (expr 0)
+ --> app/shareable.blood:4:44
+  |
+4 | pub fn check_program(a:web.Blog.Compiled) {send(a)}
+[access] rejected trait_impl: no impl of `Shareable` for `T0` (app:app.check_schema) at app/shareable.blood:5:40 (expr 0)
+ --> app/shareable.blood:5:40
+  |
+5 | pub fn check_schema(s:graphql.Schema) {send(s)}
+error: 4 definition(s) refused

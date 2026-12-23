@@ -1,0 +1,5 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=5 incoming=5 closed-inputs=true
+verified=1415 leaves=0 linked=1415 detailed=16
+verified cli:cli.pair#211060b0 second=cli/cancel.blood:14:17 owner=s9 initialized=true live=true definition=17
+refused: receipt is [str;3]; the two-read fixture only supports [str;2] and Vec<str>

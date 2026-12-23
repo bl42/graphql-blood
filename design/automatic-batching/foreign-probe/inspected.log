@@ -1,0 +1,15 @@
+reviewed inventory=58 ids=3 digest=5006e33b90ac2bbf231d8d00c7fcd3c9b0e52aadc83ba83edfae5fdcfae342c4
+callables=6 incoming=6 closed-inputs=true
+verified=1305 leaves=0 linked=1305 detailed=17
+binding fn_0ab4b7a88be4399ab6c199a15ddbaf74 fn_eddde57683582bcaa563cbf077005c4e fn_231b2b24a7e58005a5e7533cc3926e04 1,2 0,1
+screened client:client.safe_fetch#0ab4b7a8 sources=1 cuts=2
+    client/probes.blood:54:30 (client:client.safe_fetch#eddde576) live:
+    client/probes.blood:94:19 (client:client.Names.Live#32fef54f) live:
+binding fn_5108a432a36159b0698664eabc613d2a fn_b78e31a655ab8377d1d6c3e6dfce097e fn_231b2b24a7e58005a5e7533cc3926e04 1 0
+refused client:client.safe_fetch#5108a432 sources=1 cuts=2
+    client/probes.blood:54:30 (client:client.safe_fetch#b78e31a6) live:
+    client/probes.blood:94:19 (client:client.Names.Live#2a1e762b) live:
+  ! client:client.Tally.Foreign#0b0c5986: opaque foreign call abs
+refused client:client.magnitudes#e7e795c9 sources=0 cuts=0
+  ! client:client.magnitudes#52caac4a: opaque foreign call abs
+groups=3 refused=2

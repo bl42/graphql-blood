@@ -1,0 +1,125 @@
+namespace cli
+
+pub layer Database.Cancel(token:std.tasks.CancelToken):Database needs {Audit,std.tasks.Tasks} {
+    fn get(ids:Vec<u64>) -> Vec<(u64,Result<User,UserError>)> {
+        Audit.sent(ids.len())
+        if ids[0]>=100 {token.cancel()}
+        [(id,Result<User,UserError>.Ok(name(id))) for id in ids]
+    }
+}
+priv fn pair(id:u64) -> str needs {Users} fails {UserError} {
+    let user=Users.by_id(id)?
+    let note="account number $id has a heap backed attribute"
+    let receipt:Vec<str>=[user.name.clone(),note]
+    let partner=Users.by_id(id+100)?
+    "${receipt[0]}:${receipt[1]}:${partner.name}"
+}
+priv fn summarise(ids:Vec<u64>,limit:u64) -> Vec<Result<str,UserError>> needs {Users} fails {dataloader.Stopped} {
+    grouped_pair(ids,dataloader.Limits {max_keys:limit})?
+}
+priv fn probe(which:u64) -> u8 needs {Users,Audit,std.sys.Stdio} {
+    let outcome=try summarise([1,2,3,4],if which==1 {6u64} else {8u64})
+    let t=Audit.totals()
+    let result=match outcome {.Ok(_)=>"values",.Err(.Cancelled)=>"cancel",.Err(.Limit(_))=>"limit"}
+    std.sys.Stdio.write_out("case=$which outcome=$result checks=${t.checks} done=${t.after} calls=${t.calls}\n") ?? return 20
+    if which==0 {
+        let .Ok(items)=outcome else {return 21}
+        if items.len()!=4 || t.calls!=2 || t.after!=8 {return 22}
+        for i in 0..4 {
+            let n=i+1
+            if items[i]!=.Ok("${name(n).name}:account number $n has a heap backed attribute:${name(n+100).name}") {return 23}
+        }
+    } else if which==1 {
+        if outcome!=.Err(.Limit(.Keys)) || t.calls!=1 || t.checks!=7 || t.after!=3 {return 24}
+    } else if outcome!=.Err(.Cancelled) || t.calls!=2 || t.after!=4 {return 25}
+    0
+}
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.sys.SystemEnv,std.tasks.PoolTasks} {
+        let mode=std.sys.Env.arg(0) ?? "ok"
+        if mode=="cancel" {
+            return scope {
+                let token=std.tasks.scope_token()
+                provide {Audit.Here,Database.Cancel(token),Users.Live,Users.Policy} {probe(2)}
+            }
+        }
+        provide {Audit.Here,Database.Local,Users.Live,Users.Policy} {probe(if mode=="limit" {1} else {0})}
+    }
+}
+
+// Compiler fixture: a two-stage typed continuation over an ordinary service.
+// A pending second read owns the saved values. Abandoning it drops both strings.
+priv enum ResumePair {
+    Begin(u64)
+    First {id:u64,slot:u64}
+    Second {slot:u64,receipt:Vec<str>}
+    Finished(Result<str,UserError>)
+}
+priv fn step_pair(move state:ResumePair,mut store:dataloader.Store<u64,User,UserError,StoreError>,mut credits:u64) -> ResumePair needs {Users} fails {dataloader.Stopped} {
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    match move state {
+        .Begin(id)=>{
+            let slot=Users.request_by_id(id,mut store,mut credits) catch {e=>return .Finished(.Err(e))}
+            if slot==std.u64.MAX {fail .Limit(.Keys)}
+            .First {id,slot}
+        },
+        .First {id,slot}=>{
+            let user=Users.complete_by_id(store,slot) catch {e=>return .Finished(.Err(e))}
+            let note="account number $id has a heap backed attribute"
+    let receipt:Vec<str>=[user.name.clone(),note]
+            let next=Users.request_by_id(id+100,mut store,mut credits) catch {e=>return .Finished(.Err(e))}
+            if next==std.u64.MAX {fail .Limit(.Keys)}
+            .Second {slot:next,receipt}
+        },
+        .Second {slot,receipt}=>{
+            let partner=Users.complete_by_id(store,slot) catch {e=>return .Finished(.Err(e))}
+            .Finished(.Ok("${receipt[0]}:${receipt[1]}:${partner.name}"))
+        },
+        .Finished(value)=>.Finished(value),
+    }
+}
+priv fn runnable(frame:ResumePair,store:dataloader.Store<u64,User,UserError,StoreError>) -> bool {
+    match frame {
+        .Begin(_)=>true,
+        .First {slot,..} | .Second {slot,..}=>dataloader.ready(store,slot),
+        .Finished(_)=>false,
+    }
+}
+priv fn grouped_pair(items:Vec<u64>,limits:dataloader.Limits) -> Vec<Result<str,UserError>> needs {Users} fails {dataloader.Stopped} {
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    if limits.window==0 {fail .Limit(.Window)}
+    if items.len()>limits.max_items {fail .Limit(.Items)}
+    if items.is_empty() {return []}
+    let width=std.num.min(limits.window,limits.frame_bytes/std.mem.size_of<ResumePair>())
+    if width==0 {fail .Limit(.Frames)}
+    let store=dataloader.fresh<u64,User,UserError,StoreError>()
+    let credits=limits.max_keys
+    let values=Vec.with_capacity<Result<str,UserError>>(items.len())
+    let offset=0u64
+    while offset<items.len() {
+        let n=std.num.min(width,items.len()-offset)
+        let states=Vec.with_capacity<ResumePair>(n)
+        for i in 0..n {states.push(.Begin(items[offset+i]))}
+        let pending=n
+        while pending!=0 {
+            for i in 0..n {
+                while runnable(states[i],store) {
+                    let active=std.mem.replace(mut states[i],.Begin(0))
+                    states[i]=step_pair(move active,mut store,mut credits)?
+                    if std.tasks.scope_cancelled() {fail .Cancelled}
+                    if states[i] is .Finished {pending-=1}
+                }
+            }
+            if pending>0 {
+                Users.send_by_id(mut store)
+                if std.tasks.scope_cancelled() {fail .Cancelled}
+            }
+        }
+        for state in move states {
+            if move state is .Finished(answer) {values.push(answer)}
+        }
+        offset+=n
+    }
+    if std.tasks.scope_cancelled() {fail .Cancelled}
+    values
+}

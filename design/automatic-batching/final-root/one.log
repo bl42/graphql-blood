@@ -1,0 +1,7 @@
+manual status=500 calls=0 {"errors":[{"message":"Invalid derived schema","extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}
+status=400 {"errors":[{"message":"Operation limit exceeded","extensions":{"code":"OPERATION_LIMIT"}}]}
+status=200 {"data":null,"errors":[{"message":"Operation limit exceeded","locations":[{"line":1,"column":2}],"path":["a"],"extensions":{"code":"OPERATION_LIMIT"}}]}
+status=200 calls=1 {"data":{"a":{"name":"user:1"},"b":{"name":"user:1"}}}
+compiled=200 calls=2 {"data":{"a":{"name":"user:1"},"b":{"name":"user:1"}}}
+compiled=200 calls=3 {"data":{"a":{"name":"user:1"},"b":{"name":"user:1"}}}
+stopped=200 calls=3 {"data":null,"errors":[{"message":"Operation limit exceeded","locations":[{"line":1,"column":25}],"path":["b"],"extensions":{"code":"OPERATION_LIMIT"}}]}

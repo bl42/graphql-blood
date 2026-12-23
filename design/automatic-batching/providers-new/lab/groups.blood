@@ -1,0 +1,81 @@
+namespace lab
+
+priv struct Choice { id:UserId, alternate:bool }
+priv fn select_user(c:Choice) -> User needs {Blog,Users} fails {Problem} {
+    if c.alternate { return Users.by_id(c.id)? }
+    Blog.author(Post {author_id:c.id,visible:true})?
+}
+priv fn routes(outer:str,inner:str,shared:bool,first:bool) -> u8 needs {Blog,Users,Audit,std.sys.Stdio} {
+    let id=UserId {value:42}
+    let work=[Choice {id,alternate:flag} for flag in [first,!first,first,!first]]
+    let answers=dataloader.map(work) { c=> try select_user(c) } ?? return 24
+    let names=[match a { .Ok(u)=>u.name.clone(), _=>"error" } for a in answers]
+    let log=Audit.snapshot()
+    let got=std.text.join(names,"|")
+    let _=std.sys.Stdio.write_out("shared=$shared providers=$got fetches=${log.groups.len()} guards=${log.guards} policies=${log.policies}\n") ?? ()
+    let expected=if first {"$inner:42|$outer:42|$inner:42|$outer:42"} else {"$outer:42|$inner:42|$outer:42|$inner:42"}
+    if got!=expected {return 11}
+    if log.guards!=2 || log.policies!=4 {return 12}
+    let wanted=if shared {1u64} else {2u64}
+    if log.groups.len()!=wanted || log.keys!=wanted {return 13}
+    0
+}
+pub layer Users.Fake:Users {
+    fn by_id(id:UserId) -> User fails {Problem} {
+        User {name:"fake:${id.value}",manager:.None}
+    }
+}
+priv fn check_fake() -> u8 needs {Blog,Audit} {
+    let input=[Post {author_id:UserId {value:i},visible:i!=1} for i in 1u64..4]
+    let .Some(value)=summary(input).get_cloned(1) else {return 14}
+    if !(value is .Ok(u) && u.name=="fake:2") { return 15 }
+    if Audit.snapshot().guards!=3 || Audit.snapshot().keys!=0 { return 16 }
+    0
+}
+
+priv struct State { turn:u64=0, names:Vec<str>=[] }
+priv fn ready(mut state:State) -> Vec<UserId> {
+    state.turn+=1
+    let keys:Vec<u64>=match state.turn {
+        1=>[1,2,9,1],
+        2=>[1,9,3,3,4],
+        3=>[4,3,9],
+        _=>[],
+    }
+    [UserId {value:i} for i in keys]
+}
+priv fn commit(mut state:State,move answers:Vec<Option<Result<User,Problem>>>) {
+    for a in move answers {
+        let text=match a { .Some(.Ok(u))=>u.name.clone(), .Some(.Err(.Missing))=>"missing", _=>"error" }
+        state.names.push(text)
+    }
+}
+priv fn repeated() -> u8 needs {Blog,Audit,std.sys.Stdio} {
+    let state=State {}
+    let credits=5u64
+    dataloader.waves(mut state,
+        |mut s:State| {ready(mut s)},
+        |s:State,id:UserId| {try Blog.author(Post {author_id:id,visible:s.turn>0})},
+        |mut s:State,move out:Vec<Option<Result<User,Problem>>>,context:u64,move stop:Option<dataloader.Interrupted>| {commit(mut s,move out)},
+        0u64,dataloader.Limits {},mut credits)
+    if credits!=0 {return 25}
+    let log=Audit.snapshot()
+    let line=std.text.join(state.names,",")
+    let groups=std.text.join(log.groups,"|")
+    let _=std.sys.Stdio.write_out("wave names=$line groups=$groups guards=${log.guards} policies=${log.policies}\n") ?? ()
+    if line!="p:1,p:2,missing,p:1,p:1,missing,p:3,p:3,p:4,p:4,p:3,missing" {return 17}
+    if log.guards!=12 || log.policies!=12 { return 18 }
+    if groups!="p:1,2,9|p:3,4" {return 19}
+    0
+}
+priv fn large(n:u64) -> u8 needs {Blog,Audit,std.sys.Stdio} {
+    let ids=[Post {author_id:UserId {value:100+i},visible:true} for i in 0..n]
+    let out=summary(ids)
+    if out.len()!=n {return 20}
+    for i in 0..n {if !(out[i] is .Ok(u) && u.name=="p:${100+i}") {return 21}}
+    let log=Audit.snapshot()
+    let _=std.sys.Stdio.write_out("items=$n fetches=${log.groups.len()} keys=${log.keys} guards=${log.guards} policies=${log.policies}\n") ?? ()
+    if log.guards!=n || log.policies!=n || log.keys!=n {return 22}
+    if log.groups.len()!=(n+1023)/1024 {return 23}
+    0
+}

@@ -1,0 +1,85 @@
+namespace graphql
+
+pub struct SchemaElement {
+    pub name: str
+    pub kind: str
+    pub type_name: str = ""
+    pub description: str = ""
+    pub deprecated: Option<str> = .None
+    pub default_value: Option<std.json.Value> = .None
+    pub directives: Vec<AppliedDirective> = []
+}
+
+priv fn parameter_element(params: Vec<Parameter>, name: str, kind: str) -> Option<SchemaElement> {
+    for p in params {
+        if p.name == name {
+            return .Some(SchemaElement {name:name.clone(), kind:kind.clone(), type_name:p.type_name.clone(),
+                description:p.description.clone(), deprecated:p.deprecated.clone(), default_value:p.default_value.clone()})
+        }
+    }
+    .None
+}
+
+priv fn resolve_coordinate(schema: Schema, key: str) -> Option<SchemaElement> fails { SchemaError } {
+    let invalid = SchemaError {message:"Invalid schema coordinate $key"}
+    let parts = key.split("(")
+    let arg = ""
+    if parts.len() > 2 { fail invalid }
+    if parts.len() == 2 {
+        if !parts[1].ends_with(":)") { fail invalid }
+        arg = parts[1][0..parts[1].len()-2].clone()
+        if !schema_name(arg) { fail invalid }
+    }
+    let owner = parts[0]
+    if owner.starts_with("@") {
+        let name = owner[1..owner.len()].clone()
+        if !schema_name(name) { fail invalid }
+        for d in all_directives(schema) {
+            if d.name != name { continue }
+            if !arg.is_empty() { return parameter_element(d.arguments, arg, "DIRECTIVE_ARGUMENT") }
+            return .Some(SchemaElement {name, kind:"DIRECTIVE", description:d.description.clone(), deprecated:d.deprecated.clone()})
+        }
+        if !arg.is_empty() { fail invalid }
+        return .None
+    }
+    let path = owner.split(".")
+    let name = path[0]
+    if path.len() > 2 || !schema_name(name) { fail invalid }
+    let exists = type_names(schema).contains(name)
+    let kind = type_kind(schema, name)
+    if path.len() == 1 {
+        if !arg.is_empty() { fail invalid }
+        if !exists { return .None }
+        let description = if named_type(schema,name) is .Some(t) { t.description.clone() } else { "" }
+        return .Some(SchemaElement {name:name.clone(), kind, description})
+    }
+    let member = path[1]
+    if !exists || !schema_name(member) { fail invalid }
+    if kind == "OBJECT" || kind == "INTERFACE" {
+        if lookup(schema, name, member) is .Some(f) {
+            if !arg.is_empty() { return parameter_element(f.arguments, arg, "ARGUMENT") }
+            return .Some(SchemaElement {name:member.clone(), kind:"FIELD", type_name:f.type_name.clone(),
+                description:f.description.clone(), deprecated:f.deprecated.clone(), directives:f.directives.clone()})
+        }
+        if !arg.is_empty() { fail invalid }
+        return .None
+    }
+    if !arg.is_empty() { fail invalid }
+    let .Some(t) = named_type(schema, name) else { fail invalid }
+    if kind == "INPUT_OBJECT" { return parameter_element(t.inputs, member, "INPUT_FIELD") }
+    if kind != "ENUM" { fail invalid }
+    if !t.values.contains(member) { return .None }
+    let element = SchemaElement {name:member.clone(), kind:"ENUM_VALUE"}
+    for v in t.enum_metadata {
+        if v.name == member { element.description = v.description.clone(); element.deprecated = v.deprecated.clone() }
+    }
+    .Some(element)
+}
+
+/// Missing leaves return None; malformed paths and missing owners fail.
+pub fn Schema.coordinate(schema: Schema, key: str) -> Option<SchemaElement> fails { SchemaError } {
+    let .Some(element) = resolve_coordinate(schema, key)? else { return .None }
+    let result = element.clone()
+    if result.kind != "FIELD" { result.directives = schema.annotations_at(key) }
+    .Some(result)
+}

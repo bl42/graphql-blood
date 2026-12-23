@@ -1,0 +1,22 @@
+namespace report
+
+pub fn authors(ids: Vec<domain.UserId>) -> Vec<Result<domain.User,domain.UserError>>
+    needs { domain.Users } fails { dataloader.Stopped } {
+    dataloader.map(ids) { id => try domain.Users.by_id(id) }?
+}
+
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,fixture.Tenant("north"),data.Live,domain.Authorize} {
+        let ids=[domain.UserId {value:i} for i in [1i32,2,1,7,9]]
+        let users=authors(ids) ?? return 1
+        let stats=fixture.Stats.result()
+        let calls=std.text.join(stats.queries,"|")
+        std.sys.Stdio.write_out("checks=${stats.checked} groups=$calls\n") ?? return 2
+        if users.len()!=5 || users[0]!=users[2] || users[1]!=.Ok(domain.User {name:"north:2"}) {return 3}
+        if users[3]!=.Err(.Denied) || users[4]!=.Err(.Missing) {return 4}
+        if stats.checked!=5 || calls!="1,2,9" {return 5}
+        let one=domain.Users.by_id(ids[0]) ?? return 6
+        if one.name!="north:1" || fixture.Stats.result().queries.len()!=2 {return 7}
+        0
+    }
+}

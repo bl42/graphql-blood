@@ -1,0 +1,39 @@
+namespace fixture
+
+pub struct Log { pub queries:Vec<str>=[],pub checked:u64=0 }
+pub service Stats { fn result() -> Log }
+
+pub layer Tenant(name:str,path:str): domain.Viewer, data.Database, Stats needs {std.sys.Fs} {
+    let log:std.sync.Shared<std.sync.Mutex<Log>>=std.sync.Shared.new_mutex<Log>(Log {})
+    fn tenant() -> str {name.clone()}
+    fn allows(id:domain.UserId) -> bool {
+        std.sync.Shared.with_mutex(log,|mut t:Log| {t.checked+=1})
+        id.value!=7
+    }
+    fn find_users(ids:Vec<domain.UserId>) -> Vec<(domain.UserId,Result<domain.User,domain.UserError>)> fails {data.StoreError} {
+        std.sync.Shared.with_mutex(log,|mut t:Log| {
+            t.queries.push(std.text.join(["${id.value}" for id in ids],","))
+        })
+        let db=bsqlite.Database.open(path) ?? fail .Offline("SQL open failure; private diagnostic")
+        defer bsqlite.Database.close(move db)
+        let params:Vec<bsqlite.OwnedVal>=[bsqlite.OwnedVal.text(name)]
+        for id in ids {params.push(.Int(id.value.to_i64()))}
+        let placeholders=std.text.join(["?" for _ in ids],",")
+        let statement="SELECT id, name FROM people WHERE tenant = ? AND id IN ($placeholders) ORDER BY id DESC"
+        let result=db.query_params(statement,params.view_of()) ?? fail .Offline("SQL query failure; private diagnostic")
+        let found=std.BTreeMap.new<domain.UserId,domain.User>()
+        let rows:Vec<(domain.UserId,Result<domain.User,domain.UserError>)>=[]
+        for row in result.rows {
+            let id=domain.UserId {value:(row.vals[0].as_i64() ?? fail .Offline("bad key")).to_i32()}
+            let value=domain.User {name:row.vals[1].as_str() ?? fail .Offline("bad row")}
+            found.insert(id,value)
+        }
+        for id in ids {
+            if found.get_cloned(id) is .Some(value) {rows.push((id,.Ok(value)))}
+            else {rows.push((id,.Err(.Missing)))}
+        }
+        rows.reverse()
+        rows
+    }
+    fn result() -> Log {std.sync.Shared.with_mutex(log,|mut t:Log| {t.clone()})}
+}

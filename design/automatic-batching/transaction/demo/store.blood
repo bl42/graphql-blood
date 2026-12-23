@@ -1,0 +1,55 @@
+namespace demo
+
+@derive(sql.Row)
+priv struct Person {id:i32,name:str}
+
+// The installation fixes the tenant for the duration of the transaction.
+// The statement binds the principal and every ID, and deliberately reverses rows.
+priv layer Tenant(name:str):domain.Viewer,data.Database,domain.Assignments needs {sql.Db} {
+    fn tenant() -> str {name.clone()}
+    fn allows(id:domain.UserId) -> bool {id.value!=7}
+    fn find_users(ids:Vec<domain.UserId>) -> Vec<(domain.UserId,Result<domain.User,domain.UserError>)> fails {data.StoreError} {
+        let marks=std.text.join(["?" for _ in ids],",")
+        let params:Vec<sql.Val>=[sql.text(name)]
+        for key in ids {params.push(sql.int(key.value.to_i64()))}
+        let statement="SELECT id, name FROM people WHERE tenant = ? AND id IN ($marks) ORDER BY id DESC"
+        let people=sql.query_as<Person>(statement,params.view_of()) ?? fail .Offline("directory read")
+        let found=std.BTreeMap.new<domain.UserId,domain.User>()
+        for person in move people {
+            found.insert(domain.UserId {value:person.id},domain.User {name:person.name})
+        }
+        let rows:Vec<(domain.UserId,Result<domain.User,domain.UserError>)>=[]
+        for id in ids {
+            if found.get_cloned(id) is .Some(user) {rows.push((id,.Ok(user)))}
+            else {rows.push((id,.Err(.Missing)))}
+        }
+        rows.reverse()
+        rows
+    }
+    fn replace(ids:Vec<domain.UserId>) fails {domain.UserError} {
+        let _=sql.exec("DELETE FROM chosen WHERE tenant = ?",[sql.text(name)]) ?? fail .Unavailable
+        for index in 0..ids.len() {
+            let id=ids[index].value.to_i64()
+            let _=sql.exec("INSERT INTO chosen(tenant, position, person) VALUES (?, ?, ?)",
+                [sql.text(name),sql.int(index.to_i64()),sql.int(id)]) ?? fail .Unavailable
+            let _=sql.exec("UPDATE people SET name = ? WHERE tenant = ? AND id = ?",
+                [sql.text("saved:$id"),sql.text(name),sql.int(id)]) ?? fail .Unavailable
+        }
+    }
+}
+
+priv fn assign(tenant:str,ids:Vec<i32>) -> str needs {sql.Db} fails {domain.UserError} {
+    let keys=[domain.UserId {value:id} for id in ids]
+    sql.tx_write(|mut tx:sql.Tx| -> str {
+        provide {sql.InTx(tx.id())} {
+            provide {Tenant(tenant),data.Live,domain.Authorize} {
+                directory.assign(keys)?
+            }
+        }
+    }) catch {
+        domain.UserError.Denied=>fail .Denied,
+        domain.UserError.Missing=>fail .Missing,
+        domain.UserError.InvalidRows=>fail .InvalidRows,
+        _=>fail .Unavailable,
+    }
+}

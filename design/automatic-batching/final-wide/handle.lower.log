@@ -1,0 +1,3 @@
+path Blog.Compiled.execute mask=2,1,2
+group Blog.Compiled.execute: mixed.Blog.Compiled.execute mixed.Blog.read_job mixed.Blog.Live mixed.Names.Live mixed.Blog.Live mixed.Names.Live mixed.Blog.Live mixed.Names.Live
+  sources=1 suspensions=3 group=256 B state=32 B

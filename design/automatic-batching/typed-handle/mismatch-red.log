@@ -1,0 +1,6 @@
+query-v2 test scope=reaching release=true
+app.an unrelated schema cannot be substituted into the Blog executor (depth 0, Direct) release
+  fail cases=1: blood failure: assert failed in app:app.an unrelated schema cannot be substituted into the Blog executor#ed0d3b4d52b1 (app/mismatch_tests.blood:8)
+
+  rerun: blood test 'app.an unrelated schema cannot be substituted into the Blog executor' --engine native --release
+listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0

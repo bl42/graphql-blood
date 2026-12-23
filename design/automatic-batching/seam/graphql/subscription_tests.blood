@@ -1,0 +1,101 @@
+namespace graphql
+
+priv service RoomLog {
+    fn add(event: str)
+    fn list() -> Vec<str>
+}
+priv layer RoomLog.Test: RoomLog {
+    let events: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn add(event: str) { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.push(event.clone()) }) }
+    fn list() -> Vec<str> { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.clone() }) }
+}
+
+priv layer Rooms: SourceStream needs { RoomLog } {
+    fn open(call: Call) -> std.json.Value fails { FieldError } {
+        let room = (call.args.get("room") ?? .Null).as_str() ?? ""
+        if room == "private" { fail FieldError {message:"Access denied",code:"FORBIDDEN"} }
+        RoomLog.add("open:$room")
+        .Str(room)
+    }
+    fn read(handle: std.json.Value, index: u64) -> Option<std.json.Value> fails { FieldError } {
+        let room = handle.as_str() ?? ""
+        if room == "broken" { fail FieldError {message:"Source closed"} }
+        if index > 0 { return .None }
+        .Some(.Str("welcome"))
+    }
+    fn close(handle: std.json.Value) {
+        let room = handle.as_str() ?? ""
+        RoomLog.add("close:$room")
+    }
+}
+
+priv layer RoomResolver: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        let room = (call.args.get("room") ?? .Null).as_str() ?? ""
+        let event = call.source.as_str() ?? ""
+        .Str("$room:$event")
+    }
+}
+
+test "subscription opens once, executes the root resolver for each event, and cancels once" {
+    let s = Schema.parse("type Query{q:Int} type Subscription{message(room:String!):String!}")?
+    provide { RoomLog.Test, Rooms, RoomResolver } {
+        let stream = open_subscription(move s, Request {query:r#"subscription{msg:message(room:"public")}"#})?
+        assert RoomLog.list().len() == 1
+        let item = stream.next()? ?? Response {status:0, body:""}
+        assert item.body == r#"{"data":{"msg":"public:welcome"}}"#
+        stream.cancel()
+        stream.cancel()
+        assert stream.next()?.is_none()
+        assert std.text.join(RoomLog.list(), ",") == "open:public,close:public"
+    }
+}
+
+test "source setup failures omit data and terminal source failures close the stream" {
+    let s = Schema.parse("type Query{q:Int} type Subscription{message(room:String!):String!}")?
+    provide { RoomLog.Test, Rooms, RoomResolver } {
+        let result = try open_subscription(move s.clone(), Request {query:r#"subscription{message(room:"private")}"#})
+        assert result is .Err(e) && e.response.body.contains("FORBIDDEN") && !e.response.body.contains("\"data\"")
+        let stream = open_subscription(move s, Request {query:r#"subscription{message(room:"broken")}"#})?
+        assert (try stream.next()).is_err()
+        assert stream.next()?.is_none()
+        assert std.text.join(RoomLog.list(), ",") == "open:broken,close:broken"
+    }
+}
+
+test "subscription conditionals are allowed below a recursive root" {
+    let schema = Schema.parse("type Query { ok:Boolean } type Subscription { event:Subscription message:String }")?
+    let _ = subscribe(move schema, Request { query: "subscription { event { message @include(if:true) } }" })?
+}
+
+priv layer TestEvents: EventSource {
+    fn next(call: Call, index: u64) -> Option<std.json.Value> fails { FieldError } {
+        if index == 0 { return .Some(call.args.get("text") ?? .Null) }
+        if index == 1 { return .Some(.Null) }
+        if index == 2 { return .Some(.Str("last")) }
+        .None
+    }
+}
+
+test "subscription stream yields one aliased response per event and recovers from null propagation" {
+    let schema = Schema.parse("type Query { ok:Boolean } type Subscription { message(text:String!):String! }")?
+    let stream = subscribe(move schema, Request { query: r#"subscription S($x:String!="first"){msg:message(text:$x)}"# })?
+    provide { Context.Empty, Resolver.Properties, TestEvents } {
+        let empty = Response { status: 0, body: "" }
+        assert (stream.next() ?? empty.clone()).body == r#"{"data":{"msg":"first"}}"#
+        let failure = stream.next() ?? empty.clone()
+        assert failure.body.contains(r#""data":null"#) && failure.body.contains(r#""path":["msg"]"#)
+        assert (stream.next() ?? empty).body == r#"{"data":{"msg":"last"}}"#
+        assert stream.next().is_none()
+    }
+}
+
+test "subscription requires a single non-introspection root and a streaming executor" {
+    let schema = Schema.parse("type Query { ok:Boolean } type Subscription { message:String }")?
+    for query in ["{ok}", "subscription {__typename}", "subscription {a:message b:message}", "subscription {message @skip(if:true)}", "subscription {message @include(if:true)}"] {
+        assert (try subscribe(move schema.clone(), Request { query: query.clone() })).is_err()
+    }
+    provide { Context.Empty, Resolver.Properties } {
+        assert execute(schema, Request { query: "subscription {message}" }).status == 400
+    }
+}

@@ -1,0 +1,34 @@
+namespace app
+
+test "optional reviewer labels never reveal denied names and preserve existing display order" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize} {
+        let ids=[domain.UserId {value:id} for id in [2i32,7,2,1]]
+        let names=directory.hints(ids)?
+        assert names==["east:2","east:2","east:1"]
+        let t=fixture.Stats.result()
+        assert t.checked==4 && t.writes==0
+        assert !std.text.join(t.queries,",").contains("7")
+    }
+}
+
+test "optional labels keep the business error when a requested user is missing" {
+    provide {fixture.Tenant("east"),data.Live,domain.Authorize} {
+        let ids=[domain.UserId {value:id} for id in [1i32,9]]
+        let result=try directory.hints(ids)
+        assert result is .Err(.Missing)
+    }
+}
+
+test "cancellation cannot be handled as an empty optional label list" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {fixture.Tenant("east"),data.Live,domain.Authorize} {
+                token.cancel()
+                let result=try directory.hints([domain.UserId {value:1}])
+                assert result is .Err(.Unavailable)
+                assert fixture.Stats.result().checked==0
+            }
+        }
+    }
+}

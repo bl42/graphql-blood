@@ -1,0 +1,22 @@
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=10 incoming=12 closed-inputs=true
+verified=1863 leaves=0 linked=1863 detailed=42
+binding fn_b1844417043053e548eeb6f9f8ec4f22 fn_343788d430d3fd142168aac83f8f6743 fn_5948b9564757e16e5c5eb8c4e4cf43c3 2,3,4,5,6 0,1,2,1,2
+screened forum:forum.Blog.Compiled.execute#b1844417 sources=1 cuts=5
+    forum:forum.Blog.Compiled.execute#343788d4 expr 52 live:
+    forum:forum.Blog.read_job#27eadba9 expr 12 live:
+    forum/main.blood:65:9 (forum:forum.Blog.Live#979e8ffd) live:
+    forum/main.blood:73:9 (forum:forum.Users.Policy#60f86a24) live:
+    forum/main.blood:45:9 (forum:forum.Users.Live#41177a96) live:
+groups=1 refused=0
+reviewed inventory=58 ids=3 digest=6fc92d524e754f1cc60b148b4c5c27b24908a5b282fc31c9ee07bf702e825dd1
+callables=10 incoming=12 closed-inputs=true
+verified=1874 leaves=0 linked=1874 detailed=43
+binding fn_b1844417043053e548eeb6f9f8ec4f22 fn_343788d430d3fd142168aac83f8f6743 fn_1b2dedd25005145ca551f6f703dadbdc 2,3,4,5,6 0,1,2,3,4
+screened forum:forum.Blog.Compiled.execute#b1844417 sources=1 cuts=5
+    forum:forum.Blog.Compiled.execute#343788d4 expr 52 live:
+    forum:forum.Blog.read_job#27eadba9 expr 12 live:
+    forum/main.blood:65:9 (forum:forum.Blog.Live#979e8ffd) live:
+    forum/main.blood:73:9 (forum:forum.Users.Policy#60f86a24) live:
+    forum/main.blood:45:9 (forum:forum.Users.Live#41177a96) live:
+groups=1 refused=0

@@ -1,0 +1,71 @@
+namespace forum
+
+// A single query has two distinct pending sources. Only one cancels. Some
+// runs complete the first live lookup in a prior wave; it must not own a stop.
+priv layer Blog.List:Blog needs {Blog} {
+    fn page() -> Page {
+        Page {picks:[.None,.Some(post(8)),.None,.Some(post(1)),.Some(post(2)),.Some(post(1))]}
+    }
+    ..
+}
+priv layer Database.Cancel(token:std.tasks.CancelToken,mode:u64):Database needs {Database,std.tasks.Tasks} {
+    fn find_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> fails {StoreError} {
+        let rows=Database.find_users(ids)?
+        if (mode==1 || mode==3) && ids.contains(UserId {value:2}) {
+            token.cancel()
+            if mode==3 {fail .TimedOut("private live diagnostic")}
+        }
+        rows
+    }
+    fn archived_users(ids:Vec<UserId>) -> Vec<(UserId,Result<User,UserError>)> fails {StoreError} {
+        let rows=Database.archived_users(ids)?
+        if mode==2 || mode==4 {
+            token.cancel()
+            if mode==4 {fail .TimedOut("private archive diagnostic")}
+        }
+        rows
+    }
+}
+priv fn document(warm:bool,reverse:bool) -> str {
+    let query=if warm {"{seed:user(id:1){name} p:page{list:picks{"} else {"{p:page{list:picks{"}
+    if reverse {query.push("old:reviewer{name} by:author{name}")}
+    else {query.push("by:author{name} old:reviewer{name}")}
+    query.push(" again:author{name} copy:reviewer{name}}}}")
+    query
+}
+priv fn read_page(query:str,width:u64,mode:u64) -> (graphql.Response,Trace)
+    needs {std.tasks.Tasks} fails {graphql.SchemaError} {
+    let app=Blog.compile(graphql.Limits {window:width})?
+    scope {
+        let token=std.tasks.scope_token()
+        provide {Audit.Example("a"),Database.Example,Database.Cancel(token,mode),Users.Live,Users.Policy,
+                 Blog.Live,Blog.Guard,Blog.List} {
+            let response=app.execute(graphql.Request {query:query.clone()})
+            (response,Audit.snapshot())
+        }
+    }
+}
+priv fn sample(n:u64,width:u64,warm:bool,reverse:bool,mode:u64) -> u8 needs {std.tasks.Tasks,std.sys.Stdio} {
+    let query=document(warm,reverse)
+    let (reply,trace)=read_page(query,width,mode) ?? return 11
+    let groups=std.text.join(trace.groups,"|")
+    std.sys.Stdio.write_out("$n\t$query\t$groups\t${reply.status}\t${reply.body}\n") ?? return 12
+    0
+}
+pub fn main() -> u8 {
+    provide {std.sys.SystemStdio,std.tasks.PoolTasks} {
+        let n=0u64
+        for width in [4u64,8,16] {
+            for warm in [false,true] {
+                for reverse in [false,true] {
+                    for mode in 1u64..5 {
+                        let err=sample(n,width,warm,reverse,mode)
+                        if err!=0 {return err}
+                        n+=1
+                    }
+                }
+            }
+        }
+        0
+    }
+}

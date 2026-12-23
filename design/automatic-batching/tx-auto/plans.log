@@ -1,0 +1,12 @@
+demo:demo.one transaction shares the authorized pre-write reads and refreshes the saved user
+demo:demo.missing and denied inputs cannot commit the earlier update
+demo:demo.a failed insertion or failed fresh read rolls the transaction back after grouped validation
+demo:demo.a stop while checking the list rolls back the earlier SQL update and prevents replacement
+demo:demo.two hundred independent checks share one SELECT before the write and keep every position
+demo:demo.cancellation during the final synchronous read permits a successful transaction to commit
+demo:demo.the same keys read through the other tenant stay isolated inside the transaction
+demo:demo.a command reads the installed tenant, writes only visible reviewers and sees its own change
+demo:demo.a missing or entirely denied list leaves the existing assignment intact
+demo:demo.a constraint failure after deleting old rows and inserting a new row rolls back both writes
+demo:demo.a second transaction starts fresh and never changes another tenant with the same IDs
+specializations: 2

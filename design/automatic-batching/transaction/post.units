@@ -1,0 +1,872 @@
+selected=22 linked=7126
+fn demo:demo.main#7d204cdd arena=false ownership=true blocks=6 params=0
+  s0 local enum:1: 
+  s1 temp scalar 
+  b0.0 expr=3 r5 demo:demo.example#e91ba50f()
+  b1.1 expr=3 s1=r0
+  b2.1 expr=3 s0=r1
+  b4.1 expr=4 s1=r2
+fn demo:demo.example#e91ba50f arena=false ownership=true blocks=7 params=0
+  s0 local struct:3: linear 
+  b0.1 expr=0 r12 sql.sqlite:sql.sqlite.mem_pool_open#326351ff(r0)
+  b1.1 expr=0 s0=r1
+  b1.2 expr=2 r7 demo:demo.run#428ada00(s0/0)
+  b3.0 expr=2 UnwindBegin
+  b5.1 expr=0 r9 sql.sqlite:sql.sqlite.mem_pool_close#627ace95(take r8)
+  b6.0 expr=2 UnwindEnd
+fn demo:demo.run#428ada00 arena=false ownership=true blocks=57 params=1
+  s0 read struct:1: linear 
+  s1 local enum:9: 
+  s2 local enum:10: 
+  s3 local str 
+  s4 local enum:10: 
+  s5 local enum:11: 
+  s6 local enum:11: 
+  s7 local enum:9: 
+  s8 local struct:12: 
+  s9 local enum:9: 
+  s10 local struct:12: 
+  s11 local struct:15: 
+  s12 temp slice view 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local scalar 
+  s18 local str 
+  s19 local str 
+  s20 local str 
+  s21 local str 
+  s22 local struct:16: 
+  s23 temp other 
+  s24 temp str 
+  s25 temp enum:11: 
+  s26 temp other 
+  s27 temp other 
+  s28 temp struct:12: 
+  s29 temp struct:12: 
+  s30 temp other 
+  s31 temp other 
+  s32 temp other 
+  s33 temp other 
+  s34 temp other 
+  s35 temp str 
+  s36 temp struct:12: 
+  s37 temp other 
+  s38 temp str 
+  s39 temp struct:12: 
+  s40 temp str 
+  s41 temp str 
+  s42 temp other 
+  s43 temp struct:12: 
+  s44 temp other 
+  s45 temp struct:12: 
+  s46 temp struct:15: 
+  s47 temp str 
+  s48 temp slice view 
+  b0.0 expr=2 r128 demo:demo.seed#06c4f7b3(s0/0)
+  b1.1 expr=2 s23=r0
+  b2.1 expr=2 s1=r1
+  b5.7 expr=9 s34=r134
+  b5.14 expr=7 s35=r4
+  b5.15 expr=7 s36=r9
+  b5.16 expr=7 r129 demo:demo.assign#e637daec(s35/0,s36/0,s0/0)
+  b6.1 expr=7 s24=r10
+  b7.1 expr=7 s2=r11
+  b10.1 expr=6 s3=r13
+  b10.6 expr=20 s37=r136
+  b10.11 expr=18 s38=r14
+  b10.12 expr=18 s39=r17
+  b10.13 expr=18 r130 demo:demo.assign#e637daec(s38/0,s39/0,s0/0)
+  b11.2 expr=17 s25=r20
+  b12.1 expr=18 s4=r19
+  b13.0 expr=17 r21=s4/0
+  b13.2 expr=17 s25=r22
+  b14.1 expr=17 s5=r23
+  b14.3 expr=27 s6=r24
+  b14.4 expr=26 r25=s6/0
+  b15.1 expr=30 s27=r32
+  b16.1 expr=26 s26=r28
+  b17.1 expr=26 s26=r27
+  b18.0 expr=26 r26=s6/1
+  b25.2 expr=33 s40=r34
+  b25.3 expr=33 r131 demo:demo.assigned#08873bb3(s40/0,s0/0)
+  b26.1 expr=33 s28=r35
+  b27.2 expr=33 s7=r36
+  b30.1 expr=32 s8=r38
+  b30.3 expr=39 s41=r39
+  b30.4 expr=39 r132 demo:demo.assigned#08873bb3(s41/0,s0/0)
+  b31.1 expr=39 s29=r40
+  b32.3 expr=39 s9=r41
+  b35.1 expr=38 s10=r43
+  b35.6 expr=48 s42=r138
+  b35.12 expr=46 s43=r47
+  b35.13 expr=46 r49 std:std.Eq_for_Vec#f0fb089d(s8/0,s43/0)
+  b36.1 expr=58 s31=r60
+  b37.1 expr=45 s30=r57
+  b39.2 expr=54 s44=r140
+  b39.6 expr=52 s45=r52
+  b39.7 expr=52 r54 std:std.Eq_for_Vec#f0fb089d(s10/0,s45/0)
+  b41.1 expr=45 s30=r56
+  b45.1 expr=62 r62 std:std.Vec.new#76803cd1()
+  b45.2 expr=62 s11=r62
+  b45.3 expr=64 r63=s8/1
+  b45.6 expr=64 r66=s8/1
+  b45.8 expr=64 s12=r67
+  b45.9 expr=64 s14=r64
+  b45.11 expr=64 s13=r68
+  b46.0 expr=64 r69=s13/0
+  b46.1 expr=64 r70=s14/0
+  b47.1 expr=64 r73=s13/0
+  b47.3 expr=64 s15=r74
+  b47.4 expr=64 r76=s13/0
+  b47.5 expr=65 r77=s12/1
+  b47.6 expr=65 s17=r77
+  b47.7 expr=64 r85=s17/0
+  b47.8 expr=64 s16=r85
+  b48.2 expr=64 s32=r86
+  b49.0 expr=64 r75=s15/0
+  b49.1 expr=64 s13=r75
+  b50.1 expr=69 s18=r78
+  b50.2 expr=72 r79=s16/0
+  b50.3 expr=71 r81 std:std.Show_for_i32#21a3f908(r79,mut s18/0)
+  b51.1 expr=75 r88=s11/0
+  b51.3 expr=60 s46=r88
+  b51.4 expr=60 s47=r89
+  b51.5 expr=60 r90 std:std.text.join#31c9d5c5(s46/0,s47/0)
+  b51.8 expr=60 s19=r90
+  b51.10 expr=82 s20=r91
+  b51.11 expr=84 r94 std:std.Show_for_str#393b2e2c(s3/0,mut s20/0)
+  b51.16 expr=90 r99 std:std.Show_for_str#393b2e2c(s19/0,mut s20/0)
+  b51.22 expr=97 r103=s10/1
+  b51.25 expr=96 r106 std:std.Show_for_i32#21a3f908(r104,mut s20/0)
+  b51.30 expr=83 s21=r109
+  b51.31 expr=81 r110=s21/0
+  b51.35 expr=79 s48=r111
+  b51.36 expr=79 r133 std:std.sys.SystemStdio#6e445238(s48/0)
+  b52.2 expr=79 s33=r112
+  b53.2 expr=79 s22=r113
+fn demo:demo.seed#06c4f7b3 arena=false ownership=true blocks=3 params=1
+  s0 read struct:3: linear 
+  s1 temp str 
+  b0.1 expr=1 s1=r0
+  b0.2 expr=1 r3 sql:sql.exec_script#e823b1dc(s1/0,s0/0)
+fn demo:demo.assign#e637daec arena=false ownership=true blocks=92 params=3
+  s0 read str 
+  s1 read struct:5: 
+  s2 read struct:8: linear 
+  s3 local struct:14: 
+  s4 temp slice view 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local struct:14: 
+  s11 local struct:16: linear 
+  s12 local scalar 
+  s13 local struct:17: linear 
+  s14 local struct:18: 
+  s15 temp str 
+  s16 local enum:4: 
+  s17 local enum:23: 
+  s18 local enum:4: 
+  s19 local enum:23: 
+  s20 local struct:16: linear 
+  s21 local struct:16: linear 
+  s22 local scalar 
+  s23 local other 
+  s24 local enum:23: 
+  s25 local enum:24: 
+  s26 local str 
+  s27 temp other 
+  s28 temp str 
+  s29 temp str 
+  s30 temp enum:25: 
+  s31 temp other 
+  s32 temp enum:25: 
+  s33 temp other 
+  s34 temp enum:25: 
+  s35 temp other 
+  s36 temp enum:25: 
+  s37 temp other 
+  s38 temp enum:25: 
+  s39 temp other 
+  s40 temp enum:23: 
+  s41 temp str 
+  s42 temp enum:4: 
+  b0.0 expr=2 r0 std:std.Vec.new#b6d8893f()
+  b0.1 expr=2 s3=r0
+  b0.2 expr=4 r1=s1/1
+  b0.5 expr=4 r4=s1/1
+  b0.7 expr=4 s4=r5
+  b0.8 expr=4 s6=r2
+  b0.10 expr=4 s5=r6
+  b1.0 expr=4 r7=s5/0
+  b1.1 expr=4 r8=s6/0
+  b2.1 expr=4 r11=s5/0
+  b2.3 expr=4 s7=r12
+  b2.4 expr=4 r14=s5/0
+  b2.5 expr=5 r15=s4/1
+  b2.6 expr=5 s9=r15
+  b2.7 expr=4 r21=s9/0
+  b2.8 expr=4 s8=r21
+  b3.1 expr=4 s27=r22
+  b4.0 expr=4 r13=s7/0
+  b4.1 expr=4 s5=r13
+  b5.0 expr=9 r16=s8/0
+  b5.2 expr=6 r19 std:std.Vec.push#64296a2a(mut s3/0,take r17)
+  b6.2 expr=3 s10=r24
+  b7.1 expr=15 s16=r26
+  b8.1 expr=13 s18=r29
+  b9.1 expr=13 s28=r27
+  b10.0 expr=13 s17=r28
+  b11.1 expr=13 s19=r30
+  b12.0 expr=11 r35=s18/0
+  b23.1 expr=13 r204 sql.sqlite:sql.sqlite.Memory#4cfef83e(r42,s2/0)
+  b24.3 expr=13 s20=r46
+  b25.2 expr=13 s40=r44
+  b26.1 expr=13 s26=r65
+  b26.2 expr=13 r67=s20/1
+  b26.3 expr=13 r205 sql.sqlite:sql.sqlite.Memory#5b9af877(r67,s2/0)
+  b28.0 expr=13 UnwindBegin
+  b30.2 expr=13 s20=r70
+  b32.0 expr=13 UnwindBegin
+  b33.0 expr=13 s40=r69
+  b34.0 expr=13 UnwindBegin
+  b35.0 expr=13 s29=r72
+  b36.1 expr=13 s21=r91
+  b36.2 expr=13 r92=s21/1
+  b36.3 expr=13 s22=r92
+  b36.4 expr=13 r93=s21/1
+  b36.6 expr=13 s23=r93
+  b37.0 expr=13 r94=s23/0
+  b38.0 expr=13 r96=s22/0
+  b38.1 expr=13 r206 sql.sqlite:sql.sqlite.Memory#8598fdb5(r96,s2/0)
+  b40.2 expr=13 s34=r99
+  b41.1 expr=13 s24=r98
+  b42.1 expr=13 s35=r100
+  b43.1 expr=13 r101 std:std.Result.ok#bce2587d(take r102)
+  b43.2 expr=13 s25=r101
+  b44.0 expr=13 r103=s24/0
+  b44.2 expr=13 s34=r104
+  b46.1 expr=13 s35=r106
+  b47.0 expr=13 UnwindEnd
+  b48.1 expr=13 s21=r109
+  b48.2 expr=13 r110=s21/1
+  b48.3 expr=13 s22=r110
+  b48.4 expr=13 r111=s21/1
+  b48.6 expr=13 s23=r111
+  b49.0 expr=13 r112=s23/0
+  b50.0 expr=13 r114=s22/0
+  b50.1 expr=13 r207 sql.sqlite:sql.sqlite.Memory#8598fdb5(r114,s2/0)
+  b52.2 expr=13 s36=r117
+  b53.1 expr=13 s24=r116
+  b54.1 expr=13 s37=r118
+  b55.1 expr=13 r119 std:std.Result.ok#bce2587d(take r120)
+  b55.2 expr=13 s25=r119
+  b56.0 expr=13 r121=s24/0
+  b56.2 expr=13 s36=r122
+  b58.1 expr=13 s37=r124
+  b59.0 expr=13 UnwindEnd
+  b60.1 expr=13 s21=r127
+  b60.2 expr=13 r128=s21/1
+  b60.3 expr=13 s22=r128
+  b60.4 expr=13 r129=s21/1
+  b60.6 expr=13 s23=r129
+  b61.0 expr=13 r130=s23/0
+  b62.0 expr=13 r132=s22/0
+  b62.1 expr=13 r208 sql.sqlite:sql.sqlite.Memory#8598fdb5(r132,s2/0)
+  b64.2 expr=13 s38=r135
+  b65.1 expr=13 s24=r134
+  b66.1 expr=13 s39=r136
+  b67.1 expr=13 r137 std:std.Result.ok#bce2587d(take r138)
+  b67.2 expr=13 s25=r137
+  b68.0 expr=13 r139=s24/0
+  b68.2 expr=13 s38=r140
+  b70.1 expr=13 s39=r142
+  b71.0 expr=13 UnwindEnd
+  b73.0 expr=17 r158 sql:sql.Tx.id#e57372cf(s20/0)
+  b73.1 expr=17 s12=r158
+  b73.2 expr=15 r159 sql:sql.new_in_tx_state#bbdc1205()
+  b73.3 expr=15 s13=r159
+  b73.4 expr=21 r167=s0/0
+  b73.5 expr=21 s15=r167
+  b73.6 expr=25 r170=s12/0
+  b73.7 expr=25 r173=s12/0
+  b73.8 expr=25 r176=s12/0
+  b73.9 expr=25 r209 directory:directory.assign#d35c8a5b(s10/0,s15/0,r170,s13/0,s2/0,s15/0,r173,s13/0,s2/0,s15/0,r176,s13/0,s2/0)
+  b76.0 expr=25 UnwindBegin
+  b78.0 expr=25 UnwindBegin
+  b79.0 expr=25 s42=r179
+  b80.0 expr=25 UnwindBegin
+  b82.0 expr=25 UnwindBegin
+  b83.0 expr=13 s41=r178
+  b84.0 expr=15 r180=s12/0
+  b84.1 expr=15 r182 sql:sql.in_tx_teardown#5aa9d634(r180,s13/0,s2/0)
+  b85.0 expr=25 UnwindEnd
+  b86.0 expr=15 r185=s12/0
+  b86.1 expr=15 r187 sql:sql.in_tx_teardown#5aa9d634(r185,s13/0,s2/0)
+  b87.0 expr=25 UnwindEnd
+  b88.2 expr=15 s14=r191
+  b89.0 expr=25 UnwindEnd
+  b90.2 expr=15 s14=r195
+  b91.0 expr=25 UnwindEnd
+fn demo:demo.assigned#08873bb3 arena=false ownership=true blocks=9 params=2
+  s0 read str 
+  s1 read struct:8: linear 
+  s2 local [enum:14:;1] 
+  s3 local struct:17: 
+  s4 local struct:2: 
+  s5 local struct:17: 
+  s6 local scalar 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local struct:18: 
+  s10 local struct:18: 
+  s11 temp other 
+  s12 temp str 
+  s13 temp slice view 
+  b0.1 expr=5 r2 sql:sql.text#ca9dfa8a(s0/0)
+  b0.3 expr=4 s2=r3
+  b0.7 expr=2 s12=r0
+  b0.8 expr=2 s13=r7
+  b0.9 expr=2 r33 sql:sql.query_as#80413d5d(s12/0,s13/0,s1/0)
+  b1.2 expr=2 s3=r8
+  b1.3 expr=8 r10 std:std.Vec.new#08327889()
+  b1.4 expr=8 s4=r10
+  b1.6 expr=11 s5=r11
+  b1.7 expr=10 r12=s5/1
+  b1.9 expr=10 s7=r13
+  b1.11 expr=10 s6=r14
+  b3.0 expr=10 r15=s6/0
+  b3.1 expr=10 r16=s7/0
+  b4.1 expr=10 r19=s6/0
+  b4.3 expr=10 s8=r20
+  b4.4 expr=10 r22=s5/1
+  b4.5 expr=10 r23=s6/0
+  b4.7 expr=10 s10=r24
+  b4.9 expr=10 s9=r28
+  b5.2 expr=10 s11=r29
+  b6.0 expr=10 r21=s8/0
+  b6.1 expr=10 s6=r21
+  b7.0 expr=14 r25=s9/1
+fn dataloader:dataloader.group#cca18f51 arena=false ownership=true blocks=13 params=2
+  s0 read struct:13: 
+  s1 read closure view 
+  s2 local enum:2: 
+  s3 temp other 
+  s4 temp other 
+  s5 temp other 
+  b0.0 expr=3 r0 std:std.tasks.scope_cancelled#4c8b848f()
+  b1.1 expr=6 s3=r2
+  b4.1 expr=10 r5 dataloader:dataloader.standalone#91c1a636(s0/0)
+  b5.1 expr=16 s4=r11
+  b8.1 expr=18 r26=s1/0
+  b8.2 expr=18 indirect r26()
+  b8.3 expr=18 s2=r13
+  b8.4 expr=21 r14 std:std.tasks.scope_cancelled#4c8b848f()
+  b9.1 expr=24 s5=r16
+fn demo:demo.Tenant#da5ec3a2 arena=false ownership=true blocks=25 params=5
+  s0 read struct:3: 
+  s1 read str 
+  s2 val scalar 
+  s3 read struct:9: linear 
+  s4 read struct:16: linear 
+  s5 local [enum:21:;1] 
+  s6 local enum:24: 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local scalar 
+  s13 local scalar 
+  s14 local scalar 
+  s15 local [enum:21:;3] 
+  s16 local enum:24: 
+  s17 local scalar 
+  s18 local str 
+  s19 local [enum:21:;3] 
+  s20 local enum:24: 
+  s21 local scalar 
+  s22 temp scalar 
+  s23 temp scalar 
+  s24 temp scalar 
+  s25 temp other 
+  s26 temp str 
+  s27 temp slice view 
+  s28 temp str 
+  s29 temp slice view 
+  s30 temp str 
+  s31 temp str 
+  s32 temp slice view 
+  b0.1 expr=92 r2 sql:sql.text#ca9dfa8a(s1/0)
+  b0.3 expr=91 s5=r3
+  b0.7 expr=89 s26=r0
+  b0.8 expr=89 s27=r7
+  b0.9 expr=89 r80=s2/0
+  b0.10 expr=89 r73 sql:sql.exec#076d9b17(s26/0,s27/0,r80,s3/0,s4/0)
+  b1.2 expr=89 s22=r8
+  b2.2 expr=89 s6=r9
+  b5.1 expr=88 s7=r11
+  b6.0 expr=98 r12=s0/1
+  b6.2 expr=98 s8=r13
+  b6.4 expr=97 s9=r14
+  b6.5 expr=97 r15=s9/0
+  b6.6 expr=96 s10=r15
+  b7.0 expr=96 r16=s10/0
+  b7.1 expr=96 r17=s8/0
+  b8.1 expr=96 r20=s10/0
+  b8.3 expr=96 s11=r21
+  b8.4 expr=96 r23=s10/0
+  b8.5 expr=96 s13=r23
+  b8.6 expr=96 r66=s13/0
+  b8.7 expr=96 s12=r66
+  b9.1 expr=96 s25=r67
+  b10.0 expr=96 r22=s11/0
+  b10.1 expr=96 s10=r22
+  b11.0 expr=105 r24=s12/0
+  b11.1 expr=102 r25=s0/3
+  b11.3 expr=101 s14=r26
+  b11.5 expr=111 r29 sql:sql.text#ca9dfa8a(s1/0)
+  b11.6 expr=115 r30=s12/0
+  b11.8 expr=113 r32 sql:sql.int#650ecdd3(r31)
+  b11.9 expr=117 r33=s14/0
+  b11.10 expr=116 r34 sql:sql.int#650ecdd3(r33)
+  b11.12 expr=110 s15=r35
+  b11.16 expr=108 s28=r27
+  b11.17 expr=108 s29=r39
+  b11.18 expr=108 r81=s2/0
+  b11.19 expr=108 r75 sql:sql.exec#076d9b17(s28/0,s29/0,r81,s3/0,s4/0)
+  b12.1 expr=108 s23=r40
+  b13.2 expr=108 s16=r41
+  b16.1 expr=107 s17=r43
+  b17.2 expr=127 s18=r45
+  b17.3 expr=130 r46=s14/0
+  b17.4 expr=129 r48 std:std.Show_for_i64#8db468e9(r46,mut s18/0)
+  b17.5 expr=132 r49=s18/0
+  b17.6 expr=125 s30=r49
+  b17.7 expr=125 r50 sql:sql.text#ca9dfa8a(s30/0)
+  b17.8 expr=133 r52 sql:sql.text#ca9dfa8a(s1/0)
+  b17.9 expr=136 r53=s14/0
+  b17.10 expr=135 r54 sql:sql.int#650ecdd3(r53)
+  b17.12 expr=124 s19=r55
+  b17.16 expr=122 s31=r44
+  b17.17 expr=122 s32=r59
+  b17.18 expr=122 r82=s2/0
+  b17.19 expr=122 r77 sql:sql.exec#076d9b17(s31/0,s32/0,r82,s3/0,s4/0)
+  b18.1 expr=122 s24=r60
+  b19.4 expr=122 s20=r61
+  b22.1 expr=121 s21=r63
+fn dataloader:dataloader.standalone#91c1a636 arena=false ownership=true blocks=14 params=1
+  s0 read struct:2: 
+  s1 local scalar 
+  s2 local scalar 
+  s3 local scalar 
+  s4 local scalar 
+  s5 temp scalar 
+  s6 temp scalar 
+  s7 temp scalar 
+  s8 temp scalar 
+  b0.0 expr=14 r0=s0/1
+  b1.1 expr=16 s5=r1
+  b2.1 expr=13 s1=r21
+  b2.2 expr=13 r3=s1/0
+  b2.3 expr=13 s5=r3
+  b3.1 expr=6 r4=s0/1
+  b4.1 expr=8 s6=r5
+  b5.1 expr=5 s2=r22
+  b5.2 expr=5 r7=s2/0
+  b5.3 expr=5 s6=r7
+  b6.1 expr=10 r8=s0/1
+  b7.1 expr=12 s7=r9
+  b8.1 expr=9 s3=r23
+  b8.2 expr=9 r11=s3/0
+  b8.3 expr=9 s7=r11
+  b9.1 expr=2 r12=s0/1
+  b10.1 expr=4 s8=r13
+  b11.1 expr=1 s4=r24
+  b11.2 expr=1 r15=s4/0
+  b11.3 expr=1 s8=r15
+fn demo:demo.Tenant#0dd846e9 arena=false ownership=true blocks=1 params=5
+  s0 val struct:1: 
+  s1 read str 
+  s2 val scalar 
+  s3 read struct:4: linear 
+  s4 read struct:13: linear 
+  b0.1 expr=1 r1=s0/1
+fn demo:demo.Row_for_Member#747d3ada arena=false ownership=true blocks=1 params=0
+  s0 temp other 
+  b0.2 expr=0 s0=r2
+fn demo:demo.Row_for_Member#e52bcb42 arena=false ownership=true blocks=3 params=2
+  s0 read struct:4: 
+  s1 read slice view 
+  b0.1 expr=4 r6 sql:sql.internal.decode_at#f996f8af(s0/0,s1/0,r0)
+fn dataloader:dataloader.load#7045a0ca arena=false ownership=true blocks=54 params=2
+  s0 val struct:9: 
+  s1 read closure view 
+  s2 local enum:8: 
+  s3 local enum:5: 
+  s4 local struct:14: 
+  s5 local struct:14: 
+  s6 local enum:16: 
+  s7 local struct:14: 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local scalar 
+  s11 local scalar 
+  s12 local other 
+  s13 local other 
+  s14 local other 
+  s15 local struct:9: 
+  s16 local enum:15: 
+  s17 local enum:17: 
+  s18 local enum:16: 
+  s19 local enum:15: 
+  s20 local enum:6: 
+  s21 local enum:13: 
+  s22 local enum:13: 
+  s23 local struct:14: 
+  s24 local enum:8: 
+  s25 local enum:15: 
+  s26 local enum:15: 
+  s27 local struct:2: 
+  s28 local enum:6: 
+  s29 temp other 
+  s30 temp other 
+  s31 temp other 
+  s32 temp other 
+  s33 temp enum:18: 
+  s34 temp enum:18: 
+  s35 temp enum:5: 
+  s36 temp enum:1: 
+  s37 temp enum:1: 
+  s38 temp enum:5: 
+  s39 temp other 
+  s40 temp struct:10: 
+  s41 temp struct:14: 
+  s42 temp struct:14: 
+  b0.0 expr=5 r0=s0/0
+  b0.2 expr=4 s39=r115
+  b0.6 expr=3 s40=r1
+  b0.7 expr=3 r117=s1/0
+  b0.8 expr=3 indirect r117(s40/0)
+  b0.10 expr=2 s21=r2
+  b1.1 expr=1 s3=r108
+  b2.1 expr=1 s4=r109
+  b2.3 expr=1 s5=r7
+  b2.5 expr=11 s6=r8
+  b2.7 expr=14 s7=r9
+  b2.8 expr=13 r10=s7/1
+  b2.10 expr=13 s9=r11
+  b2.13 expr=14 s10=r13
+  b2.14 expr=13 s8=r12
+  b3.0 expr=13 r18=s8/0
+  b3.1 expr=13 r19=s9/0
+  b4.1 expr=13 r22=s8/0
+  b4.3 expr=13 s11=r23
+  b4.4 expr=13 r24=s7/1
+  b4.5 expr=13 r25=s8/0
+  b4.7 expr=13 r27=s11/0
+  b4.8 expr=13 s10=r27
+  b4.9 expr=13 s13=r26
+  b4.11 expr=13 s12=r53
+  b5.1 expr=13 s32=r54
+  b6.0 expr=13 r28=s11/0
+  b6.1 expr=13 s8=r28
+  b7.1 expr=17 s14=r29
+  b7.2 expr=15 r50=s14/1
+  b7.3 expr=15 s15=r50
+  b7.4 expr=15 r51=s14/1
+  b7.5 expr=15 s16=r51
+  b8.0 expr=22 r118=s15/0
+  b8.1 expr=22 r119=s0/0
+  b8.2 expr=22 r32 domain:domain.Ord_for_UserId#1aad1778(r118,r119)
+  b8.3 expr=22 s17=r32
+  b8.4 expr=21 r33=s17/0
+  b9.1 expr=27 s30=r38
+  b10.1 expr=21 s29=r35
+  b11.1 expr=21 s29=r34
+  b17.1 expr=29 r41 std:std.Option.is_some#563edbc8(s6/0)
+  b18.1 expr=35 s31=r45
+  b21.0 expr=31 UnwindBegin
+  b23.3 expr=36 s6=r48
+  b25.0 expr=13 UnwindBegin
+  b26.1 expr=42 s18=r56
+  b28.1 expr=47 s25=r61
+  b29.1 expr=40 s19=r110
+  b31.1 expr=14 r67=s10/0
+  b31.2 expr=14 s41=r66
+  b32.0 expr=31 UnwindEnd
+  b33.1 expr=14 r72=s10/0
+  b33.2 expr=14 s42=r71
+  b34.0 expr=13 UnwindEnd
+  b36.1 expr=2 s22=r81
+  b37.2 expr=2 s34=r83
+  b38.1 expr=2 s2=r84
+  b39.2 expr=2 s34=r87
+  b40.1 expr=2 s23=r111
+  b41.1 expr=2 s24=r112
+  b42.1 expr=2 s33=r89
+  b43.2 expr=2 s35=r93
+  b45.1 expr=47 s26=r95
+  b46.2 expr=47 s37=r97
+  b47.0 expr=47 r98=s28/0
+  b47.1 expr=47 s20=r98
+  b48.2 expr=47 s37=r101
+  b49.1 expr=47 s27=r113
+  b50.1 expr=47 s28=r114
+  b51.1 expr=47 s36=r103
+  b52.0 expr=51 r106=s20/0
+  b52.2 expr=47 s38=r107
+fn dataloader:dataloader.map#c668a221 arena=false ownership=true blocks=7 params=2
+  s0 read struct:9: 
+  s1 read closure view 
+  s2 local struct:1: 
+  s3 temp struct:9: 
+  s4 local scalar 
+  s5 local scalar 
+  s6 local scalar 
+  s7 local struct:10: 
+  s8 local struct:10: 
+  s9 temp other 
+  b0.0 expr=1 r0 std:std.Vec.new#4eaa78a5()
+  b0.1 expr=1 s2=r0
+  b0.2 expr=4 r1=s0/0
+  b0.3 expr=4 s3=r1
+  b0.4 expr=3 r2=s3/1
+  b0.6 expr=3 s5=r3
+  b0.8 expr=3 s4=r4
+  b1.0 expr=3 r5=s4/0
+  b1.1 expr=3 r6=s5/0
+  b2.1 expr=3 r9=s4/0
+  b2.3 expr=3 s6=r10
+  b2.4 expr=3 r12=s3/1
+  b2.5 expr=3 r13=s4/0
+  b2.7 expr=3 s8=r14
+  b2.8 expr=3 r19=s8/0
+  b2.9 expr=3 s7=r19
+  b3.1 expr=3 s9=r20
+  b4.0 expr=3 r11=s6/0
+  b4.1 expr=3 s4=r11
+  b5.0 expr=7 r25=s7/0
+  b5.1 expr=7 r24=s1/0
+  b5.2 expr=7 indirect r24(r25)
+  b5.3 expr=5 r17 std:std.Vec.push#0c3db2c0(mut s2/0,take r16)
+fn demo:demo.Tenant#928657b8 arena=false ownership=true blocks=39 params=5
+  s0 read struct:12: 
+  s1 read str 
+  s2 val scalar 
+  s3 read struct:13: linear 
+  s4 read struct:20: linear 
+  s5 local struct:25: 
+  s6 temp slice view 
+  s7 local scalar 
+  s8 local scalar 
+  s9 local scalar 
+  s10 local struct:5: 
+  s11 local str 
+  s12 local struct:26: 
+  s13 temp slice view 
+  s14 local scalar 
+  s15 local scalar 
+  s16 local scalar 
+  s17 local struct:5: 
+  s18 local struct:5: 
+  s19 local str 
+  s20 local str 
+  s21 local enum:30: 
+  s22 local struct:31: 
+  s23 local struct:33: 
+  s24 local struct:31: 
+  s25 local scalar 
+  s26 local scalar 
+  s27 local scalar 
+  s28 local scalar 
+  s29 local struct:32: 
+  s30 local struct:32: 
+  s31 local struct:2: 
+  s32 temp slice view 
+  s33 local scalar 
+  s34 local scalar 
+  s35 local scalar 
+  s36 local struct:5: 
+  s37 local struct:5: 
+  s38 local struct:7: 
+  s39 local enum:35: 
+  s40 temp other 
+  s41 temp other 
+  s42 temp struct:31: 
+  s43 temp other 
+  s44 temp other 
+  s45 temp other 
+  s46 temp struct:25: 
+  s47 temp str 
+  s48 temp other 
+  s49 temp slice view 
+  s50 temp other 
+  s51 temp struct:31: 
+  b0.0 expr=7 r0 std:std.Vec.new#76803cd1()
+  b0.1 expr=7 s5=r0
+  b0.2 expr=9 r1=s0/1
+  b0.5 expr=9 r4=s0/1
+  b0.7 expr=9 s6=r5
+  b0.8 expr=9 s8=r2
+  b0.10 expr=9 s7=r6
+  b1.0 expr=9 r7=s7/0
+  b1.1 expr=9 r8=s8/0
+  b2.1 expr=9 r11=s7/0
+  b2.3 expr=9 s9=r12
+  b2.4 expr=9 r14=s7/0
+  b2.5 expr=10 r15=s6/1
+  b2.6 expr=10 s10=r15
+  b3.1 expr=9 s40=r19
+  b4.0 expr=9 r13=s9/0
+  b4.1 expr=9 s7=r13
+  b6.1 expr=14 r21=s5/0
+  b6.3 expr=5 s46=r21
+  b6.4 expr=5 s47=r22
+  b6.5 expr=5 r23 std:std.text.join#31c9d5c5(s46/0,s47/0)
+  b6.8 expr=5 s11=r23
+  b6.9 expr=18 r25 sql:sql.text#ca9dfa8a(s1/0)
+  b6.11 expr=17 s48=r151
+  b6.15 expr=17 s12=r26
+  b6.16 expr=21 r27=s0/1
+  b6.19 expr=21 r30=s0/1
+  b6.21 expr=21 s13=r31
+  b6.22 expr=21 s15=r28
+  b6.24 expr=21 s14=r32
+  b7.0 expr=21 r33=s14/0
+  b7.1 expr=21 r34=s15/0
+  b8.1 expr=21 r37=s14/0
+  b8.3 expr=21 s16=r38
+  b8.4 expr=21 r40=s14/0
+  b8.5 expr=22 r41=s13/1
+  b8.6 expr=22 s18=r41
+  b8.7 expr=21 r47=s18/0
+  b8.8 expr=21 s17=r47
+  b9.1 expr=21 s41=r48
+  b10.0 expr=21 r39=s16/0
+  b10.1 expr=21 s14=r39
+  b11.0 expr=27 r42=s17/1
+  b11.2 expr=25 r44 sql:sql.int#650ecdd3(r43)
+  b12.2 expr=31 s19=r50
+  b12.3 expr=33 r53 std:std.Show_for_str#393b2e2c(s11/0,mut s19/0)
+  b12.9 expr=32 s20=r56
+  b12.11 expr=44 r58=s12/1
+  b12.13 expr=44 r60=s12/1
+  b12.15 expr=42 s49=r61
+  b12.16 expr=42 r153=s2/0
+  b12.17 expr=42 r147 sql:sql.query_as#90fad3b3(s20/0,s49/0,r153,s3/0,s4/0)
+  b13.3 expr=42 s42=r63
+  b14.3 expr=42 s21=r64
+  b17.1 expr=41 s22=r67
+  b17.2 expr=50 r68 std:std.BTreeMap.new#942579e6()
+  b17.3 expr=50 s23=r68
+  b17.5 expr=53 s24=r69
+  b17.6 expr=52 r70=s24/1
+  b17.8 expr=52 s26=r71
+  b17.11 expr=53 s27=r73
+  b17.12 expr=52 s25=r72
+  b18.0 expr=52 r78=s25/0
+  b18.1 expr=52 r79=s26/0
+  b19.1 expr=52 r82=s25/0
+  b19.3 expr=52 s28=r83
+  b19.4 expr=52 r84=s24/1
+  b19.5 expr=52 r85=s25/0
+  b19.7 expr=52 r87=s28/0
+  b19.8 expr=52 s27=r87
+  b19.9 expr=52 s30=r86
+  b19.11 expr=52 s29=r95
+  b20.1 expr=52 s43=r96
+  b21.0 expr=52 r88=s28/0
+  b21.1 expr=52 s25=r88
+  b22.0 expr=57 r89=s29/1
+  b22.2 expr=60 r91=s29/1
+  b22.4 expr=54 r93 std:std.BTreeMap.insert#ef16d94e(mut s23/0,take r90,take r92)
+  b24.0 expr=52 UnwindBegin
+  b25.1 expr=63 s50=r154
+  b25.4 expr=63 s31=r98
+  b25.5 expr=65 r99=s0/1
+  b25.8 expr=65 r102=s0/1
+  b25.10 expr=65 s32=r103
+  b25.11 expr=65 s34=r100
+  b25.13 expr=65 s33=r104
+  b26.0 expr=65 r105=s33/0
+  b26.1 expr=65 r106=s34/0
+  b27.1 expr=65 r109=s33/0
+  b27.3 expr=65 s35=r110
+  b27.4 expr=65 r112=s33/0
+  b27.5 expr=66 r113=s32/1
+  b27.6 expr=66 s37=r113
+  b27.7 expr=65 r130=s37/0
+  b27.8 expr=65 s36=r130
+  b28.2 expr=65 s45=r131
+  b29.0 expr=65 r111=s35/0
+  b29.1 expr=65 s33=r111
+  b30.0 expr=69 r156=s36/0
+  b30.1 expr=69 r116 std:std.BTreeMap.get_cloned#577f224e(s23/0,r156)
+  b30.2 expr=69 s39=r116
+  b31.2 expr=81 r125=s36/0
+  b31.6 expr=78 s44=r127
+  b32.2 expr=75 r120=s36/0
+  b32.6 expr=72 s44=r122
+  b33.1 expr=68 s38=r150
+  b36.1 expr=84 r134 std:std.Vec.reverse#f29c9c2d(mut s31/0)
+  b37.1 expr=53 r137=s27/0
+  b37.2 expr=53 s51=r136
+  b38.0 expr=52 UnwindEnd
+fn std:std.rt.fibers_active#0e2160cc arena=false ownership=true blocks=5 params=0
+  s0 local scalar 
+  s1 temp other 
+  s2 temp closure view 
+  b1.1 expr=7 s1=r4
+  b4.1 expr=11 r6 closure std:std.rt.fibers_active#7d25fbd4()
+  b4.2 expr=9 s2=r6
+  b4.3 expr=9 r7 std:std.tasks.fiber_spawn#8a2ef096(s2/0)
+  b4.4 expr=9 s0=r7
+  b4.5 expr=14 r8=s0/0
+  b4.6 expr=13 r9 std:std.tasks.fiber_join#d4f8ef59(r8)
+  b4.8 expr=16 r11=s0/0
+fn std:std.rt.vm_wait_arm#ffea7763 arena=false ownership=true blocks=10 params=2
+  s0 val scalar 
+  s1 val scalar 
+  s2 local scalar 
+  s3 local scalar 
+  s4 temp other 
+  s5 temp other 
+  s6 temp closure view 
+  b0.1 expr=3 r1=s1/0
+  b1.1 expr=7 s4=r4
+  b4.3 expr=9 s2=r7
+  b4.5 expr=14 r9=s2/0
+  b5.1 expr=18 s5=r12
+  b8.1 expr=20 r16=s2/0
+  b8.7 expr=25 r19=s2/0
+  b8.13 expr=32 r24 closure std:std.rt.vm_wait_arm#8cdf631f(s2/0,s0/0,s1/0)
+  b8.14 expr=30 s6=r24
+  b8.15 expr=30 r25 std:std.tasks.fiber_spawn#8a2ef096(s6/0)
+  b8.16 expr=30 s3=r25
+  b9.0 expr=36 r26=s2/0
+fn std:std.tasks.fiber_spawn#8a2ef096 arena=false ownership=true blocks=1 params=1
+  s0 read closure view 
+  b0.0 expr=1 r2=s0/0
+  b0.1 expr=1 indirect r2()
+fn std:std.rt.fibers_active#7d25fbd4 arena=false ownership=true blocks=1 params=0
+fn std:std.rt.vm_wait_arm#8cdf631f arena=false ownership=true blocks=1 params=3
+  s0 val scalar 
+  s1 val scalar 
+  s2 val scalar 
+  b0.0 expr=33 r0=s0/0
+  b0.1 expr=34 r1=s1/0
+  b0.2 expr=35 r2=s2/0
+  b0.3 expr=32 r3 std:std.tasks.vm_timer_run#3286d088(r0,r1,r2)
+fn demo:demo.Row_for_Person#2df4231e arena=false ownership=true blocks=1 params=0
+  s0 temp other 
+  b0.3 expr=0 s0=r3
+fn demo:demo.Row_for_Person#03ba6f0e arena=false ownership=true blocks=5 params=2
+  s0 read struct:6: 
+  s1 read slice view 
+  b0.1 expr=5 r11 sql:sql.internal.decode_at#f996f8af(s0/0,s1/0,r0)
+  b1.2 expr=10 r12 sql:sql.internal.decode_at#2727d7b6(s0/0,s1/0,r5)

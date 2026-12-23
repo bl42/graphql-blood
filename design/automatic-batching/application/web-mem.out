@@ -1,0 +1,6 @@
+Query: 200 checks=10 reads=8 writes=0
+{"data":{"feed":[{"by":{"name":"east:1"},"again":{"name":"east:1"}},{"by":{"name":"east:2"},"again":{"name":"east:2"}},{"by":{"name":"east:1"},"again":{"name":"east:1"}},null,null]},"errors":[{"message":"Forbidden","locations":[{"line":1,"column":17}],"path":["feed",3,"by"],"extensions":{"code":"FORBIDDEN"}},{"message":"User not found","locations":[{"line":1,"column":17}],"path":["feed",4,"by"],"extensions":{"code":"NOT_FOUND"}},{"message":"Forbidden","locations":[{"line":1,"column":37}],"path":["feed",3,"again"],"extensions":{"code":"FORBIDDEN"}},{"message":"User not found","locations":[{"line":1,"column":37}],"path":["feed",4,"again"],"extensions":{"code":"NOT_FOUND"}}]}
+Query: 200 checks=7 reads=5 writes=0
+{"data":{"posts":[{"reviewers":[{"name":"east:2"},null,{"name":"east:2"}]},{"reviewers":[{"name":"east:1"}]},{"reviewers":[{"name":"east:2"},null,{"name":"east:2"}]},{"reviewers":[]},{"reviewers":[]}]}}
+Mutation: 200 checks=5 reads=4 writes=1
+{"data":{"choose":"east:2,east:2,east:1 -> saved:2"}}

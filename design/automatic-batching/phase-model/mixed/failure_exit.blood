@@ -1,0 +1,21 @@
+namespace mixed
+
+// Compare the hand-spelled disposal of parked children with a real Blood
+// failure exit at their outer caller. The close operation may fail as well.
+@derive(Copy,Eq)
+priv enum Exit {Stopped(dataloader.Stopped),CloseFailed}
+priv fn close_inner(bad:bool) needs {Audit} fails {Exit} {
+    Audit.note("close:inner")
+    if bad {fail .CloseFailed}
+}
+priv fn checked_list(which:i32,limits:dataloader.Limits,bad:bool) -> Result<User,Problem>
+    needs {Audit,Users} fails {Exit} {
+    defer Audit.note("close:outer")
+    errdefer Audit.note("close:abandon")
+    defer close_inner(bad)?
+    let rows=report(sample(which),limits) catch {why=>fail .Stopped(why)}
+    rows[0][0].clone()
+}
+priv fn tail_actions(t:Trace) -> Vec<str> {
+    [e.clone() for e in t.events if e.starts_with("close:")]
+}

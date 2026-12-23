@@ -1,0 +1,27 @@
+namespace mixed
+
+priv layer StopDuringThirdKey(token:std.tasks.CancelToken):Users needs {Users,std.tasks.Tasks} {
+    fn begin(id:u64,mut store:dataloader.Store<u64,User,Problem,Offline>,mut credits:u64) -> u64 fails {Problem} {
+        let value=Users.begin(id,mut store,mut credits)?
+        if id==3 {token.cancel()}
+        value
+    }
+    ..
+}
+
+test "cancellation during the second reviewer list belongs to it even while the first is parked" {
+    provide {std.tasks.PoolTasks} {
+        scope {
+            let token=std.tasks.scope_token()
+            provide {Audit.Here,Database.Sample,Users.Live,Users.Policy,StopDuringThirdKey(token),Blog.Live} {
+                let reply=execute(graphql.Request {query:"{p:posts(set:0){who:reviewers{name}}}"},graphql.Limits {})
+                assert reply.body.contains(r#""path":["p",1,"who"],"extensions":{"code":"OPERATION_CANCELLED"}"#)
+                assert !reply.body.contains(r#""path":["p",0,"who"]"#)
+                assert std.json.Value.parse(reply.body)?.get("errors")?.len()==1
+                let t=Audit.trace()
+                assert t.queries.is_empty() && count(t.events,"check:")==6 && count(t.events,"read:")==0
+                assert balanced(t.events)
+            }
+        }
+    }
+}

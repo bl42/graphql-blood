@@ -1,0 +1,646 @@
+namespace blood.drive
+
+// Feasibility screen. These facts are useful for diagnostics; they do not
+// certify the experimental emitter. Only the *input* has a verified witness.
+priv struct CutInfo {
+    note:str
+    hazards:Vec<str>=[]
+    obligations:Vec<OwnedSlot>=[]
+}
+priv struct OwnedSlot {slot:u32,used:bool}
+priv fn reverse_op(ins:compiler.BirInst,mut live:Vec<bool>,regs:u64) {
+    let vars=compiler.local_operands(ins.op)
+    for d in vars.defs {live[d.to_u64()]=false}
+    for r in vars.reads {live[r.to_u64()]=true}
+    if ins.op is .StorePlace {place,..} && place.projections.is_empty() {
+        live[regs+place.root.to_u64()]=false
+    } else {
+        for s in vars.slots {live[regs+s.to_u64()]=true}
+    }
+    if ins.ownership is .Some(op) {
+        let mem=match op {
+            .Read {access,..} | .Copy {access,..} | .Take {access,..} |
+            .Drop {access,..} | .Lend {access,..} | .BeginEdit {access,..} |
+            .Replace {access,..} | .CommitEdit {access,..} =>access,
+            _=>return,
+        }
+        let slot=match mem { .Root {at} | .Through {at,..}=>at.root }
+        live[regs+slot.to_u64()]=true
+    }
+}
+priv fn end_live(f:compiler.BirFunction,b:compiler.BirBlock,entries:Vec<Vec<bool>>) -> Vec<bool> {
+    let live=Vec.filled(f.reg_types.len()+f.slots.len(),false)
+    let args:Vec<u32>=[]
+    compiler.BirIds.push_reads(b.term,mut args)
+    for r in args {live[r.to_u64()]=true}
+    for id in compiler.successors(b.term) {
+        for i in 0..live.len() {if entries[id.to_u64()][i] {live[i]=true}}
+    }
+    live
+}
+priv fn cut_entries(f:compiler.BirFunction) -> Vec<Vec<bool>> {
+    let n=f.blocks.len()
+    let rows=[Vec.filled(f.reg_types.len()+f.slots.len(),false) for _ in 0..n]
+    let again=true
+    while again {
+        again=false
+        for j in 0..n {
+            let block=f.blocks[n-j-1]
+            let live=end_live(f,block,rows)
+            for k in 0..block.insts.len() {
+                reverse_op(block.insts[block.insts.len()-k-1],mut live,f.reg_types.len())
+            }
+            if rows[n-j-1]!=live {rows[n-j-1]=move live;again=true}
+        }
+    }
+    rows
+}
+priv fn per_cut(f:compiler.BirFunction,live:Vec<bool>,dst:u32,borrows:Vec<bool>,linear:Vec<u8>) -> CutInfo {
+    let out=CutInfo {note:""}
+    let .Some(own)=f.counted else {out.hazards.push("no ownership solution");return out}
+    let n=f.reg_types.len()
+    for i in 0..live.len() {
+        if !live[i] || i==dst.to_u64() {continue}
+        let (tag,ty,borrowed,external,mutable)=if i<n {
+            ("r$i",f.reg_types[i],own.regs[i].borrowed,false,false)
+        } else {
+            let slot=f.slots[i-n]
+            ("s${i-n}",slot.ty,own.slots[i-n].borrowed,slot.kind is .ParamBorrow,slot.kind is .ParamInout)
+        }
+        let kind=if mutable {"exclusive"}
+            else if external {"scope"}
+            else if !linear.is_empty() && linear[ty.to_u64()]!=0 {"linear"}
+            else if blood.prove.own_ty_borrows(borrows,ty) || borrowed {"loan"}
+            else {"owned"}
+        out.note.push(" $tag:$kind")
+        if kind!="owned" && kind!="scope" {out.hazards.push("$kind $tag lives across this read")}
+    }
+    out
+}
+// An exit from a suspended call also owes the caller's ordinary drops.
+// Reconstruct occupancy *before* the call; a future-use walk alone misses
+// locals kept only to be destroyed. Never accept a partial/unknown owner.
+priv fn require_cleanup(f:compiler.BirFunction,bi:u64,ii:u64,live:Vec<bool>,dst:u32,drop:Vec<bool>,mut cut:CutInfo) {
+    let .Some(own)=f.counted else {return}
+    let row=own.blocks[bi]
+    let occupied=row.entry.clone()
+    for j in 0..ii {
+        for change in row.insts[j].changes {occupied[change.slot.to_u64()]=change.state}
+    }
+    for i in 0..occupied.len() {
+        let s=f.slots[i]
+        if occupied[i] is .Uninit || own.slots[i].borrowed || s.kind is .ParamBorrow || s.kind is .ParamInout {continue}
+        if !drop[s.ty.to_u64()] {continue}
+        if occupied[i] is .Maybe {
+            cut.hazards.push("maybe initialized owner s$i requires a typed cancellation drop")
+        } else {
+            cut.obligations.push(OwnedSlot {slot:s.id,used:live[f.reg_types.len()+i]})
+        }
+    }
+    for i in 0..f.reg_types.len() {
+        if i==dst.to_u64() || !live[i] || own.regs[i].borrowed || !drop[f.reg_types[i].to_u64()] {continue}
+        cut.hazards.push("live owner r$i requires a typed cancellation drop")
+    }
+}
+priv fn scope_at(d:blood.Def,id:u32,unwind:Vec<u32>) -> Vec<str> {
+    let flags:Vec<str>=[]
+    // A lock acquired over a borrowed shared object can have only scalar
+    // handles left after inlining. Check the enclosing cleanup scope too.
+    for anchor in unwind {
+        if anchor.to_u64()>=d.exprs.len() {flags.push("unlocated cleanup");continue}
+        if !(d.exprs[anchor.to_u64()] is .Call) {continue}
+        let todo:Vec<(u64,bool)>=[(anchor.to_u64(),false)]
+        let used=Vec.filled(d.exprs.len(),false)
+        while !todo.is_empty() {
+            let (k,_)=todo.pop() ?? break
+            if k==id.to_u64() {flags.push("inlined callback under a cleanup (possible held lock)");break}
+            if k>=used.len() || used[k] {continue}
+            used[k]=true
+            blood.check.sn_push_children(d.exprs[k],false,mut todo)
+        }
+    }
+    for expr in d.exprs {
+        let (msg,body)=match expr {
+            .Defer {body,..} | .Errdefer {body,..}=>("deferred cleanup",body),
+            .WithTimeout {body,..} | .Scope {body,..} | .Fork {body}=>("task scope",body),
+            .Region {body}=>("arena",body),
+            .Provide {body,..} | .ProvideItems {body,..}=>("dynamic provider",body),
+            _=>continue,
+        }
+        let work:Vec<(u64,bool)>=[(body.id,false)]
+        let seen=Vec.filled(d.exprs.len(),false)
+        while !work.is_empty() {
+            let (k,_)=work.pop() ?? break
+            if k==id.to_u64() {flags.push(msg.clone());break}
+            if k>=seen.len() || seen[k] {continue}
+            seen[k]=true
+            if d.exprs[k] is .Closure {continue}
+            blood.check.sn_push_children(d.exprs[k],false,mut work)
+        }
+    }
+    flags
+}
+priv struct CallbackInfo { target:str, captures:Vec<compiler.BirCallArg> }
+priv struct SiteInfo {
+    target:str
+    block:u32
+    index:u64
+    origin:Option<u32>
+    loc:str=""
+    args:Vec<compiler.BirCallArg>
+    callback:Option<CallbackInfo>=.None
+    readers:Vec<(u64,str)>=[]
+    cut:CutInfo
+    boundary:str=""
+}
+priv struct BodyInfo {
+    label:str
+    installed:bool
+    param_slots:Vec<u32>
+    value_of:Vec<u32>
+    calls:Vec<SiteInfo>=[]
+    unclosed:Vec<str>=[]
+    indirect_params:Vec<u64>=[]
+    arena:bool
+}
+priv fn audit_sym(u:compiler.UnitInput,id:u32) -> str {
+    if id==u.function.def {return u.self_sym.unit_name.clone()}
+    for dep in u.callees {if dep.def==id {return dep.syms.unit_name.clone()}}
+    for leaf in u.leaves {if leaf.function.def==id {return leaf.sym.clone()}}
+    "unknown:$id"
+}
+priv fn capture_of(block:compiler.BirBlock,idx:u64,operand:compiler.BirCallArg,u:compiler.UnitInput) -> Option<CallbackInfo> {
+    let .ByPlace {place,convention:.Read}=operand else {return .None}
+    if !place.projections.is_empty() {return .None}
+    let reg:Option<u32>=.None
+    for j in 0..idx {
+        let op=block.insts[idx-1-j].op
+        if reg is .Some(r) {
+            if op is .MakeStackFn {dst,code,captures} && r==dst {
+                return .Some(CallbackInfo {target:audit_sym(u,code),captures:captures.clone()})
+            }
+        } else if op is .StorePlace {place:dst,src} && dst.root==place.root && dst.projections.is_empty() {reg=.Some(src)}
+    }
+    .None
+}
+priv fn audit_location(ctx:Option<blood.diag.StoreSpanContext>,origin:Option<u32>) -> str {
+    let id=origin ?? return ""
+    let .Some(site)=ctx else {return ""}
+    let pos=blood.diag.resolve_store_site(site,.Expr {id}) ?? return ""
+    blood.diag.format_resolved_location(pos)
+}
+priv fn describe_body(u:compiler.UnitInput,label:str,d:Option<blood.Def>,primitives:Map<str,str>,ctx:Option<blood.diag.StoreSpanContext>,
+    flow:CallbackFlow,affected:Set<str>,summaries:Map<str,ReadSummary>) -> BodyInfo {
+    let f=u.function
+    let installed=d is .Some(definition) && definition.kind is .Layer
+    let body=BodyInfo {label:label.clone(),installed,param_slots:[p.slot for p in f.params],arena:f.uses_arena,
+        value_of:Vec.filled(f.reg_types.len(),std.u32.MAX)}
+    let m=compiler.unit_input_own_module(u,f)
+    let memo=compiler.abi_memo(m)
+    let borrows=blood.prove.own_borrow_types(m,memo)
+    let linear=blood.prove.own_linear_types(m,memo)
+    let drop=[compiler.owns_buf_or_unknown(m,i.to_u32(),mut memo) for i in 0..m.types.len()]
+    let entries=cut_entries(f)
+    let unwind:Vec<u32>=[]
+    for block in f.blocks {
+        for ins in block.insts {
+            if ins.op is .LoadPlace {dst,place} && place.projections.is_empty() &&
+                f.slots[place.root.to_u64()].kind is .ParamValue && u.types[f.reg_types[dst.to_u64()].to_u64()] is .Scalar {
+                body.value_of[dst.to_u64()]=place.root
+            }
+            if ins.op is .UnwindBegin {
+                let anchor=ins.origin ?? std.u32.MAX
+                if !unwind.contains(anchor) {unwind.push(anchor)}
+            }
+        }
+    }
+    for block in f.blocks {
+        let live=end_live(f,block,entries)
+        for offset in 0..block.insts.len() {
+            let i=block.insts.len()-1-offset
+            let ins=block.insts[i]
+            match ins.op {
+                .Call {callee,args,dst}=>{
+                    let target=audit_sym(u,callee)
+                    let boundary=primitives.get_cloned(target) ?? ""
+                    let cut=per_cut(f,live,dst,borrows,linear)
+                    require_cleanup(f,block.id.to_u64(),i,live,dst,drop,mut cut)
+                    if d is .Some(def) && ins.origin is .Some(id) {
+                        for flag in scope_at(def,id,unwind) {cut.hazards.push(flag.clone())}
+                    } else if !unwind.is_empty() {
+                        cut.hazards.push("missing cleanup provenance")
+                    }
+                    for arg in args {
+                        if arg is .ByPlace {convention:.Inout,..} {cut.hazards.push("exclusive argument")}
+                    }
+                    let index=match boundary {"map" | "load"=>args.len()-1,"waves"=>2u64,_=>std.u64.MAX}
+                    let cb:Option<CallbackInfo>=if index<args.len() {capture_of(block,i,args[index],u)} else {.None}
+                    let loc=audit_location(ctx,ins.origin)
+                    let readers:Vec<(u64,str)>=[]
+                    if boundary=="" && affected.contains(target) && flow.params.get_view(target) is .Some(signature) {
+                        for j in signature.positions {
+                            if j<args.len() && named_reader(u,d,block,i,args[j]) is .Some(code) {
+                                readers.push((j,code.clone()))
+                            }
+                        }
+                    }
+                    body.calls.push(SiteInfo {target,block:block.id,index:i,origin:ins.origin,loc,args:args.clone(),cut,callback:cb,boundary,readers})
+                },
+                .CallFn {callee,..}=>{
+                    let terminal=false
+                    if concrete_targets(flow,u,block,i,callee) is .Some(targets) {
+                        terminal=true
+                        for target in targets {
+                            if !summaries.contains(target) || affected.contains(target) {terminal=false;break}
+                        }
+                    }
+                    if !terminal {
+                        let from=trace_register(u,block,i,callee,0)
+                        let param=for j in 0..f.params.len() {
+                            if from==parameter_key(u.self_sym.unit_name,j) {break j}
+                        } else {std.u64.MAX}
+                        if param==std.u64.MAX {body.unclosed.push("CallFn: unknown or potentially suspending callback")}
+                        else {body.indirect_params.push(param)}
+                    }
+                },
+                .MakeFn {code,..}=>{
+                    let target=audit_sym(u,code)
+                    if affected.contains(target) || !summaries.contains(target) {body.unclosed.push("unverified function")}
+                },
+                .CCall {sig,..}=>body.unclosed.push("opaque foreign call ${sig.symbol}"),
+                .MakeStackFn {code,..}=>{
+                    let used=for site in body.calls {
+                        if site.callback is .Some(cb) && cb.target==audit_sym(u,code) {break true}
+                    } else {false}
+                    let target=audit_sym(u,code)
+                    if !used && (affected.contains(target) || !summaries.contains(target)) {body.unclosed.push("unrecognized callback")}
+                },
+                _=>(),
+            }
+            reverse_op(ins,mut live,f.reg_types.len())
+        }
+    }
+    body
+}
+
+priv struct Audit {
+    by_symbol:Map<str,BodyInfo>
+    terminal:Set<str>
+    pause:Set<str>
+    readers:Map<str,str>
+}
+
+// Recompute dependency summaries in one pinned compilation. Only terminal
+// functions whose *whole* direct closure is free of unknown edges, callbacks
+// and group/load primitives may be skipped by the detailed pass. A package
+// name, even std's, never makes a unit terminal.
+priv struct ReadSummary {
+    edges:Vec<str>=[]
+    needs_review:bool=false
+    leaf_edges:Vec<str>=[]
+    unknown_leaf:bool=false
+}
+// A verified native function whose only effect is invoking its single
+// nullary argument exactly once. This is a structural test on its whole body.
+priv fn immediate_invoker(u:compiler.UnitInput) -> bool {
+    let f=u.function
+    if !u.leaves.is_empty() || f.uses_arena || f.blocks.len()!=1 || f.params.len()!=1 {return false}
+    let block=f.blocks[0]
+    if !(block.term is .Return) || block.insts.len()<2 {return false}
+    let .LoadPlace {dst,place}=block.insts[0].op else {return false}
+    if place.root!=f.params[0].slot || !place.projections.is_empty() || !(f.params[0].convention is .Read) {return false}
+    let .CallFn {callee,args,..}=block.insts[1].op else {return false}
+    if callee!=dst || !args.is_empty() {return false}
+    for k in 2..block.insts.len() {if !(block.insts[k].op is .Const) {return false}}
+    true
+}
+// Only the adjacent closure -> fresh temporary -> direct invocation sequence
+// can be shortened. Retain the constructed target as a real effect edge.
+priv fn concrete_invocation(u:compiler.UnitInput,block:compiler.BirBlock,k:u64,args:Vec<compiler.BirCallArg>) -> Option<str> {
+    if k<2 || args.len()!=1 {return .None}
+    let .ByPlace {place,convention:.Read}=args[0] else {return .None}
+    let .StorePlace {place:dest,src}=block.insts[k-1].op else {return .None}
+    let .MakeStackFn {dst,code,..}=block.insts[k-2].op else {return .None}
+    if !place.projections.is_empty() || !dest.projections.is_empty() || place.root!=dest.root || src!=dst {return .None}
+    if !(u.function.slots[place.root.to_u64()].kind is .Temp) {return .None}
+    .Some(audit_sym(u,code))
+}
+priv fn read_summary(u:compiler.UnitInput,f:compiler.BirFunction,platform:bool,invokers:Set<str>,flow:CallbackFlow,mut edges:Vec<str>) -> bool {
+    let opaque=false
+    for block in f.blocks {
+        for k in 0..block.insts.len() {
+            let i=block.insts[k]
+            match i.op {
+                .Call {callee,args,..}=>{
+                    let target=audit_sym(u,callee)
+                    if platform && invokers.contains(target) && concrete_invocation(u,block,k,args) is .Some(cb) {
+                        edges.push(cb.clone())
+                    } else {edges.push(target)}
+                },
+                .MakeFn {code,..} | .MakeStackFn {code,..}=>{
+                    edges.push(audit_sym(u,code))
+                    if !flow.active && !platform {opaque=true}
+                },
+                .CCall {sig,..}=>{
+                    if !platform {opaque=true}
+                    for cb in sig.callbacks {
+                        if cb.target is .Some(t) {edges.push(audit_sym(u,t))}
+                        else {opaque=true}
+                    }
+                },
+                .CallFn {callee,..}=>{
+                    if concrete_targets(flow,u,block,k,callee) is .Some(targets) {
+                        for t in targets {edges.push(t.clone())}
+                    } else {opaque=true}
+                },
+                _=>(),
+            }
+        }
+    }
+    opaque
+}
+priv fn verified_cone(summaries:Map<str,ReadSummary>,primitives:Map<str,str>) -> Set<str> {
+    let affected:Set<str>=[]
+    let more=true
+    while more {
+        more=false
+        for sym in summaries.keys_view() {
+            if affected.contains(sym) {continue}
+            let .Some(s)=summaries.get_view(sym) else {continue}
+            let review=s.needs_review || s.unknown_leaf || primitives.contains(sym)
+            if !review {
+                for dep in s.edges {
+                    if affected.contains(dep) || !summaries.contains(dep) {review=true;break}
+                }
+                for dep in s.leaf_edges {
+                    if affected.contains(dep) || !summaries.contains(dep) {review=true;break}
+                }
+            }
+            if review {let _=affected.insert(sym.clone());more=true}
+        }
+    }
+    affected
+}
+priv fn close_effect(mut a:Audit) {
+    let again=true
+    while again {
+        again=false
+        for sym in a.by_symbol.keys_view() {
+            if a.pause.contains(sym) {continue}
+            let .Some(body)=a.by_symbol.get_view(sym) else {continue}
+            for e in body.calls {
+                if e.boundary=="load" || (e.boundary=="" && a.pause.contains(e.target)) {
+                    let _=a.pause.insert(sym.clone())
+                    again=true
+                    break
+                }
+            }
+        }
+    }
+}
+priv struct Report {
+    seen:Set<str>
+    sources:Set<str>
+    cuts:u64=0
+    problems:Vec<str>=[]
+    trace:Vec<str>=[]
+    reads:Vec<str>=[]
+}
+priv fn stable_caps(body:BodyInfo,args:Vec<compiler.BirCallArg>,env:Vec<str>) -> Vec<str> {
+    let out:Vec<str>=[]
+    for arg in args {
+        let slot=match arg {
+            .ByPlace {place,convention:.Read} if place.projections.is_empty()=>place.root,
+            .ByValue {reg,convention:.Read}=>body.value_of[reg.to_u64()],
+            _=>std.u32.MAX,
+        }
+        let prev=for i in 0..body.param_slots.len() {if body.param_slots[i]==slot && i<env.len() {break env[i].clone()}} else {""}
+        out.push(prev)
+    }
+    out
+}
+// Trace the chosen provider through two service parameters of the same
+// owner. Record only identical input places, never equality of their values.
+priv fn inspect_bindings(a:Audit,owner:BodyInfo,sym:str,cb:CallbackInfo) needs {std.sys.Stdio} fails {std.sys.IoError} {
+    if cb.captures.is_empty() {return}
+    let names=["$i" for i in 0..owner.param_slots.len()]
+    let positions=stable_caps(owner,cb.captures,names)
+    if positions.contains("") {return}
+    for parent in a.by_symbol.keys_view() {
+        let .Some(caller)=a.by_symbol.get_view(parent) else {continue}
+        for c in caller.calls {
+            if c.target!=sym || c.args.len()!=names.len() {continue}
+            let scopes:Vec<str>=[]
+            for arg in c.args {
+                let value=if arg is .ByPlace {place,convention:.Read} && place.projections.is_empty() {"slot${place.root}"}
+                    else {"other${scopes.len()}"}
+                scopes.push(value)
+            }
+            let env=stable_caps(owner,cb.captures,scopes)
+            let indexes:Vec<str>=[]
+            for i in 0..env.len() {
+                let first=for j in 0..i {if env[i]==env[j] {break j}} else {i}
+                indexes.push("$first")
+            }
+            let pos=std.text.join(positions,",")
+            let aliases=std.text.join(indexes,",")
+            std.sys.Stdio.write_out("binding $sym ${cb.target} $parent $pos $aliases\n")?
+        }
+    }
+}
+priv fn reader_at(body:BodyInfo,arg:compiler.BirCallArg,readers:Vec<(u64,str)>) -> Option<str> {
+    let .ByPlace {place,convention:.Read}=arg else {return .None}
+    if !place.projections.is_empty() {return .None}
+    for (i,code) in readers {
+        if i<body.param_slots.len() && place.root==body.param_slots[i] {return .Some(code.clone())}
+    }
+    .None
+}
+priv fn walk_audit(a:Audit,sym:str,env:Vec<str>,source:bool,stack:Vec<str>,readers:Vec<(u64,str)>,mut report:Report) {
+    if a.terminal.contains(sym) {return}
+    if stack.len()>100 || stack.contains(sym) {
+        report.problems.push("recursive or oversized path at $sym")
+        return
+    }
+    let key="$sym:$source:${std.text.join(env,",")}"
+    for (i,code) in readers {key.push(":reader$i=$code")}
+    if !report.seen.insert(key) {return}
+    let .Some(body)=a.by_symbol.get_view(sym) else {report.problems.push("no effect summary for $sym");return}
+    let deeper=stack.clone()
+    deeper.push(sym.clone())
+    for msg in body.unclosed {report.problems.push("${body.label}: $msg")}
+    // A shared dispatch can have safe and unsafe callers of the same type.
+    // Only a direct borrow of this load site's independently audited callback
+    // can discharge an otherwise unresolved invocation in the driver.
+    for i in body.indirect_params {
+        if !source || i>=env.len() || env[i]!="fetch" {
+            report.problems.push("${body.label}: CallFn: unknown or potentially suspending callback")
+        }
+    }
+    if source && a.pause.contains(sym) {report.problems.push("${body.label}: fetch calls another load");return}
+    for site in body.calls {
+        let expr=match site.origin {.Some(n)=>"$n",.None=>"?"}
+        let path=if site.loc=="" {"${body.label} expr $expr"} else {"${site.loc} (${body.label})"}
+        if site.boundary=="map" || site.boundary=="waves" {report.problems.push("$path: nested group");continue}
+        let crosses=site.boundary=="load" || a.pause.contains(site.target)
+        if crosses {
+            report.cuts+=1
+            report.trace.push("$path live:${site.cut.note}")
+            if body.arena {report.problems.push("$path: active arena")}
+            for h in site.cut.hazards {report.problems.push("$path: $h")}
+            for debt in site.cut.obligations {report.problems.push("$path: initialized owner s${debt.slot} requires a typed cancellation drop")}
+        }
+        if site.boundary=="load" {
+            let location="$sym ${site.block} ${site.index} $expr ${site.target}"
+            if site.callback is .Some(cb) {
+                let caps=stable_caps(body,cb.captures,env)
+                let wrapped=for arg in cb.captures {
+                    if reader_at(body,arg,readers).is_some() {break true}
+                } else {false}
+                if wrapped {
+                    report.problems.push("$path: wrapped fetch parameter has no verified source identity; pass the named function directly to an installed read")
+                } else if caps.contains("") {
+                    report.problems.push("$path: item/local source capture; include varying data in the key")
+                }
+                let _=report.sources.insert("${site.target}:${cb.target}:${std.text.join(caps,",")}")
+                report.reads.push("read-proof $location direct ${cb.target} ${cb.target}")
+                walk_audit(a,cb.target,[],true,deeper,[],mut report)
+            } else {
+                let inputs=stable_caps(body,site.args,env)
+                if !body.installed || inputs.len()!=3 || !inputs[1].starts_with("p") {
+                    report.problems.push("$path: forwarded fetch has no installed read binding; move load into the repository layer")
+                    continue
+                }
+                let adapter=reader_at(body,site.args[2],readers)
+                if adapter is .Some(code) && a.readers.get_view(code) is .Some(resolved) && site.origin.is_some() {
+                    let _=report.sources.insert("$sym:$expr:${site.target}:$resolved")
+                    report.reads.push("read-proof $location parameter $code $resolved")
+                } else {
+                    report.problems.push("$path: unresolved or nonterminal fetch parameter; use a direct, capture-free named reader or separate installed load expressions")
+                    continue
+                }
+            }
+            // The reviewed generic body can call application code through
+            // specialized key comparisons and cloning. Check those edges
+            // under the same non-reentry rule as the explicit callback.
+            let driver=Vec.filled(site.args.len(),"")
+            driver[site.args.len()-1]="fetch"
+            walk_audit(a,site.target,driver,true,deeper,[],mut report)
+        } else {
+            let forwarded=stable_caps(body,site.args,env)
+            walk_audit(a,site.target,forwarded,source,deeper,site.readers,mut report)
+        }
+    }
+}
+priv fn audit_groups(a:Audit) -> bool needs {std.sys.Stdio} fails {std.sys.IoError} {
+    let groups=0u64
+    let rejects=0u64
+    for sym in a.by_symbol.keys_view() {
+        let .Some(owner)=a.by_symbol.get_view(sym) else {return false}
+        for call in owner.calls {
+            if call.boundary!="map" && call.boundary!="waves" {continue}
+            groups+=1
+            let report=Report {seen:[],sources:[]}
+            if call.callback is .Some(cb) {
+                inspect_bindings(a,owner,sym,cb)?
+                let env:Vec<str>=if call.boundary=="map" {[""]} else {["",""]}
+                for i in 0..cb.captures.len() {
+                    if !(cb.captures[i] is .ByPlace {convention:.Read,..}) {report.problems.push("exclusive or unproven group capture")}
+                    env.push("p$i")
+                }
+                walk_audit(a,cb.target,env,false,[],[],mut report)
+            } else {report.problems.push("unresolved group callback")}
+            let status=if report.problems.is_empty() {"screened"} else {rejects+=1;"refused"}
+            std.sys.Stdio.write_out("$status ${owner.label} sources=${report.sources.len()} cuts=${report.cuts}\n")?
+            if report.problems.is_empty() && call.callback is .Some(cb) {
+                std.sys.Stdio.write_out("group-proof $sym ${call.target} ${cb.target}\n")?
+                for line in report.reads {std.sys.Stdio.write_out("$line\n")?}
+            }
+            for line in report.trace {std.sys.Stdio.write_out("    $line\n")?}
+            for line in report.problems {std.sys.Stdio.write_out("  ! $line\n")?}
+        }
+    }
+    std.sys.Stdio.write_out("groups=$groups refused=$rejects\n")?
+    groups>0 && rejects==0
+}
+priv fn audit_read(mut cs:blood.query.QuerySession,row:blood_core.DefEntry,sites:ImportSites,catalog:Vec<blood_core.DefEntry>,mut frames:FrameExperiment) -> bool needs {std.sys.Fs,std.sys.Stdio} fails {std.sys.IoError,NotFound,blood.query.QueryFault} {
+    let reviewed=verified_primitives(mut cs,catalog)?
+    let root=blood.query.member_product(row.id,.Link)
+    let linked=cs.selected_link(root)?
+    let rows:Vec<blood.query.DevRow>=[]
+    let names=Map.new<str,str>()
+    let defs=Map.new<str,blood_core.DefId>()
+    let primitives=Map.new<str,str>()
+    let a=Audit {by_symbol:Map.new(),terminal:[],pause:[],readers:Map.new()}
+    for unit in linked.units {
+        let .Symbol {sym}=unit.id else {continue}
+        let hex=compiler.symbol_hex(sym,compiler.FN_HEX_DIGITS)
+        let tag="fn_$hex"
+        if reviewed.get_cloned(unit.key.id) is .Some(member) {
+            if unit.name.label!=member || unit.name.ns!="dataloader" || unit.name.pkg!="dataloader" {fail NotFound {}}
+            primitives.insert(tag.clone(),member.clone())
+        }
+        if names.contains(tag) {fail NotFound {}}
+        names.insert(tag.clone(),"${caption(unit.name)}#${hex[0..8]}")
+        defs.insert(tag,unit.key.id)
+        rows.push(unit.clone())
+    }
+    let inputs=cs.selected_inputs(root,rows)?
+    if inputs.len()!=rows.len() {fail NotFound {}}
+    let summaries=Map.new<str,ReadSummary>()
+    let verified=Vec.with_capacity<compiler.UnitInput>(inputs.len())
+    let leaves=0u64
+    let invokers:Set<str>=[]
+    for input in move inputs {
+        let unit=blood.prove.verify_direct_unit(move input) ?? fail NotFound {}
+        let f=unit.into_input()
+        if immediate_invoker(f) {let _=invokers.insert(f.self_sym.unit_name.clone())}
+        verified.push(move f)
+    }
+    let flow=callback_graph(verified)
+    std.sys.Stdio.write_out("callables=${flow.params.len()} incoming=${flow.incoming.len()} closed-inputs=${flow.active}\n")?
+    for f in verified {
+        let record=ReadSummary {}
+        let id=defs.get_cloned(f.self_sym.unit_name) ?? fail NotFound {}
+        // No realm can discharge a call through an unknown function parameter.
+        // A library can invoke an application callback passed in from an outer
+        // scope without making a callable at the site of invocation.
+        let platform=cs.member_at(id)? is .Some(m) && m.trust is .Std
+        record.needs_review=read_summary(f,f.function,platform,invokers,flow,mut record.edges)
+        for leaf in f.leaves {
+            leaves+=1
+            if read_summary(f,leaf.function,false,invokers,flow,mut record.leaf_edges) {record.unknown_leaf=true}
+        }
+        if !names.contains(f.self_sym.unit_name) || summaries.contains(f.self_sym.unit_name) {fail NotFound {}}
+        summaries.insert(f.self_sym.unit_name.clone(),move record)
+    }
+    let affected=verified_cone(summaries,primitives)
+    std.sys.Stdio.write_out("verified=${verified.len()} leaves=$leaves linked=${linked.units.len()} detailed=${affected.len()}\n")?
+    for f in move verified {
+        let tag=f.self_sym.unit_name.clone()
+        if !affected.contains(tag) {
+            if transparent_reader(f) is .Some(resolved) && summaries.contains(resolved) && !affected.contains(resolved) {
+                a.readers.insert(tag.clone(),resolved.clone())
+            }
+            let _=a.terminal.insert(tag)
+            continue
+        }
+        let id=defs.get_cloned(tag) ?? fail NotFound {}
+        let name=names.get_cloned(tag) ?? fail NotFound {}
+        let def:Option<blood.Def>=if cs.member_at(id)? is .Some(m) {(try blood.ingest.hydrate_slot_def(m.form,m.targets)).ok()} else {.None}
+        let context:Option<blood.diag.StoreSpanContext>=if cs.binding(id) is .Some(title) {sites.context(title)} else {.None}
+        let details=describe_body(f,name,def,primitives,context,flow,affected,summaries)
+        if frames.active && name.starts_with("cli:cli.pair#") {
+            prove_pair(mut cs,mut frames,id,f,names,mut details)?
+        }
+        let .Some(summary)=summaries.get_view(tag) else {fail NotFound {}}
+        if summary.unknown_leaf {details.unclosed.push("attached leaf has an opaque callback or foreign call")}
+        for dep in summary.leaf_edges {
+            if affected.contains(dep) || !summaries.contains(dep) {details.unclosed.push("effectful attached leaf: $dep")}
+        }
+        a.by_symbol.insert(tag,move details)
+    }
+    close_effect(mut a)
+    if !cs.complete_selection() {fail NotFound {}}
+    audit_groups(a)?
+}

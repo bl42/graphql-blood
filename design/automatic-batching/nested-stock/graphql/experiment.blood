@@ -1,0 +1,272 @@
+namespace graphql
+
+// Run the existing Api's checked bindings with generated named callbacks.
+
+priv fn exp_param(name:str,ty:std.meta.Ty,convention:std.meta.Convention=.Read) -> std.meta.ParamSig {
+    std.meta.ParamSig {name:name.clone(),ty,convention,attrs:[],refined:.None}
+}
+priv fn exp_named(s:std.meta.Schema,mut b:std.meta.Builder,name:str,args:Vec<std.meta.Ty>=[]) -> std.meta.Ty fails {std.meta.Refused} {
+    std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,name)?,args:args.clone()})
+}
+priv fn exp_variant(mut variants:Vec<std.meta.Variant>,name:str,ty:std.meta.Ty) {
+    let f=std.meta.Field {name:"value",ty,born:"value",attrs:[],refined:.None}
+    variants.push(std.meta.Variant {name:name.clone(),fields:[f],attrs:[]})
+}
+priv fn reply(mut b:std.meta.Builder,tag:str,value:std.meta.Expr) -> std.meta.Expr {
+    std.meta.push_expr(mut b,.EnumInit {ty:std.meta.emitted_def(1),type_args:[],variant:tag.clone(),fields:[std.meta.FieldInit {name:"value",value}]})
+}
+priv fn exp_catch(s:std.meta.Schema,mut b:std.meta.Builder,body:std.meta.Expr,err_type:std.meta.Ty) -> std.meta.Expr fails {std.meta.Refused} {
+    let local=std.meta.local(mut b,"error")
+    let public=helper(s,mut b,"work_error",[std.meta.read_arg(local)],[err_type])?
+    let failed=reply(mut b,"Failed",public)
+    let bind=std.meta.bind_pat(mut b,"error")
+    let handler=std.meta.arm(mut b,bind,failed)
+    std.meta.push_expr(mut b,.Try {body,arms:[handler],pass_on:false})
+}
+priv fn exp_method(mut b:std.meta.Builder,arms:Vec<std.meta.MatchArm>,key:str,value:std.meta.Expr) -> Vec<std.meta.MatchArm> {
+    let out=arms.clone()
+    let pat=std.meta.str_pat(mut b,key)
+    out.push(std.meta.arm(mut b,pat,value))
+    out
+}
+priv fn exp_parent(mut b:std.meta.Builder,parent:str,state:std.meta.Expr,work:std.meta.Expr) -> std.meta.Expr {
+    let base=std.meta.field_expr(mut b,state,"store_$parent")
+    let index=std.meta.field_expr(mut b,work,"source")
+    std.meta.push_expr(mut b,.Index {base,index})
+}
+priv fn exp_dispatch(s:std.meta.Schema,mut b:std.meta.Builder,move arms:Vec<std.meta.MatchArm>,plan:std.meta.Expr,work:std.meta.Expr,err:std.meta.Ty) -> std.meta.Expr fails {std.meta.Refused} {
+    let unit=std.meta.unit(mut b)
+    let fallback=reply(mut b,"Projected",unit)
+    let wild=std.meta.wild_pat(mut b)
+    arms.push(std.meta.arm(mut b,wild,fallback))
+    let result=helper(s,mut b,"work_key",[std.meta.read_arg(plan),std.meta.read_arg(work)])?
+    let key=propagate(mut b,result)
+    let body=std.meta.match_expr(mut b,key,arms)
+    exp_catch(s,mut b,body,err)?
+}
+priv fn exp_as_fn(mut b:std.meta.Builder,index:u64) -> std.meta.CallArg {
+    std.meta.read_arg(std.meta.push_expr(mut b,.Def {target:std.meta.emitted_def(index)}))
+}
+
+priv fn schedule_items(s:std.meta.Schema,mut b:std.meta.Builder,rows:Vec<Binding>,typed:Vec<str>,objects:Vec<std.meta.Def>) -> (Vec<std.meta.Item>,std.meta.Expr) fails {std.meta.Refused} {
+    let info=std.meta.def_info(s,s.target)
+    let root=info.name.clone()
+    let state_ty=std.meta.push_ty(mut b,.Emitted {item:0})
+    let answer_ty=std.meta.push_ty(mut b,.Emitted {item:1})
+    let target_ty=std.meta.push_ty(mut b,.Named {def:s.target,args:[]})
+    let progress_ty=exp_named(s,mut b,"graphql.Progress")?
+    let work_ty=exp_named(s,mut b,"graphql.Work")?
+    let error_ty=exp_named(s,mut b,"graphql.FieldError")?
+    let work_list=exp_named(s,mut b,"std.Vec",[work_ty])?
+    let optional=exp_named(s,mut b,"std.Option",[answer_ty])?
+    let answers=exp_named(s,mut b,"std.Vec",[optional])?
+    let interrupted=exp_named(s,mut b,"dataloader.Interrupted")?
+    let signal=exp_named(s,mut b,"std.Option",[interrupted])?
+    let schema_ty=exp_named(s,mut b,"graphql.Schema")?
+    let unit_ty=std.meta.push_ty(mut b,.Unit)
+    let state=std.meta.param(mut b,0)
+    let work=std.meta.param(mut b,1)
+    let plan=std.meta.field_expr(mut b,state,"plan")
+    let frame=std.meta.field_expr(mut b,plan,"frame")
+    let bytes=invoke(mut b,std.meta.declared_use(s,"dataloader.required_frame")?,[])
+    let opened=std.meta.local(mut b,"frame")
+    let policy=std.meta.param(mut b,2)
+    let start=helper(s,mut b,"prepare_work",[std.meta.CallArg {convention:.Move,value:opened},std.meta.read_arg(policy),std.meta.read_arg(bytes)])?
+    let fields:Vec<std.meta.StructField>=[std.meta.StructField {name:"plan",ty:progress_ty}]
+    let init:Vec<std.meta.FieldInit>=[std.meta.FieldInit {name:"plan",value:start}]
+    let owners:Vec<std.meta.Def>=[]
+    for def in objects {
+        let name=std.meta.def_info(s,def).name
+        if typed.contains(name) {
+            let owner=std.meta.push_ty(mut b,.Named {def,args:[]})
+            owners.push(def)
+            let ty=exp_named(s,mut b,"std.Vec",[owner])?
+            let value=helper(s,mut b,"internal.store",[],[owner])?
+            fields.push(std.meta.StructField {name:"store_$name",ty})
+            init.push(std.meta.FieldInit {name:"store_$name",value})
+        }
+    }
+    let variants:Vec<std.meta.Variant>=[]
+    exp_variant(mut variants,"Failed",error_ty)
+    exp_variant(mut variants,"Projected",unit_ty)
+    let read:Vec<std.meta.MatchArm>=[]
+    let write:Vec<std.meta.MatchArm>=[]
+    let save:Vec<std.meta.MatchArm>=[]
+    let tags:Vec<std.meta.MatchArm>=[]
+    let prepare:Vec<std.meta.Expr>=[]
+    let props:Vec<std.meta.MatchArm>=[]
+    let val=std.meta.local(mut b,"value")
+    let answer=std.meta.emitted_def(1)
+    let reject=helper(s,mut b,"failed",[std.meta.inout_arg(frame),std.meta.read_arg(val)],[error_ty])?
+    save.push(variant(mut b,answer,"Failed","value","value",reject))
+    let schema=std.meta.param(mut b,2)
+    let projected=helper(s,mut b,"accept_projected",[std.meta.inout_arg(plan),std.meta.read_arg(schema)])?
+    for item in rows {
+        if item.fetch.is_some() {continue}
+        let tag="V${variants.len()}"
+        exp_variant(mut variants,tag,item.sig.return_type)
+        let args:Vec<std.meta.CallArg>=[]
+        let steps:Vec<std.meta.Step>=[]
+        let n=tags.len()+1
+        let code=std.meta.u64_lit(mut b,n)
+        if item.owner is .Some(owner) {
+            if item.batch {
+                let base=std.meta.field_expr(mut b,state,"store_${item.parent}")
+                let group=helper(s,mut b,"work_parents",[std.meta.read_arg(plan),std.meta.read_arg(work),std.meta.read_arg(base)],[owner])?
+                args.push(std.meta.read_arg(group))
+            } else {args.push(std.meta.read_arg(exp_parent(mut b,item.parent,state,work)))}
+        }
+        for i in args.len()..item.sig.params.len() {
+            let p=item.sig.params[i]
+            let name=std.meta.str_lit(mut b,p.name)
+            if item.parent!="Mutation" && !(std.meta.ty_node(s,p.ty) is .Scalar) {
+                let col="input_${n}_$i"
+                let ty=exp_named(s,mut b,"graphql.Prepared",[p.ty])?
+                let empty=helper(s,mut b,"prepared",[],[p.ty])?
+                fields.push(std.meta.StructField {name:col.clone(),ty})
+                init.push(std.meta.FieldInit {name:col.clone(),value:empty})
+                let storage=std.meta.field_expr(mut b,state,col)
+                prepare.push(helper(s,mut b,"prepare_input",[std.meta.inout_arg(plan),std.meta.inout_arg(storage),std.meta.read_arg(code),std.meta.read_arg(name)],[p.ty])?)
+                let base=std.meta.field_expr(mut b,storage,"values")
+                let positions=std.meta.field_expr(mut b,storage,"at")
+                let task=std.meta.field_expr(mut b,work,"task")
+                let index=std.meta.push_expr(mut b,.Index {base:positions,index:task})
+                args.push(std.meta.read_arg(std.meta.push_expr(mut b,.Index {base,index})))
+                continue
+            }
+            let raw=helper(s,mut b,"work_argument",[std.meta.read_arg(plan),std.meta.read_arg(work),std.meta.read_arg(name)],[p.ty])?
+            steps.push(.Let {name:"arg_$i",ty:p.ty,value:propagate(mut b,raw)})
+            args.push(std.meta.read_arg(std.meta.local(mut b,"arg_$i")))
+        }
+        let called=invoke(mut b,s.target,args,[],item.sig.name)
+        let body=if item.sig.fails.is_empty() {reply(mut b,tag,called)} else {
+            let ty=std.meta.push_ty(mut b,.Named {def:item.sig.fails[0],args:[]})
+            let value=propagate(mut b,called)
+            let success=reply(mut b,tag,value)
+            exp_catch(s,mut b,success,ty)?
+        }
+        let run=std.meta.seq(mut b,steps,body)
+        let key="${item.parent}.${item.name}"
+        tags=exp_method(mut b,tags,key,code)
+        let pat=std.meta.push_pat(mut b,.U64 {value:n})
+        let arm=std.meta.arm(mut b,pat,run)
+        if item.parent=="Mutation" {write.push(arm)}
+        else {read.push(arm)}
+        let accept=if item.batch {complete_batch(s,mut b,typed,item,val,.Some(state))?}
+        else if std.meta.instance_item(s,item.result,"std.Vec") is .Some(elem) &&
+            std.meta.ty_node(s,elem) is .Named {def,..} && typed.contains(std.meta.def_info(s,def).name) {
+            let store=std.meta.field_expr(mut b,state,"store_${std.meta.def_info(s,def).name}")
+            helper(s,mut b,"accept_list",[std.meta.inout_arg(frame),std.meta.inout_arg(store),
+                std.meta.CallArg {convention:.Move,value:val}],[elem])?
+        } else {complete_value(s,mut b,typed,item.result,val,.Some(state))?}
+        save.push(variant(mut b,answer,tag,"value","value",accept))
+    }
+    for def in owners {
+        let ty=std.meta.def_info(s,def)
+        let .Struct {fields:properties,..}=ty.shape else {continue}
+        for prop in properties {
+            if prop.private {continue}
+            let base=std.meta.field_expr(mut b,state,"store_${ty.name}")
+            let at=helper(s,mut b,"source_index",[std.meta.read_arg(frame)])?
+            let par=std.meta.push_expr(mut b,.Index {base,index:at})
+            let member=std.meta.field_expr(mut b,par,prop.name)
+            let copy=if leaf_name(s,prop.ty)==ty.name {
+                helper(s,mut b,"internal.snapshot",[std.meta.read_arg(member)],[prop.ty])?
+            } else {member}
+            let accept=complete_value(s,mut b,typed,prop.ty,copy,.Some(state))?
+            let many=exp_for_parents(s,mut b,frame,accept)?
+            props=exp_method(mut b,props,"${ty.name}.${prop.name}",many)
+        }
+    }
+    let read_body=exp_dispatch(s,mut b,move read,plan,work,error_ty)?
+    let write_body=exp_dispatch(s,mut b,move write,plan,work,error_ty)?
+    let wild=std.meta.wild_pat(mut b)
+    let zero=std.meta.u64_lit(mut b,0)
+    tags.push(std.meta.arm(mut b,wild,zero))
+    let tagger=std.meta.match_expr(mut b,state,tags)
+    let default_many=exp_for_parents(s,mut b,frame,projected)?
+    props.push(std.meta.arm(mut b,wild,default_many))
+    let current=helper(s,mut b,"coordinate",[std.meta.read_arg(frame)])?
+    let stored=std.meta.match_expr(mut b,current,props)
+    save.push(variant(mut b,answer,"Projected","value","ignored",stored))
+    let callback=exp_as_fn(mut b,2)
+    let more=helper(s,mut b,"ready_work",[std.meta.inout_arg(plan),callback])?
+    if !prepare.is_empty() {
+        let outgoing=std.meta.local(mut b,"outgoing")
+        let staged=std.meta.block_tail(mut b,prepare,outgoing)
+        more=std.meta.let_expr(mut b,"outgoing",work_list,more,staged)
+    }
+    let aborted=std.meta.param(mut b,3)
+    let begin=helper(s,mut b,"begin_results",[std.meta.inout_arg(plan),std.meta.read_arg(aborted)])?
+    let select=helper(s,mut b,"select_result",[std.meta.inout_arg(plan)])?
+    let one=std.meta.local(mut b,"one")
+    let moved=std.meta.push_expr(mut b,.Move {value:one})
+    let value=std.meta.local(mut b,"received")
+    let take=std.meta.push_expr(mut b,.Move {value})
+    let handle=std.meta.match_expr(mut b,take,save)
+    let finished=helper(s,mut b,"finish_result",[std.meta.inout_arg(plan)])?
+    let complete_one=std.meta.block_tail(mut b,[handle],finished)
+    let received=variant(mut b,std.meta.declared_use(s,"std.Option")?,"Some","value","received",complete_one)
+    let incomplete=helper(s,mut b,"incomplete",[std.meta.inout_arg(plan)])?
+    let other=std.meta.wild_pat(mut b)
+    let missing=std.meta.arm(mut b,other,incomplete)
+    let item=std.meta.match_expr(mut b,moved,[received,missing])
+    let save_one=std.meta.block_tail(mut b,[select],item)
+    let binder=std.meta.bind_pat(mut b,"one")
+    let collect=std.meta.push_expr(mut b,.For {each:std.meta.ForExpr {
+        ty:optional,source:.Seq {access:.Move,seq:work},else_body:.None,binder,body:save_one,
+    }})
+    let seal=helper(s,mut b,"seal_selection",[std.meta.inout_arg(plan)])?
+    let complete=std.meta.block_tail(mut b,[begin,collect],seal)
+    let start_state=std.meta.push_expr(mut b,.StructInit {ty:std.meta.emitted_def(0),type_args:[],fields:init})
+    let local=std.meta.local(mut b,"jobs")
+    let p=std.meta.field_expr(mut b,local,"plan")
+    let again=helper(s,mut b,"next_tree",[std.meta.inout_arg(p)])?
+    let writing=helper(s,mut b,"is_write",[std.meta.read_arg(p)])?
+    let slot=helper(s,mut b,"write_job",[])?
+    let changed=invoke(mut b,std.meta.emitted_def(5),[std.meta.read_arg(local),std.meta.read_arg(slot)])
+    let vec=helper(s,mut b,"just",[std.meta.CallArg {convention:.Move,value:changed}],[answer_ty])?
+    let okay=helper(s,mut b,"after_write",[])?
+    let persist=invoke(mut b,std.meta.emitted_def(6),[std.meta.inout_arg(local),std.meta.CallArg {convention:.Move,value:vec},std.meta.read_arg(state),std.meta.CallArg {convention:.Move,value:okay}])
+    let unit=std.meta.unit(mut b)
+    let change=std.meta.if_expr(mut b,writing,persist,unit)
+    let limits=helper(s,mut b,"internal.read_limits",[std.meta.read_arg(policy)])?
+    let credit=std.meta.field_expr(mut b,policy,"max_keys")
+    let remaining=std.meta.local(mut b,"remaining")
+    let callbacks:Vec<std.meta.CallArg>=[std.meta.inout_arg(local),exp_as_fn(mut b,3),exp_as_fn(mut b,4),exp_as_fn(mut b,6),std.meta.read_arg(state),std.meta.read_arg(limits),std.meta.inout_arg(remaining)]
+    let waves=invoke(mut b,std.meta.declared_use(s,"dataloader.waves")?,callbacks,[state_ty,work_ty,answer_ty,schema_ty])
+    let repeat=std.meta.push_expr(mut b,.Recur {args:[]})
+    let next=std.meta.block_tail(mut b,[change,waves],repeat)
+    let f=std.meta.field_expr(mut b,p,"frame")
+    let result=helper(s,mut b,"finish_frame",[std.meta.read_arg(f)])?
+    let stop=std.meta.push_expr(mut b,.Break {value:result})
+    let body=std.meta.if_expr(mut b,again,next,stop)
+    let iterate=std.meta.push_expr(mut b,.TailLoop {inits:[],body})
+    let count_ty=std.meta.push_ty(mut b,.Scalar(.U64))
+    let limited=std.meta.let_expr(mut b,"remaining",count_ty,credit,iterate)
+    let run=std.meta.let_expr(mut b,"jobs",state_ty,start_state,limited)
+    let params:Vec<std.meta.ParamSig>=[exp_param("state",state_ty),exp_param("job",work_ty)]
+    let writable=exp_param("state",state_ty,.Inout)
+    let string_ty=std.meta.push_ty(mut b,.Str)
+    let u64_ty=std.meta.push_ty(mut b,.Scalar(.U64))
+    let methods:Vec<std.meta.Item>=[
+        .Struct {name:"$root.RunState",fields},
+        .Type {name:"$root.Answer",linear:false,variants},
+        .Fn {name:"$root.op_index",params:[exp_param("name",string_ty)],return_type:u64_ty,needs:[],overflow:.Default,body:tagger},
+        .Fn {name:"$root.next_jobs",params:[writable.clone()],return_type:work_list,needs:[],overflow:.Default,body:more},
+        .Fn {name:"$root.read_job",params:params.clone(),return_type:answer_ty,needs:[target_ty],overflow:.Default,body:read_body},
+        .Fn {name:"$root.write_job",params,return_type:answer_ty,needs:[target_ty],overflow:.Default,body:write_body},
+        .Fn {name:"$root.commit_jobs",params:[writable,exp_param("answers",answers,.Move),exp_param("schema",schema_ty),exp_param("interruption",signal,.Move)],return_type:unit_ty,needs:[],overflow:.Default,body:complete},
+    ]
+    (methods,run)
+}
+
+priv fn exp_for_parents(s:std.meta.Schema,mut b:std.meta.Builder,frame:std.meta.Expr,body:std.meta.Expr) -> std.meta.Expr fails {std.meta.Refused} {
+    let more=helper(s,mut b,"next_parent",[std.meta.inout_arg(frame)])?
+    let again=std.meta.push_expr(mut b,.Recur {args:[]})
+    let unit=std.meta.unit(mut b)
+    let stop=std.meta.push_expr(mut b,.Break {value:unit})
+    let branch=std.meta.if_expr(mut b,more,again,stop)
+    let step=std.meta.block_tail(mut b,[body],branch)
+    std.meta.push_expr(mut b,.TailLoop {inits:[],body:step})
+}

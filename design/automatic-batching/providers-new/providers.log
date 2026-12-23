@@ -1,0 +1,14 @@
+shared=true providers=abc:42|abc:42|abc:42|abc:42 fetches=1 guards=2 policies=4
+shared=false providers=abc:42|xyz:42|abc:42|xyz:42 fetches=2 guards=2 policies=4
+shared=false providers=abc:42|abc:42|abc:42|abc:42 fetches=2 guards=2 policies=4
+shared=false providers=abc:42|abc:42|abc:42|abc:42 fetches=2 guards=2 policies=4
+shared=true providers=abc:42|abc:42|abc:42|abc:42 fetches=1 guards=2 policies=4
+shared=false providers=abc:42|abc:42|abc:42|abc:42 fetches=2 guards=2 policies=4
+shared=true providers=abc:42|abc:42|abc:42|abc:42 fetches=1 guards=2 policies=4
+shared=false providers=xyz:42|abc:42|xyz:42|abc:42 fetches=2 guards=2 policies=4
+shared=false providers=abc:42|abc:42|abc:42|abc:42 fetches=2 guards=2 policies=4
+shared=false providers=abc:42|abc:42|abc:42|abc:42 fetches=2 guards=2 policies=4
+shared=true providers=abc:42|abc:42|abc:42|abc:42 fetches=1 guards=2 policies=4
+shared=false providers=abc:42|abc:42|abc:42|abc:42 fetches=2 guards=2 policies=4
+stateless shared=true 1,2,1,2
+stateless shared=false 1,2,1,2

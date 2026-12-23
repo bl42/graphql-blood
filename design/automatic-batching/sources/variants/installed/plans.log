@@ -1,0 +1,6 @@
+people:people.a forwarded current account consumes just one key across both routes
+people:people.two independent stateless installations need two credits for account 42
+people:people.the current and archived balances for one account stay distinct in either order
+people:people.current and archived balances cannot both fit one key credit
+people:people.a second directory over the original balance reader still costs one credit
+specializations: 1

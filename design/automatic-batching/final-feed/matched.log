@@ -1,0 +1,18 @@
+trace=A {"data":{"writer":{"name":"A"},"email":{"name":"email:A"}}}
+case 1: 0 different loaders returning the same type isolate identical keys
+trace= {"data":null,"errors":[{"message":"Missing loader result","locations":[{"line":1,"column":11}],"path":["articles",0,"label"],"extensions":{"code":"INTERNAL_SERVER_ERROR"}},{"message":"Missing loader result","locations":[{"line":1,"column":11}],"path":["articles",1,"label"],"extensions":{"code":"INTERNAL_SERVER_ERROR"}},{"message":"Missing loader result","locations":[{"line":1,"column":11}],"path":["articles",2,"label"],"extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}
+case 2: 0 loader preserves all error paths when non-null completion bubbles
+trace=A|B|A|1|2|3|C {"data":{"articles":[{"author":{"name":"A"},"reviewer":null},{"author":{"name":"B"},"reviewer":null},{"author":{"name":"A"},"reviewer":{"name":"C"}}]},"errors":[{"message":"Unavailable","locations":[{"line":1,"column":24}],"path":["articles",1,"reviewer"],"extensions":{"code":"FORBIDDEN"}}]}
+case 3: 113 loader combines siblings while preserving local decisions and resolver errors
+trace=A|B|A|A|B|A|A {"data":{"articles":[{"author":{"name":"A"},"by":{"name":"A"}},{"author":{"name":"B"},"by":{"name":"B"}},{"author":{"name":"A"},"by":{"name":"A"}}],"writer":{"name":"A"}}}
+case 4: 127 loader groups unique misses and restores parent order across aliases and roots
+case 5: 0 loader respects skipped selections and mutation boundaries
+trace=A|B {"data":{"a":{"name":"A"},"articles":[{"title":"1"},{"title":"2"},{"title":"3"}],"b":{"name":"B"}}}
+case 6: 145 independent root aliases share a bulk lookup without changing response order
+trace=denied|missing|B {"data":{"x":null,"y":null,"z":{"name":"B"}},"errors":[{"message":"Unavailable","locations":[{"line":1,"column":2}],"path":["x"],"extensions":{"code":"FORBIDDEN"}},{"message":"Missing loader result","locations":[{"line":1,"column":30}],"path":["y"],"extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}
+case 7: 0 loader failures stay on their own response paths
+budget 0: A|B|A|writer-with-an-owned-key-beyond-the-inline-size|writer-with-an-owned-key-beyond-the-inline-size 200 {"data":{"articles":[{"author":{"name":"A"}},{"author":{"name":"B"}},{"author":{"name":"A"}}],"late":{"name":"writer-with-an-owned-key-beyond-the-inline-size"},"same":{"name":"writer-with-an-owned-key-beyond-the-inline-size"}}}
+case 8: 203 long aliases share within the operation budget
+cancel 0:  200 {"data":null,"errors":[{"message":"Operation cancelled","locations":[{"line":1,"column":25}],"path":["articles"],"extensions":{"code":"OPERATION_CANCELLED"}}]}
+cancel 1: A|B|A|writer-with-an-owned-key-beyond-the-inline-size 200 {"data":null,"errors":[{"message":"Operation cancelled","locations":[{"line":1,"column":48}],"path":["late"],"extensions":{"code":"OPERATION_CANCELLED"}}]}
+case 9: 210 cancellation preserves ownership and the interrupted response path

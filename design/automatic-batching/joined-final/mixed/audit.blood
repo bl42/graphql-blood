@@ -1,0 +1,19 @@
+namespace mixed
+
+// Each started reviewer and user policy owns a distinct, heap-backed receipt.
+// The implementation must release each exactly once, inner before outer.
+priv fn balanced(events:Vec<str>) -> bool {
+    let open:Set<str>=[]
+    let expected=count(events,"start")+count(events,"check:")
+    if count(events,"open:")!=expected || count(events,"inner:")!=expected || count(events,"outer:")!=expected {return false}
+    for i in 0..events.len() {
+        let text=events[i]
+        if text.starts_with("open:") {
+            if !open.insert(text[5..text.len()].clone()) {return false}
+        } else if text.starts_with("inner:") {
+            let id=text[6..text.len()].clone()
+            if i+1>=events.len() || events[i+1]!="outer:$id" || !open.remove(id) {return false}
+        }
+    }
+    open.is_empty()
+}

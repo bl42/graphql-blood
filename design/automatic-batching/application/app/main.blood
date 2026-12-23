@@ -1,0 +1,25 @@
+namespace app
+
+// An in-process request with a synthetic viewer. The executable shows actual
+// effect counts on stock Blood, including the cost of ungrouped reads.
+priv fn show(label: str, reply: graphql.Response) needs { fixture.Stats, std.sys.Stdio } fails { std.sys.IoError } {
+    let stats = fixture.Stats.result()
+    let count = stats.queries.len()
+    std.sys.Stdio.write_out("$label: ${reply.status} checks=${stats.checked} reads=$count writes=${stats.writes}\n${reply.body}\n")?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, graphql.SchemaError } {
+    let blog = web.Blog.compile(graphql.Limits { max_items: 16, max_keys: 3 })?
+    let changes = web.Changes.compile(graphql.Limits {})?
+    let feed = graphql.Request { query: "{ feed: posts { by: author { name } again: author { name } } }" }
+    let people = graphql.Request { query: "{ posts { reviewers { name } } }" }
+    let choose = graphql.Request { query: "mutation { choose: assign(ids: [2,7,2,1]) }" }
+    for request in [feed, people] {
+        provide { fixture.Tenant("east"), data.Live, domain.Authorize, web.Live } {
+            show("Query", blog.execute(request))?
+        }
+    }
+    provide { fixture.Tenant("east"), data.Live, domain.Authorize, web.Assign } {
+        show("Mutation", changes.execute(choose))?
+    }
+}

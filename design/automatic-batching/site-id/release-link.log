@@ -1,0 +1,6 @@
+grouped: 5 of 32 modules
+group compare: people.compare people.Directory.Live people.Directory.Live
+  sources=2 suspensions=2 group=496 B state=32 B
+group names: people.names people.Directory.Live people.Directory.Live people.alias people.Directory.Live
+  sources=2 suspensions=3 group=496 B state=48 B
+direct: 34 objects; no selected entry
