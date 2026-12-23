@@ -4,7 +4,6 @@ pub struct Request {
     pub query: str
     pub operation_name: str = ""
     pub variables: std.json.Value = .Null
-    pub context: std.json.Value = .Null
     pub read_only: bool = false
 }
 
@@ -18,7 +17,22 @@ pub struct Call {
     pub name: str
     pub source: std.json.Value
     pub args: std.json.Value
-    pub context: std.json.Value
+}
+
+/// Supply request-local values to resolvers that opt in with `needs { Context }`.
+pub service Context {
+    fn get(key: str) -> Option<std.json.Value>
+}
+
+pub layer EmptyContext: Context {
+    fn get(key: str) -> Option<std.json.Value> { .None }
+}
+
+pub layer FixedContext(values: std.json.Value): Context {
+    fn get(key: str) -> Option<std.json.Value> {
+        let .Some(value) = values.get_view(key) else { return .None }
+        .Some(value.to_owned())
+    }
 }
 
 /// Both fields are sent to the caller. Map private failures before returning.
@@ -32,9 +46,9 @@ pub service Resolver {
 }
 
 /// Read fields from JSON objects, starting with the request context.
-pub layer Properties: Resolver {
+pub layer Properties: Resolver needs { Context } {
     fn resolve(call: Call) -> std.json.Value {
-        if call.source.is_null() { return call.context.get(call.name) ?? .Null }
+        if call.source.is_null() { return Context.get(call.name) ?? .Null }
         call.source.get(call.name) ?? .Null
     }
 }
@@ -196,7 +210,7 @@ priv fn problem(message: str, code: str, path: Vec<str>) -> str {
     "{\"message\":${std.json.encode(message)}$location,\"extensions\":{\"code\":${std.json.encode(code)}}}"
 }
 
-priv fn complete(output: str, value: std.json.Value, children: Vec<Selection>, context: std.json.Value, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+priv fn complete(output: str, value: std.json.Value, children: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
     if value.is_null() {
         if output.ends_with("!") {
             errors.push(problem("Cannot return null for a non-nullable field.", "INTERNAL_SERVER_ERROR", path))
@@ -209,7 +223,7 @@ priv fn complete(output: str, value: std.json.Value, children: Vec<Selection>, c
         let items: Vec<str> = []
         for i in 0..value.len() {
             path.push("$i")
-            let result = complete(item, value.at(i) ?? .Null, children, context, mut path, mut errors)
+            let result = complete(item, value.at(i) ?? .Null, children, mut path, mut errors)
             let _ = path.pop() ?? ""
             if result == "null" && item.ends_with("!") { return "null" }
             items.push(result)
@@ -218,7 +232,7 @@ priv fn complete(output: str, value: std.json.Value, children: Vec<Selection>, c
     }
     if !output.starts_with("[") {
         if !children.is_empty() || !is_scalar(base_type(output)) {
-            return resolve_object(base_type(output), value, children, context, mut path, mut errors)
+            return resolve_object(base_type(output), value, children, mut path, mut errors)
         }
         if (try coerce(output, value)) is .Ok(scalar) { return scalar.encode() }
     }
@@ -226,7 +240,7 @@ priv fn complete(output: str, value: std.json.Value, children: Vec<Selection>, c
     "null"
 }
 
-priv fn resolve_object(parent: str, source: std.json.Value, plan: Vec<Selection>, context: std.json.Value, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+priv fn resolve_object(parent: str, source: std.json.Value, plan: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
     let entries: Vec<str> = []
     for field in plan {
         let key = std.json.encode(field.key)
@@ -234,9 +248,9 @@ priv fn resolve_object(parent: str, source: std.json.Value, plan: Vec<Selection>
         let result = if field.name == "__typename" {
             std.json.encode(parent)
         } else {
-            let call = Call { parent: parent.clone(), name: field.name.clone(), source: source.clone(), args: field.args.clone(), context: context.clone() }
+            let call = Call { parent: parent.clone(), name: field.name.clone(), source: source.clone(), args: field.args.clone() }
             match (try Resolver.resolve(call)) {
-                .Ok(value) => complete(field.output, value, field.children, context, mut path, mut errors),
+                .Ok(value) => complete(field.output, value, field.children, mut path, mut errors),
                 .Err(e) => {
                     errors.push(problem(e.message, e.code, path))
                     "null"
@@ -267,7 +281,7 @@ priv fn dispatch(schema: Schema, request: Request) -> Response needs { Resolver 
     let plan = prepare(schema, op.kind, op.fields, op.variables, values, mut remaining)?
     let errors: Vec<str> = []
     let path: Vec<str> = []
-    let data = resolve_object(op.kind, .Null, plan, request.context, mut path, mut errors)
+    let data = resolve_object(op.kind, .Null, plan, mut path, mut errors)
     let extra = if errors.is_empty() { "" } else { ",\"errors\":[${std.text.join(errors, ",")}]" }
     Response { status: 200, body: "{\"data\":$data$extra}" }
 }

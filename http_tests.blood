@@ -5,8 +5,8 @@ priv layer HttpTestResolver: Resolver {
 }
 
 test "HTTP endpoint only allows GET and POST on /graphql" {
-    provide { HttpTestResolver, EmptyContext } {
-        provide { GraphQLApp(Schema { fields: [] }) } {
+    provide { HttpTestResolver } {
+        provide { Standalone(Schema { fields: [] }), GraphQLApp } {
             assert http.call_req(http.TestReq.get("/other")).status == 404
             let rejected = http.call_req(http.TestReq.delete("/graphql"))
             assert rejected.status == 405
@@ -19,21 +19,28 @@ test "HTTP endpoint only allows GET and POST on /graphql" {
     }
 }
 
-priv layer FromHeader: Context {
-    fn build(req: http.Request) -> std.json.Value {
-        let fields = std.json.object()
-        fields.push("name", .Str(req.header("x-name") ?? "anonymous"))
-        fields.finish()
+priv layer FromHeader(req: http.Request): Context {
+    fn get(key: str) -> Option<std.json.Value> {
+        if key == "name" { return .Some(.Str(req.header("x-name") ?? "anonymous")) }
+        .None
+    }
+}
+
+priv layer Names(schema: Schema): HttpHandler {
+    fn run(req: http.Request, operation: Request) -> Response {
+        provide { FromHeader(req), Properties } { execute(schema, operation) }
     }
 }
 
 test "request context comes from the server even if a client supplies context" {
     let schema = Schema { fields: [Definition { name: "name", type_name: "String!" }] }
-    provide { Properties, FromHeader, GraphQLApp(schema) } {
+    provide { Names(schema), GraphQLApp } {
         let req = http.TestReq.post("/graphql").header("x-name", "Alice").body_json(r#"{"query":"{name}","context":{"name":"Bob"}}"#)
         let response = http.call_req(req)
         assert response.status == 200
         assert response.body_text()? == r#"{"data":{"name":"Alice"}}"#
+        let next = http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{name}"}"#))
+        assert next.body_text()? == r#"{"data":{"name":"anonymous"}}"#
         let rejected = http.call_req(http.TestReq.get("/graphql?query=mutation%7Bx%7D").header("apollo-require-preflight", "true"))
         assert rejected.status == 405
         assert (rejected.header("Allow") ?? "") == "POST"
@@ -45,7 +52,6 @@ test "HTTP POST accepts JSON parameters and leaves context to the server" {
     assert req.query == "query Q { x }"
     assert req.operation_name == "Q"
     assert req.variables.encode() == r#"{"n":1}"#
-    assert req.context.is_null()
     assert !req.read_only
 }
 

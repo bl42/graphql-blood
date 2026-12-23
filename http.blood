@@ -60,15 +60,18 @@ priv fn http_json(status: u16, move body: str) -> http.Response {
     http.Response.text(status, move body).with_content_type("application/json")
 }
 
-pub service Context {
-    fn build(req: http.Request) -> std.json.Value
+/// Bind request-specific services and their dependent layers together in run.
+pub service HttpHandler {
+    fn run(req: http.Request, operation: Request) -> Response
 }
 
-pub layer EmptyContext: Context {
-    fn build(req: http.Request) -> std.json.Value { .Null }
+pub layer Standalone(schema: Schema): HttpHandler needs { Resolver } {
+    fn run(req: http.Request, operation: Request) -> Response {
+        execute(schema, operation)
+    }
 }
 
-pub layer GraphQLApp(schema: Schema): http.App needs { Resolver, Context } {
+pub layer GraphQLApp: http.App needs { HttpHandler } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/graphql", 0)?
         b.add(.Post, "/graphql", 1)?
@@ -86,8 +89,7 @@ pub layer GraphQLApp(schema: Schema): http.App needs { Resolver, Context } {
         match decoded {
             .Err(err) => http_json(err.status, move "{\"errors\":[{\"message\":${std.json.encode(err.message)}}]}"),
             .Ok(request) => {
-                request.context = Context.build(req)
-                let response = execute(schema, request)
+                let response = HttpHandler.run(req, request)
                 if response.status == 405 {
                     return http_json(405, move response.body).with_header("Allow", "POST")
                 }
@@ -101,5 +103,5 @@ pub layer GraphQLApp(schema: Schema): http.App needs { Resolver, Context } {
 pub fn serve(schema: Schema, port: u16)
     needs { Resolver, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { std.sys.IoError, http.RouteConflict } {
-    provide { EmptyContext, GraphQLApp(schema) } { http.serve(port)? }
+    provide { Standalone(schema), GraphQLApp } { http.serve(port)? }
 }
