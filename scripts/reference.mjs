@@ -54,6 +54,8 @@ for (const a of selections) for (const b of selections) for (const x of [true, f
     fragment F on Post {author{who:name} title}`, { x })
 }
 for (const query of [
+  '{}', '{posts{}}', '{posts{author{}}}', '{hello{}}', '{... on Query {}}',
+  '{posts{...F}} fragment F on Post {}', '{posts{} posts{title}}',
   '{...F} fragment F on Query{...F}', '{...Missing}', '{... on Post {title}}',
   '{hello} fragment F on Query {hello}', '{...only} fragment only on Query {hello}',
   '{... {hello}}', '{hello hello(name:null)}', '{hello(name:"x") hello(name:"x")}',

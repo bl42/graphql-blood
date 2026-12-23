@@ -214,6 +214,8 @@ Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Use `graphql
 
 `Library.schema()?.sdl()` prints the generated schema. Manual servers can load a schema with `graphql.Schema.parse(source)?` and provide a `graphql.Resolver` layer. Both paths support `__schema`, `__type(name: ...)` and `__typename`. Introspection is enabled by default.
 
+Use `schema.validate(document)?` to check a complete document without choosing an operation, supplying variables or invoking resolvers. `schema.coordinate("Query.search(limit:)")?` returns the argument metadata, `.None` for a missing argument, or a schema error for an invalid path.
+
 ```graphql
 interface Node { id: ID! }
 type Book implements Node { id: ID! title: String! }
@@ -225,9 +227,13 @@ type Query { search(by: SearchBy!, limit: Int = 10): [Hit!]! }
 
 Return a JSON object with a concrete `__typename` for each interface or union result. Field directives on the schema and the request appear in `call.directives` with coerced arguments. SDL scalars use strings by default. Register pure conversion functions with `schema.scalar("Email", parse_email, serialize_email)?`; each takes `std.json.Value` and returns `Option<std.json.Value>`. Return `.None` to reject a value. See [SDL examples](sdl_tests.blood).
 
+If the schema itself uses a custom scalar in defaults or annotations, register the codec during parsing: `graphql.Schema.parse(source, [graphql.ScalarCodec { name: "Email", parse_value: parse_email, serialize: serialize_email }])?`. Later registration only affects future coercion.
+
 To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives.
 
 ### Subscription streams
+
+For a source that owns resources, provide `graphql.SourceStream` and call `graphql.open_subscription(move schema, request)?`. Its `open` method receives the unaliased field and coerced arguments and returns a handle. Each `stream.next()?` reads one root value and executes the selection with your `graphql.Resolver` layer. The stream closes on exhaustion or source failure. Call `stream.cancel()` when a client disconnects early. Keep the same source provider active throughout the stream.
 
 Declare a `Subscription` root in SDL. Call `graphql.subscribe(move schema, request)?` once, then call `stream.next()` under request-scoped `graphql.EventSource` and `graphql.Resolver` layers. `EventSource.next(call, index)` returns `.Some(value)` for an event and `.None` to finish. Each event produces a separate response with its own errors. Drop the stream to stop reading. This synchronous API leaves transport and event delivery to the host. The built-in HTTP endpoint handles queries and mutations. See [subscription tests](subscription_tests.blood).
 

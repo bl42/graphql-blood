@@ -1,13 +1,13 @@
 # Compatibility and verification
 
-Baseline: [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) and [Blood v0.0.19](https://github.com/anomalyco/blood/tree/2d107f137191b2c89b36998034017627a48fbf34). This is a clean native implementation. The table describes tested behaviors and known gaps; it is not a conformance certification.
+Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). The server runs on [Blood v0.0.19](https://github.com/anomalyco/blood/tree/2d107f137191b2c89b36998034017627a48fbf34). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
 
 | Area | Development branch (after 0.0.1) | Remaining gaps |
 | --- | --- | --- |
 | Schema | Code-first objects, typed IDs, input objects, enums, unions, SDL parsing and printing, schema and type extensions, interface inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives | Typed interface derivation, computed union payloads, federation |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
-| Validation | Operation and fragment checks, field merging, unused variables, list and non-null compatibility, object coercion, source locations for syntax, selection and execution errors | Complete specification validation, all error locations, reporting multiple validation failures at once |
-| Execution | Synchronous, ordered field resolution, partial data, error paths, non-null propagation, request context, explicit resolver batching | Parallel query execution, cancellation, incremental delivery, full GraphQL result coercion, plugin lifecycle and error formatting hooks |
+| Validation | Standalone document validation, schema coordinates, field merging, variable compatibility, finite input construction, directive cycles, source locations for syntax, selection and execution errors | All error locations, reporting multiple validation failures at once |
+| Execution | Synchronous field resolution, scalar conversion, partial data, error paths, non-null propagation, request context, explicit resolver batching, subscription cancellation and cleanup | Parallel query scheduling, incremental delivery, plugin lifecycle and error formatting hooks |
 | Transport | JSON POST, preflight-protected GET, operationName and variables, method restrictions, loopback HTTP | Full content negotiation, CORS, alternate preflight headers, batch mode, persisted queries, streaming, landing page and server lifecycle hooks |
 | Operations | In-process execution and injectable Blood services | Cache control, response/document caches, GraphOS reporting, usage metrics, JS plugin compatibility |
 
@@ -43,6 +43,10 @@ The parser and schema routines have no host effects. `validate_request` checks t
 
 ## Reproduce the checks
 
+`bash scripts/validation.sh` builds a temporary native driver, downloads pinned GraphQL.js and specification sources and compares complete documents against GraphQL.js 17.1. It extracts static query templates from upstream rule tests, evaluates Section 5 examples in a shared schema, checks schema construction, and compares generated execution results by response order, values and error paths. It also reconstructs schemas from native introspection. The report distinguishes reference disagreements from failures: the September 2026 `addNullableCat` counter-example must be rejected even though GraphQL.js 17.1 accepts it. A request rejection requires at least one error and no data. The number of independent diagnostics can differ.
+
+This suite exercises a finite corpus. It does not run every upstream unit test or certify all possible schemas and operations.
+
 [The reference suite](scripts/reference.mjs) runs against the greetings listener on port 4000. CI installs GraphQL.js 17.1.0 in a temporary directory for this comparison. It checks response order, rejection of invalid documents and variables, and reconstruction of the schema from two introspection queries. The server itself runs entirely in Blood.
 
 ```sh
@@ -51,7 +55,7 @@ blood test --engine native --release
 blood test --engine native --guard
 blood test --seeds 64
 blood check
-blood lint api.blood fields.blood typed.blood fields_tests.blood output.blood internal.blood document.blood document_tests.blood execute.blood execute_tests.blood schema.blood http.blood inputs_tests.blood introspection.blood sdl.blood sdl_tests.blood subscription.blood subscription_tests.blood examples/greetings/main.blood
+blood lint *.blood examples/greetings/main.blood
 blood build greetings.main -o .blood/greetings
 bash scripts/consumer.sh
 ```

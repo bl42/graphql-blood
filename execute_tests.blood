@@ -1,5 +1,47 @@
 namespace graphql
 
+test "null at a defaulted non-null argument is a field error and skipped fields stay silent" {
+    let schema = Schema.parse(r#"type Query {echo(text:String! = "fallback"): String}"#)?
+    let vars = std.json.Value.parse(r#"{"v":null}"#)?
+    provide { Context.Empty, Example } {
+        let query = r#"query Q($v:String){bad:echo(text:$v) ok:echo ignored:echo(text:$v) @skip(if:true)}"#
+        let r = execute(schema, Request {query:query.clone(), variables:vars.clone()})
+        assert r.status == 200 && r.body.contains(r#""data":{"bad":null,"ok":"fallback"}"#)
+        assert r.body.contains(r#""path":["bad"]"#) && !r.body.contains("ignored")
+        assert execute(schema, Request {query}).body == r#"{"data":{"bad":"fallback","ok":"fallback"}}"#
+        let invalid = execute(schema, Request {query:r"query Q($v:String){echo(text:$v unknown:1)}", variables:vars})
+        assert invalid.status == 400 && invalid.body.contains("GRAPHQL_VALIDATION_FAILED")
+    }
+}
+
+test "numeric result coercion distinguishes empty strings from whitespace" {
+    let schema = Schema.parse("type Query {i:Int f:Float empty:Int}")?
+    let ctx = std.json.Value.parse(r#"{"i":" ","f":"\t","empty":""}"#)?
+    provide { Context.Fixed(ctx), Resolver.Properties } {
+        let r = execute(schema, Request {query:"{i f empty}"})
+        let data = std.json.Value.parse(r.body)?.get("data")?
+        assert data.get("i")?.as_i64() == .Some(0) && data.get("f")?.as_f64() == .Some(0.0) && data.get("empty")?.is_null()
+    }
+}
+
+test "standalone validation checks all operations without binding variables or requiring an operation name" {
+    let s = fixture()
+    s.validate(r"query Q($v:String!){echo(text:$v)} mutation M{save}")?
+    assert (try s.validate("query A{viewer{name}} query B{unknown}")).is_err()
+    assert (try s.validate("query A{secret} query A{secret}")).is_err()
+    assert (try s.validate("fragment F on Query{secret}")).is_err()
+    assert (try s.validate("")).is_err()
+}
+
+test "September 2026 empty selection sets remain distinct from absent selections" {
+    for doc in ["{}", "query Empty {}", "{... on Query {}}", "{...F} fragment F on Query {}"] {
+        assert run_request(Request {query:doc.clone()}).body == r#"{"data":{}}"#
+    }
+    assert run_request(Request {query:"{viewer{} users{}}"}).body == r#"{"data":{"viewer":null,"users":[{},{}]}}"#
+    assert run_request(Request {query:"{viewer}"}).status == 400
+    assert run_request(Request {query:"{secret{}}"}).body.contains("GRAPHQL_VALIDATION_FAILED")
+}
+
 test "introspection limits list recursion across aliases and fragments even when skipped" {
     let q = r#"{__type(name:"Query"){a:fields{type{...More}}}}
         fragment More on __Type {interfaces{inputFields @skip(if:true){name}}}"#

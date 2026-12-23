@@ -19,6 +19,7 @@ pub fn Parser.annotation(mut p: Parser, name: str, key: str, fallback: str) -> s
 priv struct PendingDefault { parent: str, field: str, name: str, index: u64, value: Input }
 priv struct PendingDirectives { coordinate: str, location: str, list: Vec<Directive> }
 priv struct Implementation { name: str, interface_name: str }
+priv struct DirectiveExtension { name: str, deprecated: Option<str> }
 
 /// Built-ins affect schema construction immediately. Resolve the others once
 /// every definition and argument default is available, including extensions.
@@ -54,6 +55,20 @@ priv fn annotations_for(mut p: Parser, coordinate: str, location: str, mut pendi
     builtin
 }
 
+priv fn print_input(input: Input) -> str {
+    match input {
+        .Literal(v) => v.encode(),
+        .Symbol(s) => s.clone(),
+        .Variable(name) => "$$$name",
+        .List(items) => "[${std.text.join([print_input(i) for i in items], ", ")}]",
+        .Object(fields) => {
+            let parts: Vec<str> = []
+            for field in fields { parts.push("${field.name}: ${print_input(field.value)}") }
+            "{${std.text.join(parts, ", ")}}"
+        },
+    }
+}
+
 priv fn parameters(mut p: Parser, owner: str, parent: str, field: str, close: u8, mut defaults: Vec<PendingDefault>, mut annotations: Vec<PendingDirectives>) -> Vec<Parameter> fails { SyntaxError } {
     let list: Vec<Parameter> = []
     loop {
@@ -62,14 +77,17 @@ priv fn parameters(mut p: Parser, owner: str, parent: str, field: str, close: u8
         p.expect(":")?
         let t = p.type_ref(0)?
         let has_default = p.take('=')
+        let default_literal = ""
         if has_default {
-            defaults.push(PendingDefault { parent: parent.clone(), field: field.clone(), name: name.clone(), index: list.len(), value: p.input(0, true)? })
+            let value = p.input(0, true)?
+            default_literal = print_input(value)
+            defaults.push(PendingDefault { parent: parent.clone(), field: field.clone(), name: name.clone(), index: list.len(), value })
         }
         let deprecated = if field.is_empty() {
             annotations_for(mut p, "$owner.$name", "INPUT_FIELD_DEFINITION", mut annotations)?
         } else { annotations_for(mut p, "$owner($name:)", "ARGUMENT_DEFINITION", mut annotations)? }
         if deprecated.is_some() && t.ends_with("!") && !has_default { fail p.error("Required inputs cannot be deprecated") }
-        list.push(Parameter { name, type_name: t, description, deprecated })
+        list.push(Parameter { name, type_name: t, description, deprecated, default_literal })
         if p.take(close) { break }
     }
     list
@@ -103,10 +121,10 @@ priv fn defaults_ready(schema: Schema, pending: Vec<PendingDefault>, input: Inpu
     true
 }
 
-priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
+priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>) -> Schema fails { SyntaxError } {
     let p = Parser { source: source.clone(), at: 0 }
     p.ignore()
-    let schema = Schema { fields: [] }
+    let schema = Schema { fields: [], codecs }
     let defaults: Vec<PendingDefault> = []
     let annotations: Vec<PendingDirectives> = []
     let implementations: Vec<Implementation> = []
@@ -115,13 +133,14 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
     let extensions: Vec<str> = []
     let additions: Vec<TypeDefinition> = []
     let schema_defined = false
+    let directive_extensions: Vec<DirectiveExtension> = []
     while p.at < source.len() {
         let description = p.description()?
         let kind = p.name()?
         let extending = kind == "extend"
         if extending {
             kind = p.name()?
-            if kind == "directive" || !description.is_empty() { fail p.error("Invalid extension") }
+            if !description.is_empty() { fail p.error("Invalid extension") }
         }
         if kind == "schema" {
             if !extending {
@@ -154,6 +173,12 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
         if kind == "directive" {
             p.expect("@")?
             let key = p.name()?
+            if extending {
+                if p.peek() != '@' { fail p.error("Expected directive annotation") }
+                let deprecated = annotations_for(mut p, "@$key", "DIRECTIVE_DEFINITION", mut annotations)?
+                directive_extensions.push(DirectiveExtension { name: key, deprecated })
+                continue
+            }
             let args: Vec<Parameter> = if p.take('(') { parameters(mut p, "@$key", "@", key, ')', mut defaults, mut annotations)? } else { [] }
             let deprecated = annotations_for(mut p, "@$key", "DIRECTIVE_DEFINITION", mut annotations)?
             let next = p.name()?
@@ -183,7 +208,7 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
             if kind == "interface" {
                 declared.push(TypeDefinition { name: name.clone(), kind: "INTERFACE", description })
             }
-            let implements = name_start(p.peek())
+            let implements = p.source[p.at..p.source.len()].starts_with("implements")
             if implements {
                 if p.name()? != "implements" { fail p.error("Expected implements") }
                 let _ = p.take('&')
@@ -194,8 +219,9 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
             }
             let annotated = p.peek() == '@'
             let _ = annotations_for(mut p, name, if kind == "type" { "OBJECT" } else { "INTERFACE" }, mut annotations)?
-            if extending && (annotated || implements) && p.peek() != '{' {
-                additions.append_move(move declared)
+            if (!extending || annotated || implements) && p.peek() != '{' {
+                if extending { additions.append_move(move declared) }
+                else { schema.types.append_move(move declared) }
                 continue
             }
             p.expect("{")?
@@ -212,8 +238,10 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
         } else if kind == "input" {
             let annotated = p.peek() == '@'
             let one_of = annotations_for(mut p, name, "INPUT_OBJECT", mut annotations)?.is_some()
-            if extending && annotated && p.peek() != '{' {
-                additions.push(TypeDefinition { name, kind: "INPUT_OBJECT", one_of })
+            if extending && one_of { fail p.error("Input extensions cannot introduce @oneOf") }
+            if (!extending || annotated) && p.peek() != '{' {
+                let t = TypeDefinition { name, kind: "INPUT_OBJECT", one_of, description }
+                if extending { additions.push(t) } else { schema.types.push(t) }
                 continue
             }
             p.expect("{")?
@@ -222,8 +250,9 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
         } else if kind == "enum" {
             let annotated = p.peek() == '@'
             let _ = annotations_for(mut p, name, "ENUM", mut annotations)?
-            if extending && annotated && p.peek() != '{' {
-                additions.push(TypeDefinition { name, kind: "ENUM" })
+            if (!extending || annotated) && p.peek() != '{' {
+                let t = TypeDefinition { name, kind: "ENUM", description }
+                if extending { additions.push(t) } else { schema.types.push(t) }
                 continue
             }
             p.expect("{")?
@@ -241,8 +270,9 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
         } else if kind == "union" {
             let annotated = p.peek() == '@'
             let _ = annotations_for(mut p, name, "UNION", mut annotations)?
-            if extending && annotated && p.peek() != '=' {
-                additions.push(TypeDefinition { name, kind: "UNION" })
+            if (!extending || annotated) && p.peek() != '=' {
+                let t = TypeDefinition { name, kind: "UNION", description }
+                if extending { additions.push(t) } else { schema.types.push(t) }
                 continue
             }
             p.expect("=")?
@@ -258,6 +288,22 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
         if extending { additions.append_move(move declared) }
         else { schema.types.append_move(move declared) }
     }
+    for ext in directive_extensions {
+        let found = false
+        for d in mut schema.directives {
+            if d.name != ext.name { continue }
+            found = true
+            if ext.deprecated.is_some() {
+                if d.deprecated.is_some() { fail p.error("Duplicate @deprecated") }
+                d.deprecated = ext.deprecated.clone()
+            }
+        }
+        if !found { fail p.error("Cannot extend unknown directive @${ext.name}") }
+    }
+    let populated = object_names(schema)
+    for name in objects {
+        if !populated.contains(name) { fail p.error("Empty object $name") }
+    }
     if schema.explicit_roots && !schema_defined {
         if objects.contains("Query") && schema.query_root.is_empty() { schema.query_root = "Query" }
         if objects.contains("Mutation") && schema.mutation_root.is_empty() { schema.mutation_root = "Mutation" }
@@ -271,10 +317,6 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
             if t.kind == "SCALAR" && !addition.specified_by.is_empty() {
                 if !t.specified_by.is_empty() { fail p.error("Invalid scalar extension") }
                 t.specified_by = addition.specified_by.clone()
-            }
-            if addition.one_of {
-                if t.one_of { fail p.error("Duplicate @oneOf") }
-                t.one_of = true
             }
             t.inputs.append_cloned(addition.inputs)
             t.values.append_cloned(addition.values)
@@ -299,6 +341,12 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
             }
         }
         if !found { fail p.error("Unknown interface ${entry.interface_name}") }
+    }
+    let configured: Set<str> = Set.new()
+    for codec in schema.codecs {
+        if !configured.insert(codec.name.clone()) || is_scalar(codec.name) || type_kind(schema, codec.name) != "SCALAR" {
+            fail p.error("Invalid scalar registration ${codec.name}")
+        }
     }
     validate_schema(schema) catch { CoercionError { message } => fail p.error(message) }
     let unresolved: u64 = 0
@@ -358,10 +406,24 @@ priv fn read_sdl(source: str) -> Schema fails { SyntaxError } {
     schema
 }
 
-pub fn Schema.parse(source: str) -> Schema fails { SchemaError } {
-    let parsed = read_sdl(source) catch { SyntaxError { message, .. } => fail SchemaError { message } }
+pub fn Schema.parse(source: str, move codecs: Vec<ScalarCodec> = []) -> Schema fails { SchemaError } {
+    let parsed = read_sdl(source, move codecs) catch { SyntaxError { message, .. } => fail SchemaError { message } }
     validate_schema(parsed) catch { CoercionError { message } => fail SchemaError { message } }
     parsed
+}
+
+priv fn print_scalar_literal(value: std.json.Value) -> str {
+    if value is .Object {keys, values} {
+        let parts: Vec<str> = []
+        for i in 0..keys.len() { parts.push("${keys[i]}: ${print_scalar_literal(values[i])}") }
+        return "{${std.text.join(parts, ", ")}}"
+    }
+    if value is .List(items) {
+        let parts: Vec<str> = []
+        for i in 0..items.len() { parts.push(print_scalar_literal(items[i])) }
+        return "[${std.text.join(parts, ", ")}]"
+    }
+    value.encode()
 }
 
 priv fn print_value(schema: Schema, t: str, value: std.json.Value) -> str {
@@ -373,6 +435,14 @@ priv fn print_value(schema: Schema, t: str, value: std.json.Value) -> str {
         return "[${std.text.join(values, ", ")}]"
     }
     if named_type(schema, name) is .Some(def) {
+        if def.kind == "SCALAR" {
+            for codec in schema.codecs {
+                if codec.name == name {
+                    let serialize = codec.serialize
+                    if serialize(value) is .Some(raw) { return print_scalar_literal(raw) }
+                }
+            }
+        }
         if def.kind == "ENUM" { return value.as_str() ?? "null" }
         if def.kind == "INPUT_OBJECT" {
             let values: Vec<str> = []
@@ -413,7 +483,8 @@ priv fn print_params(schema: Schema, owner: str, params: Vec<Parameter>, separat
     for p in params {
         let text = "${p.name}: ${p.type_name}"
         if !p.description.is_empty() { text = "${std.json.encode(p.description)} $text" }
-        if p.default_value is .Some(v) { text.push(" = ${print_value(schema, p.type_name, v)}") }
+        if !p.default_literal.is_empty() { text.push(" = ${p.default_literal}") }
+        else if p.default_value is .Some(v) { text.push(" = ${print_value(schema, p.type_name, v)}") }
         let coordinate = if input { "$owner.${p.name}" } else { "$owner(${p.name}:)" }
         text.push(print_annotations(schema, coordinate))
         if p.deprecated is .Some(reason) { text.push(" @deprecated(reason: ${std.json.encode(reason)})") }

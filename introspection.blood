@@ -19,7 +19,7 @@ priv fn meta_fields(parent: str) -> Vec<Definition> {
         if name == "__type" { args.push(Parameter { name: "name", type_name: "String!" }) }
         if name == "directives" { args.push(Parameter { name: "includeDeprecated", type_name: "Boolean!", default_value: .Some(.Bool(false)) }) }
         if name == "args" || name == "fields" || name == "inputFields" || name == "enumValues" {
-            args.push(Parameter { name: "includeDeprecated", type_name: "Boolean", default_value: .Some(.Bool(false)) })
+            args.push(Parameter { name: "includeDeprecated", type_name: "Boolean!", default_value: .Some(.Bool(false)) })
         }
         fields.push(Definition { parent: parent.clone(), name: name.clone(), type_name: parts[1].clone(), arguments: args })
     }
@@ -97,7 +97,8 @@ priv fn meta_inputs(schema: Schema, params: Vec<Parameter>) -> std.json.Value {
             obj.push("isDeprecated", .Bool(true))
             obj.push("deprecationReason", .Str(reason.clone()))
         }
-        if p.default_value is .Some(v) { obj.push("defaultValue", .Str(print_value(schema, p.type_name, v))) }
+        if !p.default_literal.is_empty() { obj.push("defaultValue", .Str(p.default_literal.clone())) }
+        else if p.default_value is .Some(v) { obj.push("defaultValue", .Str(print_value(schema, p.type_name, v))) }
         items.push(obj.finish())
     }
     .List { items }
@@ -126,7 +127,7 @@ priv fn meta_output_fields(schema: Schema, name: str, deprecated: bool) -> std.j
 
 priv fn meta_directives(schema: Schema, include_old: bool) -> std.json.Value {
     let items = std.buf.new<std.json.Value>()
-    for d in schema.directives {
+    for d in all_directives(schema) {
         let obj = std.json.object()
         if d.deprecated is .Some(reason) {
             if !include_old { continue }
@@ -140,26 +141,27 @@ priv fn meta_directives(schema: Schema, include_old: bool) -> std.json.Value {
         if !d.description.is_empty() { obj.push("description", .Str(d.description.clone())) }
         items.push(obj.finish())
     }
+    .List { items }
+}
+
+priv fn all_directives(schema: Schema) -> Vec<DirectiveDefinition> {
+    let definitions = schema.directives.clone()
     for name in ["skip", "include", "deprecated", "specifiedBy", "oneOf"] {
-        let obj = std.json.object()
-        obj.push("name", .Str(name.clone()))
         let params: Vec<Parameter> = []
         let locations: Vec<str> = []
         if name == "skip" || name == "include" {
             params.push(Parameter { name: "if", type_name: "Boolean!" })
             locations = ["FIELD", "FRAGMENT_SPREAD", "INLINE_FRAGMENT"]
         } else if name == "deprecated" {
-            params.push(Parameter { name: "reason", type_name: "String", default_value: .Some(.Str("No longer supported")) })
+            params.push(Parameter { name: "reason", type_name: "String!", default_value: .Some(.Str("No longer supported")) })
             locations = ["FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INPUT_FIELD_DEFINITION", "ENUM_VALUE", "DIRECTIVE_DEFINITION"]
         } else if name == "specifiedBy" {
             params.push(Parameter { name: "url", type_name: "String!" })
             locations = ["SCALAR"]
         } else { locations = ["INPUT_OBJECT"] }
-        obj.push("locations", labels(locations))
-        obj.push("args", meta_inputs(schema, params))
-        items.push(obj.finish())
+        definitions.push(DirectiveDefinition {name:name.clone(), locations, arguments:params})
     }
-    .List { items }
+    definitions
 }
 
 /// Keep type references as names until a requested __Type field is resolved.

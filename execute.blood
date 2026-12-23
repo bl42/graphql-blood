@@ -68,12 +68,14 @@ pub layer Resolver.Properties: Resolver needs { Context } {
 }
 
 priv struct Selection {
+    argument_error: Option<str> = .None
     directives: Vec<AppliedDirective> = []
     location: Location
     name: str
     key: str
     output: str
     declared: str
+    abstract_parent: bool
     args: std.json.Value
     children: Vec<Selection>
     included: bool
@@ -160,6 +162,36 @@ priv fn compatible(t: str, expected: str, has_default: bool) -> bool {
     a == b
 }
 
+priv fn scalar_literal(input: Input, vars: Vec<Variable>, values: std.json.Value, mut unresolved: bool) -> Option<std.json.Value> fails { Rejection } {
+    match input {
+        .Literal(v) => .Some(v.clone()),
+        .Symbol(s) => .Some(.Str(s.clone())),
+        .Variable(key) => {
+            for v in vars {
+                if v.name == key {
+                    if values.is_null() { unresolved = true }
+                    return (try values.get(key)).ok()
+                }
+            }
+            fail Rejection { message: "Undeclared variable $key." }
+        },
+        .Object(fields) => {
+            let obj = std.json.object()
+            let names: Set<str> = Set.new()
+            for f in fields {
+                if !names.insert(f.name.clone()) { fail Rejection { message: "Duplicate input field ${f.name}." } }
+                if scalar_literal(f.value, vars, values, mut unresolved)? is .Some(v) { obj.push(f.name, v) }
+            }
+            .Some(obj.finish())
+        },
+        .List(list) => {
+            let items = std.buf.new<std.json.Value>()
+            for child in list { items.push(scalar_literal(child, vars, values, mut unresolved)? ?? .Null) }
+            .Some(.List { items })
+        },
+    }
+}
+
 priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Variable>, values: std.json.Value, location_default: bool = false) -> Option<std.json.Value> fails { Rejection } {
     let name = nullable(expected)
     if name.starts_with("[") && !(input is .Variable(_)) && !(input is .Literal(.Null)) {
@@ -171,6 +203,18 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
             }
         } else { items.push(input_value(schema, input, inner, vars, values)? ?? .Null) }
         return .Some(.List { items })
+    }
+    if !schema.codecs.is_empty() && !(input is .Variable(_)) && !(input is .Literal(_)) {
+        for codec in schema.codecs {
+            if codec.name != name { continue }
+            let unresolved = false
+            let raw = scalar_literal(input, vars, values, mut unresolved)? ?? .Null
+            if unresolved { return .None }
+            let value = coerce_input(schema, expected, raw) catch {
+                CoercionError { message } => fail Rejection { message },
+            }
+            return .Some(value)
+        }
     }
     match input {
         .List(_) => fail Rejection { message: "Unexpected list for $expected." },
@@ -368,12 +412,14 @@ priv fn fragment_index(fragments: Vec<Fragment>, name: str) -> u64 fails { Rejec
 
 /// A group includes excluded fields until conflict validation is complete.
 /// Its first included occurrence determines its position in the response.
-priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
+priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, abstract_parent: bool, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
     for i in 0..plan.len() {
         if plan[i].key != field.alias { continue }
-        if plan[i].name != field.name || !same_arguments(plan[i].inputs, field.arguments) {
+        if plan[i].name != field.name || !same_arguments(plan[i].inputs, field.arguments) ||
+            !matching_wrappers(plan[i].declared, declared) || (plan[i].scalar && plan[i].declared != declared) {
             fail Rejection { message: "Conflicting fields for response key ${field.alias}." }
         }
+        if abstract_parent { plan[i].abstract_parent = true }
         if keep && !plan[i].included {
             plan[i].included = true
             plan[i].location = field.location
@@ -383,7 +429,7 @@ priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, dec
         return i
     }
     plan.push(Selection { location: field.location, directives: def.directives.clone(), name: field.name.clone(), key: field.alias.clone(), output: def.type_name.clone(),
-        declared: declared.clone(), args, children: [], scalar: field.children.is_empty(), inputs: field.arguments.clone(), included: keep })
+        declared: declared.clone(), abstract_parent, args, children: [], scalar: !field.selected, inputs: field.arguments.clone(), included: keep })
     plan.len() - 1
 }
 
@@ -460,23 +506,34 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
             d
         }
         let child = base_type(def.type_name)
-        if leaf(schema, child) != field.children.is_empty() {
+        if leaf(schema, child) == field.selected {
             fail Rejection { message: "Invalid selection set for ${field.name}." }
         }
-        let args = coerce_fields(schema, field.arguments, def.arguments, vars, values)?
         let declared = def.type_name.clone()
         if parent != runtime && field.name != "__typename" && lookup(schema, runtime, field.name) is .Some(actual) {
+            let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null)?
             def = actual.clone()
-            args = coerce_fields(schema, field.arguments, def.arguments, vars, values)?
+        }
+        let argument_error: Option<str> = .None
+        let args = coerce_fields(schema, field.arguments, def.arguments, vars, values) catch {
+            Rejection { message, code, status, .. } => {
+                if values.is_null() || vars.is_empty() { fail Rejection { message, code, status } }
+                // A runtime conversion failure must not hide a static validation
+                // error later in this argument list. Recheck without bindings.
+                let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null)?
+                argument_error = .Some(message)
+                std.json.Value.Null
+            },
         }
         if !def.arguments.is_empty() {
             let size = args.encode().len()
             if size > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
             state.remaining -= size
         }
-        let index = merge_field(mut plan, field, def, declared, move args, keep)?
+        let index = merge_field(mut plan, field, def, declared, parent != runtime, move args, keep)?
+        if keep && argument_error.is_some() { plan[index].argument_error = argument_error }
         if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
-        if !field.children.is_empty() {
+        if field.selected {
             let nested_meta = parent == "__Type" && (field.name == "fields" || field.name == "interfaces" ||
                 field.name == "possibleTypes" || field.name == "inputFields")
             if nested_meta {
@@ -543,19 +600,23 @@ priv fn matching_wrappers(left: str, right: str) -> bool {
     matching_wrappers(a[1..a.len()-1], b[1..b.len()-1])
 }
 
-priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>) fails { Rejection } {
+priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>, exclusive: bool = false) fails { Rejection } {
     for a in left {
         for b in right {
             if a.key != b.key { continue }
+            let distinct = exclusive || (!a.abstract_parent && !b.abstract_parent)
+            if !distinct && (a.name != b.name || !same_arguments(a.inputs, b.inputs)) {
+                fail Rejection { message: "Conflicting fields for response key ${a.key}." }
+            }
             if !matching_wrappers(a.declared, b.declared) || ((a.scalar || b.scalar) && a.declared != b.declared) {
                 fail Rejection { message: "Incompatible return types for ${a.key}." }
             }
-            compare_shapes(a.children, b.children)?
+            compare_shapes(a.children, b.children, distinct)?
             for x in a.branches {
-                compare_shapes(x.fields, b.children)?
-                for y in b.branches { compare_shapes(x.fields, y.fields)? }
+                compare_shapes(x.fields, b.children, distinct)?
+                for y in b.branches { compare_shapes(x.fields, y.fields, distinct)? }
             }
-            for y in b.branches { compare_shapes(a.children, y.fields)? }
+            for y in b.branches { compare_shapes(a.children, y.fields, distinct)? }
         }
     }
 }
@@ -633,7 +694,10 @@ priv fn resolve_object(schema: Schema, parent: str, source: std.json.Value, plan
     for field in plan {
         let key = std.json.encode(field.key)
         path.push(key.clone())
-        let result = if field.name == "__typename" {
+        let result = if field.argument_error is .Some(message) {
+            errors.push(problem(message, "BAD_USER_INPUT", path, .Some(field.location)))
+            "null"
+        } else if field.name == "__typename" {
             std.json.encode(parent)
         } else if parent.starts_with("__") || field.name.starts_with("__") {
             let value = introspect(schema, parent, source, field)
@@ -657,17 +721,27 @@ priv fn resolve_object(schema: Schema, parent: str, source: std.json.Value, plan
 
 priv struct Plan { root: str, fields: Vec<Selection> }
 
-priv fn validate_request(schema: Schema, request: Request, stream: bool = false) -> Plan fails { Rejection } {
+pub struct ValidationError { pub response: Response }
+
+/// Check every operation and fragment without executing resolvers or supplying variables.
+pub fn Schema.validate(schema: Schema, source: str) fails { ValidationError } {
+    let _ = validate_request(schema, Request { query: source.clone() }, false, true) catch {
+        Rejection { message, code, status, location } => fail ValidationError { response: rejection(status, message, code, location) },
+    }
+}
+
+priv fn validate_request(schema: Schema, request: Request, stream: bool = false, check_only: bool = false) -> Plan fails { Rejection } {
     if request.query.len() > 65536 { fail Rejection { message: "Operation too large.", status: 413 } }
     let doc = parse(request.query) catch {
         SyntaxError { message, location } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED", location: .Some(location) },
     }
-    let selected = select_operation(doc.operations, request.operation_name)?
+    if doc.operations.is_empty() { fail Rejection { message: "Document contains no operations." } }
+    let selected = select_operation(doc.operations, if check_only { doc.operations[0].name } else { request.operation_name })?
     let op = doc.operations[selected]
     if request.read_only && op.kind != "Query" {
         fail Rejection { message: "GET only supports queries.", code: "BAD_REQUEST", status: 405 }
     }
-    if stream != (op.kind == "Subscription") {
+    if !check_only && stream != (op.kind == "Subscription") {
         fail Rejection { message: "Use subscribe for subscriptions and execute for queries and mutations." }
     }
     let names: Vec<str> = []
@@ -685,7 +759,7 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false)
             fail Rejection { message: "Missing ${current.kind} root." }
         }
         validate_variables(schema, current)?
-        let values: std.json.Value = if i == selected { bind_variables(schema, current, request.variables)? } else { .Null }
+        let values: std.json.Value = if !check_only && i == selected { bind_variables(schema, current, request.variables)? } else { .Null }
         fields.clear()
         let visited: Vec<u64> = []
         state.fields = 0

@@ -1,5 +1,18 @@
 namespace consumer
 
+priv fn passthrough(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
+
+test "external clients can validate operations and inspect coordinates with custom scalar defaults" {
+    let s = graphql.Schema.parse("scalar Data type Query{use(input:Data={x:1}):Data}", [
+        graphql.ScalarCodec {name:"Data", parse_value:passthrough, serialize:passthrough}
+    ])?
+    s.validate(r"query Q($x:Data){use(input:$x)}")?
+    assert s.coordinate("Query.use(input:)")? is .Some(arg) && arg.type_name == "Data"
+    let field = graphql.Definition {name:"foo",type_name:"Int",arguments:[graphql.Parameter {name:"x",type_name:"Int"}]}
+    let explicit = graphql.Schema.new([field])?
+    explicit.validate("{foo(x:1)}")?
+}
+
 priv layer Notifications: graphql.EventSource {
     fn next(call: graphql.Call, index: u64) -> Option<std.json.Value> fails { graphql.FieldError } {
         if index > 0 { return .None }

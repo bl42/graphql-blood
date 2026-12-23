@@ -1,5 +1,82 @@
 namespace graphql
 
+test "OneOf recursive choices require a finite value and may escape via lists or scalars" {
+    for s in ["input A @oneOf {a:A}", "input A @oneOf {b:B c:C} input B {a:A!} input C {a:A!}"] {
+        assert (try Schema.parse("type Query{x(a:A):Int} $s")).is_err()
+    }
+    for s in ["input A @oneOf {a:A num:Int}", "input A @oneOf {b:B} input B {a:[A!]!}"] {
+        let _ = Schema.parse("type Query{x(a:A):Int} $s")?
+    }
+}
+
+test "implicit operation types must be objects and implementations respect field deprecation" {
+    for s in ["input Mutation{x:Int}", "enum Subscription {A}", "interface I{x:Int} type A implements I{x:Int @deprecated}"] {
+        assert (try Schema.parse("type Query{ok:Int} $s")).is_err()
+    }
+    let _ = Schema.parse("schema {query:Query} type Query{ok:Int} input Mutation{x:Int}")?
+    let _ = Schema.parse("type Query {metadata:__EnumValue}")?
+}
+
+test "custom codecs supplied before SDL coercion can normalize structured defaults" {
+    let schema = Schema.parse("scalar Bag type Query {echo(text:Bag = {code:1}):Bag}", [
+        ScalarCodec {name:"Bag", parse_value:json_identity, serialize:json_identity}
+    ])?
+    let _ = Schema.parse(schema.sdl(), [ScalarCodec {name:"Bag", parse_value:json_identity, serialize:json_identity}])?
+    provide { Context.Empty, Example } {
+        assert execute(schema, Request {query:"{echo}"}).body == r#"{"data":{"echo":{"code":1}}}"#
+    }
+}
+
+priv fn json_identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
+
+test "structured custom scalar literals preserve nested variables with list and object semantics" {
+    let schema = Schema.parse("scalar JSON type Query {echo(text:JSON!):JSON!}")?
+    schema.scalar("JSON", json_identity, json_identity)?
+    let doc = r#"query Q($x:Int!, $missing:String){echo(text:{x:$x, omit:$missing, list:[FLAG,$missing,null]})}"#
+    schema.validate(doc)?
+    provide { Context.Empty, Example } {
+        let vars = std.json.Value.parse(r#"{"x":7}"#)?
+        assert execute(schema, Request { query:doc.clone(), variables:vars }).body == r#"{"data":{"echo":{"x":7,"list":["FLAG",null,null]}}}"#
+        for invalid in [r"{echo(text:{x:$undeclared})}", "{echo(text:{x:1,x:2})}"] {
+            assert execute(schema, Request {query:invalid.clone()}).status == 400
+        }
+    }
+}
+
+test "merging enforces identical wrappers for inherited fields and names across disjoint interfaces" {
+    let s = Schema.parse("interface Node {name:String} type A implements Node {name:String!} type Query{node:Node}")?
+    assert (try s.validate("{node{name ... on A{name}}}")).is_err()
+    let schema = Schema.parse("interface I{x:Int} interface J{y:Int} type A implements I{x:Int} type B implements J{y:Int} union U=A|B type Query{item:U}")?
+    assert (try schema.validate("{item{... on I{k:x} ... on J{k:y}}}")).is_err()
+    schema.validate("{item{... on A{k:x} ... on B{k:y}}}")?
+}
+
+test "directive extensions compose and directive dependencies cannot cycle" {
+    let s = Schema.parse("directive @label on DIRECTIVE_DEFINITION directive @log on FIELD extend directive @log @label @deprecated type Query{x:Int}")?
+    assert s.annotations_at("@log")[0].name == "label"
+    assert s.sdl().contains("directive @log @label @deprecated")
+    for invalid in [
+        "directive @d @d on DIRECTIVE_DEFINITION",
+        "directive @d(a:Int @d) on ARGUMENT_DEFINITION",
+        "directive @a @b on DIRECTIVE_DEFINITION directive @b @a on DIRECTIVE_DEFINITION",
+        "directive @a(x:X) on INPUT_FIELD_DEFINITION input X {next:Y} input Y {x:Int @a}",
+        "directive @a(x:X) on ENUM_VALUE enum X {V @a}",
+        "directive @d on DIRECTIVE_DEFINITION extend directive @d @d",
+        "extend directive @unknown @deprecated",
+        "input Choice {a:Int} extend input Choice @oneOf",
+    ] {
+        assert (try Schema.parse("type Query{x:Int} $invalid")).is_err()
+    }
+}
+
+test "extensions may supply the first fields and members of a named type" {
+    let s = Schema.parse("type Query interface Node type A implements Node enum E union U input I extend type Query{q(x:I):U} extend interface Node{id:ID!} extend type A{id:ID!} extend enum E{V} extend union U=A extend input I{e:E}")?
+    assert s.sdl().contains("union U = A")
+    for invalid in ["type Empty", "interface Empty", "union Empty", "enum Empty", "input Empty"] {
+        assert (try Schema.parse("type Query{x:Int} $invalid")).is_err()
+    }
+}
+
 test "directive-only extensions merge by coordinate and reject mismatched targets" {
     let s = Schema.parse(r#"
         directive @mark on SCHEMA | SCALAR | UNION | ENUM | INPUT_OBJECT | INTERFACE | OBJECT
@@ -115,9 +192,21 @@ test "exclusive fragments must preserve nested response shapes and list wrappers
 
 test "nested input defaults resolve forward references and reject default cycles" {
     let schema = Schema.parse("type Query { find(options:Options = {}):Int } input Options { page: Page! = {} } input Page { size:Int! = 5 }")?
-    assert schema.sdl().contains("options: Options = {page: {size: 5}}")
+    let copy = Schema.parse(schema.sdl())?
+    provide { PageSize } {
+        let r = execute(copy, Request {query:r#"{find __type(name:"Query"){fields{args{defaultValue}}}}"#})
+        assert r.body == r#"{"data":{"find":5,"__type":{"fields":[{"args":[{"defaultValue":"{}"}]}]}}}"#
+    }
     for s in ["input A {a:A = {}}", "input A { b:B = {} } input B { a:A = {} }"] {
         assert (try Schema.parse("type Query{q:Int} $s")).is_err()
+    }
+}
+
+priv layer PageSize: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        let options = call.args.get("options") ?? .Null
+        let page = options.get("page") ?? .Null
+        page.get("size") ?? .Null
     }
 }
 

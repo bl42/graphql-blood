@@ -1,0 +1,42 @@
+namespace greetings
+
+priv fn identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
+
+/// Standalone test driver: one JSON object per line, with no application services.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let input = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut input)? > 0 {}
+    for line in input.to_str()?.lines() {
+        if line.is_empty() { continue }
+        let row = std.json.Value.parse(line)?
+        let sdl = (row.get("schema") ?? .Null).as_str() ?? ""
+        // Match GraphQL.js buildSchema's identity behavior for custom scalars.
+        let codecs: Vec<graphql.ScalarCodec> = []
+        if row.get_view("identity") is .Some(name) {
+            codecs.push(graphql.ScalarCodec {name:name.as_str() ?? "", parse_value:identity, serialize:identity})
+        }
+        let schema = graphql.Schema.parse(sdl, move codecs) catch {
+            graphql.SchemaError { message } => {
+                std.sys.Stdio.write_out("${std.json.encode(message)}\n")?
+                continue
+            },
+        }
+        if row.get_view("execute") is .Some(q) {
+            let ctx = row.get("root") ?? .Null
+            let req = graphql.Request { query: q.as_str() ?? "", variables: row.get("variables") ?? .Null }
+            provide { graphql.Context.Fixed(ctx), graphql.Resolver.Properties } {
+                let response = graphql.execute(schema, req)
+                std.sys.Stdio.write_out("${response.body}\n")?
+            }
+            continue
+        }
+        if row.get_view("query") is .Some(q) {
+            let checked = try schema.validate(q.as_str() ?? "")
+            if checked is .Err(e) {
+                std.sys.Stdio.write_out("${e.response.body}\n")?
+                continue
+            }
+        }
+        std.sys.Stdio.write_out("true\n")?
+    }
+}

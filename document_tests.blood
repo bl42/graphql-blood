@@ -1,5 +1,19 @@
 namespace graphql
 
+test "number tokens end before adjacent negative literals and enforce fraction and exponent syntax" {
+    let doc = parse("{f(values:[1-2 3.14-0.5 1e-2-3E+4])}")?
+    assert doc.operations[0].fields[0].arguments[0].value is .List(v) && v.len() == 6
+    for text in ["01","1.","1.e2","1e","1E+","1e-","1e0.1","-","1_2","0foo","+1"] {
+        assert (try parse("{f(values:[$text])}")).is_err()
+    }
+}
+
+test "string tokens allow unescaped source controls except line terminators" {
+    let doc = parse("{f(text:\"a\tb\")}")?
+    assert doc.operations[0].fields[0].arguments[0].value is .Literal(.Str("a\tb"))
+    assert (try parse("{f(text:\"a\nb\")}")).is_err()
+}
+
 test "parse named operations with defaults, aliases and conditional selections" {
     let ops = parse(r"query Read($id: ID!, $show: Boolean = true) {
         me: member(id: $id) @include(if: $show) { id name @skip(if: false) }
@@ -33,10 +47,10 @@ test "anonymous query preserves scalar values and ignores comments outside strin
 }
 
 test "reject malformed or unsupported documents" {
-    for source in ["", "{}", "{ f", "{ f() }", "{ f(x: 01) }", "{ f(a: 1b: 2) }",
+    for source in ["", "{ } }", "{ f", "{ f() }", "{ f(x: 01) }", "{ f(a: 1b: 2) }",
         "{ f(a: \"oops) }", "{ f @include(x:) }", "{ f @ }",
         r"query($x:Int=$y){f}", "unsupported S {f}", "{ f } é",
-        "{. . .F}", "{..F}", "{...}", "{... on Query {}}", "{... on {f}}",
+        "{. . .F}", "{..F}", "{...}", "{... on Query }", "{... on {f}}",
         "fragment on on Query {f}", "fragment F Query {f}", "fragment F on [Query] {f}"] {
         let result = try parse(source)
         assert result.is_err()

@@ -23,7 +23,7 @@ jobs:
       - run: blood test --engine native --guard
       - run: blood test --seeds 64
       - run: blood check
-      - run: blood lint api.blood fields.blood typed.blood fields_tests.blood output.blood internal.blood document.blood document_tests.blood execute.blood execute_tests.blood schema.blood http.blood inputs_tests.blood introspection.blood sdl.blood sdl_tests.blood subscription.blood subscription_tests.blood examples/greetings/main.blood
+      - run: blood lint *.blood examples/greetings/main.blood
       - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
       - name: Install the test-only GraphQL.js reference
         run: |
@@ -43,3 +43,5 @@ jobs:
           test "$nested" = '{"data":{"posts":[{"author":{"name":"Ada"}},{"author":{"name":"Lin"}}]}}'
           node "$RUNNER_TEMP/reference.mjs"
       - run: bash scripts/consumer.sh
+      - name: Compare validation, execution and introspection with pinned upstream sources
+        run: bash scripts/validation.sh

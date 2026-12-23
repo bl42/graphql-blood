@@ -3,7 +3,7 @@ namespace graphql
 pub struct Schema {
     priv annotations: Vec<Annotation> = []
     priv description: str = ""
-    priv codecs: Vec<Codec> = []
+    priv codecs: Vec<ScalarCodec> = []
     priv query_root: str = "Query"
     priv mutation_root: str = "Mutation"
     priv subscription_root: str = "Subscription"
@@ -54,6 +54,8 @@ pub struct Definition {
 }
 
 pub struct Parameter {
+    /// Original SDL default, before recursively applying omitted field defaults.
+    pub default_literal: str = ""
     pub description: str = ""
     pub deprecated: Option<str> = .None
     pub name: str,
@@ -76,10 +78,10 @@ pub struct TypeDefinition {
     pub representation: str = "String"
 }
 
-priv struct Codec {
-    name: str
-    parse_value: fn(std.json.Value) -> Option<std.json.Value>
-    serialize: fn(std.json.Value) -> Option<std.json.Value>
+pub struct ScalarCodec {
+    pub name: str
+    pub parse_value: fn(std.json.Value) -> Option<std.json.Value>
+    pub serialize: fn(std.json.Value) -> Option<std.json.Value>
 }
 
 /// Register pure scalar codecs. None rejects a value without exposing its contents.
@@ -87,7 +89,7 @@ pub fn Schema.scalar(mut schema: Schema, name: str, parse_value: fn(std.json.Val
     serialize: fn(std.json.Value) -> Option<std.json.Value>) fails { SchemaError } {
     if named_type(schema, name) is .Some(t) && t.kind == "SCALAR" {
         schema.codecs.retain { c => c.name != name }
-        schema.codecs.push(Codec { name: name.clone(), parse_value, serialize })
+        schema.codecs.push(ScalarCodec { name: name.clone(), parse_value, serialize })
         return
     }
     fail SchemaError { message: "Unknown scalar $name" }
@@ -218,18 +220,27 @@ priv fn base_type(type_name: str) -> str {
     ""
 }
 
-priv fn check_input_cycles(schema: Schema, name: str, mut path: Vec<str>, mut done: Vec<str>) fails { CoercionError } {
-    if done.contains(name) { return }
-    let .Some(t) = named_type(schema, name) else { return }
-    if path.contains(name) || path.len() >= 64 { fail CoercionError { message: "Unbroken required input chain through $name" } }
-    path.push(name.clone())
-    for p in t.inputs {
-        if p.type_name.ends_with("!") && !p.type_name.starts_with("[") {
-            check_input_cycles(schema, base_type(p.type_name), mut path, mut done)?
+/// Compute the least set of input objects with finite values. A OneOf needs
+/// one constructible choice; ordinary objects need all required fields.
+priv fn check_input_cycles(schema: Schema) fails { CoercionError } {
+    let finite: Set<str> = Set.new()
+    loop {
+        let before = finite.len()
+        let pending = false
+        for t in schema.types {
+            if t.kind != "INPUT_OBJECT" || finite.contains(t.name) { continue }
+            let possible = !t.one_of
+            for p in t.inputs {
+                if !t.one_of && !p.type_name.ends_with("!") { continue }
+                let name = base_type(p.type_name)
+                let available = p.type_name.starts_with("[") || leaf(schema, name) || finite.contains(name)
+                if t.one_of == available { possible = available; break }
+            }
+            if possible { let _ = finite.insert(t.name.clone()) } else { pending = true }
         }
+        if !pending { return }
+        if finite.len() == before { fail CoercionError { message: "Unbreakable input object cycle" } }
     }
-    let _ = path.pop() ?? ""
-    done.push(name.clone())
 }
 
 priv fn output_subtype(schema: Schema, actual: str, required: str) -> bool {
@@ -244,14 +255,41 @@ priv fn output_subtype(schema: Schema, actual: str, required: str) -> bool {
     implements_type(schema, a, b)
 }
 
+/// Input types can be recursive. Reject only paths back to the starting directive.
+priv fn check_directive_dependencies(schema: Schema, name: str) fails { CoercionError } {
+    let start = "@$name"
+    let pending: Vec<str> = [start.clone()]
+    let seen: Set<str> = Set.new()
+    while !pending.is_empty() {
+        let owner = pending.pop() ?? ""
+        if !seen.insert(owner.clone()) { continue }
+        for entry in schema.annotations {
+            if entry.coordinate != owner && !entry.coordinate.starts_with("$owner(") && !entry.coordinate.starts_with("$owner.") { continue }
+            for tag in entry.directives {
+                if tag.name == name { fail CoercionError { message: "Circular directive reference $start" } }
+                pending.push("@${tag.name}")
+            }
+        }
+        if owner.starts_with("@") {
+            for d in schema.directives {
+                if d.name == owner[1..owner.len()] {
+                    for arg in d.arguments { pending.push(base_type(arg.type_name)) }
+                }
+            }
+        } else if named_type(schema, owner) is .Some(t) {
+            for input in t.inputs { pending.push(base_type(input.type_name)) }
+        }
+    }
+}
+
 priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     let objects: Set<str> = Set.new()
     let fields: Set<str> = Set.new()
     let names: Set<str> = Set.new()
-    let path: Vec<str> = []
-    let done: Vec<str> = []
+    check_input_cycles(schema)?
     let directives: Vec<str> = ["include", "skip", "deprecated", "specifiedBy", "oneOf"]
     for d in schema.directives {
+        if !schema.annotations.is_empty() { check_directive_dependencies(schema, d.name)? }
         if !schema_name(d.name) || directives.contains(d.name) || d.locations.is_empty() {
             fail CoercionError { message: "Invalid directive ${d.name}" }
         }
@@ -283,7 +321,6 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
                 }
             }
         } else if t.kind == "INPUT_OBJECT" && !t.inputs.is_empty() {
-            check_input_cycles(schema, t.name, mut path, mut done)?
             for p in t.inputs {
                 if t.one_of && (p.type_name.ends_with("!") || p.default_value.is_some()) {
                     fail CoercionError { message: "OneOf fields must be nullable without defaults" }
@@ -293,6 +330,7 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
                 }
             }
         } else if t.kind == "UNION" || t.kind == "INTERFACE" {
+            if t.kind == "INTERFACE" && !object_names(schema).contains(t.name) { fail CoercionError { message: "Empty interface ${t.name}" } }
             if t.kind == "UNION" && t.values.is_empty() { fail CoercionError { message: "Empty union ${t.name}" } }
             for ancestor in t.parents {
                 if ancestor == t.name || type_kind(schema, ancestor) != "INTERFACE" || implements_type(schema, ancestor, t.name) {
@@ -316,6 +354,9 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
                     for f in schema.fields {
                         if f.parent != t.name { continue }
                         let .Some(actual) = lookup(schema, n, f.name) else { fail CoercionError { message: "$n must implement ${t.name}.${f.name}" } }
+                        if actual.deprecated.is_some() && f.deprecated.is_none() {
+                            fail CoercionError { message: "$n.${f.name} cannot deprecate an active interface field" }
+                        }
                         if !output_subtype(schema, actual.type_name, f.type_name) { fail CoercionError { message: "Incompatible $n.${f.name}" } }
                         for required in f.arguments {
                             let found = false
@@ -361,7 +402,7 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     let roots: Vec<str> = []
     for kind in ["Query", "Mutation", "Subscription"] {
         let name = root_type(schema, kind)
-        if name.is_empty() || (!schema.explicit_roots && !objects.contains(name)) { continue }
+        if name.is_empty() || (!schema.explicit_roots && !objects.contains(name) && !names.contains(name)) { continue }
         if roots.contains(name) || !objects.contains(name) || abstract_type(schema, name) {
             fail CoercionError { message: "Invalid $kind root $name" }
         }
@@ -369,7 +410,7 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     }
     for field in schema.fields {
         let name = base_type(field.type_name)
-        if name.starts_with("__") || (!leaf(schema, name) && !objects.contains(name) && !abstract_type(schema, name)) {
+        if !leaf(schema, name) && !objects.contains(name) && !abstract_type(schema, name) && (!name.starts_with("__") || meta_fields(name).is_empty()) {
             fail CoercionError { message: "Invalid output type ${field.type_name} for ${field.parent}.${field.name}" }
         }
     }
@@ -390,8 +431,12 @@ priv fn serialize_scalar(schema: Schema, output: str, value: std.json.Value) -> 
         let n: f64 = 0.0
         if value.as_bool() is .Some(flag) { n = if flag { 1.0 } else { 0.0 } }
         else if value.as_str() is .Some(text) {
-            let .Ok(number) = try std.num.parse_f64(text.trim()) else { return .None }
-            n = number
+            if text.is_empty() { return .None }
+            let trimmed = text.trim()
+            if !trimmed.is_empty() {
+                let .Ok(number) = try std.num.parse_f64(trimmed) else { return .None }
+                n = number
+            }
         } else if value.as_f64() is .Some(number) { n = number }
         else { return .None }
         if !std.f64.is_finite(n) { return .None }

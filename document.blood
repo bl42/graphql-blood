@@ -30,6 +30,7 @@ priv struct Variable {
 }
 
 priv struct Field {
+    selected: bool = false
     location: Location,
     pub spread: Option<Spread> = .None,
     pub name: str = "",
@@ -173,6 +174,15 @@ pub fn Parser.literal(mut p: Parser) -> std.json.Value fails { SyntaxError } {
         let part = start
         let normalized = ""
         while p.at < p.source.len() && p.peek() != '"' {
+            if p.peek() < 32 {
+                if p.peek() == '\n' || p.peek() == '\r' { fail p.error("Line terminator in string") }
+                let encoded = std.json.encode(p.source[p.at..p.at+1].clone())
+                normalized.push(p.source[part..p.at])
+                normalized.push(encoded[1..encoded.len()-1])
+                p.at += 1
+                part = p.at
+                continue
+            }
             if p.peek() == '\\' && p.source[p.at..p.source.len()].starts_with("\\u{") {
                 normalized.push(p.source[part..p.at])
                 normalized.push(braced_escape(mut p)?)
@@ -190,10 +200,22 @@ pub fn Parser.literal(mut p: Parser) -> std.json.Value fails { SyntaxError } {
             return std.json.Value.parse(normalized) catch { std.json.Bad { .. } => fail p.error("Invalid string") }
         }
     } else {
-        if p.peek() != '-' && !digit(p.peek()) { fail p.error("Expected a scalar") }
-        while digit(p.peek()) || p.peek() == '-' || p.peek() == '+' ||
-            p.peek() == '.' || p.peek() == 'e' || p.peek() == 'E' { p.at += 1 }
-        if name_start(p.peek()) { fail p.error("Invalid number") }
+        if p.peek() == '-' { p.at += 1 }
+        if !digit(p.peek()) { fail p.error("Expected a digit") }
+        if p.peek() == '0' { p.at += 1 }
+        else { while digit(p.peek()) { p.at += 1 } }
+        if p.peek() == '.' {
+            p.at += 1
+            if !digit(p.peek()) { fail p.error("Expected a fraction") }
+            while digit(p.peek()) { p.at += 1 }
+        }
+        if p.peek() == 'e' || p.peek() == 'E' {
+            p.at += 1
+            if p.peek() == '-' || p.peek() == '+' { p.at += 1 }
+            if !digit(p.peek()) { fail p.error("Expected an exponent") }
+            while digit(p.peek()) { p.at += 1 }
+        }
+        if digit(p.peek()) || p.peek() == '.' || name_start(p.peek()) { fail p.error("Invalid number") }
     }
     let value = std.json.Value.parse(p.source[start..p.at]) catch {
         std.json.Bad { .. } => fail p.error("Invalid scalar"),
@@ -305,6 +327,7 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
     if depth > 64 { fail p.error("Selection depth exceeds 64") }
     p.expect("{")?
     let fields: Vec<Field> = []
+    if p.take('}') { return fields }
     loop {
         p.fields += 1
         let location = position(p)
@@ -320,8 +343,9 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
         let name = if p.take(':') { p.name()? } else { alias.clone() }
         let arguments = p.arguments()?
         let directives = p.directives()?
-        let children: Vec<Field> = if p.peek() == '{' { p.selections(depth + 1)? } else { [] }
-        fields.push(Field { name, alias, arguments, children, directives, location })
+        let selected = p.peek() == '{'
+        let children: Vec<Field> = if selected { p.selections(depth + 1)? } else { [] }
+        fields.push(Field { name, alias, arguments, children, directives, location, selected })
         if p.take('}') { break }
     }
     fields

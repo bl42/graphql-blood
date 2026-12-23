@@ -289,6 +289,11 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool {
         let ready = next_parent(mut f)
         if f.current is .Some(t) {
             if ready {
+                if t.field.argument_error is .Some(message) {
+                    let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
+                    failed(mut f, error)
+                    continue
+                }
                 if t.field.name != "__typename" {
                     if !t.parent.starts_with("__") && !t.field.name.starts_with("__") { return true }
                     let value = introspect(schema, t.parent, f.slots[t.parents[f.cursor]].source, t.field)
