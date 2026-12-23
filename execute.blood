@@ -75,7 +75,8 @@ priv struct Selection {
     key: str
     output: str
     declared: str
-    abstract_parent: bool
+    // Empty for abstract scopes, which cannot establish mutual exclusion.
+    object_scope: str
     args: std.json.Value
     children: Vec<Selection>
     included: bool
@@ -407,14 +408,14 @@ priv fn fragment_index(fragments: Vec<Fragment>, name: str) -> u64 fails { Rejec
 
 /// A group includes excluded fields until conflict validation is complete.
 /// Its first included occurrence determines its position in the response.
-priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, abstract_parent: bool, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
+priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, move object_scope: str, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
     for i in 0..plan.len() {
         if plan[i].key != field.alias { continue }
         if plan[i].name != field.name || !same_arguments(plan[i].inputs, field.arguments) ||
             !matching_wrappers(plan[i].declared, declared) || (plan[i].scalar && plan[i].declared != declared) {
             fail Rejection { message: "Conflicting fields for response key ${field.alias}." }
         }
-        if abstract_parent { plan[i].abstract_parent = true }
+        if object_scope.is_empty() { plan[i].object_scope = "" }
         if keep && !plan[i].included {
             plan[i].included = true
             plan[i].location = field.location
@@ -424,7 +425,7 @@ priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, dec
         return i
     }
     plan.push(Selection { location: field.location, directives: def.directives.clone(), name: field.name.clone(), key: field.alias.clone(), output: def.type_name.clone(),
-        declared: declared.clone(), abstract_parent, args, children: [], scalar: !field.selected, inputs: field.arguments.clone(), included: keep })
+        declared: declared.clone(), object_scope, args, children: [], scalar: !field.selected, inputs: field.arguments.clone(), included: keep })
     plan.len() - 1
 }
 
@@ -525,7 +526,8 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
             if size > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
             state.remaining -= size
         }
-        let index = merge_field(mut plan, field, def, declared, parent != runtime, move args, keep)?
+        let scope = if parent == runtime { parent.clone() } else { "" }
+        let index = merge_field(mut plan, field, def, declared, move scope, move args, keep)?
         if keep && argument_error.is_some() { plan[index].argument_error = argument_error }
         if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
         if field.selected {
@@ -538,11 +540,27 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
             let subscription_root = state.subscription
             state.subscription = false
             if abstract_type(schema, child) && named_type(schema, child) is .Some(t) && !t.values.is_empty() {
-                if plan[index].branches.is_empty() {
-                    for member in t.values { plan[index].branches.push(Branch { name: member.clone() }) }
+                // An implementation can narrow the interface return type. Move
+                // earlier concrete selections into the matching branch once.
+                let existing = plan[index].branches.len()
+                let output = base_type(def.type_name)
+                for member in t.values {
+                    let known = for j in 0..existing {
+                        if plan[index].branches[j].name == member { break true }
+                    } else { false }
+                    if known { continue }
+                    let branch = Branch { name:member.clone() }
+                    if member == output {
+                        branch.fields = std.mem.take(mut plan[index].children)
+                        branch.visited = std.mem.take(mut plan[index].visited)
+                    }
+                    plan[index].branches.push(branch)
                 }
+            }
+            if !plan[index].branches.is_empty() {
                 let branches = std.mem.take(mut plan[index].branches)
                 for j in 0..branches.len() {
+                    if !implements_type(schema, branches[j].name, child) { continue }
                     let nested = std.mem.take(mut branches[j].visited)
                     let concrete = branches[j].name.clone()
                     collect(schema, child, concrete, field.children, fragments, vars, values, keep, depth + 1,
@@ -599,7 +617,7 @@ priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>, exclusive: b
     for a in left {
         for b in right {
             if a.key != b.key { continue }
-            let distinct = exclusive || (!a.abstract_parent && !b.abstract_parent)
+            let distinct = exclusive || (!a.object_scope.is_empty() && !b.object_scope.is_empty() && a.object_scope != b.object_scope)
             if !distinct && (a.name != b.name || !same_arguments(a.inputs, b.inputs)) {
                 fail Rejection { message: "Conflicting fields for response key ${a.key}." }
             }

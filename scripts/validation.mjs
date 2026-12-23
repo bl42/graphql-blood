@@ -59,6 +59,25 @@ for (const block of blocks) {
   }
 }
 addQueries(schemaText, specDocs)
+const mergeSchema = `
+  interface Named {name:String child:Named}
+  interface Tagged {tag:String child:Named}
+  type A implements Named {name:String child:A n:Int}
+  type B implements Named & Tagged {name:String tag:String child:B n:Int}
+  type C implements Tagged {tag:String child:B n:Int}
+  union Item = A | B | C
+  type Query {items:[Item!]!}`
+const selections = []
+for (const [on,fields] of Object.entries({
+  A:['name','n','child{name}','child{x:name}'],
+  B:['name','tag','n','child{x:tag}','child{x:name}'],
+  C:['tag','n','child{x:tag}','child{x:name}'],
+  Named:['name','child{x:name}','child{... on B{x:tag}}'],
+  Tagged:['tag','child{x:name}','child{... on B{x:tag}}']
+})) for (const field of fields) selections.push(`... on ${on}{key:${field}}`)
+const merges = []
+for (const a of selections) for (const b of selections) merges.push(['abstract field merging',`{items{${a} ${b}}}`])
+addQueries(mergeSchema,merges)
 const rows = Array.from(cases.values())
 const schemas = new Set()
 for (const path of readdirSync(`${upstream}/src`, {recursive:true}).sort()) {
@@ -97,6 +116,11 @@ for (const [i, row] of rows.entries()) {
 console.log(`${cases.size} executable documents and ${schemas.size} schemas (${rows.filter(r => r.valid).length} valid), ${mismatches} unexpected mismatches, ${disagreements} spec/reference disagreements`)
 
 const operations = []
+for (const row of cases.values()) {
+  if (row.schema !== mergeSchema || !row.valid) continue
+  const items = ['A','B','C'].map(__typename=>({__typename,name:'parent',tag:'label',n:3,child:{name:'child',tag:'nested'}}))
+  operations.push({schema:mergeSchema,execute:row.query,root:{items}})
+}
 const argumentSchema = `input Filter { required:Int! = 2 tags:[String!]! = ["a"] }
   enum Color { RED BLUE }
   input Choice @oneOf { x:Int label:String }

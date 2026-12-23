@@ -1,5 +1,20 @@
 namespace graphql
 
+test "covariant child selections merge across interface and object scopes in either order" {
+    let s = Schema.parse("interface Node {child:Node name:String} type B implements Node {child:B name:String tag:String} type Query {item:Node}")?
+    for q in ["{item{child{... on B{x:tag}} ... on B{child{x:name}}}}",
+        "{item{... on B{child{x:name}} child{... on B{x:tag}}}}"] {
+        assert (try s.validate(q)).is_err()
+    }
+    let ctx = std.json.Value.parse(r#"{"item":{"__typename":"B","child":{"name":"n","tag":"t"}}}"#)?
+    provide { Context.Fixed(ctx), Resolver.Properties } {
+        let a = execute(s,Request {query:"{item{child{name} ... on B{child{tag}}}}"})
+        assert a.body == r#"{"data":{"item":{"child":{"name":"n","tag":"t"}}}}"#
+        let b = execute(s,Request {query:"{item{... on B{child{tag}} child{name}}}"})
+        assert b.body == r#"{"data":{"item":{"child":{"tag":"t","name":"n"}}}}"#
+    }
+}
+
 test "OneOf permits a non-null variable default and reports explicit null at the field" {
     let s = Schema.parse("input By @oneOf {id:ID} type Query {find(by:By!):String}")?
     let query = r#"query($id:ID="42"){find(by:{id:$id}) __typename}"#
