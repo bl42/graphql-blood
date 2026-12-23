@@ -167,7 +167,7 @@ priv fn normalized_default(schema: Schema, param: Parameter) -> Option<std.json.
         fail SchemaError {message:"Schema.new requires default_value; default_literal is reserved for SDL"}
     }
     if param.default_value is .Some(raw) {
-        let value = coerce_input(schema, param.type_name, raw) catch {
+        let value = coerce_input(schema, param.type_name, raw, 0, true) catch {
             CoercionError { message } => fail SchemaError { message: "Invalid default for ${param.name}: $message" },
         }
         return .Some(value)
@@ -458,7 +458,7 @@ priv fn coerce(type_name: str, value: std.json.Value) -> std.json.Value fails { 
     coerce_input(Schema { fields: [] }, type_name, value)?
 }
 
-priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 = 0) -> std.json.Value fails { CoercionError } {
+priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 = 0, building_defaults: bool = false) -> std.json.Value fails { CoercionError } {
     if depth > 64 { fail CoercionError { message: "Input nesting exceeds 64" } }
     let end = t.len()
     if t.ends_with("!") {
@@ -471,10 +471,10 @@ priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 =
         let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
         if value is .List(input) {
             for i in 0..input.len() {
-                items.push(coerce_input(schema, inner, input[i], depth + 1)?)
+                items.push(coerce_input(schema, inner, input[i], depth + 1, building_defaults)?)
             }
         } else {
-            items.push(coerce_input(schema, inner, value, depth + 1)?)
+            items.push(coerce_input(schema, inner, value, depth + 1, building_defaults)?)
         }
         return .List { items }
     }
@@ -504,9 +504,12 @@ priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 =
             let result = std.json.object()
             for p in def.inputs {
                 if value.get_view(p.name) is .Some(raw) {
-                    result.push(p.name, coerce_input(schema, p.type_name, raw, depth + 1)?)
+                    result.push(p.name, coerce_input(schema, p.type_name, raw, depth + 1, building_defaults)?)
                 } else if p.default_value is .Some(v) {
-                    result.push(p.name, coerce_input(schema, p.type_name, v, depth + 1)?)
+                    // Schema.new may still have forward references to raw defaults.
+                    // During execution each default is already a resolver value.
+                    if building_defaults { result.push(p.name, coerce_input(schema, p.type_name, v, depth + 1, true)?) }
+                    else { result.push(p.name, v) }
                 } else if p.type_name.ends_with("!") { fail CoercionError { message: "Missing $name.${p.name}" } }
             }
             return result.finish()

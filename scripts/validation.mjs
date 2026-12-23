@@ -3,8 +3,12 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { buildSchema, validate, parse, print, assertValidSchema, graphqlSync, buildClientSchema, getIntrospectionQuery, lexicographicSortSchema, printSchema } from 'graphql'
 import assert from 'node:assert/strict'
+import { executeSync, subscribe } from 'graphql'
 
 const [binary, upstream, spec] = process.argv.slice(2)
+const appendix = readFileSync(`${spec}/spec/Appendix D -- Specified Definitions.md`, 'utf8')
+const definitions = parse(appendix.split('```graphql\n')[1].split('```')[0]).definitions
+const locations = definitions.find(d=>d.name.value==='__DirectiveLocation').values.map(v=>v.name.value)
 const dir = `${upstream}/src/validation/__tests__`
 const fixture = readFileSync(`${dir}/harness.ts`, 'utf8').match(/testSchema: GraphQLSchema = buildSchema\(`([^`]+)`\)/)[1]
 const cases = new Map()
@@ -57,20 +61,28 @@ for (const block of blocks) {
 addQueries(schemaText, specDocs)
 const rows = Array.from(cases.values())
 const schemas = new Set()
-for (const path of ['type/__tests__/validation-test.ts','utilities/__tests__/buildASTSchema-test.ts','utilities/__tests__/buildClientSchema-test.ts']) {
+for (const path of readdirSync(`${upstream}/src`, {recursive:true}).sort()) {
+  if (!path.endsWith('-test.ts')) continue
   const source = readFileSync(`${upstream}/src/${path}`, 'utf8')
   for (const [, sdl] of source.matchAll(/buildSchema\(\s*`([^`]+)`/g)) {
     if (!sdl.includes('${') && !sdl.includes('\\')) schemas.add(sdl.trim())
   }
 }
+assert.equal(schemas.size,306)
 for (const sdl of schemas) {
   let valid = true
   try { assertValidSchema(buildSchema(sdl)) } catch { valid = false }
+  if (valid && sdl.includes('on FRAGMENT_VARIABLE_DEFINITION')) {
+    assert.ok(!locations.includes('FRAGMENT_VARIABLE_DEFINITION'))
+    disagreements++
+    console.log('GraphQL.js accepts experimental FRAGMENT_VARIABLE_DEFINITION outside Appendix D')
+    valid = false
+  }
   rows.push({schema:sdl, valid, name:'SDL', identity:/\bscalar Custom\b/.test(sdl) ? 'Custom' : undefined})
 }
 function run(rows) {
   const input = rows.map(row => JSON.stringify(row)).join('\n') + '\n'
-  const results = execFileSync(binary, { input, encoding:'utf8', maxBuffer:16 << 20 }).trim().split('\n').map(line => JSON.parse(line))
+  const results = execFileSync(binary, { input, encoding:'utf8', maxBuffer:64 << 20 }).trim().split('\n').map(line => JSON.parse(line))
   if (results.length !== rows.length) throw Error(`Expected ${rows.length} responses, received ${results.length}`)
   return results
 }
@@ -100,7 +112,7 @@ for (const [arg, types] of [
     operations.push({schema:argumentSchema,execute:`query Q($v:${type}){value(${arg}:$v) other}`,variables:{v},root:{value:'ok',other:'ok'}})
   }
 }
-for (const [type,expression] of [['Int','list:[$v]'],['Int=1','list:[$v]'],['Int','f:{required:$v}'],['String','f:{tags:[$v]}'],['String!','f:{tags:[$v]}']]) {
+for (const [type,expression] of [['Int=1','choice:{x:$v}'],['Int','list:[$v]'],['Int=1','list:[$v]'],['Int','f:{required:$v}'],['String','f:{tags:[$v]}'],['String!','f:{tags:[$v]}']]) {
   for (const v of [undefined,null,1,'x']) operations.push({schema:argumentSchema,execute:`query Q($v:${type}){value(${expression}) other}`,variables:{v},root:{other:'ok'}})
 }
 const outputs = [null, true, false, 0, -1, 1, 2.5, 2147483647, 2147483648, '2', '0.0', ' -5 ', 'true', '', ' ', 'RED', [], {}, [1], [1, null], [null, 2], [['3']]]
@@ -131,7 +143,21 @@ function normalize(r) {
 for (const [i,row] of operations.entries()) {
   if (!compiled.has(row.schema)) compiled.set(row.schema,buildSchema(row.schema))
   const rootValue = row.variables ? {...row.root,value:args=>JSON.stringify(args)} : row.root
-  const expected = graphqlSync({schema:compiled.get(row.schema), source:row.execute, rootValue, variableValues:JSON.parse(JSON.stringify(row.variables ?? {}))})
+  const args = {schema:compiled.get(row.schema), source:row.execute, rootValue, variableValues:JSON.parse(JSON.stringify(row.variables ?? {}))}
+  let expected = graphqlSync(args)
+  // §5.8.5 IsVariableUsageAllowed permits a non-null variable default. The
+  // reference validator handles Choice and Choice! inconsistently. Check its
+  // exact rejection, then compare the independently executed operation.
+  if (row.execute === 'query Q($v:Int=1){value(choice:{x:$v}) other}') {
+    assert.deepEqual(expected.errors?.map(e=>e.message),[
+      'Variable "$v" is of type "Int" but must be non-nullable to be used for OneOf Input Object "Choice".'
+    ])
+    if (row.variables.v === undefined) {
+      disagreements++
+      console.log('GraphQL.js rejects a defaulted OneOf variable allowed by §5.8.5; comparing execution separately')
+    }
+    expected = executeSync({...args,document:parse(row.execute)})
+  }
   try {
     const reference = JSON.parse(JSON.stringify(expected))
     // Argument maps are unordered. Preserve field order in the response itself.
@@ -164,8 +190,6 @@ for (const [i,sdl] of checks.entries()) {
 }
 console.log(`${checks.length} introspection round trips; ${mismatches} total unexpected mismatches`)
 // Inspect the wire values directly: buildClientSchema supplies its own built-ins.
-const appendix = readFileSync(`${spec}/spec/Appendix D -- Specified Definitions.md`, 'utf8')
-const definitions = parse(appendix.split('```graphql\n')[1].split('```')[0]).definitions
 const meta = run([{schema:'type Query{ f(x:Int,id:ID):Float }',execute:introspection}])[0].data.__schema
 function typeRef(t) {
   if (t.kind === 'LIST') return `[${typeRef(t.ofType)}]`
@@ -204,4 +228,38 @@ for (const def of definitions) {
 }
 assert.equal(definitions.length,18)
 console.log(`${definitions.length} Appendix D definitions matched native introspection`)
+const printed = run(checks.map(schema=>({schema,print:true,identity:/\bscalar Custom\b/.test(schema) ? 'Custom' : undefined})))
+for (const [i,sdl] of checks.entries()) {
+  const canonical = text => printSchema(lexicographicSortSchema(buildSchema(text)))
+  assert.equal(canonical(printed[i]),canonical(sdl))
+}
+console.log(`${checks.length} native SDL round trips matched canonical reference schemas`)
+const subSDL = `type Query {ok:Boolean} type Subscription {post(id:ID!):Post! posts:[Post!]} type Post {id:ID! title:String}`
+const subSchema = buildSchema(subSDL)
+const post = {id:1,title:'new'}
+const events = [post,null,{},post].map(p=>({post:p,posts:[post,p]}))
+const streams = []
+for (const source of [
+  `subscription($id:ID!){p:post(id:$id){id title}}`,
+  `subscription($id:ID!){post(id:$id){id} post(id:$id){title}}`,
+  `subscription($id:ID!){...F} fragment F on Subscription {post(id:$id){id}}`,
+  `subscription {posts { id title @skip(if:true) }}`,
+  `subscription {a:posts {id} b:posts {id}}`,
+  `subscription {__typename}`,
+  `subscription {post {id}}`,
+]) for (const id of [null,2]) streams.push({schema:subSDL,subscribe:source,events,variables:{id}})
+const nativeStreams = run(streams)
+for (const [i,row] of streams.entries()) {
+  const document = parse(row.subscribe)
+  const errors = validate(subSchema,document)
+  const source = async function* () { yield* events }
+  const reference = errors.length ? {errors} : await subscribe({schema:subSchema,document,variableValues:row.variables,rootValue:{post:source,posts:source}})
+  if (Symbol.asyncIterator in reference) {
+    const results = []
+    for await (const r of reference) results.push(normalize(r))
+    assert.deepEqual(nativeStreams[i].map(normalize),results)
+  } else assert.deepEqual(normalize(nativeStreams[i]),normalize(reference))
+}
+console.log(`${streams.length} subscription requests matched including per-event data and error paths`)
+console.log(`${disagreements} documented specification/reference differences; ${mismatches} unexpected mismatches`)
 if (mismatches) process.exitCode = 1

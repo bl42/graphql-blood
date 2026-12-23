@@ -2,6 +2,15 @@ namespace greetings
 
 priv fn identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
 
+priv layer Events: graphql.SourceStream needs { graphql.Context } {
+    fn open(call: graphql.Call) -> std.json.Value { graphql.Context.get("events") ?? .Null }
+    fn read(handle: std.json.Value, index: u64) -> Option<std.json.Value> {
+        if index >= handle.len() { return .None }
+        .Some(handle.at(index) ?? .Null)
+    }
+    fn close(handle: std.json.Value) {}
+}
+
 priv layer Arguments: graphql.Resolver needs { graphql.Context } {
     fn resolve(call: graphql.Call) -> std.json.Value {
         if call.name == "value" { return .Str(call.args.encode()) }
@@ -27,6 +36,28 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, st
                 std.sys.Stdio.write_out("${std.json.encode(message)}\n")?
                 continue
             },
+        }
+        if row.get_view("print").is_some() {
+            std.sys.Stdio.write_out("${std.json.encode(schema.sdl())}\n")?
+            continue
+        }
+        if row.get_view("subscribe") is .Some(q) {
+            let req = graphql.Request { query:q.as_str() ?? "", variables:row.get("variables") ?? .Null }
+            provide { graphql.Context.Fixed(row), Events, graphql.Resolver.Properties } {
+                let stream = graphql.open_subscription(move schema, req) catch {
+                    graphql.SubscriptionError {response} => {
+                        std.sys.Stdio.write_out("${response.body}\n")?
+                        continue
+                    },
+                }
+                let results: Vec<str> = []
+                loop {
+                    let .Some(r) = stream.next() ?? .None else { break }
+                    results.push(r.body)
+                }
+                std.sys.Stdio.write_out("[${std.text.join(results, ",")}]\n")?
+            }
+            continue
         }
         if row.get_view("execute") is .Some(q) {
             let ctx = row.get("root") ?? .Null

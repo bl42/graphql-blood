@@ -1,5 +1,32 @@
 namespace graphql
 
+test "OneOf permits a non-null variable default and reports explicit null at the field" {
+    let s = Schema.parse("input By @oneOf {id:ID} type Query {find(by:By!):String}")?
+    let query = r#"query($id:ID="42"){find(by:{id:$id}) __typename}"#
+    s.validate(query)?
+    assert (try s.validate(r"query($id:ID=null){find(by:{id:$id})}")).is_err()
+    provide { Context.Fixed(std.json.Value.parse(r#"{"find":"found"}"#)?), Resolver.Properties } {
+        assert execute(s,Request {query:query.clone()}).body == r#"{"data":{"find":"found","__typename":"Query"}}"#
+        let r = execute(s,Request {query,variables:std.json.Value.parse(r#"{"id":null}"#)?})
+        assert r.body.contains(r#""data":{"find":null,"__typename":"Query"}"#) && r.body.contains(r#""path":["find"]"#)
+    }
+}
+
+priv fn decode_token(value: std.json.Value) -> Option<std.json.Value> {
+    if value.as_str() == .Some("wire") { return .Some(.Str("decoded")) }
+    .None
+}
+
+test "nested input defaults pass through custom scalar decoding exactly once" {
+    let schema = Schema.parse(r#"scalar Token input Page {size:Token! = "wire"} input Options {page:Page! = {}}
+        type Query {find(options:Options):String}"#, [ScalarCodec {name:"Token",parse_value:decode_token,serialize:json_identity}])?
+    provide { PageSize } {
+        let vars = std.json.Value.parse(r#"{"a":{},"b":{"page":{}}}"#)?
+        let r = execute(schema, Request {query:r"query($a:Options,$b:Options){a:find(options:$a) b:find(options:$b) c:find(options:{})}",variables:vars})
+        assert r.body == r#"{"data":{"a":"decoded","b":"decoded","c":"decoded"}}"#
+    }
+}
+
 test "extensions reject even an empty description" {
     assert (try Schema.parse(r#"type Query{x:Int} "" extend type Query{y:Int}"#)).is_err()
 }

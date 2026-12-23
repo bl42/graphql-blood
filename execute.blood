@@ -231,15 +231,8 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
                 if fields.len() != 1 || fields[0].value is .Literal(.Null) {
                     fail Rejection { message: "Expected one non-null field for $name." }
                 }
-                if fields[0].value is .Variable(key) {
-                    for v in vars {
-                        if v.name == key && !v.type_name.ends_with("!") {
-                            fail Rejection { message: "OneOf variable $key must be non-null." }
-                        }
-                    }
-                }
             }
-            .Some(coerce_fields(schema, fields, t.inputs, vars, values)?)
+            .Some(coerce_fields(schema, fields, t.inputs, vars, values, t.one_of)?)
         },
         .Literal(value) => {
             if (name == "Int" || name == "ID") && value.is_number() {
@@ -276,7 +269,7 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
     }
 }
 
-priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Parameter>, vars: Vec<Variable>, values: std.json.Value) -> std.json.Value fails { Rejection } {
+priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Parameter>, vars: Vec<Variable>, values: std.json.Value, one_of: bool = false) -> std.json.Value fails { Rejection } {
     let obj = std.json.object()
     let seen: Vec<str> = []
     for arg in fields {
@@ -285,7 +278,9 @@ priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Paramet
         for param in params {
             if param.name == arg.name {
                 known = true
-                if input_value(schema, arg.value, param.type_name, vars, values, param.default_value.is_some())? is .Some(value) {
+                // §5.8.5: a OneOf member is a non-null position for variable use.
+                let expected = if one_of { "${param.type_name}!" } else { param.type_name.clone() }
+                if input_value(schema, arg.value, expected, vars, values, param.default_value.is_some())? is .Some(value) {
                     obj.push(arg.name, value)
                 } else if param.default_value is .Some(v) { obj.push(arg.name, v) }
             }

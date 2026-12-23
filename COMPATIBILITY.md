@@ -43,7 +43,7 @@ The parser and schema routines have no host effects. `validate_request` checks t
 
 ## Reproduce the checks
 
-`bash scripts/validation.sh` builds a temporary native driver, downloads pinned GraphQL.js and specification sources and compares complete documents against GraphQL.js 17.1. It extracts static query templates from upstream rule tests, evaluates Section 5 examples in a shared schema, checks schema construction, and compares generated execution results by response order, values and error paths. It also reconstructs schemas from native introspection. The report distinguishes reference disagreements from failures: the September 2026 `addNullableCat` counter-example must be rejected even though GraphQL.js 17.1 accepts it. A request rejection requires at least one error and no data. The number of independent diagnostics can differ.
+`bash scripts/validation.sh` builds a temporary native driver, downloads pinned GraphQL.js and specification sources and compares complete documents against GraphQL.js 17.1. To reuse existing checkouts, supply their absolute paths as the first and second arguments. See the [core verification matrix](docs/conformance.md) for coverage and reference disagreements.
 
 This suite exercises a finite corpus. It does not run every upstream unit test or certify all possible schemas and operations.
 
