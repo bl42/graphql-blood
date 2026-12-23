@@ -3,7 +3,7 @@ namespace graphql
 test "parse named operations with defaults, aliases and conditional selections" {
     let ops = parse(r"query Read($id: ID!, $show: Boolean = true) {
         me: member(id: $id) @include(if: $show) { id name @skip(if: false) }
-    } mutation Save { save }")?
+    } mutation Save { save }")?.operations
     assert ops.len() == 2
     assert ops[0].kind == "Query" && ops[0].name == "Read"
     assert ops[1].kind == "Mutation" && ops[1].name == "Save"
@@ -23,7 +23,7 @@ test "parse named operations with defaults, aliases and conditional selections" 
 }
 
 test "anonymous query preserves scalar values and ignores comments outside strings" {
-    let ops = parse("# hi\r{ f(s: \"é#\\\"\", x: -2.5e+3, n: null, i: 42) } # end")?
+    let ops = parse("# hi\r{ f(s: \"é#\\\"\", x: -2.5e+3, n: null, i: 42) } # end")?.operations
     assert ops[0].kind == "Query" && ops[0].name == ""
     let args = ops[0].fields[0].arguments
     assert args[0].value is .Literal(.Str("é#\""))
@@ -35,7 +35,9 @@ test "anonymous query preserves scalar values and ignores comments outside strin
 test "reject malformed or unsupported documents" {
     for source in ["", "{}", "{ f", "{ f() }", "{ f(x: 01) }", "{ f(a: 1b: 2) }",
         "{ f(a: \"oops) }", "{ f @include(x:true) }", "{ f @other }",
-        r"query($x:Int=$y){f}", "subscription S {f}", "{ f } é"] {
+        r"query($x:Int=$y){f}", "subscription S {f}", "{ f } é",
+        "{. . .F}", "{..F}", "{...}", "{... on Query {}}", "{... on {f}}",
+        "fragment on on Query {f}", "fragment F Query {f}", "fragment F on [Query] {f}"] {
         let result = try parse(source)
         assert result.is_err()
     }
@@ -45,7 +47,7 @@ test "accept 64 selection levels and reject deeper nesting" {
     let source = ""
     for _ in 0..64 { source.push("{ f ") }
     for _ in 0..64 { source.push("}") }
-    assert parse(source)?.len() == 1
+    assert parse(source)?.operations.len() == 1
     let result = try parse("{ f $source }")
     assert result.is_err()
 }

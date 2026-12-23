@@ -2,6 +2,14 @@ namespace graphql
 
 priv struct SyntaxError { pub message: str }
 
+priv struct Document {
+    operations: Vec<Operation> = []
+    fragments: Vec<Fragment> = []
+}
+
+priv struct Fragment { name: str, condition: str, fields: Vec<Field> }
+priv enum Spread { Named(str), Inline(str) }
+
 priv struct Operation {
     pub kind: str,
     pub name: str,
@@ -16,10 +24,11 @@ priv struct Variable {
 }
 
 priv struct Field {
-    pub name: str,
-    pub alias: str,
-    pub arguments: Vec<Argument>,
-    pub children: Vec<Field>,
+    pub spread: Option<Spread> = .None,
+    pub name: str = "",
+    pub alias: str = "",
+    pub arguments: Vec<Argument> = [],
+    pub children: Vec<Field> = [],
     pub directives: Vec<Directive>,
 }
 
@@ -174,13 +183,37 @@ priv fn Parser.directives(mut p: Parser) -> Vec<Directive> fails { SyntaxError }
     items
 }
 
+priv fn Parser.spread(mut p: Parser, depth: u64) -> Field fails { SyntaxError } {
+    if p.source.len() - p.at < 3 || p.source.byte(p.at + 1) != '.' || p.source.byte(p.at + 2) != '.' {
+        fail p.error("Expected '...'")
+    }
+    p.at += 3
+    p.ignore()
+    let condition = ""
+    if name_start(p.peek()) {
+        let name = p.name()?
+        if name != "on" {
+            return Field { spread: .Some(.Named(name)), directives: p.directives()? }
+        }
+        condition = p.name()?
+    }
+    let directives = p.directives()?
+    let children = p.selections(depth + 1)?
+    Field { spread: .Some(.Inline(condition)), directives, children }
+}
+
 priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { SyntaxError } {
     if depth > 64 { fail p.error("Selection depth exceeds 64") }
     p.expect("{")?
     let fields: Vec<Field> = []
     loop {
         p.fields += 1
-        if p.fields > 512 { fail p.error("Document exceeds 512 fields") }
+        if p.fields > 512 { fail p.error("Document exceeds 512 selections") }
+        if p.peek() == '.' {
+            fields.push(p.spread(depth)?)
+            if p.take('}') { break }
+            continue
+        }
         let alias = p.name()?
         let name = if p.take(':') { p.name()? } else { alias.clone() }
         let arguments = p.arguments()?
@@ -192,25 +225,34 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
     fields
 }
 
-/// Parse executable queries and mutations with scalar inputs and field selections.
-priv fn parse(source: str) -> Vec<Operation> fails { SyntaxError } {
+priv fn parse(source: str) -> Document fails { SyntaxError } {
     let p = Parser { source: source.clone(), at: 0 }
     p.ignore()
-    let ops: Vec<Operation> = []
+    let doc = Document {}
     loop {
         let kind = "Query"
         let name = ""
         let variables: Vec<Variable> = []
         if p.peek() != '{' {
             let keyword = p.name()?
+            if keyword == "fragment" {
+                let fragment = p.name()?
+                if fragment == "on" { fail p.error("Invalid fragment name") }
+                if p.name()? != "on" { fail p.error("Expected 'on'") }
+                let condition = p.name()?
+                let fields = p.selections(1)?
+                doc.fragments.push(Fragment { name: fragment, condition, fields })
+                if p.at == source.len() { break }
+                continue
+            }
             if keyword == "mutation" { kind = "Mutation" }
             else if keyword != "query" { fail p.error("Expected query or mutation") }
             if name_start(p.peek()) { name = p.name()? }
             variables = p.variables()?
         }
         let fields = p.selections(1)?
-        ops.push(Operation { kind, name, fields, variables })
+        doc.operations.push(Operation { kind, name, fields, variables })
         if p.at == source.len() { break }
     }
-    ops
+    doc
 }

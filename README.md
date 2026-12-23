@@ -28,6 +28,28 @@ curl http://127.0.0.1:4000/graphql \
 
 GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` header. Send mutations by POST. See [the greetings package](examples/greetings/main.blood) for the complete app.
 
+### Fragments and merged fields
+
+The development branch accepts named and inline fragments on concrete object types. Try this query with the greetings server:
+
+```graphql
+query Feed($showAuthor: Boolean! = true) {
+  posts {
+    ...Details
+    ... on Post @include(if: $showAuthor) {
+      author { name }
+    }
+  }
+}
+
+fragment Details on Post {
+  title
+  author { __typename }
+}
+```
+
+The server resolves `author` once per post and combines the requested fields. With `showAuthor: false`, only `__typename` remains under `author`. Give fields distinct aliases when they need different arguments. A conflict under the same response key rejects the request before any resolver runs, even when one occurrence is skipped.
+
 ## Use as a package
 
 Add these entries to `Package` in `package.blood`, merging with existing dependencies and grants. Run `blood pkg lock` and commit the lockfile. These permissions cover Blood's HTTP dependency tree, including unused client and TLS code. `execute` itself requires only `Resolver`.

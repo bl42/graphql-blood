@@ -331,6 +331,20 @@ test "nested projections respect redaction, missing keys and non-finite scalar n
     }
 }
 
+test "fragment merging resolves a mutation and nested batch once per response key" {
+    provide { Context.Empty, Trace.Test, Journal.Test } {
+        let res = Journal.execute(Request { query: r#"mutation {
+            publish(title:"X"){title replies(limit:1){author{name}}}
+            ...Save
+        } fragment Save on Mutation {publish(title:"X"){replies(limit:1){text author{__typename}}}}"# })
+        assert res.status == 200
+        assert res.body.contains(r#""author":{"name":"X","__typename":"Writer"},"text":"first""#)
+        assert std.text.join(Trace.list(), ",") == "publish:X,replies:X:1,batch:1"
+        let bad = Journal.execute(Request { query: r#"mutation {publish(title:"X"){title} ... on Mutation {publish(title:"Y"){title}}}"# })
+        assert bad.status == 400 && Trace.list().len() == 3
+    }
+}
+
 test "aliased scalar projections keep type names, order and nullable boundaries" {
     provide { Context.Empty, Trace.Test, Journal.Test } {
         let names = Journal.execute(Request { query: "{strict{author{kind:__typename a:name b:name}}}" })
