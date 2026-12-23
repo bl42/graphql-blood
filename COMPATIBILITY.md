@@ -21,6 +21,8 @@ The development branch supports named spreads and inline fragments with or witho
 
 The 512 parsed selections include spreads. Collection also limits each operation to 512 expanded field visits, the document to 4,096 selection visits, and traversal to 64 levels including fragment boundaries. Skipped branches are checked. A repeated named spread is collected once per merged parent group; a skipped spread can be revisited when included later.
 
+Following GraphQL.js, introspection rejects a third nested selection of `fields`, `interfaces`, `possibleTypes` or `inputFields` along one path. Aliases and fragment boundaries preserve this count. Standard introspection queries can still traverse type wrappers via `ofType`.
+
 On `main` after 0.0.1, [typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. HTTP request arrays remain unsupported. Manual `graphql.serve` adds `SchemaError` to its failure row.
 
 ### Apollo Server test correspondence

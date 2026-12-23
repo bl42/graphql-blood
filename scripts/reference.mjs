@@ -62,6 +62,8 @@ for (const query of [
   'query($v:String){hello}', '{hello @include(if:1)}', '{hello(name:"""hello""")}',
   String.raw`{hello(name:"\u{1F3B1}")}`, '{posts{author_id}}', '{posts{title{__typename}}}',
   '{__schema{queryType{name}} __type(name:"Author"){fields{name type{kind ofType{name}}}}}',
+  '{__type(name:"Query"){a:fields{type{...More}}}} fragment More on __Type {interfaces{inputFields @skip(if:true){name}}}',
+  '{__type(name:"Query"){fields{type{interfaces{name}}}}}',
 ]) await compare(query)
 for (const v of [null, true, 42, '', 'Blood', ['name'], { name: 'Ada' }]) {
   await compare('query($v:String="default"){hello(name:$v)}', { v })

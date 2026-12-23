@@ -1,5 +1,25 @@
 namespace graphql
 
+test "introspection limits list recursion across aliases and fragments even when skipped" {
+    let q = r#"{__type(name:"Query"){a:fields{type{...More}}}}
+        fragment More on __Type {interfaces{inputFields @skip(if:true){name}}}"#
+    let r = run_request(Request {query:q})
+    assert r.status == 400 && r.body.contains("Maximum introspection depth")
+    assert run_request(Request {query:r#"{__type(name:"Query"){fields{type{interfaces{name}}}}}"#}).status == 200
+}
+
+test "integer-valued JSON numbers bind to Int and ID while float literals remain distinct" {
+    let schema = Schema.parse("type Query { echo(text:Int!): Int! }")?
+    let ids = Schema.parse("type Query { echo(text:ID!): ID! }")?
+    let variables = std.json.Value.parse(r#"{"v":42.0}"#)?
+    provide { Context.Empty, Example } {
+        assert execute(schema, Request {query:r"query($v:Int!){echo(text:$v)}", variables:variables.clone()}).body == r#"{"data":{"echo":42}}"#
+        assert execute(ids, Request {query:r"query($v:ID!){echo(text:$v)}", variables}).body == r#"{"data":{"echo":"42"}}"#
+        assert execute(schema, Request {query:"{echo(text:42.0)}"}).status == 400
+        assert execute(ids, Request {query:"{echo(text:42.0)}"}).status == 400
+    }
+}
+
 test "invalid variable declarations and supplied values point at the definition" {
     for doc in [r#"query Q(
   $v:String!){echo(text:$v)}"#, r#"query Q(

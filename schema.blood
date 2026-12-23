@@ -477,5 +477,15 @@ priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 =
             return .Str(digits)
         }
     }
+    // JSON has a single number kind. Keep integer tokens exact above, and
+    // accept decimal/exponent forms only within the safe integer range.
+    if (name == "ID" || name == "Int") && value.as_f64() is .Some(n) && n.trunc() == n {
+        if name == "Int" && n >= -2147483648.0 && n <= 2147483647.0 {
+            return std.json.Value.from_i64(n.to_i64())
+        }
+        if name == "ID" && n >= -9007199254740991.0 && n <= 9007199254740991.0 {
+            return .Str("${n.to_i64()}")
+        }
+    }
     fail CoercionError { message: "Expected $t" }
 }

@@ -198,6 +198,12 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
             .Some(coerce_fields(schema, fields, t.inputs, vars, values)?)
         },
         .Literal(value) => {
+            if (name == "Int" || name == "ID") && value.is_number() {
+                let token = value.encode()
+                if token.contains(".") || token.contains("e") || token.contains("E") {
+                    fail Rejection { message: "Expected an integer literal for $name." }
+                }
+            }
             if !value.is_null() && named_type(schema, name) is .Some(t) && t.kind == "ENUM" {
                 fail Rejection { message: "Expected enum $name." }
             }
@@ -315,6 +321,7 @@ priv fn same_input(a: Input, b: Input) -> bool {
 }
 
 priv struct Validation {
+    introspection_lists: u64 = 0
     subscription: bool = false
     location: Option<Location> = .None
     used: Vec<u64> = []
@@ -470,6 +477,12 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
         let index = merge_field(mut plan, field, def, declared, move args, keep)?
         if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
         if !field.children.is_empty() {
+            let nested_meta = parent == "__Type" && (field.name == "fields" || field.name == "interfaces" ||
+                field.name == "possibleTypes" || field.name == "inputFields")
+            if nested_meta {
+                state.introspection_lists += 1
+                if state.introspection_lists >= 3 { fail Rejection { message: "Maximum introspection depth exceeded." } }
+            }
             let subscription_root = state.subscription
             state.subscription = false
             if abstract_type(schema, child) && named_type(schema, child) is .Some(t) && !t.values.is_empty() {
@@ -494,6 +507,7 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
                 mut state, mut nested, mut plan[index].children)?
             plan[index].visited = nested
             state.subscription = subscription_root
+            if nested_meta { state.introspection_lists -= 1 }
         }
     }
 }
