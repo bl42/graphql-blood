@@ -13,6 +13,7 @@ pub struct Schema {
     priv directives: Vec<DirectiveDefinition> = [],
     priv typed: bool = false,
     priv batches: Vec<str> = [],
+    priv loaders: Vec<str> = [],
 }
 
 priv struct Annotation { coordinate: str, directives: Vec<AppliedDirective> }

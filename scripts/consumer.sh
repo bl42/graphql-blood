@@ -70,6 +70,9 @@ done
 reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'
 
 root_query=$'@graphql.query\n    fn row() -> Row\n    '
+reject $'@graphql.query\n    fn author() -> graphql.Load<Row>' 'Missing @graphql.loader'
+reject $'@graphql.loader\n    fn rows(keys: Vec<str>) -> Vec<Row>' 'Expected a private loader operation'
+reject $'@graphql.loader\n    fn a(keys: Vec<str>) -> Vec<graphql.Loaded<Row>>\n    @graphql.loader\n    fn b(keys: Vec<str>) -> Vec<graphql.Loaded<Row>>' 'Duplicate loader'
 bad_field() {
     reject "${root_query}$1" "${2:-Invalid @graphql.field declaration}"
 }

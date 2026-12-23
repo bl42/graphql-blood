@@ -146,7 +146,54 @@ pub layer Blog.Live: Blog needs { Posts, Authors } {
 
 `Posts` and `Authors` are application services. Bind them alongside `Blog.Live` and any request-specific viewer. Additional parameters after the parent become GraphQL arguments. Only selected relationships execute. See the [runnable example](examples/greetings/main.blood).
 
-For bulk reads, replace `author` with this signature in both the service and its layer (the annotation goes on the service only):
+### Automatic loader batching
+
+For a bulk repository, keep the single-parent resolver and return `graphql.Load<T>`.
+The executor collects keys from sibling fields and list items before calling the
+hidden `@graphql.loader` operation. Clients still see `Post.author: Author!`.
+
+```blood
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts() -> Vec<Post>
+
+    @graphql.field
+    fn author(parent: Post) -> graphql.Load<Author>
+
+    @graphql.loader
+    fn authors(keys: Vec<str>) -> Vec<graphql.Loaded<Author>>
+        fails { graphql.FieldError }
+}
+
+pub layer Blog.Live: Blog needs { Posts, Authors } {
+    fn posts() -> Vec<Post> { Posts.list() }
+
+    fn author(parent: Post) -> graphql.Load<Author> {
+        .Key(parent.author_id.clone())
+    }
+
+    fn authors(keys: Vec<str>) -> Vec<graphql.Loaded<Author>>
+        fails { graphql.FieldError } {
+        let rows = Authors.find_by_ids(keys)?
+        [graphql.Loaded { key: row.id.clone(), result: .Ok(Author { name: row.name.clone() }) } for row in rows]
+    }
+}
+```
+
+Here `Authors.find_by_ids` returns application rows with `id: str` and `name: str`.
+The repository can return rows in any order. For IDs `A, B, A`, it receives
+`A, B` once. Results and errors are cached per execution and cleared between
+root mutations. A resolver can also return `.Ready(value)` or fail before
+queuing a key. Use `Load<Option<Author>>` and `.Ok(.None)` for normal absence.
+
+Register one loader per exact result type. Include every input affecting the
+lookup in its string key and authorize access before returning a key or in the
+bulk operation. See [loader semantics](docs/typed-fields.md#loaders).
+
+### Explicit parent batches
+
+For specialized operations needing the whole parent group, use this signature in both the service and its layer (the annotation goes on the service only):
 
 ```blood
 @graphql.field(name: "author", batch: true)

@@ -7,6 +7,38 @@ priv struct Binding {
     result: std.meta.Ty
     owner: Option<std.meta.Ty> = .None
     batch: bool = false
+    fetch: Option<std.meta.FnSig> = .None
+}
+
+priv struct Fetch {
+    sig: std.meta.FnSig
+    ty: std.meta.Ty
+    output: str
+}
+
+priv fn loaders(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> Vec<Fetch> fails { std.meta.Refused } {
+    let marker = std.meta.declared_use(s, "graphql.loader")?
+    let found: Vec<Fetch> = []
+    let types: Vec<std.meta.Def> = []
+    for op in ops {
+        for a in op.attrs {
+            if a.by.id != marker.id { continue }
+            let sig = op.sig
+            let bad = std.meta.Refused {field:sig.name.clone(),reason:"Expected a private loader operation (Vec<str>) -> Vec<graphql.Loaded<T>>"}
+            if !a.args.is_empty() || binding(s, op)?.is_some() || sig.params.len() != 1 ||
+                !std.meta.is_read(sig.params[0].convention) || sig.fails.len() > 1 { fail bad }
+            let .Some(key) = std.meta.instance_item(s, sig.params[0].ty, "std.Vec") else { fail bad }
+            if !(std.meta.ty_node(s, key) is .Str) { fail bad }
+            let .Some(row) = std.meta.instance_item(s, sig.return_type, "std.Vec") else { fail bad }
+            let .Some(ty) = std.meta.instance_item(s, row, "graphql.Loaded") else { fail bad }
+            let output = api_type(s, ty, false, mut types, 0)?
+            for other in found {
+                if other.output == output { fail std.meta.Refused {field:sig.name.clone(),reason:"Duplicate loader for $output"} }
+            }
+            found.push(Fetch {sig:sig.clone(),ty,output})
+        }
+    }
+    found
 }
 
 priv fn binding(s: std.meta.Schema, op: std.meta.OpSig) -> Option<Binding> fails { std.meta.Refused } {
@@ -65,6 +97,7 @@ priv fn binding(s: std.meta.Schema, op: std.meta.OpSig) -> Option<Binding> fails
 }
 
 priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let fetches = loaders(s, ops)?
     let bindings: Vec<Binding> = []
     let keys: Vec<str> = []
     let objects: Vec<std.meta.Def> = []
@@ -72,6 +105,15 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.Der
     let query_root = false
     for op in ops {
         let .Some(item) = binding(s, op)? else { continue }
+        if !item.batch && std.meta.instance_item(s, item.result, "graphql.Load") is .Some(inner) {
+            let types: Vec<std.meta.Def> = []
+            let output = api_type(s, inner, false, mut types, 0)?
+            for fetch in fetches {
+                if fetch.output == output { item.fetch = .Some(fetch.sig.clone()) }
+            }
+            if item.fetch.is_none() { fail std.meta.Refused {field:item.name.clone(),reason:"Missing @graphql.loader for $output"} }
+            item.result = inner
+        }
         let key = "${item.parent}.${item.name}"
         if keys.contains(key) { fail std.meta.Refused { field: key, reason: "Duplicate computed field" } }
         keys.push(key)
@@ -137,7 +179,7 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.Der
             }
         }
     }
-    generate_fields(s, bindings, objects, typed)?
+    generate_fields(s, bindings, objects, typed, fetches)?
 }
 
 priv fn leaf_name(s: std.meta.Schema, ty: std.meta.Ty) -> str {
@@ -247,6 +289,64 @@ priv fn source_expr(s: std.meta.Schema, mut b: std.meta.Builder, parent: str) ->
     std.meta.push_expr(mut b, .Index { base, index })
 }
 
+priv fn catch_load(s: std.meta.Schema, mut b: std.meta.Builder, sig: std.meta.FnSig,
+    body: std.meta.Expr, cache: std.meta.Expr, ty: std.meta.Ty, bulk: bool) -> std.meta.Expr fails { std.meta.Refused } {
+    if sig.fails.is_empty() { return body }
+    let err_ty = std.meta.push_ty(mut b, .Named {def:sig.fails[0],args:[]})
+    let err = std.meta.local(mut b, "err")
+    let args: Vec<std.meta.CallArg> = []
+    if !bulk { args.push(std.meta.inout_arg(std.meta.local(mut b, "frame"))) }
+    args.push(std.meta.inout_arg(cache))
+    args.push(std.meta.read_arg(err))
+    let method = if bulk { "reject_load" } else { "enqueue_error" }
+    let handler = helper(s, mut b, method, args, [ty,err_ty])?
+    let bind = std.meta.bind_pat(mut b, "err")
+    let arm = std.meta.arm(mut b, bind, handler)
+    std.meta.push_expr(mut b, .Try {body,arms:[arm],pass_on:false})
+}
+
+/// Gather one decision per parent, fetch only missing keys, then resume
+/// completion in parent order without invoking the resolver again.
+priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, item: Binding,
+    fetch: std.meta.FnSig, value: std.meta.Expr, field_error: std.meta.Ty, steps: Vec<std.meta.Step>) -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b, "frame")
+    let cache = std.meta.local(mut b, "cache_${fetch.name}")
+    let ty = item.result
+    let decision = std.meta.local(mut b, "decision")
+    let push = helper(s, mut b, "enqueue", [std.meta.inout_arg(frame), std.meta.inout_arg(cache),
+        std.meta.CallArg {convention:.Move,value:decision}], [ty])?
+    let bind = std.meta.let_expr(mut b, "decision", item.sig.return_type, value, push)
+    let gather = catch_load(s, mut b, item.sig, bind, cache, ty, false)?
+    let collect = for_parents(s, mut b, gather)?
+
+    let pending = helper(s, mut b, "has_misses", [std.meta.read_arg(cache)], [ty])?
+    let keys = helper(s, mut b, "misses", [std.meta.read_arg(cache)], [ty])?
+    let raw = invoke(mut b, s.target, [std.meta.read_arg(keys)], [], fetch.name)
+    let rows = if fetch.fails.is_empty() { raw } else { propagate(mut b, raw) }
+    let local = std.meta.local(mut b, "rows")
+    let fill = helper(s, mut b, "fill_load", [std.meta.inout_arg(cache),std.meta.CallArg {convention:.Move,value:local}], [ty])?
+    let write = std.meta.let_expr(mut b, "rows", fetch.return_type, rows, fill)
+    let execute = catch_load(s, mut b, fetch, write, cache, ty, true)?
+    let unit = std.meta.unit(mut b)
+    let flush = std.meta.if_expr(mut b, pending, execute, unit)
+
+    let rewind = helper(s, mut b, "rewind_load", [std.meta.inout_arg(frame),std.meta.inout_arg(cache)], [ty])?
+    let get = helper(s, mut b, "loaded_value", [std.meta.read_arg(frame),std.meta.inout_arg(cache)], [ty])?
+    let result = propagate(mut b, get)
+    let returned = std.meta.local(mut b, "returned")
+    let completed = complete_value(s, mut b, typed, ty, returned)?
+    let accept = std.meta.let_expr(mut b, "returned", ty, result, completed)
+    let handle = on_error(s, mut b, accept, field_error)?
+    let finish = for_parents(s, mut b, handle)?
+    let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache)], [ty])?
+    let decide = std.meta.seq(mut b, steps, collect)
+    let queue = std.meta.if_expr(mut b, need, decide, unit)
+    let early = helper(s, mut b, "collecting", [std.meta.read_arg(frame)])?
+    let resolve = std.meta.block_tail(mut b, [flush,rewind], finish)
+    let resume = std.meta.if_expr(mut b, early, unit, resolve)
+    std.meta.block_tail(mut b, [queue], resume)
+}
+
 /// Match the coordinate and decode its arguments once for a whole selection.
 priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
     let frame = std.meta.local(mut b, "frame")
@@ -259,7 +359,7 @@ priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.
     std.meta.push_expr(mut b, .TailLoop { inits: [], body: step })
 }
 
-priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let b = std.meta.builder(s)
     let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
     let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
@@ -270,6 +370,11 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let inputs: Vec<std.meta.Def> = []
     let frame = std.meta.local(mut b, "frame")
     let field_error = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.FieldError")?, args: [] })
+    for fetch in fetches {
+        let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.LoadCache")?,args:[fetch.ty]})
+        let init = helper(s, mut b, "load_cache", [], [fetch.ty])?
+        locals.push(.Let {name:"cache_${fetch.sig.name}",ty,value:init})
+    }
     for item in bindings {
         let key = "${item.parent}.${item.name}"
         let output = api_type(s, item.result, false, mut known, 0)?
@@ -299,6 +404,13 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
         }
         let raw = invoke(mut b, s.target, args, [], item.sig.name)
         let value = if item.sig.fails.is_empty() { raw } else { propagate(mut b, raw) }
+        if item.fetch is .Some(fetch) {
+            stmts.push(describe(mut b, std.meta.declared_use(s, "graphql.internal.lookup_field")?, [key.clone()]))
+            let tail = load_field(s, mut b, typed, item, fetch, value, field_error, steps)?
+            let pat = std.meta.str_pat(mut b, key)
+            arms.push(std.meta.arm(mut b, pat, tail))
+            continue
+        }
         if item.batch && item.owner is .Some(owner) {
             let store = std.meta.local(mut b, "store_${item.parent}")
             let all = helper(s, mut b, "whole_store", [std.meta.read_arg(frame), std.meta.read_arg(store)], [owner])?

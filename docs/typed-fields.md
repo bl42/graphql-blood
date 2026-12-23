@@ -81,7 +81,17 @@ For fixed dependencies `Blog.serve(port)?` still works. Layers outside `serve` l
 
 ## Batching when a list would cause N+1
 
-Single-parent methods are the default. A synchronous per-request cache may deduplicate repeated keys, but cannot batch independent misses. For a bulk backend replace the single `author` declaration with:
+### Loaders
+
+`graphql.Load<T>` on a query, mutation or computed field defers completion until the executor has collected keys. The resolver runs once per live parent. Return `.Key(str)` for a lookup, `.Ready(T)` for an immediate value or `.Error(graphql.FieldError)` for a local failure. Ordinary `fails` mapping works too. A synchronous repository call inside an ordinary resolver still runs immediately.
+
+Declare one `@graphql.loader` service operation per result type `T`, taking `Vec<str>` and returning `Vec<graphql.Loaded<T>>`, optionally failing with a mapped error. Loader operations are hidden from GraphQL. Each row contains `key` and `result: Result<T, graphql.FieldError>`. Missing and duplicate rows produce errors at the affected paths. Extra rows are ignored. A whole-call failure affects all pending keys. Values and errors are cached for this execution, including duplicate keys across selections. Use compact, cloneable values.
+
+Sibling loader selections, including query aliases, gather keys before completion. Nested fields can add new batches after their parents resolve. Root mutations run serially and reset all loader caches before each step. Keep key selection free of writes: it may run before a sibling's failure bubbles. Keys must distinguish arguments and authorization scopes that change a result. Bound list sizes and chunk large reads in the repository. The synchronous executor does not suspend arbitrary calls or merge across requests.
+
+### Explicit batches
+
+For a bulk backend that needs entire parents replace the single `author` declaration with:
 
 ```blood
 @graphql.field(name: "author", batch: true)

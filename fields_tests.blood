@@ -1,5 +1,117 @@
 namespace graphql
 
+@derive(Api)
+priv service Feed {
+    @query
+    fn articles() -> Vec<Article>
+    @field
+    fn author(parent: Article) -> Load<Option<Writer>> fails { LookupError }
+    @field
+    fn reviewer(parent: Article) -> Load<Option<Writer>> fails { LookupError }
+    @field
+    fn label(parent: Article) -> Load<str>
+    @loader
+    fn labels(keys: Vec<str>) -> Vec<Loaded<str>>
+    @query
+    fn writer(id: str) -> Load<Option<Writer>>
+    @mutation
+    fn update() -> Article
+    @loader
+    fn writers(keys: Vec<str>) -> Vec<Loaded<Option<Writer>>> fails { LookupError }
+}
+
+priv layer Feed.Test: Feed needs { Trace } {
+    fn articles() -> Vec<Article> {
+        [Article {title:"1",writer:"A"}, Article {title:"2",writer:"B"}, Article {title:"3",writer:"A"}]
+    }
+    fn author(parent: Article) -> Load<Option<Writer>> fails { LookupError } {
+        .Key(parent.writer.clone())
+    }
+    fn reviewer(parent: Article) -> Load<Option<Writer>> fails { LookupError } {
+        Trace.add(parent.title)
+        if parent.title == "1" { return .Ready(.None) }
+        if parent.title == "2" { fail .Denied }
+        .Key("C")
+    }
+    fn label(parent: Article) -> Load<str> { .Key(parent.writer.clone()) }
+    fn labels(keys: Vec<str>) -> Vec<Loaded<str>> { [] }
+    fn writer(id: str) -> Load<Option<Writer>> { .Key(id.clone()) }
+    fn update() -> Article { Article {title:"4",writer:"A"} }
+    fn writers(keys: Vec<str>) -> Vec<Loaded<Option<Writer>>> fails { LookupError } {
+        Trace.add(std.text.join(keys,","))
+        if keys.contains("offline") { fail .Offline }
+        let rows: Vec<Loaded<Option<Writer>>> = []
+        for key in keys {
+            if key == "missing" { continue }
+            if key == "denied" {
+                rows.push(Loaded {key:key.clone(),result:.Err(FieldError {message:"Denied",code:"FORBIDDEN"})})
+                continue
+            }
+            rows.push(Loaded {key:key.clone(), result:.Ok(.Some(Writer {name:key.clone()}))})
+            if key == "duplicate" { rows.push(Loaded {key:key.clone(),result:.Ok(.None)}) }
+        }
+        rows.reverse()
+        rows
+    }
+}
+
+test "loader preserves all error paths when non-null completion bubbles" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        let r = Feed.execute(Request {query:"{articles{label}}"})
+        assert r.body.contains(r#""data":null"#)
+        assert std.json.Value.parse(r.body)?.get("errors")?.len() == 3
+    }
+}
+
+test "loader combines siblings while preserving local decisions and resolver errors" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        let r = Feed.execute(Request {query:"{articles{author{name} reviewer{name}}}"})
+        assert std.text.join(Trace.list(),":") == "1:2:3:A,B,C"
+        assert r.body.contains(r#""path":["articles",1,"reviewer"]"#)
+        assert r.body.contains(r#""reviewer":{"name":"C"}"#)
+        assert std.json.Value.parse(r.body)?.get("errors")?.len() == 1
+        let dup = Feed.execute(Request {query:r#"{writer(id:"duplicate"){name}}"#})
+        assert dup.body.contains("Duplicate loader result")
+    }
+}
+
+test "loader groups unique misses and restores parent order across aliases and roots" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        for i in 1..3 {
+            let r = Feed.execute(Request {query:r#"{articles{author{name} by:author{name}} writer(id:"A"){name}}"#})
+            assert r.body == r#"{"data":{"articles":[{"author":{"name":"A"},"by":{"name":"A"}},{"author":{"name":"B"},"by":{"name":"B"}},{"author":{"name":"A"},"by":{"name":"A"}}],"writer":{"name":"A"}}}"#
+            assert Trace.list().len() == i && Trace.list()[0] == "A,B"
+        }
+    }
+}
+
+test "loader respects skipped selections and mutation boundaries" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        let _ = Feed.execute(Request {query:"{articles{author @skip(if:true){name}}}"})
+        assert Trace.list().is_empty()
+        let _ = Feed.execute(Request {query:"mutation{a:update{author{name}} b:update{author{name}}}"})
+        assert std.text.join(Trace.list(),",") == "A,A"
+    }
+}
+
+test "independent root aliases share a bulk lookup without changing response order" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        let r = Feed.execute(Request {query:r#"{a:writer(id:"A"){name} articles{title} b:writer(id:"B"){name}}"#})
+        assert r.body == r#"{"data":{"a":{"name":"A"},"articles":[{"title":"1"},{"title":"2"},{"title":"3"}],"b":{"name":"B"}}}"#
+        assert Trace.list().len() == 1 && Trace.list()[0] == "A,B"
+    }
+}
+
+test "loader failures stay on their own response paths" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        let r = Feed.execute(Request {query:r#"{x:writer(id:"denied"){name} y:writer(id:"missing"){name} z:writer(id:"B"){name}}"#})
+        assert r.body.contains(r#""data":{"x":null,"y":null,"z":{"name":"B"}}"#)
+        assert r.body.contains(r#""path":["x"]"#) && r.body.contains("FORBIDDEN") && r.body.contains(r#""path":["y"]"#)
+        let failed = Feed.execute(Request {query:r#"{a:writer(id:"offline"){name} b:writer(id:"B"){name}}"#})
+        assert failed.body.contains(r#""path":["a"]"#) && failed.body.contains(r#""path":["b"]"#)
+    }
+}
+
 @derive(Output)
 priv struct Article { pub title: str, priv writer: str }
 @derive(Output)
