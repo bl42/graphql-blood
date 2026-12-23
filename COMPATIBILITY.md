@@ -4,7 +4,7 @@ Baseline: [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api
 
 | Area | Development branch (after 0.0.1) | Remaining gaps |
 | --- | --- | --- |
-| Schema | Code-first objects, typed IDs, input objects, enums, unions, SDL parsing and printing, schema and type extensions, interface inheritance, custom scalar codecs, nested defaults, `@oneOf`, deprecations | Custom annotations at every SDL location, federation |
+| Schema | Code-first objects, typed IDs, input objects, enums, unions, SDL parsing and printing, schema and type extensions, interface inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives | Typed interface derivation, computed union payloads, federation |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
 | Validation | Operation and fragment checks, field merging, unused variables, list and non-null compatibility, object coercion, source locations for syntax, selection and execution errors | Complete specification validation, all error locations, reporting multiple validation failures at once |
 | Execution | Synchronous, ordered field resolution, partial data, error paths, non-null propagation, request context, explicit resolver batching | Parallel query execution, cancellation, incremental delivery, full GraphQL result coercion, plugin lifecycle and error formatting hooks |

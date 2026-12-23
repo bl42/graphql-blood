@@ -1,6 +1,7 @@
 namespace graphql
 
 pub struct Schema {
+    priv annotations: Vec<Annotation> = []
     priv description: str = ""
     priv codecs: Vec<Codec> = []
     priv query_root: str = "Query"
@@ -12,6 +13,17 @@ pub struct Schema {
     priv directives: Vec<DirectiveDefinition> = [],
     priv typed: bool = false,
     priv batches: Vec<str> = [],
+}
+
+priv struct Annotation { coordinate: str, directives: Vec<AppliedDirective> }
+
+/// Custom type-system directives in source order, keyed by schema coordinate.
+/// The empty coordinate denotes the schema itself.
+pub fn Schema.annotations_at(schema: Schema, coordinate: str) -> Vec<AppliedDirective> {
+    for a in schema.annotations {
+        if a.coordinate == coordinate { return a.directives.clone() }
+    }
+    []
 }
 
 priv fn root_type(schema: Schema, kind: str) -> str {
@@ -127,7 +139,38 @@ pub fn Schema.new(move fields: Vec<Definition>, move types: Vec<TypeDefinition> 
     validate_schema(schema) catch {
         CoercionError { message } => fail SchemaError { message },
     }
+    for i in 0..schema.types.len() {
+        for j in 0..schema.types[i].inputs.len() {
+            let value = normalized_default(schema, schema.types[i].inputs[j])?
+            schema.types[i].inputs[j].default_value = value
+        }
+    }
+    for i in 0..schema.fields.len() {
+        for j in 0..schema.fields[i].arguments.len() {
+            let value = normalized_default(schema, schema.fields[i].arguments[j])?
+            schema.fields[i].arguments[j].default_value = value
+        }
+    }
+    for i in 0..schema.directives.len() {
+        for j in 0..schema.directives[i].arguments.len() {
+            let value = normalized_default(schema, schema.directives[i].arguments[j])?
+            schema.directives[i].arguments[j].default_value = value
+        }
+    }
     schema
+}
+
+priv fn normalized_default(schema: Schema, param: Parameter) -> Option<std.json.Value> fails { SchemaError } {
+    if param.default_value is .Some(raw) {
+        let value = coerce_input(schema, param.type_name, raw) catch {
+            CoercionError { message } => fail SchemaError { message: "Invalid default for ${param.name}: $message" },
+        }
+        return .Some(value)
+    }
+    if param.deprecated.is_some() && param.type_name.ends_with("!") {
+        fail SchemaError { message: "Required inputs cannot be deprecated" }
+    }
+    .None
 }
 
 priv fn lookup(schema: Schema, parent: str, name: str) -> Option<Definition> {

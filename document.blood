@@ -22,6 +22,7 @@ priv struct Operation {
 }
 
 priv struct Variable {
+    location: Location
     directives: Vec<Directive>
     pub name: str,
     pub type_name: str,
@@ -244,13 +245,16 @@ priv fn Parser.variables(mut p: Parser) -> Vec<Variable> fails { SyntaxError } {
     if !p.take('(') { return vars }
     loop {
         if p.peek() == '"' { let _ = p.description()? }
+        let location = position(p)
+        p.position = location
+        p.scanned = p.at
         p.expect("$")?
         let name = p.name()?
         p.expect(":")?
         let type_name = p.type_ref(0)?
         let fallback: Option<Input> = if p.take('=') { .Some(p.input(0, true)?) } else { .None }
         let directives = p.directives(true)?
-        vars.push(Variable { name, type_name, fallback, directives })
+        vars.push(Variable { name, type_name, fallback, directives, location })
         if p.take(')') { break }
     }
     vars

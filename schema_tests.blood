@@ -1,5 +1,18 @@
 namespace graphql
 
+test "manual schema defaults are validated and normalized before reaching resolvers" {
+    for p in [Parameter {name:"text", type_name:"Int", default_value:.Some(.Str("bad"))},
+        Parameter {name:"text", type_name:"ID!", default_value:.Some(.Null)},
+        Parameter {name:"text", type_name:"ID!", deprecated:.Some("retired")}] {
+        assert (try Schema.new([Definition {name:"echo", type_name:"String", arguments:[p.clone()]}])).is_err()
+    }
+    let schema = Schema.new([Definition {name:"echo", type_name:"[ID!]!", arguments:[
+        Parameter {name:"text", type_name:"[ID!]!", default_value:.Some(std.json.Value.from_i64(12))}]}])?
+    provide { Context.Empty, Example } {
+        assert execute(schema, Request {query:"{echo}"}).body == r#"{"data":{"echo":["12"]}}"#
+    }
+}
+
 test "field lookup respects the parent and defaults to Query" {
     let schema = Schema { fields: [
         Definition { name: "node", type_name: "[Node!]!", arguments: [Parameter { name: "ids", type_name: "[ID!]!" }] },

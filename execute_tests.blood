@@ -1,5 +1,15 @@
 namespace graphql
 
+test "invalid variable declarations and supplied values point at the definition" {
+    for doc in [r#"query Q(
+  $v:String!){echo(text:$v)}"#, r#"query Q(
+  $v:Missing){__typename}"#, r#"query Q(
+  $v:String){__typename}"#] {
+        let r = run_request(Request {query:doc.clone()})
+        assert r.status == 400 && r.body.contains(r#""locations":[{"line":2,"column":3}]"#)
+    }
+}
+
 test "executable descriptions are accepted on operations and variables" {
     let result = run_request(Request { query: r#""Read" query Q("Text" $s:String!="hi"){echo(text:$s)}"# })
     assert result.body == r#"{"data":{"echo":"hi"}}"#

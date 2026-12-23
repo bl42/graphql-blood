@@ -114,11 +114,13 @@ priv fn validate_variables(schema: Schema, op: Operation) fails { Rejection } {
     let names: Vec<str> = []
     for v in op.variables {
         if names.contains(v.name) || !input_type(schema, base_type(v.type_name)) {
-            fail Rejection { message: "Invalid variable declaration: ${v.name}." }
+            fail Rejection { message: "Invalid variable declaration: ${v.name}.", location: .Some(v.location) }
         }
         names.push(v.name.clone())
         if v.fallback is .Some(default_value) {
-            let _ = input_value(schema, default_value, v.type_name, [], .Null)?
+            let _ = input_value(schema, default_value, v.type_name, [], .Null) catch {
+                Rejection { message, code, status, .. } => fail Rejection { message, code, status, location: .Some(v.location) },
+            }
         }
     }
 }
@@ -135,7 +137,7 @@ priv fn bind_variables(schema: Schema, op: Operation, supplied: std.json.Value) 
         }
         let raw = supplied.get(v.name) ?? .Null
         let value = coerce_input(schema, v.type_name, raw) catch {
-            CoercionError { message } => fail Rejection { message, code: "BAD_USER_INPUT" },
+            CoercionError { message } => fail Rejection { message, code: "BAD_USER_INPUT", location: .Some(v.location) },
         }
         if supplied.get_view(v.name).is_some() || v.fallback.is_some() {
             obj.push(v.name, value)
@@ -686,7 +688,7 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false)
             Rejection { message, code, status, .. } => fail Rejection { message, code, status, location: state.location },
         }
         for v in current.variables {
-            if !state.variables.contains(v.name) { fail Rejection { message: "Unused variable ${v.name}." } }
+            if !state.variables.contains(v.name) { fail Rejection { message: "Unused variable ${v.name}.", location: .Some(v.location) } }
         }
         if current.kind == "Subscription" && (fields.len() != 1 || fields[0].name.starts_with("__") || !fields[0].included) {
             fail Rejection { message: "A subscription requires one non-introspection root field." }

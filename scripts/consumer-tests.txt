@@ -1,5 +1,23 @@
 namespace consumer
 
+priv layer Notifications: graphql.EventSource {
+    fn next(call: graphql.Call, index: u64) -> Option<std.json.Value> fails { graphql.FieldError } {
+        if index > 0 { return .None }
+        .Some(.Str(call.directives[0].name.clone()))
+    }
+}
+
+test "a consumer can expose a subscription and inspect annotations" {
+    let schema = graphql.Schema.parse("directive @topic on OBJECT | FIELD_DEFINITION type Query{ok:Boolean} type Subscription @topic {note:String! @topic}")?
+    assert schema.annotations_at("Subscription")[0].name == "topic"
+    let stream = graphql.subscribe(move schema, graphql.Request {query:"subscription{note}"})?
+    provide { graphql.Context.Empty, graphql.Resolver.Properties, Notifications } {
+        let result = stream.next() ?? graphql.Response { status: 0, body: "" }
+        assert result.body == r#"{"data":{"note":"topic"}}"#
+        assert stream.next().is_none()
+    }
+}
+
 @derive(Copy, std.Json, graphql.Output)
 pub enum Visibility { Public, Private }
 

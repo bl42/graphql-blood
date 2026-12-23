@@ -1,5 +1,55 @@
 namespace graphql
 
+test "directive-only extensions merge by coordinate and reject mismatched targets" {
+    let s = Schema.parse(r#"
+        directive @mark on SCHEMA | SCALAR | UNION | ENUM | INPUT_OBJECT | INTERFACE | OBJECT
+        extend schema @mark
+        scalar Code
+        extend scalar Code @mark
+        union Result = Query
+        extend union Result @mark
+        enum Kind { ONE }
+        extend enum Kind @mark
+        input Filter { code:Code }
+        extend input Filter @mark
+        interface Named {name:String}
+        extend interface Named @mark
+        type Query {name:String}
+        extend type Query @mark
+    "#)?
+    let copy = Schema.parse(s.sdl())?
+    for name in ["", "Code", "Result", "Kind", "Filter", "Named", "Query"] {
+        let tags = copy.annotations_at(name)
+        assert tags.len() == 1 && tags[0].name == "mark"
+    }
+    assert (try Schema.parse("directive @m on UNION type Query{a:Int} extend union Query @m")).is_err()
+}
+
+test "custom SDL directives round trip at every type system location" {
+    let schema = Schema.parse(r#"
+        directive @tag(n:Int = 1) repeatable on SCHEMA | OBJECT | INTERFACE | UNION | ENUM | ENUM_VALUE | SCALAR | INPUT_OBJECT | INPUT_FIELD_DEFINITION | ARGUMENT_DEFINITION | FIELD_DEFINITION | DIRECTIVE_DEFINITION
+        directive @other(x:Int @tag) @tag on FIELD
+        schema @tag {query: Query}
+        interface Node @tag {id:ID!}
+        type Query implements Node @tag {id:ID! search(by:By @tag): Hit @tag}
+        extend type Query @tag(n:2)
+        union Hit @tag = Query
+        scalar Date @tag @specifiedBy(url:"https://example.org/date")
+        enum Role @tag { USER @tag @deprecated }
+        input By @oneOf @tag { date:Date @tag role:Role @tag }
+    "#)?
+    let text = schema.sdl()
+    let copy = Schema.parse(text)?
+    assert copy.sdl() == text
+    assert text.contains("Query implements Node @tag(n: 1) @tag(n: 2)")
+    assert text.contains("date: Date @tag(n: 1)")
+    assert text.contains("USER @tag(n: 1) @deprecated")
+    assert text.contains("by: By @tag(n: 1)")
+    for s in ["type Query @d {a:Int} extend type Query @d", "type Query {a:Int @d}", "type Query @d(x:1) {a:Int}"] {
+        assert (try Schema.parse("directive @d on OBJECT $s")).is_err()
+    }
+}
+
 test "abstract fragments validate branches outside the current concrete runtime" {
     let schema = Schema.parse("interface Node {id:ID!} type A implements Node {id:ID!} type B implements Node {id:ID!} type Query {a:A}")?
     provide { Context.Empty, Resolver.Properties } {

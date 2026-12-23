@@ -30,7 +30,7 @@ GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` heade
 
 ### Fragments and merged fields
 
-The development branch accepts named and inline fragments on concrete object types. Try this query with the greetings server:
+Named and inline fragments can target objects, interfaces and unions. Try this query with the greetings server:
 
 ```graphql
 query Feed($showAuthor: Boolean! = true) {
@@ -224,6 +224,8 @@ type Query { search(by: SearchBy!, limit: Int = 10): [Hit!]! }
 ```
 
 Return a JSON object with a concrete `__typename` for each interface or union result. Field directives on the schema and the request appear in `call.directives` with coerced arguments. SDL scalars use strings by default. Register pure conversion functions with `schema.scalar("Email", parse_email, serialize_email)?`; each takes `std.json.Value` and returns `Option<std.json.Value>`. Return `.None` to reject a value. See [SDL examples](sdl_tests.blood).
+
+To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives.
 
 ### Subscription streams
 
