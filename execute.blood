@@ -115,8 +115,13 @@ priv fn select_operation(ops: Vec<Operation>, name: str) -> u64 fails { Rejectio
 
 priv fn validate_variables(schema: Schema, op: Operation) fails { Rejection } {
     let names: Vec<str> = []
+    // Ordinary argument compatibility implies the type is referenced. A
+    // variable embedded in a custom scalar has no typed argument position.
+    let check_membership = !schema.codecs.is_empty() && !op.variables.is_empty()
+    let available: Vec<str> = if check_membership { type_names(schema) } else { [] }
     for v in op.variables {
-        if names.contains(v.name) || !input_type(schema, base_type(v.type_name)) {
+        let name = base_type(v.type_name)
+        if names.contains(v.name) || !input_type(schema, name) || (check_membership && !available.contains(name)) {
             fail Rejection { message: "Invalid variable declaration: ${v.name}.", location: .Some(v.location) }
         }
         names.push(v.name.clone())

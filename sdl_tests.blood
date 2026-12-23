@@ -84,10 +84,11 @@ test "custom codecs supplied before SDL coercion can normalize structured defaul
 priv fn json_identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
 
 test "structured custom scalar literals preserve nested variables with list and object semantics" {
-    let schema = Schema.parse("scalar JSON type Query {echo(text:JSON!):JSON!}")?
+    let schema = Schema.parse("scalar JSON type Query {echo(text:JSON!):JSON! count:Int}")?
     schema.scalar("JSON", json_identity, json_identity)?
     let doc = r#"query Q($x:Int!, $missing:String){echo(text:{x:$x, omit:$missing, list:[FLAG,$missing,null]})}"#
     schema.validate(doc)?
+    assert (try schema.validate(r"query($x:ID!){echo(text:{x:$x})}")).is_err()
     provide { Context.Empty, Example } {
         let vars = std.json.Value.parse(r#"{"x":7}"#)?
         assert execute(schema, Request { query:doc.clone(), variables:vars }).body == r#"{"data":{"echo":{"x":7,"list":["FLAG",null,null]}}}"#
