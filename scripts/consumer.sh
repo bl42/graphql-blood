@@ -5,9 +5,33 @@ root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
+# Both members resolve from the local, committed checkout in this test.
+export BLOOD_PKG_ALLOW_LOCAL=1
+rev=$(git -C "$root" rev-parse HEAD)
+mkdir standalone
+(
+    cd standalone
+    cat > package.blood <<EOF
+Package { name: "standalone", deps: [
+    Dep { name: "dataloader", source: .Git { url: "file://$root", rev: "$rev", path: "dataloader" } }
+] }
+EOF
+    cat > standalone_tests.blood <<'EOF'
+namespace standalone
+test "DataLoader works without a GraphQL dependency" {
+    let cache = dataloader.Cache.new<str,str>()
+    let rows = cache.load_many(["x","x"]) { keys =>
+        assert keys.len() == 1
+        [dataloader.Row {key:"x",result:.Ok("found")}]
+    }?
+    assert rows.len() == 2 && rows[0] == .Ok("found") && rows[1] == rows[0]
+}
+EOF
+    blood pkg lock
+    blood test
+)
+rm -r standalone
 manifest() {
-    local rev
-    rev=$(git -C "$root" rev-parse HEAD)
     {
         echo 'Package { name: "consumer"'
         echo 'entry: "consumer.main"'
@@ -70,9 +94,9 @@ done
 reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'
 
 root_query=$'@graphql.query\n    fn row() -> Row\n    '
-reject $'@graphql.query\n    fn author() -> graphql.Load<Row>' 'Missing @graphql.loader'
-reject $'@graphql.loader\n    fn rows(keys: Vec<str>) -> Vec<Row>' 'Expected a private loader operation'
-reject $'@graphql.loader\n    fn a(keys: Vec<str>) -> Vec<graphql.Loaded<Row>>\n    @graphql.loader\n    fn b(keys: Vec<str>) -> Vec<graphql.Loaded<Row>>' 'Duplicate loader'
+reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>' 'Missing loader source'
+reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn rows(keys: str) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Expected a hidden source'
+reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn a(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>\n    fn b(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Ambiguous loader'
 bad_field() {
     reject "${root_query}$1" "${2:-Invalid @graphql.field declaration}"
 }

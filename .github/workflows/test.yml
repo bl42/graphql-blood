@@ -23,7 +23,7 @@ jobs:
       - run: blood test --engine native --guard
       - run: blood test --seeds 64
       - run: blood check
-      - run: blood lint *.blood examples/greetings/main.blood
+      - run: blood lint graphql/*.blood dataloader/*.blood examples/greetings/main.blood
       - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
       - name: Install the test-only GraphQL.js reference
         run: |

@@ -1,0 +1,67 @@
+namespace dataloader
+
+pub enum Load<T> { Key(str), Ready(T) }
+pub trait using {}
+
+pub struct Row<T,E> { pub key: str, pub result: Result<T,E> }
+@derive(Copy)
+pub enum Invalid { Missing, Duplicate }
+
+/// One cache per data source and request. Only pending keys can be filled.
+pub struct Cache<T,E> {
+    priv index: Map<str,u64>
+    priv values: Vec<Option<Result<T,E>>> = []
+    priv duplicate: Vec<bool> = []
+    priv keys: Vec<str> = []
+}
+
+pub fn Cache.new<T,E>() -> Cache<T,E> { Cache { index: Map.new() } }
+
+/// Fetch unique misses, then return one result per caller key in input order.
+pub fn Cache.load_many<T: std.Clone,E: std.Clone>(mut c: Cache<T,E>, keys: Vec<str>,
+    fetch: |Vec<str>| -> Vec<Row<T,E>>) -> Vec<Result<T,E>> fails { Invalid } {
+    for key in keys { c.request(key) }
+    if c.has_pending() {
+        let rows = fetch(c.pending())
+        c.resolve(move rows)
+    }
+    let results: Vec<Result<T,E>> = Vec.with_capacity(keys.len())
+    for key in keys { results.push(c.get(key)?) }
+    results
+}
+
+pub fn Cache.request<T,E>(mut c: Cache<T,E>, key: str) {
+    if c.index.contains(key) { return }
+    c.index.insert(key.clone(), c.values.len())
+    c.values.push(.None)
+    c.duplicate.push(false)
+    c.keys.push(key.clone())
+}
+
+pub fn Cache.pending<T,E>(c: Cache<T,E>) -> Vec<str> { c.keys.clone() }
+pub fn Cache.has_pending<T,E>(c: Cache<T,E>) -> bool { !c.keys.is_empty() }
+
+pub fn Cache.resolve<T,E>(mut c: Cache<T,E>, move rows: Vec<Row<T,E>>) {
+    let start = c.values.len() - c.keys.len()
+    for row in move rows {
+        if c.index.lookup(row.key) is .Some(i) && i >= start {
+            if c.values[i].is_none() { c.values[i] = .Some(row.result) }
+            else { c.duplicate[i] = true }
+        }
+    }
+    c.keys.clear()
+}
+
+pub fn Cache.reject<T,E: std.Clone>(mut c: Cache<T,E>, error: E) {
+    for i in c.values.len() - c.keys.len()..c.values.len() {
+        c.values[i] = .Some(.Err(error.clone()))
+    }
+    c.keys.clear()
+}
+
+pub fn Cache.get<T: std.Clone,E: std.Clone>(c: Cache<T,E>, key: str) -> Result<T,E> fails { Invalid } {
+    let .Some(i) = c.index.lookup(key) else { fail .Missing }
+    if c.duplicate[i] { fail .Duplicate }
+    let .Some(result) = c.values[i] else { fail .Missing }
+    result.clone()
+}

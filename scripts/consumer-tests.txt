@@ -128,17 +128,22 @@ pub service Catalog {
     @graphql.field(name: "label", batch: true)
     fn labels(parents: Vec<ResultRow>) -> Vec<Result<str, Denied>> fails { Denied }
     @graphql.field
-    fn status(parent: ResultRow) -> graphql.Load<str>
-    @graphql.loader
-    fn statuses(keys: Vec<str>) -> Vec<graphql.Loaded<str>>
+    fn status(parent: ResultRow) -> dataloader.Load<str>
+    fn statuses(keys: Vec<str>) -> Vec<dataloader.Row<str,Denied>>
 }
 
-pub layer Catalog.Live: Catalog {
-    fn status(parent: ResultRow) -> graphql.Load<str> { .Key(parent.secret.clone()) }
-    fn statuses(keys: Vec<str>) -> Vec<graphql.Loaded<str>> {
+pub service Statuses {
+    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<str,Denied>>
+}
+pub layer Statuses.Test: Statuses {
+    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<str,Denied>> {
         if keys.len() != 1 || keys[0] != "42" { return [] }
-        [graphql.Loaded {key:"42", result:.Ok("ok")}]
+        [dataloader.Row {key:"42", result:.Ok("ok")}]
     }
+}
+pub layer Catalog.Live: Catalog needs { Statuses } {
+    fn status(parent: ResultRow) -> dataloader.Load<str> { .Key(parent.secret.clone()) }
+    fn statuses(keys: Vec<str>) -> Vec<dataloader.Row<str,Denied>> { Statuses.fetch(keys) }
     fn shelf() -> Shelf {
         Shelf { entries: [.Some(ResultRow { name: "A", tags: [], secret: "42" }), .None] }
     }
@@ -149,14 +154,14 @@ pub layer Catalog.Live: Catalog {
 }
 
 test "downstream loader shares a key across aliases alongside an explicit batch" {
-    provide { Catalog.Live } {
+    provide { Statuses.Test, Catalog.Live } {
         let res = Catalog.execute(graphql.Request {query:"{shelf{entries{status label again:status}}}"})
         assert res.body == r#"{"data":{"shelf":{"entries":[{"status":"ok","label":"available","again":"ok"},null]}}}"#
     }
 }
 
 test "downstream batch receives the private key beneath a stored nullable list" {
-    provide { Catalog.Live } {
+    provide { Statuses.Test, Catalog.Live } {
         let res = Catalog.execute(graphql.Request { query: "{shelf{entries{name label}}}" })
         assert res.body == r#"{"data":{"shelf":{"entries":[{"name":"A","label":"available"},null]}}}"#
     }

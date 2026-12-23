@@ -5,53 +5,69 @@ priv service Feed {
     @query
     fn articles() -> Vec<Article>
     @field
-    fn author(parent: Article) -> Load<Option<Writer>> fails { LookupError }
+    @dataloader.using(source: "writers")
+    fn author(parent: Article) -> dataloader.Load<Option<Writer>> fails { LookupError }
     @field
-    fn reviewer(parent: Article) -> Load<Option<Writer>> fails { LookupError }
+    @dataloader.using(source: "writers")
+    fn reviewer(parent: Article) -> dataloader.Load<Option<Writer>> fails { LookupError }
     @field
-    fn label(parent: Article) -> Load<str>
-    @loader
-    fn labels(keys: Vec<str>) -> Vec<Loaded<str>>
+    fn label(parent: Article) -> dataloader.Load<str>
+    fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,LookupError>>
     @query
-    fn writer(id: str) -> Load<Option<Writer>>
+    @dataloader.using(source: "writers")
+    fn writer(id: str) -> dataloader.Load<Option<Writer>>
+    @query
+    @dataloader.using(source: "emails")
+    fn email(id: str) -> dataloader.Load<Option<Writer>>
     @mutation
     fn update() -> Article
-    @loader
-    fn writers(keys: Vec<str>) -> Vec<Loaded<Option<Writer>>> fails { LookupError }
+    fn writers(keys: Vec<str>) -> Vec<dataloader.Row<Option<Writer>,LookupError>> fails { LookupError }
+    fn emails(keys: Vec<str>) -> Vec<dataloader.Row<Option<Writer>,LookupError>>
 }
 
 priv layer Feed.Test: Feed needs { Trace } {
     fn articles() -> Vec<Article> {
         [Article {title:"1",writer:"A"}, Article {title:"2",writer:"B"}, Article {title:"3",writer:"A"}]
     }
-    fn author(parent: Article) -> Load<Option<Writer>> fails { LookupError } {
+    fn author(parent: Article) -> dataloader.Load<Option<Writer>> fails { LookupError } {
         .Key(parent.writer.clone())
     }
-    fn reviewer(parent: Article) -> Load<Option<Writer>> fails { LookupError } {
+    fn reviewer(parent: Article) -> dataloader.Load<Option<Writer>> fails { LookupError } {
         Trace.add(parent.title)
         if parent.title == "1" { return .Ready(.None) }
         if parent.title == "2" { fail .Denied }
         .Key("C")
     }
-    fn label(parent: Article) -> Load<str> { .Key(parent.writer.clone()) }
-    fn labels(keys: Vec<str>) -> Vec<Loaded<str>> { [] }
-    fn writer(id: str) -> Load<Option<Writer>> { .Key(id.clone()) }
+    fn label(parent: Article) -> dataloader.Load<str> { .Key(parent.writer.clone()) }
+    fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,LookupError>> { [] }
+    fn writer(id: str) -> dataloader.Load<Option<Writer>> { .Key(id.clone()) }
+    fn email(id: str) -> dataloader.Load<Option<Writer>> { .Key(id.clone()) }
+    fn emails(keys: Vec<str>) -> Vec<dataloader.Row<Option<Writer>,LookupError>> {
+        [dataloader.Row {key:key.clone(),result:.Ok(.Some(Writer {name:"email:$key"}))} for key in keys]
+    }
     fn update() -> Article { Article {title:"4",writer:"A"} }
-    fn writers(keys: Vec<str>) -> Vec<Loaded<Option<Writer>>> fails { LookupError } {
+    fn writers(keys: Vec<str>) -> Vec<dataloader.Row<Option<Writer>,LookupError>> fails { LookupError } {
         Trace.add(std.text.join(keys,","))
         if keys.contains("offline") { fail .Offline }
-        let rows: Vec<Loaded<Option<Writer>>> = []
+        let rows: Vec<dataloader.Row<Option<Writer>,LookupError>> = []
         for key in keys {
             if key == "missing" { continue }
             if key == "denied" {
-                rows.push(Loaded {key:key.clone(),result:.Err(FieldError {message:"Denied",code:"FORBIDDEN"})})
+                rows.push(dataloader.Row {key:key.clone(),result:.Err(.Denied)})
                 continue
             }
-            rows.push(Loaded {key:key.clone(), result:.Ok(.Some(Writer {name:key.clone()}))})
-            if key == "duplicate" { rows.push(Loaded {key:key.clone(),result:.Ok(.None)}) }
+            rows.push(dataloader.Row {key:key.clone(), result:.Ok(.Some(Writer {name:key.clone()}))})
+            if key == "duplicate" { rows.push(dataloader.Row {key:key.clone(),result:.Ok(.None)}) }
         }
         rows.reverse()
         rows
+    }
+}
+
+test "different loaders returning the same type isolate identical keys" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        let r = Feed.execute(Request {query:r#"{writer(id:"A"){name} email(id:"A"){name}}"#})
+        assert r.body == r#"{"data":{"writer":{"name":"A"},"email":{"name":"email:A"}}}"#
     }
 }
 

@@ -5,6 +5,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/examples/greetings"
 cp "$root"/*.blood "$root"/package.lock "$work/"
+cp -R "$root/dataloader" "$root/graphql" "$work/"
 cp "$root/examples/greetings/package.blood" "$work/examples/greetings/"
 cp "$root/scripts/validation-driver.txt" "$work/examples/greetings/main.blood"
 cp "$root/scripts/validation.mjs" "$work/"

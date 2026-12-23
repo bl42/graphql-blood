@@ -52,11 +52,16 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
+**Upgrading from the root package:** add `path: "graphql"` to the Git source.
+The [standalone DataLoader package](dataloader/README.md) lives in `dataloader/`.
+Include its direct dependency when naming `dataloader` types in your code.
+
 Add these entries to `Package` in `package.blood`, merging with existing dependencies and grants. Run `blood pkg lock` and commit the lockfile. These permissions cover Blood's HTTP dependency tree, including unused client and TLS code. `execute` itself requires only `Resolver`.
 
 ```blood
 deps: [
-    Dep { name: "graphql", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    Dep { name: "dataloader", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "dataloader" } }
+    Dep { name: "graphql", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "graphql" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ]
 grants: [
     Grant { via: ["graphql", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
@@ -96,7 +101,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 `str`, `bool`, `i32`, `f64` and `graphql.ID` map to `String!`, `Boolean!`, `Int!`, `Float!` and `ID!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Results may include `@derive(graphql.Output)` structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood output field names and empty values independently of `std.Json` policies.
 
-Mark roots with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](api_tests.blood).
+Mark roots with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](graphql/api_tests.blood).
 
 ### Input objects, enums and unions
 
@@ -116,7 +121,7 @@ pub service Library {
 }
 ```
 
-`{lookup(options:{visibility:Public id:3})}` passes the string `"3"` in `options.id.value`. Enum literals are unquoted; enum values in JSON variables are strings. For a union result, derive `graphql.Output` on an enum whose variants each wrap one distinct output struct. See [native examples](inputs_tests.blood) and the [consumer tests](scripts/consumer-tests.txt).
+`{lookup(options:{visibility:Public id:3})}` passes the string `"3"` in `options.id.value`. Enum literals are unquoted; enum values in JSON variables are strings. For a union result, derive `graphql.Output` on an enum whose variants each wrap one distinct output struct. See [native examples](graphql/inputs_tests.blood) and the [consumer tests](scripts/consumer-tests.txt).
 
 ### Nested field resolvers
 
@@ -148,9 +153,10 @@ pub layer Blog.Live: Blog needs { Posts, Authors } {
 
 ### Automatic loader batching
 
-For a bulk repository, keep the single-parent resolver and return `graphql.Load<T>`.
-The executor collects keys from sibling fields and list items before calling the
-hidden `@graphql.loader` operation. Clients still see `Post.author: Author!`.
+For a bulk repository, keep the single-parent resolver and return `dataloader.Load<T>`.
+The executor collects keys from sibling fields and list items. An unmarked service
+method forwards those keys to a separately provided source. Clients see only
+`Post.author: Author!`. Here `AuthorError` implements `graphql.Error`.
 
 ```blood
 @derive(graphql.Api)
@@ -159,35 +165,34 @@ pub service Blog {
     fn posts() -> Vec<Post>
 
     @graphql.field
-    fn author(parent: Post) -> graphql.Load<Author>
+    fn author(parent: Post) -> dataloader.Load<Author>
 
-    @graphql.loader
-    fn authors(keys: Vec<str>) -> Vec<graphql.Loaded<Author>>
-        fails { graphql.FieldError }
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,AuthorError>>
 }
 
 pub layer Blog.Live: Blog needs { Posts, Authors } {
     fn posts() -> Vec<Post> { Posts.list() }
 
-    fn author(parent: Post) -> graphql.Load<Author> {
+    fn author(parent: Post) -> dataloader.Load<Author> {
         .Key(parent.author_id.clone())
     }
 
-    fn authors(keys: Vec<str>) -> Vec<graphql.Loaded<Author>>
-        fails { graphql.FieldError } {
-        let rows = Authors.find_by_ids(keys)?
-        [graphql.Loaded { key: row.id.clone(), result: .Ok(Author { name: row.name.clone() }) } for row in rows]
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,AuthorError>> {
+        Authors.by_id(keys)
     }
 }
 ```
 
-Here `Authors.find_by_ids` returns application rows with `id: str` and `name: str`.
+`Authors.by_id` returns `dataloader.Row { key: id, result: .Ok(author) }` or a
+domain error for each key. The same service works outside GraphQL.
 The repository can return rows in any order. For IDs `A, B, A`, it receives
 `A, B` once. Results and errors are cached per execution and cleared between
 root mutations. A resolver can also return `.Ready(value)` or fail before
 queuing a key. Use `Load<Option<Author>>` and `.Ok(.None)` for normal absence.
 
-Register one loader per exact result type. Include every input affecting the
+When multiple sources return the same type, add `@dataloader.using(source: "authors")`
+to the field alongside `@graphql.field`. Each source has its own cache.
+Include every input affecting the
 lookup in its string key and authorize access before returning a key or in the
 bulk operation. See [loader semantics](docs/typed-fields.md#loaders).
 
@@ -200,7 +205,7 @@ For specialized operations needing the whole parent group, use this signature in
 fn authors(parents: Vec<Post>) -> Vec<Result<Author, graphql.FieldError>> fails { graphql.FieldError }
 ```
 
-Return one result per input in order, preserving duplicates. A selected field batches across nested lists under the same root. Separate aliases get separate calls. A wrong result count fails the entire group. See the [field contract](docs/typed-fields.md) and [tests](fields_tests.blood).
+Return one result per input in order, preserving duplicates. A selected field batches across nested lists under the same root. Separate aliases get separate calls. A wrong result count fails the entire group. See the [field contract](docs/typed-fields.md) and [tests](graphql/fields_tests.blood).
 
 Use `Blog.execute` or `Blog.serve` for computed graphs. `Blog.schema()` supports inspection; the JSON-only `graphql.execute` and `graphql.serve` reject computed schemas. Direct `graphql.serve` callers must now handle `graphql.SchemaError`.
 
@@ -212,7 +217,8 @@ To use `http` directly, **replace** the `deps` and `grants` above with this set.
 
 ```blood
 deps: [
-    Dep { name: "graphql", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    Dep { name: "dataloader", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "dataloader" } }
+    Dep { name: "graphql", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "graphql" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
 ]
 grants: [
@@ -249,12 +255,12 @@ pub layer Profiles: graphql.HttpHandler {
 }
 ```
 
-Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Use `graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")` to reject a request. [HTTP tests](http_tests.blood) demonstrate isolation across requests.
+Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Use `graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")` to reject a request. [HTTP tests](graphql/http_tests.blood) demonstrate isolation across requests.
 
 ### Manual schemas and effects
 
 - `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or `graphql.serve(schema, port)`.
-- Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name`, `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](execute_tests.blood) show nested fields, lists, errors and variables.
+- Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name`, `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](graphql/execute_tests.blood) show nested fields, lists, errors and variables.
 - Return a JSON value or fail with `graphql.FieldError { message: "Access denied", code: "FORBIDDEN" }`. Both strings are public. Keep diagnostics and credentials out of errors.
 
 ### SDL and introspection
@@ -272,7 +278,7 @@ input SearchBy @oneOf { title: String author: String }
 type Query { search(by: SearchBy!, limit: Int = 10): [Hit!]! }
 ```
 
-Return a JSON object with a concrete `__typename` for each interface or union result. Field directives on the schema and the request appear in `call.directives` with coerced arguments. SDL scalars use strings by default. Register pure conversion functions with `schema.scalar("Email", parse_email, serialize_email)?`; each takes `std.json.Value` and returns `Option<std.json.Value>`. Return `.None` to reject a value. See [SDL examples](sdl_tests.blood).
+Return a JSON object with a concrete `__typename` for each interface or union result. Field directives on the schema and the request appear in `call.directives` with coerced arguments. SDL scalars use strings by default. Register pure conversion functions with `schema.scalar("Email", parse_email, serialize_email)?`; each takes `std.json.Value` and returns `Option<std.json.Value>`. Return `.None` to reject a value. See [SDL examples](graphql/sdl_tests.blood).
 
 If the schema itself uses a custom scalar in defaults or annotations, register the codec during parsing: `graphql.Schema.parse(source, [graphql.ScalarCodec { name: "Email", parse_value: parse_email, serialize: serialize_email }])?`. Later registration only affects future coercion.
 
@@ -282,7 +288,7 @@ To inspect custom SDL directives, use `schema.annotations_at("Query.search")` fo
 
 For a source that owns resources, provide `graphql.SourceStream` and call `graphql.open_subscription(move schema, request)?`. Its `open` method receives the unaliased field and coerced arguments and returns a handle. Each `stream.next()?` reads one root value and executes the selection with your `graphql.Resolver` layer. The stream closes on exhaustion or source failure. Call `stream.cancel()` when a client disconnects early. Keep the same source provider active throughout the stream.
 
-Declare a `Subscription` root in SDL. Call `graphql.subscribe(move schema, request)?` once, then call `stream.next()` under request-scoped `graphql.EventSource` and `graphql.Resolver` layers. `EventSource.next(call, index)` returns `.Some(value)` for an event and `.None` to finish. Each event produces a separate response with its own errors. Drop the stream to stop reading. This synchronous API leaves transport and event delivery to the host. The built-in HTTP endpoint handles queries and mutations. See [subscription tests](subscription_tests.blood).
+Declare a `Subscription` root in SDL. Call `graphql.subscribe(move schema, request)?` once, then call `stream.next()` under request-scoped `graphql.EventSource` and `graphql.Resolver` layers. `EventSource.next(call, index)` returns `.Some(value)` for an event and `.None` to finish. Each event produces a separate response with its own errors. Drop the stream to stop reading. This synchronous API leaves transport and event delivery to the host. The built-in HTTP endpoint handles queries and mutations. See [subscription tests](graphql/subscription_tests.blood).
 
 ### Request context
 

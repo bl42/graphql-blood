@@ -1,5 +1,5 @@
 Workspace {
-    members: [".", "examples/greetings"]
+    members: ["graphql", "dataloader", "examples/greetings"]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }
         Grant { via: ["http", "tls"], caps: [.Fs] }

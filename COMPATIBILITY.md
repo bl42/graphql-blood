@@ -29,7 +29,7 @@ On `main` after 0.0.1, [typed computed fields](docs/typed-fields.md) support pri
 
 ### Apollo Server test correspondence
 
-The [native field tests](fields_tests.blood) adapt behaviors from Apollo Server commit `cd0a9644dd180c4b3b5b946a94338d4195be902a`. Run `blood test -k Apollo` without a JS runtime.
+The [native field tests](graphql/fields_tests.blood) adapt behaviors from Apollo Server commit `cd0a9644dd180c4b3b5b946a94338d4195be902a`. Run `blood test -k Apollo` without a JS runtime.
 
 | Upstream test group | Blood coverage |
 | --- | --- |
@@ -57,7 +57,7 @@ blood test --engine native --release
 blood test --engine native --guard
 blood test --seeds 64
 blood check
-blood lint *.blood examples/greetings/main.blood
+blood lint graphql/*.blood dataloader/*.blood examples/greetings/main.blood
 blood build greetings.main -o .blood/greetings
 bash scripts/consumer.sh
 ```
