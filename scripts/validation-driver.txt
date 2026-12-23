@@ -2,6 +2,13 @@ namespace greetings
 
 priv fn identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
 
+priv layer Arguments: graphql.Resolver needs { graphql.Context } {
+    fn resolve(call: graphql.Call) -> std.json.Value {
+        if call.name == "value" { return .Str(call.args.encode()) }
+        graphql.Context.get(call.name) ?? .Null
+    }
+}
+
 /// Standalone test driver: one JSON object per line, with no application services.
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let input = std.bytes.Bytes.new()
@@ -24,6 +31,13 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, st
         if row.get_view("execute") is .Some(q) {
             let ctx = row.get("root") ?? .Null
             let req = graphql.Request { query: q.as_str() ?? "", variables: row.get("variables") ?? .Null }
+            if row.get_view("variables").is_some() {
+                provide { graphql.Context.Fixed(ctx), Arguments } {
+                    let response = graphql.execute(schema, req)
+                    std.sys.Stdio.write_out("${response.body}\n")?
+                }
+                continue
+            }
             provide { graphql.Context.Fixed(ctx), graphql.Resolver.Properties } {
                 let response = graphql.execute(schema, req)
                 std.sys.Stdio.write_out("${response.body}\n")?

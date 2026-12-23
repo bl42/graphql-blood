@@ -1,5 +1,12 @@
 namespace graphql
 
+test "document errors take precedence over operation selection and variable coercion" {
+    for query in [r"query Q($x:String!){echo(text:$x) missing}", r"query A{missing} query B{__typename}"] {
+        let r = run_request(Request {query:query.clone()})
+        assert r.body.contains("GRAPHQL_VALIDATION_FAILED") && r.body.contains("missing")
+    }
+}
+
 test "null at a defaulted non-null argument is a field error and skipped fields stay silent" {
     let schema = Schema.parse(r#"type Query {echo(text:String! = "fallback"): String}"#)?
     let vars = std.json.Value.parse(r#"{"v":null}"#)?
@@ -80,7 +87,9 @@ test "executable descriptions are accepted on operations and variables" {
 test "GraphQL variable-width Unicode escapes validate scalar range and preserve escaped backslashes" {
     let r = run_request(Request { query: r#"{echo(text:"\u{1F3B1}\u{22}\u{A}\\u{41}")}"# })
     assert std.json.Value.parse(r.body)?.get("data")?.get("echo")?.as_str() == .Some("🎱\"\n\\u{41}")
-    for text in [r"\u{}", r"\u{D800}", r"\u{110000}", r"\u{0000000}", r"\u{qq}"] {
+    let padded = run_request(Request {query:r#"{echo(text:"\u{000000041}\u{000001F3B1}")}"#})
+    assert padded.body == r#"{"data":{"echo":"A🎱"}}"#
+    for text in [r"\u{}", r"\u{D800}", r"\u{110000}", r"\u{00000110000}", r"\u{FFFFFFFFFFFFFF}", r"\u{qq}"] {
         assert run_request(Request { query: "{echo(text:\"$text\")}" }).status == 400
     }
 }

@@ -137,7 +137,7 @@ priv fn braced_escape(mut p: Parser) -> str fails { SyntaxError } {
     let n: u32 = 0
     while p.peek() != '}' {
         let c = p.peek()
-        if p.at - start >= 6 { fail p.error("Unicode escape exceeds six digits") }
+        if n > 0x10fff { fail p.error("Invalid Unicode scalar") }
         n *= 16
         if digit(c) { n += (c - '0').to_u32() }
         else if c >= 'a' && c <= 'f' { n += (c - 'a').to_u32() + 10 }

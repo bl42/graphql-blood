@@ -135,12 +135,13 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>) -> Schema fails { S
     let schema_defined = false
     let directive_extensions: Vec<DirectiveExtension> = []
     while p.at < source.len() {
+        let described = p.peek() == '"'
         let description = p.description()?
         let kind = p.name()?
         let extending = kind == "extend"
         if extending {
             kind = p.name()?
-            if !description.is_empty() { fail p.error("Invalid extension") }
+            if described { fail p.error("Invalid extension") }
         }
         if kind == "schema" {
             if !extending {

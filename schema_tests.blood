@@ -1,5 +1,10 @@
 namespace graphql
 
+test "a printed default alone cannot bypass required argument validation" {
+    let arg = Parameter { name:"x", type_name:"Int!", default_literal:"1" }
+    assert (try Schema.new([Definition { name:"a", type_name:"Int", arguments:[arg] }])).is_err()
+}
+
 test "manual schema defaults are validated and normalized before reaching resolvers" {
     for p in [Parameter {name:"text", type_name:"Int", default_value:.Some(.Str("bad"))},
         Parameter {name:"text", type_name:"ID!", default_value:.Some(.Null)},

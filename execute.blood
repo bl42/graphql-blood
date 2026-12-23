@@ -736,12 +736,21 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false,
         SyntaxError { message, location } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED", location: .Some(location) },
     }
     if doc.operations.is_empty() { fail Rejection { message: "Document contains no operations." } }
-    let selected = select_operation(doc.operations, if check_only { doc.operations[0].name } else { request.operation_name })?
+    // Keep the successful path single-pass. If selection or binding fails,
+    // finish validating every operation before reporting the request error.
+    let deferred: Option<Rejection> = .None
+    let selected = select_operation(doc.operations, if check_only { doc.operations[0].name } else { request.operation_name }) catch {
+        Rejection { message, code, status, location } => {
+            if code != "OPERATION_RESOLUTION_FAILURE" { fail Rejection {message, code, status, location} }
+            deferred = .Some(Rejection {message, code, status, location})
+            0u64
+        },
+    }
     let op = doc.operations[selected]
-    if request.read_only && op.kind != "Query" {
+    if deferred.is_none() && request.read_only && op.kind != "Query" {
         fail Rejection { message: "GET only supports queries.", code: "BAD_REQUEST", status: 405 }
     }
-    if !check_only && stream != (op.kind == "Subscription") {
+    if deferred.is_none() && !check_only && stream != (op.kind == "Subscription") {
         fail Rejection { message: "Use subscribe for subscriptions and execute for queries and mutations." }
     }
     let names: Vec<str> = []
@@ -759,7 +768,14 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false,
             fail Rejection { message: "Missing ${current.kind} root." }
         }
         validate_variables(schema, current)?
-        let values: std.json.Value = if !check_only && i == selected { bind_variables(schema, current, request.variables)? } else { .Null }
+        let values: std.json.Value = if !check_only && i == selected && deferred.is_none() {
+            bind_variables(schema, current, request.variables) catch {
+                Rejection { message, code, status, location } => {
+                    deferred = .Some(Rejection {message, code, status, location})
+                    std.json.Value.Null
+                },
+            }
+        } else { .Null }
         fields.clear()
         let visited: Vec<u64> = []
         state.fields = 0
@@ -784,6 +800,7 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false,
         if i == selected { plan = std.mem.take(mut fields) }
     }
     if state.used.len() != doc.fragments.len() { fail Rejection { message: "Unused fragment definition." } }
+    if deferred is .Some(error) { fail error }
     if state.skipped { prune(mut plan) }
     Plan { root: root_type(schema, op.kind), fields: plan }
 }

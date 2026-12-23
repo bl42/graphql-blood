@@ -1,5 +1,17 @@
 namespace graphql
 
+test "extensions reject even an empty description" {
+    assert (try Schema.parse(r#"type Query{x:Int} "" extend type Query{y:Int}"#)).is_err()
+}
+
+test "implementations may add defaulted non-null arguments and resolve with concrete defaults" {
+    let schema = Schema.parse(r#"interface I {echo:String} type B implements I {echo(text:String! = "ok"):String} type Query {user:I}"#)?
+    provide { ConcreteDefaults } {
+        assert execute(schema, Request {query:"{user{echo}}"}).body == r#"{"data":{"user":{"echo":"ok"}}}"#
+    }
+    assert (try Schema.parse("interface I {name:String} type User implements I {name(limit:Int!):String} type Query {user:I}")).is_err()
+}
+
 test "OneOf recursive choices require a finite value and may escape via lists or scalars" {
     for s in ["input A @oneOf {a:A}", "input A @oneOf {b:B c:C} input B {a:A!} input C {a:A!}"] {
         assert (try Schema.parse("type Query{x(a:A):Int} $s")).is_err()

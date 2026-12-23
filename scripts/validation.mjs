@@ -1,7 +1,7 @@
 // Compare complete documents, not isolated rule results. No upstream source is vendored.
 import { readFileSync, readdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { buildSchema, validate, parse, assertValidSchema, graphqlSync, buildClientSchema, getIntrospectionQuery, lexicographicSortSchema, printSchema } from 'graphql'
+import { buildSchema, validate, parse, print, assertValidSchema, graphqlSync, buildClientSchema, getIntrospectionQuery, lexicographicSortSchema, printSchema } from 'graphql'
 import assert from 'node:assert/strict'
 
 const [binary, upstream, spec] = process.argv.slice(2)
@@ -100,6 +100,9 @@ for (const [arg, types] of [
     operations.push({schema:argumentSchema,execute:`query Q($v:${type}){value(${arg}:$v) other}`,variables:{v},root:{value:'ok',other:'ok'}})
   }
 }
+for (const [type,expression] of [['Int','list:[$v]'],['Int=1','list:[$v]'],['Int','f:{required:$v}'],['String','f:{tags:[$v]}'],['String!','f:{tags:[$v]}']]) {
+  for (const v of [undefined,null,1,'x']) operations.push({schema:argumentSchema,execute:`query Q($v:${type}){value(${expression}) other}`,variables:{v},root:{other:'ok'}})
+}
 const outputs = [null, true, false, 0, -1, 1, 2.5, 2147483647, 2147483648, '2', '0.0', ' -5 ', 'true', '', ' ', 'RED', [], {}, [1], [1, null], [null, 2], [['3']]]
 for (const scalar of ['Int','Float','String','Boolean','ID','Color']) {
   for (const type of [scalar, `${scalar}!`, `[${scalar}]`, `[${scalar}!]!`, `[[${scalar}!]]`]) {
@@ -127,8 +130,17 @@ function normalize(r) {
 }
 for (const [i,row] of operations.entries()) {
   if (!compiled.has(row.schema)) compiled.set(row.schema,buildSchema(row.schema))
-  const expected = graphqlSync({schema:compiled.get(row.schema), source:row.execute, rootValue:row.root, variableValues:JSON.parse(JSON.stringify(row.variables ?? {}))})
-  try { assert.deepStrictEqual(normalize(actual[i]), normalize(JSON.parse(JSON.stringify(expected)))) }
+  const rootValue = row.variables ? {...row.root,value:args=>JSON.stringify(args)} : row.root
+  const expected = graphqlSync({schema:compiled.get(row.schema), source:row.execute, rootValue, variableValues:JSON.parse(JSON.stringify(row.variables ?? {}))})
+  try {
+    const reference = JSON.parse(JSON.stringify(expected))
+    // Argument maps are unordered. Preserve field order in the response itself.
+    if (row.variables && typeof reference.data?.value === 'string') {
+      assert.deepStrictEqual(JSON.parse(actual[i].data.value), JSON.parse(reference.data.value))
+      reference.data.value = actual[i].data.value
+    }
+    assert.deepStrictEqual(normalize(actual[i]), normalize(reference))
+  }
   catch {
     if (mismatches < 12) console.error(row.variables ? [row.execute,row.variables] : [row.schema,row.root], normalize(actual[i]), normalize(expected))
     mismatches++
@@ -151,4 +163,45 @@ for (const [i,sdl] of checks.entries()) {
   }
 }
 console.log(`${checks.length} introspection round trips; ${mismatches} total unexpected mismatches`)
+// Inspect the wire values directly: buildClientSchema supplies its own built-ins.
+const appendix = readFileSync(`${spec}/spec/Appendix D -- Specified Definitions.md`, 'utf8')
+const definitions = parse(appendix.split('```graphql\n')[1].split('```')[0]).definitions
+const meta = run([{schema:'type Query{ f(x:Int,id:ID):Float }',execute:introspection}])[0].data.__schema
+function typeRef(t) {
+  if (t.kind === 'LIST') return `[${typeRef(t.ofType)}]`
+  if (t.kind === 'NON_NULL') return `${typeRef(t.ofType)}!`
+  return t.name
+}
+function names(list) { return list.map(n=>n.name.value).sort() }
+function checkArgs(actual, expected = []) {
+  assert.deepEqual(actual.map(a=>a.name).sort(),names(expected))
+  for (const a of expected) {
+    const arg = actual.find(x=>x.name===a.name.value)
+    assert.equal(typeRef(arg.type),print(a.type))
+    assert.equal(arg.defaultValue,a.defaultValue ? print(a.defaultValue) : null)
+  }
+}
+for (const def of definitions) {
+  const name = def.name.value
+  if (def.kind === 'DirectiveDefinition') {
+    const d = meta.directives.find(d=>d.name===name)
+    assert.equal(d.isRepeatable,def.repeatable)
+    assert.deepEqual([...d.locations].sort(),def.locations.map(l=>l.value).sort())
+    checkArgs(d.args,def.arguments)
+    continue
+  }
+  const t = meta.types.find(t=>t.name===name)
+  assert.equal(t.kind,def.kind.replace('TypeDefinition','').toUpperCase())
+  if (def.values) assert.deepEqual(t.enumValues.map(v=>v.name).sort(),names(def.values))
+  if (def.fields) {
+    assert.deepEqual(t.fields.map(f=>f.name).sort(),names(def.fields))
+    for (const field of def.fields) {
+      const f = t.fields.find(f=>f.name===field.name.value)
+      assert.equal(typeRef(f.type),print(field.type))
+      checkArgs(f.args,field.arguments)
+    }
+  }
+}
+assert.equal(definitions.length,18)
+console.log(`${definitions.length} Appendix D definitions matched native introspection`)
 if (mismatches) process.exitCode = 1
