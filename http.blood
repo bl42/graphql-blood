@@ -65,13 +65,13 @@ pub service HttpHandler {
     fn run(req: http.Request, operation: Request) -> Response
 }
 
-pub layer Standalone(schema: Schema): HttpHandler needs { Resolver } {
+pub layer HttpHandler.Standalone(schema: Schema): HttpHandler needs { Resolver } {
     fn run(req: http.Request, operation: Request) -> Response {
         execute(schema, operation)
     }
 }
 
-pub layer GraphQLApp: http.App needs { HttpHandler } {
+pub layer HttpHandler.App: http.App needs { HttpHandler } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/graphql", 0)?
         b.add(.Post, "/graphql", 1)?
@@ -103,5 +103,5 @@ pub layer GraphQLApp: http.App needs { HttpHandler } {
 pub fn serve(schema: Schema, port: u16)
     needs { Resolver, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { std.sys.IoError, http.RouteConflict } {
-    provide { Standalone(schema), GraphQLApp } { http.serve(port)? }
+    provide { HttpHandler.Standalone(schema), HttpHandler.App } { http.serve(port)? }
 }

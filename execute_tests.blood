@@ -25,12 +25,12 @@ priv layer Example: Resolver needs { Context } {
 }
 
 priv fn run_request(req: Request) -> Response {
-    provide { EmptyContext, Example } { execute(fixture(), req) }
+    provide { Context.Empty, Example } { execute(fixture(), req) }
 }
 
 test "named operation, default argument, alias, directive and context" {
     let ctx = std.json.Value.parse(r#"{"viewer":{"name":"Ben"}}"#)?
-    let response = provide { FixedContext(ctx), Example } { execute(fixture(), Request {
+    let response = provide { Context.Fixed(ctx), Example } { execute(fixture(), Request {
         query: r#"query A { secret } query B($x: String! = "ok") { out: echo(text: $x) viewer { __typename name } secret @skip(if: true) }"#,
         operation_name: "B",
     }) }
@@ -40,11 +40,11 @@ test "named operation, default argument, alias, directive and context" {
 
 test "context distinguishes a missing value from an explicit null" {
     let values = std.json.Value.parse(r#"{"viewer":null}"#)?
-    provide { FixedContext(values) } {
+    provide { Context.Fixed(values) } {
         assert Context.get("viewer") is .Some(.Null)
         assert Context.get("unknown").is_none()
     }
-    provide { EmptyContext } {
+    provide { Context.Empty } {
         assert Context.get("viewer").is_none()
     }
 }
@@ -61,7 +61,7 @@ test "list variables, literals and singleton coercion" {
     let schema = Schema { fields: [
         Definition { name: "echo", type_name: "[String!]!", arguments: [Parameter { name: "text", type_name: "[String!]!" }] },
     ] }
-    provide { EmptyContext, Example } {
+    provide { Context.Empty, Example } {
         for query in [r#"{echo(text:["a","b"])}"#, r#"query($xs:[String!]! = ["a","b"]){echo(text:$xs)}"#] {
             assert execute(schema, Request { query: query.clone() }).body == r#"{"data":{"echo":["a","b"]}}"#
         }
@@ -99,7 +99,7 @@ test "bound selection count even for shallow queries" {
 
 test "root non-null failure bubbles to data" {
     let schema = Schema { fields: [Definition { name: "secret", type_name: "String!" }] }
-    provide { EmptyContext, Example } {
+    provide { Context.Empty, Example } {
         let result = execute(schema, Request { query: "{secret}" })
         assert result.status == 200
         assert result.body.contains(r#""data":null"#)

@@ -6,7 +6,7 @@ priv layer HttpTestResolver: Resolver {
 
 test "HTTP endpoint only allows GET and POST on /graphql" {
     provide { HttpTestResolver } {
-        provide { Standalone(Schema { fields: [] }), GraphQLApp } {
+        provide { HttpHandler.Standalone(Schema { fields: [] }), HttpHandler.App } {
             assert http.call_req(http.TestReq.get("/other")).status == 404
             let rejected = http.call_req(http.TestReq.delete("/graphql"))
             assert rejected.status == 405
@@ -28,13 +28,13 @@ priv layer FromHeader(req: http.Request): Context {
 
 priv layer Names(schema: Schema): HttpHandler {
     fn run(req: http.Request, operation: Request) -> Response {
-        provide { FromHeader(req), Properties } { execute(schema, operation) }
+        provide { FromHeader(req), Resolver.Properties } { execute(schema, operation) }
     }
 }
 
 test "request context comes from the server even if a client supplies context" {
     let schema = Schema { fields: [Definition { name: "name", type_name: "String!" }] }
-    provide { Names(schema), GraphQLApp } {
+    provide { Names(schema), HttpHandler.App } {
         let req = http.TestReq.post("/graphql").header("x-name", "Alice").body_json(r#"{"query":"{name}","context":{"name":"Bob"}}"#)
         let response = http.call_req(req)
         assert response.status == 200

@@ -1,0 +1,30 @@
+namespace graphql.internal
+
+/// Runtime helpers referenced by code generated in downstream packages.
+pub fn empty() -> graphql.Schema { graphql.Schema { fields: [] } }
+
+pub fn field(mut schema: graphql.Schema, parent: str, name: str, output: str) {
+    schema.fields.push(graphql.Definition { parent: parent.clone(), name: name.clone(), type_name: output.clone() })
+}
+
+pub fn argument(mut schema: graphql.Schema, name: str, input: str) {
+    let i = schema.fields.len() - 1
+    schema.fields[i].arguments.push(graphql.Parameter { name: name.clone(), type_name: input.clone() })
+}
+
+pub fn decode<T: std.Json>(call: graphql.Call, name: str) -> T fails { graphql.FieldError } {
+    let value = call.args.get(name) ?? .Null
+    std.json.decode<T>(value.encode()) catch {
+        std.json.Bad { .. } => fail graphql.FieldError { message: "Invalid argument $name", code: "BAD_USER_INPUT" },
+    }
+}
+
+pub fn encode<T: std.Json>(value: T) -> std.json.Value fails { graphql.FieldError } {
+    std.json.Value.parse(std.json.encode(value)) catch {
+        std.json.Bad { .. } => fail graphql.FieldError { message: "Invalid resolver output" },
+    }
+}
+
+pub fn key(call: graphql.Call) -> str { "${call.parent}.${call.name}" }
+
+pub fn property(call: graphql.Call) -> std.json.Value { call.source.get(call.name) ?? .Null }

@@ -24,11 +24,11 @@ pub service Context {
     fn get(key: str) -> Option<std.json.Value>
 }
 
-pub layer EmptyContext: Context {
+pub layer Context.Empty: Context {
     fn get(key: str) -> Option<std.json.Value> { .None }
 }
 
-pub layer FixedContext(values: std.json.Value): Context {
+pub layer Context.Fixed(values: std.json.Value): Context {
     fn get(key: str) -> Option<std.json.Value> {
         let .Some(value) = values.get_view(key) else { return .None }
         .Some(value.to_owned())
@@ -46,7 +46,7 @@ pub service Resolver {
 }
 
 /// Read fields from JSON objects, starting with the request context.
-pub layer Properties: Resolver needs { Context } {
+pub layer Resolver.Properties: Resolver needs { Context } {
     fn resolve(call: Call) -> std.json.Value {
         if call.source.is_null() { return Context.get(call.name) ?? .Null }
         call.source.get(call.name) ?? .Null

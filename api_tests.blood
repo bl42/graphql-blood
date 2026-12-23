@@ -1,0 +1,61 @@
+namespace graphql
+
+@derive(std.Json)
+priv struct Book {
+    pub title: str
+    pub pages: i32
+    priv secret: str = "private"
+}
+
+@derive(Api)
+priv service Books {
+    fn book(title: str) -> Option<Book>
+    fn titles(limit: Option<i32>) -> Vec<str>
+    fn scores(values: Vec<Option<f64>>) -> Vec<Option<f64>>
+    @mutation
+    fn publish(title: str) -> bool fails { FieldError }
+}
+
+priv layer Books.Test: Books needs { Context } {
+    fn book(title: str) -> Option<Book> {
+        if title == "" { return .None }
+        .Some(Book { title: title.clone(), pages: 42 })
+    }
+    fn titles(limit: Option<i32>) -> Vec<str> {
+        if limit == .Some(0) { return [] }
+        ["A", "B"]
+    }
+    fn scores(values: Vec<Option<f64>>) -> Vec<Option<f64>> { values.clone() }
+    fn publish(title: str) -> bool fails { FieldError } {
+        if Context.get("editor").is_none() { fail FieldError { message: "Forbidden", code: "FORBIDDEN" } }
+        !title.is_empty()
+    }
+}
+
+test "typed fields expose only the selected object properties" {
+    provide { Context.Empty, Books.Test, Books.Resolver } {
+        let response = execute(Books.schema(), Request { query: r#"{ book(title:"A") { pages } none:book(title:"") { title } titles empty:titles(limit:0) }"# })
+        assert response.body == r#"{"data":{"book":{"pages":42},"none":null,"titles":["A","B"],"empty":[]}}"#
+        assert execute(Books.schema(), Request { query: "{ book { title } }" }).status == 400
+        assert execute(Books.schema(), Request { query: r#"{ book(title:"A") { secret } }"# }).status == 400
+    }
+}
+
+test "typed list inputs preserve nullable elements" {
+    provide { Context.Empty, Books.Test, Books.Resolver } {
+        let response = execute(Books.schema(), Request { query: "{ scores(values:[1.5, null]) }" })
+        assert response.body == r#"{"data":{"scores":[1.5,null]}}"#
+    }
+}
+
+test "typed mutation requires the mutation root and preserves field failures" {
+    provide { Context.Empty, Books.Test, Books.Resolver } {
+        assert execute(Books.schema(), Request { query: r#"{publish(title:"a")}"# }).status == 400
+        let response = execute(Books.schema(), Request { query: r#"mutation {publish(title:"a")}"# })
+        assert response.body.contains("FORBIDDEN")
+    }
+    let ctx = std.json.Value.parse(r#"{"editor":true}"#)?
+    provide { Context.Fixed(ctx), Books.Test, Books.Resolver } {
+        assert execute(Books.schema(), Request { query: r#"mutation {publish(title:"a")}"# }).body == r#"{"data":{"publish":true}}"#
+    }
+}
