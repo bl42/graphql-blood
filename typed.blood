@@ -303,7 +303,18 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool {
                 let parent = base_type(t.field.output)
                 let .Some(done) = std.mem.replace(mut f.current, .None) else { return false }
                 let children = std.mem.take(mut f.children)
-                schedule(mut f, parent, move done.field.children, move children)
+                if done.field.branches.is_empty() {
+                    schedule(mut f, parent, move done.field.children, move children)
+                } else {
+                    for branch in move done.field.branches {
+                        let group: Vec<u64> = []
+                        for i in children {
+                            let kind = f.slots[i].source.get("__typename") ?? .Null
+                            if kind.as_str() == .Some(branch.name.clone()) { group.push(i) }
+                        }
+                        schedule(mut f, branch.name, move branch.fields, move group)
+                    }
+                }
             }
         }
         let task = f.stack.pop() catch { NotFound { .. } => return false }

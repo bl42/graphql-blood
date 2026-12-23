@@ -1,5 +1,146 @@
 namespace graphql
 
+test "abstract fragments validate branches outside the current concrete runtime" {
+    let schema = Schema.parse("interface Node {id:ID!} type A implements Node {id:ID!} type B implements Node {id:ID!} type Query {a:A}")?
+    provide { Context.Empty, Resolver.Properties } {
+        assert execute(schema, Request {query:"{a{... on Node{... on B{unknown}}}}"}).status == 400
+        assert execute(schema, Request {query:"{a{... on Node{...F}}} fragment F on B{id}"}).status == 200
+    }
+}
+
+test "covariant object returns complete abstract selections without a runtime tag" {
+    let schema = Schema.parse("interface Node {id:ID! next:Node} type Item implements Node {id:ID! next:Item!} type Query {root:Node}")?
+    let source = std.json.Value.parse(r#"{"root":{"__typename":"Item","next":{"id":7}}}"#)?
+    provide { Context.Fixed(source), Resolver.Properties } {
+        assert execute(schema, Request {query:"{root{next{__typename id}}}"}).body == r#"{"data":{"root":{"next":{"__typename":"Item","id":"7"}}}}"#
+    }
+}
+
+test "schema extensions and deprecated directives round trip through introspection" {
+    let schema = Schema.parse(r#""Library" schema {query:Read} extend schema {mutation:Write}
+        directive @old @deprecated(reason:"Retired") on FIELD
+        type Read {a:Int} type Write {b:Boolean}"#)?
+    let copy = Schema.parse(schema.sdl())?
+    provide { Context.Empty, Resolver.Properties } {
+        let r = execute(copy, Request {query:"{__schema{description mutationType{name} directives{name}}}"})
+        assert r.body.contains(r#""description":"Library","mutationType":{"name":"Write"}"#)
+        assert !r.body.contains(r#""name":"old""#)
+        let all = execute(copy, Request {query:"{__schema{directives(includeDeprecated:true){name isDeprecated deprecationReason}}}"})
+        assert all.body.contains(r#"{"name":"old","isDeprecated":true,"deprecationReason":"Retired"}"#)
+    }
+}
+
+test "interface fields complete using concrete nullability and concrete argument defaults" {
+    let schema = Schema.parse("interface A {name: String} type B implements A {name: String!} type Query {node:A}")?
+    let context = std.json.Value.parse(r#"{"node":{"__typename":"B","name":null}}"#)?
+    provide { Context.Fixed(context), Resolver.Properties } {
+        let result = execute(schema, Request { query: "{node{name}}" })
+        assert result.body.contains(r#""data":{"node":null}"#)
+        assert result.body.contains(r#""path":["node","name"]"#)
+    }
+    let other = Schema.parse(r#"interface A {echo(text:String="A"):String} type B implements A {echo(text:String="B"):String} type Query {node:A}"#)?
+    provide { ConcreteDefaults } {
+        assert execute(other, Request { query: "{node{echo}}" }).body == r#"{"data":{"node":{"echo":"B"}}}"#
+    }
+}
+
+priv layer ConcreteDefaults: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        if call.name == "echo" { return call.args.get("text") ?? .Null }
+        let obj = std.json.object()
+        obj.push("__typename", .Str("B"))
+        obj.finish()
+    }
+}
+
+test "exclusive fragments must preserve nested response shapes and list wrappers" {
+    let schema = Schema.parse("type Query {item:U} union U = A | B type A {x:X} type B {y:Y many:[Y]} type X {id:ID} type Y {id:Int}")?
+    provide { Context.Empty, Resolver.Properties } {
+        for q in ["{item{... on A{key:x{id}} ... on B{key:y{id}}}}",
+            "{item{... on A{key:x{__typename}} ... on B{key:many{__typename}}}}"] {
+            assert execute(schema, Request { query: q.clone() }).status == 400
+        }
+    }
+}
+
+test "nested input defaults resolve forward references and reject default cycles" {
+    let schema = Schema.parse("type Query { find(options:Options = {}):Int } input Options { page: Page! = {} } input Page { size:Int! = 5 }")?
+    assert schema.sdl().contains("options: Options = {page: {size: 5}}")
+    for s in ["input A {a:A = {}}", "input A { b:B = {} } input B { a:A = {} }"] {
+        assert (try Schema.parse("type Query{q:Int} $s")).is_err()
+    }
+}
+
+test "executable directive definitions validate operation fragment and variable locations" {
+    let schema = Schema.parse("directive @audit(enabled:Boolean!) on QUERY | FRAGMENT_DEFINITION directive @sensitive on VARIABLE_DEFINITION type Query{ echo(text:String!): String! }")?
+    provide { Context.Empty, Example } {
+        let r = execute(schema, Request { query: r#"query Q($s:String!="ok" @sensitive, $b:Boolean!=true) @audit(enabled:$b){...F}
+            fragment F on Query @audit(enabled:true){echo(text:$s)}"# })
+        assert r.body == r#"{"data":{"echo":"ok"}}"#
+        for q in ["query Q @sensitive {__typename}", "query Q @audit {__typename}", "query Q @skip(if:true){__typename}"] {
+            assert execute(schema, Request { query: q.clone() }).status == 400
+        }
+    }
+}
+
+test "SDL extensions merge enum, union, input, scalar and inherited interface definitions" {
+    let s = Schema.parse(r#"
+        interface Node { id: ID! }
+        interface Named implements Node { id: ID! }
+        extend interface Named { label: String }
+        type User implements Named & Node { id: ID! label: String }
+        type Book { title: String }
+        union Result = User
+        extend union Result = Book
+        enum Sort { ASC }
+        extend enum Sort { DESC }
+        input Filter { term: String }
+        extend input Filter { sort: Sort = DESC }
+        scalar Date
+        extend scalar Date @specifiedBy(url:"https://example.org/date")
+        type Query { results(filter: Filter): [Result!]! }
+    "#)?
+    let text = s.sdl()
+    assert text.contains("interface Named implements Node")
+    assert text.contains("sort: Sort = DESC") && text.contains("union Result = User | Book")
+    let _ = Schema.parse(text)?
+}
+
+test "interface implementations preserve arguments and may narrow return types" {
+    for field in ["name: String!", "name(id:Int):String!", "name(id:ID,required:Int!):String!"] {
+        assert (try Schema.parse("interface A {name(id:ID):String} type B implements A {$field} type Query{x:A}")).is_err()
+    }
+    let _ = Schema.parse("interface Node{id:ID! next:Node} type Item implements Node{id:ID! next:Item!} type Query {x:Node}")?
+}
+
+test "SDL field annotations are validated, preserved and visible to the resolver" {
+    let schema = Schema.parse(r#"directive @tag(name:String!) repeatable on FIELD_DEFINITION
+        "Root fields" type Query {labels: String! @tag(name:"one") @tag(name:"two")}"#)?
+    let copy = Schema.parse(schema.sdl())?
+    provide { Annotated } {
+        let r = execute(copy, Request { query: r#"{labels __type(name:"Query"){description}}"# })
+        assert r.body == r#"{"data":{"labels":"one,two","__type":{"description":"Root fields"}}}"#
+    }
+    for doc in ["type Query{x:Int @unknown}", "directive @d on FIELD type Query{x:Int @d}",
+        "directive @d on FIELD_DEFINITION type Query{x:Int @d @d}"] {
+        assert (try Schema.parse(doc)).is_err()
+    }
+}
+
+test "SDL preserves deprecated arguments, enum values and input fields for introspection" {
+    let schema = Schema.parse(r#"enum Role { ADMIN USER @deprecated }
+        input Options { current: String legacy: String @deprecated(reason:"Use current") }
+        type Query { hello(old:String @deprecated, now: String): Role }"#)?
+    let copy = Schema.parse(schema.sdl())?
+    provide { Context.Empty, Resolver.Properties } {
+        let r = execute(copy, Request { query: r#"{role:__type(name:"Role"){enumValues{name} all:enumValues(includeDeprecated:true){name isDeprecated}} opts:__type(name:"Options"){inputFields{name}} q:__type(name:"Query"){fields{args{name}}}}"# })
+        assert r.body.contains(r#""enumValues":[{"name":"ADMIN"}]"#)
+        assert r.body.contains(r#"{"name":"USER","isDeprecated":true}"#)
+        assert r.body.contains(r#""inputFields":[{"name":"current"}]"#)
+        assert r.body.contains(r#""args":[{"name":"now"}]"#)
+    }
+}
+
 test "explicit SDL roots and object extensions survive printing and execution" {
     let schema = Schema.parse("schema { query: Read mutation: Write } type Read { first: String } extend type Read { second: Int } type Write { save:Boolean }")?
     let copy = Schema.parse(schema.sdl())?

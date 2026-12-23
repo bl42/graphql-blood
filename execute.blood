@@ -73,6 +73,7 @@ priv struct Selection {
     name: str
     key: str
     output: str
+    declared: str
     args: std.json.Value
     children: Vec<Selection>
     included: bool
@@ -269,7 +270,8 @@ priv fn included(schema: Schema, directives: Vec<Directive>, location: str, vars
             if !found { fail Rejection { message: "Unknown directive @${directive.name}." } }
             continue
         }
-        if seen.contains(directive.name) || directive.arguments.len() != 1 || directive.arguments[0].name != "if" {
+        let allowed = location == "FIELD" || location == "FRAGMENT_SPREAD" || location == "INLINE_FRAGMENT"
+        if !allowed || seen.contains(directive.name) || directive.arguments.len() != 1 || directive.arguments[0].name != "if" {
             fail Rejection { message: "Invalid directive ${directive.name}." }
         }
         seen.push(directive.name.clone())
@@ -311,6 +313,7 @@ priv fn same_input(a: Input, b: Input) -> bool {
 }
 
 priv struct Validation {
+    subscription: bool = false
     location: Option<Location> = .None
     used: Vec<u64> = []
     path: Vec<u64> = []
@@ -319,6 +322,15 @@ priv struct Validation {
     visits: u64 = 0
     skipped: bool = false
     variables: Vec<str> = []
+}
+
+priv fn validate_annotations(schema: Schema, directives: Vec<Directive>, location: str, vars: Vec<Variable>, values: std.json.Value, mut state: Validation) fails { Rejection } {
+    if directives.is_empty() { return }
+    for d in directives {
+        for arg in d.arguments { mark_variables(arg.value, values, mut state.remaining, mut state.variables)? }
+    }
+    let applied: Vec<AppliedDirective> = []
+    let _ = included(schema, directives, location, vars, values, mut applied)?
 }
 
 /// Charge each variable reference before materializing nested lists and objects.
@@ -347,7 +359,7 @@ priv fn fragment_index(fragments: Vec<Fragment>, name: str) -> u64 fails { Rejec
 
 /// A group includes excluded fields until conflict validation is complete.
 /// Its first included occurrence determines its position in the response.
-priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
+priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, declared: str, move args: std.json.Value, keep: bool) -> u64 fails { Rejection } {
     for i in 0..plan.len() {
         if plan[i].key != field.alias { continue }
         if plan[i].name != field.name || !same_arguments(plan[i].inputs, field.arguments) {
@@ -361,8 +373,8 @@ priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, mov
         }
         return i
     }
-    plan.push(Selection { location: field.location, name: field.name.clone(), key: field.alias.clone(), output: def.type_name.clone(),
-        args, children: [], scalar: field.children.is_empty(), inputs: field.arguments.clone(), included: keep })
+    plan.push(Selection { location: field.location, directives: def.directives.clone(), name: field.name.clone(), key: field.alias.clone(), output: def.type_name.clone(),
+        declared: declared.clone(), args, children: [], scalar: field.children.is_empty(), inputs: field.arguments.clone(), included: keep })
     plan.len() - 1
 }
 
@@ -375,6 +387,11 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
     for field in fields {
         state.visits += 1
         state.location = .Some(field.location)
+        if state.subscription {
+            for d in field.directives {
+                if d.name == "include" || d.name == "skip" { fail Rejection { message: "Conditional subscription roots are not allowed." } }
+            }
+        }
         if !vars.is_empty() {
             let available = state.remaining
             for arg in field.arguments { mark_variables(arg.value, values, mut available, mut state.variables)? }
@@ -402,23 +419,22 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
                 .Inline(condition) => {
                     let scope = if condition.is_empty() { parent } else { condition }
                     if !overlaps(schema, parent, scope) { fail Rejection { message: "Cannot spread $scope on $parent." } }
-                    if !implements_type(schema, runtime, scope) { continue }
-                    collect(schema, scope, runtime, field.children, fragments, vars, values, keep, depth + 1, mut state, mut visited, mut plan)?
+                    collect_spread(schema, scope, runtime, field.children, fragments, vars, values, keep, depth + 1, mut state, mut visited, mut plan)?
                 },
                 .Named(name) => {
                     let index = fragment_index(fragments, name)?
                     let fragment = fragments[index]
                     if !overlaps(schema, parent, fragment.condition) { fail Rejection { message: "Cannot spread $name on $parent." } }
-                    if !implements_type(schema, runtime, fragment.condition) { continue }
                     if state.path.contains(index) { fail Rejection { message: "Cycle through fragment $name." } }
                     // A skipped spread must still be validated, and must not
                     // prevent a later included occurrence from contributing.
                     let visit = if keep { index } else { index + fragments.len() }
                     if visited.contains(index) || visited.contains(visit) { continue }
                     visited.push(visit)
+                    validate_annotations(schema, fragment.directives, "FRAGMENT_DEFINITION", vars, values, mut state)?
                     if !state.used.contains(index) { state.used.push(index) }
                     state.path.push(index)
-                    collect(schema, fragment.condition, runtime, fragment.fields, fragments, vars, values, keep, depth + 1, mut state, mut visited, mut plan)?
+                    collect_spread(schema, fragment.condition, runtime, fragment.fields, fragments, vars, values, keep, depth + 1, mut state, mut visited, mut plan)?
                     let _ = state.path.pop() ?? 0
                 },
             }
@@ -439,14 +455,21 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
             fail Rejection { message: "Invalid selection set for ${field.name}." }
         }
         let args = coerce_fields(schema, field.arguments, def.arguments, vars, values)?
+        let declared = def.type_name.clone()
+        if parent != runtime && field.name != "__typename" && lookup(schema, runtime, field.name) is .Some(actual) {
+            def = actual.clone()
+            args = coerce_fields(schema, field.arguments, def.arguments, vars, values)?
+        }
         if !def.arguments.is_empty() {
             let size = args.encode().len()
             if size > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
             state.remaining -= size
         }
-        let index = merge_field(mut plan, field, def, move args, keep)?
+        let index = merge_field(mut plan, field, def, declared, move args, keep)?
         if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
         if !field.children.is_empty() {
+            let subscription_root = state.subscription
+            state.subscription = false
             if abstract_type(schema, child) && named_type(schema, child) is .Some(t) && !t.values.is_empty() {
                 if plan[index].branches.is_empty() {
                     for member in t.values { plan[index].branches.push(Branch { name: member.clone() }) }
@@ -461,13 +484,29 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
                 }
                 check_shapes(branches)?
                 plan[index].branches = branches
+                state.subscription = subscription_root
                 continue
             }
             let nested = std.mem.take(mut plan[index].visited)
             collect(schema, child, child, field.children, fragments, vars, values, keep, depth + 1,
                 mut state, mut nested, mut plan[index].children)?
             plan[index].visited = nested
+            state.subscription = subscription_root
         }
+    }
+}
+
+/// A spread can be valid for the declared scope yet unreachable for this
+/// concrete object. Check its contents without adding fields to the response.
+priv fn collect_spread(schema: Schema, scope: str, runtime: str, fields: Vec<Field>, fragments: Vec<Fragment>,
+    vars: Vec<Variable>, values: std.json.Value, enabled: bool, depth: u64,
+    mut state: Validation, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
+    if implements_type(schema, runtime, scope) {
+        collect(schema, scope, runtime, fields, fragments, vars, values, enabled, depth, mut state, mut visited, mut plan)?
+    } else {
+        let discarded: Vec<Selection> = []
+        let local: Vec<u64> = []
+        collect(schema, scope, scope, fields, fragments, vars, values, false, depth, mut state, mut local, mut discarded)?
     }
 }
 
@@ -479,16 +518,36 @@ priv fn overlaps(schema: Schema, a: str, b: str) -> bool {
     false
 }
 
+priv fn matching_wrappers(left: str, right: str) -> bool {
+    if left.ends_with("!") != right.ends_with("!") { return false }
+    if !left.starts_with("[") { return !right.starts_with("[") }
+    if !right.starts_with("[") { return false }
+    let a = nullable(left)
+    let b = nullable(right)
+    matching_wrappers(a[1..a.len()-1], b[1..b.len()-1])
+}
+
+priv fn compare_shapes(left: Vec<Selection>, right: Vec<Selection>) fails { Rejection } {
+    for a in left {
+        for b in right {
+            if a.key != b.key { continue }
+            if !matching_wrappers(a.declared, b.declared) || ((a.scalar || b.scalar) && a.declared != b.declared) {
+                fail Rejection { message: "Incompatible return types for ${a.key}." }
+            }
+            compare_shapes(a.children, b.children)?
+            for x in a.branches {
+                compare_shapes(x.fields, b.children)?
+                for y in b.branches { compare_shapes(x.fields, y.fields)? }
+            }
+            for y in b.branches { compare_shapes(a.children, y.fields)? }
+        }
+    }
+}
+
 priv fn check_shapes(branches: Vec<Branch>) fails { Rejection } {
     for i in 0..branches.len() {
         for j in 0..i {
-            for a in branches[i].fields {
-                for b in branches[j].fields {
-                    if a.key == b.key && (a.scalar || b.scalar) && a.output != b.output {
-                        fail Rejection { message: "Incompatible return types for ${a.key}." }
-                    }
-                }
-            }
+            compare_shapes(branches[i].fields, branches[j].fields)?
         }
     }
 }
@@ -533,10 +592,13 @@ priv fn complete(schema: Schema, output: str, value: std.json.Value, selection: 
         return "[${std.text.join(items, ",")}]"
     }
     if !output.starts_with("[") {
-        if abstract_type(schema, base_type(output)) {
-            let actual = (value.get("__typename") ?? .Null).as_str() ?? ""
+        if !selection.branches.is_empty() || abstract_type(schema, base_type(output)) {
+            let concrete = base_type(output)
+            let actual = if abstract_type(schema, concrete) { (value.get("__typename") ?? .Null).as_str() ?? "" } else { concrete.clone() }
             for branch in selection.branches {
-                if branch.name == actual { return resolve_object(schema, actual, value, branch.fields, mut path, mut errors) }
+                if branch.name == actual && implements_type(schema, actual, concrete) {
+                    return resolve_object(schema, actual, value, branch.fields, mut path, mut errors)
+                }
             }
             errors.push(problem("Invalid runtime type for $output.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
             return "null"
@@ -612,6 +674,14 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false)
         let visited: Vec<u64> = []
         state.fields = 0
         state.variables.clear()
+        state.subscription = current.kind == "Subscription"
+        for variable in current.variables {
+            validate_annotations(schema, variable.directives, "VARIABLE_DEFINITION", [], .Null, mut state)?
+        }
+        if !current.directives.is_empty() {
+            let kind = if current.kind == "Query" { "QUERY" } else if state.subscription { "SUBSCRIPTION" } else { "MUTATION" }
+            validate_annotations(schema, current.directives, kind, current.variables, values, mut state)?
+        }
         collect(schema, root, root, current.fields, doc.fragments, current.variables, values, true, 1, mut state, mut visited, mut fields) catch {
             Rejection { message, code, status, .. } => fail Rejection { message, code, status, location: state.location },
         }

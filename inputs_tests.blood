@@ -1,5 +1,49 @@
 namespace graphql
 
+@derive(Output)
+priv struct Novel { pub title: str }
+@derive(Output)
+priv struct Person { pub name: str }
+@derive(Output)
+priv enum Hit { Novel(Novel), Person(Person) }
+@derive(Api)
+priv service Catalog {
+    @query
+    fn results() -> Vec<Hit>
+}
+priv layer Catalog.Test: Catalog {
+    fn results() -> Vec<Hit> { [.Novel(Novel { title: "Ink" }), .Person(Person { name: "Ada" })] }
+}
+
+test "typed unions project payloads and select concrete fragments" {
+    provide { Catalog.Test } {
+        let r = Catalog.execute(Request { query: "{results{__typename ... on Novel {label:title} ... on Person {label:name}}}" })
+        assert r.body == r#"{"data":{"results":[{"__typename":"Novel","label":"Ink"},{"__typename":"Person","label":"Ada"}]}}"#
+        assert Catalog.schema()?.sdl().contains("union Hit = Novel | Person")
+    }
+}
+
+@derive(Copy, Output)
+priv struct Shelf { pub number: i32 }
+@derive(Api)
+priv service Shelves {
+    @query
+    fn shelf() -> Shelf
+    @field
+    fn contents(parent: Shelf) -> Vec<Hit>
+}
+priv layer Shelves.Test: Shelves {
+    fn shelf() -> Shelf { Shelf { number: 1 } }
+    fn contents(parent: Shelf) -> Vec<Hit> { [.Person(Person { name: "Ada" }), .Novel(Novel { title: "Ink" })] }
+}
+
+test "computed list fields dispatch typed union selections per item in source order" {
+    provide { Shelves.Test } {
+        let res = Shelves.execute(Request { query: "{shelf{contents{... on Novel{title} ... on Person{name}}}}" })
+        assert res.body == r#"{"data":{"shelf":{"contents":[{"name":"Ada"},{"title":"Ink"}]}}}"#
+    }
+}
+
 @derive(Api)
 priv service Identity {
     @query

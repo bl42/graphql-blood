@@ -128,6 +128,15 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.Der
             }
         }
     }
+    for d in objects {
+        if std.meta.def_info(s, d).shape is .Enum { variants, .. } {
+            for v in variants {
+                if !v.fields.is_empty() && typed.contains(union_member(s, v)?) {
+                    fail std.meta.Refused { field: v.name.clone(), reason: "Union members must be projected objects without computed descendants" }
+                }
+            }
+        }
+    }
     generate_fields(s, bindings, objects, typed)?
 }
 

@@ -94,9 +94,29 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 ```
 
-`str`, `bool`, `i32` and `f64` map to `String!`, `Boolean!`, `Int!` and `Float!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Arguments use these types. Results may also include `@derive(graphql.Output)` structs. Use dedicated output structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood field names and empty values independently of `std.Json` policies.
+`str`, `bool`, `i32`, `f64` and `graphql.ID` map to `String!`, `Boolean!`, `Int!`, `Float!` and `ID!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Results may include `@derive(graphql.Output)` structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood output field names and empty values independently of `std.Json` policies.
 
 Mark roots with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](api_tests.blood).
+
+### Input objects, enums and unions
+
+Use a dedicated `@derive(std.Json)` struct for an input object. Keep public field and enum names identical to their JSON names. A unit enum can serve as both an argument and a result:
+
+```blood
+@derive(Copy, std.Json, graphql.Output)
+pub enum Visibility { Public, Private }
+
+@derive(std.Json)
+pub struct Options { pub visibility: Visibility, pub id: graphql.ID }
+
+@derive(graphql.Api)
+pub service Library {
+    @graphql.query
+    fn lookup(options: Options) -> Visibility
+}
+```
+
+`{lookup(options:{visibility:Public id:3})}` passes the string `"3"` in `options.id.value`. Enum literals are unquoted; enum values in JSON variables are strings. For a union result, derive `graphql.Output` on an enum whose variants each wrap one distinct output struct. See [native examples](inputs_tests.blood) and the [consumer tests](scripts/consumer-tests.txt).
 
 ### Nested field resolvers
 
@@ -189,6 +209,25 @@ Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Use `graphql
 - `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or `graphql.serve(schema, port)`.
 - Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name`, `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](execute_tests.blood) show nested fields, lists, errors and variables.
 - Return a JSON value or fail with `graphql.FieldError { message: "Access denied", code: "FORBIDDEN" }`. Both strings are public. Keep diagnostics and credentials out of errors.
+
+### SDL and introspection
+
+`Library.schema()?.sdl()` prints the generated schema. Manual servers can load a schema with `graphql.Schema.parse(source)?` and provide a `graphql.Resolver` layer. Both paths support `__schema`, `__type(name: ...)` and `__typename`. Introspection is enabled by default.
+
+```graphql
+interface Node { id: ID! }
+type Book implements Node { id: ID! title: String! }
+type Author implements Node { id: ID! name: String! }
+union Hit = Book | Author
+input SearchBy @oneOf { title: String author: String }
+type Query { search(by: SearchBy!, limit: Int = 10): [Hit!]! }
+```
+
+Return a JSON object with a concrete `__typename` for each interface or union result. Field directives on the schema and the request appear in `call.directives` with coerced arguments. SDL scalars use strings by default. Register pure conversion functions with `schema.scalar("Email", parse_email, serialize_email)?`; each takes `std.json.Value` and returns `Option<std.json.Value>`. Return `.None` to reject a value. See [SDL examples](sdl_tests.blood).
+
+### Subscription streams
+
+Declare a `Subscription` root in SDL. Call `graphql.subscribe(move schema, request)?` once, then call `stream.next()` under request-scoped `graphql.EventSource` and `graphql.Resolver` layers. `EventSource.next(call, index)` returns `.Some(value)` for an event and `.None` to finish. Each event produces a separate response with its own errors. Drop the stream to stop reading. This synchronous API leaves transport and event delivery to the host. The built-in HTTP endpoint handles queries and mutations. See [subscription tests](subscription_tests.blood).
 
 ### Request context
 

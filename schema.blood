@@ -1,6 +1,8 @@
 namespace graphql
 
 pub struct Schema {
+    priv description: str = ""
+    priv codecs: Vec<Codec> = []
     priv query_root: str = "Query"
     priv mutation_root: str = "Mutation"
     priv subscription_root: str = "Subscription"
@@ -19,6 +21,7 @@ priv fn root_type(schema: Schema, kind: str) -> str {
 }
 
 pub struct DirectiveDefinition {
+    pub deprecated: Option<str> = .None
     pub name: str
     pub arguments: Vec<Parameter> = []
     pub locations: Vec<str>
@@ -29,6 +32,7 @@ pub struct DirectiveDefinition {
 pub struct AppliedDirective { pub name: str, pub args: std.json.Value }
 
 pub struct Definition {
+    pub directives: Vec<AppliedDirective> = []
     pub description: str = ""
     pub deprecated: Option<str> = .None
     pub parent: str = "Query",
@@ -38,33 +42,41 @@ pub struct Definition {
 }
 
 pub struct Parameter {
+    pub description: str = ""
+    pub deprecated: Option<str> = .None
     pub name: str,
     pub type_name: str,
     pub default_value: Option<std.json.Value> = .None,
 }
+
+pub struct EnumValue { pub name: str, pub description: str = "", pub deprecated: Option<str> = .None }
 
 pub struct TypeDefinition {
     pub name: str
     pub kind: str
     pub inputs: Vec<Parameter> = []
     pub values: Vec<str> = []
+    pub enum_metadata: Vec<EnumValue> = []
+    pub parents: Vec<str> = []
     pub description: str = ""
     pub specified_by: str = ""
     pub one_of: bool = false
     pub representation: str = "String"
-    pub parse_value: Option<fn(std.json.Value) -> Option<std.json.Value>> = .None
-    pub serialize: Option<fn(std.json.Value) -> Option<std.json.Value>> = .None
+}
+
+priv struct Codec {
+    name: str
+    parse_value: fn(std.json.Value) -> Option<std.json.Value>
+    serialize: fn(std.json.Value) -> Option<std.json.Value>
 }
 
 /// Register pure scalar codecs. None rejects a value without exposing its contents.
 pub fn Schema.scalar(mut schema: Schema, name: str, parse_value: fn(std.json.Value) -> Option<std.json.Value>,
     serialize: fn(std.json.Value) -> Option<std.json.Value>) fails { SchemaError } {
-    for t in mut schema.types {
-        if t.name == name && t.kind == "SCALAR" {
-            t.parse_value = .Some(parse_value)
-            t.serialize = .Some(serialize)
-            return
-        }
+    if named_type(schema, name) is .Some(t) && t.kind == "SCALAR" {
+        schema.codecs.retain { c => c.name != name }
+        schema.codecs.push(Codec { name: name.clone(), parse_value, serialize })
+        return
     }
     fail SchemaError { message: "Unknown scalar $name" }
 }
@@ -97,6 +109,7 @@ priv fn abstract_type(schema: Schema, name: str) -> bool {
 
 priv fn implements_type(schema: Schema, name: str, condition: str) -> bool {
     if condition == name { return true }
+    if named_type(schema, name) is .Some(derived) && derived.parents.contains(condition) { return true }
     if named_type(schema, condition) is .Some(t) && (t.kind == "INTERFACE" || t.kind == "UNION") {
         return t.values.contains(name)
     }
@@ -176,6 +189,18 @@ priv fn check_input_cycles(schema: Schema, name: str, mut path: Vec<str>, mut do
     done.push(name.clone())
 }
 
+priv fn output_subtype(schema: Schema, actual: str, required: str) -> bool {
+    if actual == required { return true }
+    if required.ends_with("!") && !actual.ends_with("!") { return false }
+    let a = nullable(actual)
+    let b = nullable(required)
+    if a.starts_with("[") || b.starts_with("[") {
+        if !a.starts_with("[") || !b.starts_with("[") || !a.ends_with("]") || !b.ends_with("]") { return false }
+        return output_subtype(schema, a[1..a.len()-1], b[1..b.len()-1])
+    }
+    implements_type(schema, a, b)
+}
+
 priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     let objects: Set<str> = Set.new()
     let fields: Set<str> = Set.new()
@@ -226,25 +251,55 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
             }
         } else if t.kind == "UNION" || t.kind == "INTERFACE" {
             if t.kind == "UNION" && t.values.is_empty() { fail CoercionError { message: "Empty union ${t.name}" } }
-            for n in t.values {
-                if !seen.insert(n.clone()) || named_type(schema, n).is_some() || !object_names(schema).contains(n) {
+            for ancestor in t.parents {
+                if ancestor == t.name || type_kind(schema, ancestor) != "INTERFACE" || implements_type(schema, ancestor, t.name) {
+                    fail CoercionError { message: "Invalid parent interface $ancestor" }
+                }
+            }
+            let members = t.values.clone()
+            if t.kind == "INTERFACE" {
+                for candidate in schema.types {
+                    if candidate.parents.contains(t.name) { members.push(candidate.name.clone()) }
+                }
+            }
+            for n in members {
+                if !seen.insert(n.clone()) || (type_kind(schema, n) != "OBJECT" && !interfaces(schema, n).contains(t.name)) || !object_names(schema).contains(n) {
                     fail CoercionError { message: "Invalid member $n of ${t.name}" }
                 }
                 if t.kind == "INTERFACE" {
+                    for ancestor in t.parents {
+                        if !implements_type(schema, n, ancestor) { fail CoercionError { message: "$n must implement $ancestor" } }
+                    }
                     for f in schema.fields {
                         if f.parent != t.name { continue }
                         let .Some(actual) = lookup(schema, n, f.name) else { fail CoercionError { message: "$n must implement ${t.name}.${f.name}" } }
-                        if !compatible(actual.type_name, f.type_name, false) { fail CoercionError { message: "Incompatible $n.${f.name}" } }
+                        if !output_subtype(schema, actual.type_name, f.type_name) { fail CoercionError { message: "Incompatible $n.${f.name}" } }
+                        for required in f.arguments {
+                            let found = false
+                            for arg in actual.arguments {
+                                if arg.name == required.name && arg.type_name == required.type_name { found = true }
+                            }
+                            if !found { fail CoercionError { message: "Missing compatible $n.${f.name}(${required.name})" } }
+                        }
+                        for arg in actual.arguments {
+                            if !arg.type_name.ends_with("!") || arg.default_value.is_some() { continue }
+                            let found = false
+                            for original in f.arguments { if original.name == arg.name { found = true } }
+                            if !found { fail CoercionError { message: "Extra required argument $n.${f.name}(${arg.name})" } }
+                        }
                     }
                 }
             }
+        } else if t.kind == "OBJECT" && object_names(schema).contains(t.name) {
+            continue
         } else if t.kind != "SCALAR" || !is_scalar(t.representation) {
             fail CoercionError { message: "Invalid definition for ${t.name}" }
         }
     }
     for field in schema.fields {
         let key = "${field.parent}.${field.name}"
-        if !schema_name(field.parent) || (names.contains(field.parent) && type_kind(schema, field.parent) != "INTERFACE") || is_scalar(field.parent) || !schema_name(field.name) {
+        let kind = type_kind(schema, field.parent)
+        if !schema_name(field.parent) || (kind != "OBJECT" && kind != "INTERFACE") || !schema_name(field.name) {
             fail CoercionError { message: "Invalid field $key" }
         }
         if !fields.insert(key.clone()) { fail CoercionError { message: "Duplicate field $key" } }
@@ -280,7 +335,9 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
 /// Output conversion is deliberately more permissive than input coercion.
 priv fn serialize_scalar(schema: Schema, output: str, value: std.json.Value) -> Option<std.json.Value> {
     let name = base_type(output)
-    if named_type(schema, name) is .Some(t) && t.serialize is .Some(encode) {
+    for codec in schema.codecs {
+        if codec.name != name { continue }
+        let encode = codec.serialize
         if encode(value) is .Some(result) && !result.is_null() { return .Some(result.clone()) }
         return .None
     }
@@ -333,7 +390,9 @@ priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 =
     if name.starts_with("__") && value.as_str() is .Some(v) && meta_enum(name).contains(v) { return value.clone() }
     if named_type(schema, name) is .Some(def) {
         if def.kind == "SCALAR" {
-            if def.parse_value is .Some(decode) {
+            for codec in schema.codecs {
+                if codec.name != name { continue }
+                let decode = codec.parse_value
                 let .Some(parsed) = decode(value) else { fail CoercionError { message: "Invalid $name" } }
                 if parsed.is_null() { fail CoercionError { message: "Invalid $name" } }
                 return parsed.clone()

@@ -55,10 +55,26 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
                 }
             }
             objects.push(def)
+            if !input && info.shape is .Enum { variants, .. } {
+                for v in variants {
+                    if v.fields.is_empty() { continue }
+                    let _ = union_member(s, v)?
+                    let _ = api_type(s, v.fields[0].ty, false, mut objects, depth + 1)?
+                }
+            }
             "${info.name}!"
         },
         _ => fail std.meta.Refused { field: "", reason: "Use str, bool, i32, f64, Option, Vec or an output struct" },
     }
+}
+
+priv fn union_member(s: std.meta.Schema, v: std.meta.Variant) -> str fails { std.meta.Refused } {
+    let error = std.meta.Refused { field: v.name.clone(), reason: "Union variants require one concrete object" }
+    if v.private || !v.positional || v.fields.len() != 1 { fail error }
+    let .Named { def, args } = std.meta.ty_node(s, v.fields[0].ty) else { fail error }
+    let info = std.meta.def_info(s, def)
+    if !args.is_empty() || !(info.shape is .Struct { .. }) || info.path == "graphql.ID" { fail error }
+    info.name
 }
 
 priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec<std.meta.Def>,
@@ -80,8 +96,14 @@ priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec
         i += 1
         match info.shape {
             .Enum { variants, .. } => {
-                stmts.push(describe(mut b, declare, [info.name.clone(), "ENUM"]))
+                let union = !variants.is_empty() && !variants[0].fields.is_empty()
+                stmts.push(describe(mut b, declare, [info.name.clone(), if union { "UNION" } else { "ENUM" }]))
                 for v in variants {
+                    if union {
+                        let name = union_member(s, v)?
+                        stmts.push(describe(mut b, label, [name]))
+                        continue
+                    }
                     if v.private || !v.fields.is_empty() { fail std.meta.Refused { field: v.name.clone(), reason: "Expected a public unit variant" } }
                     stmts.push(describe(mut b, label, [v.name.clone()]))
                 }

@@ -17,6 +17,7 @@ priv fn meta_fields(parent: str) -> Vec<Definition> {
         let name = parts[0]
         let args: Vec<Parameter> = []
         if name == "__type" { args.push(Parameter { name: "name", type_name: "String!" }) }
+        if name == "directives" { args.push(Parameter { name: "includeDeprecated", type_name: "Boolean!", default_value: .Some(.Bool(false)) }) }
         if name == "args" || name == "fields" || name == "inputFields" || name == "enumValues" {
             args.push(Parameter { name: "includeDeprecated", type_name: "Boolean", default_value: .Some(.Bool(false)) })
         }
@@ -28,7 +29,7 @@ priv fn meta_fields(parent: str) -> Vec<Definition> {
 priv fn meta_enum(name: str) -> Vec<str> {
     if name == "__TypeKind" { return "SCALAR OBJECT INTERFACE UNION ENUM INPUT_OBJECT LIST NON_NULL".split(" ") }
     if name == "__DirectiveLocation" {
-        return "QUERY MUTATION SUBSCRIPTION FIELD FRAGMENT_DEFINITION FRAGMENT_SPREAD INLINE_FRAGMENT VARIABLE_DEFINITION SCHEMA SCALAR OBJECT FIELD_DEFINITION ARGUMENT_DEFINITION INTERFACE UNION ENUM ENUM_VALUE INPUT_OBJECT INPUT_FIELD_DEFINITION".split(" ")
+        return "QUERY MUTATION SUBSCRIPTION FIELD FRAGMENT_DEFINITION FRAGMENT_SPREAD INLINE_FRAGMENT VARIABLE_DEFINITION SCHEMA SCALAR OBJECT FIELD_DEFINITION ARGUMENT_DEFINITION INTERFACE UNION ENUM ENUM_VALUE INPUT_OBJECT INPUT_FIELD_DEFINITION DIRECTIVE_DEFINITION".split(" ")
     }
     []
 }
@@ -91,6 +92,11 @@ priv fn meta_inputs(schema: Schema, params: Vec<Parameter>) -> std.json.Value {
         let obj = std.json.object()
         obj.push("name", .Str(p.name.clone()))
         obj.push("type", .Str(p.type_name.clone()))
+        if !p.description.is_empty() { obj.push("description", .Str(p.description.clone())) }
+        if p.deprecated is .Some(reason) {
+            obj.push("isDeprecated", .Bool(true))
+            obj.push("deprecationReason", .Str(reason.clone()))
+        }
         if p.default_value is .Some(v) { obj.push("defaultValue", .Str(print_value(schema, p.type_name, v))) }
         items.push(obj.finish())
     }
@@ -118,10 +124,15 @@ priv fn meta_output_fields(schema: Schema, name: str, deprecated: bool) -> std.j
     .List { items }
 }
 
-priv fn meta_directives(schema: Schema) -> std.json.Value {
+priv fn meta_directives(schema: Schema, include_old: bool) -> std.json.Value {
     let items = std.buf.new<std.json.Value>()
     for d in schema.directives {
         let obj = std.json.object()
+        if d.deprecated is .Some(reason) {
+            if !include_old { continue }
+            obj.push("isDeprecated", .Bool(true))
+            obj.push("deprecationReason", .Str(reason.clone()))
+        }
         obj.push("name", .Str(d.name.clone()))
         obj.push("locations", labels(d.locations))
         obj.push("args", meta_inputs(schema, d.arguments))
@@ -139,7 +150,7 @@ priv fn meta_directives(schema: Schema) -> std.json.Value {
             locations = ["FIELD", "FRAGMENT_SPREAD", "INLINE_FRAGMENT"]
         } else if name == "deprecated" {
             params.push(Parameter { name: "reason", type_name: "String", default_value: .Some(.Str("No longer supported")) })
-            locations = ["FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INPUT_FIELD_DEFINITION", "ENUM_VALUE"]
+            locations = ["FIELD_DEFINITION", "ARGUMENT_DEFINITION", "INPUT_FIELD_DEFINITION", "ENUM_VALUE", "DIRECTIVE_DEFINITION"]
         } else if name == "specifiedBy" {
             params.push(Parameter { name: "url", type_name: "String!" })
             locations = ["SCALAR"]
@@ -161,12 +172,14 @@ priv fn introspect(schema: Schema, parent: str, source: std.json.Value, field: S
         if type_names(schema).contains(t) { return .Str(t.clone()) }
         return .Null
     }
+    let include_old = (field.args.get("includeDeprecated") ?? .Null).as_bool() ?? false
     if parent == "__Schema" {
+        if name == "description" && !schema.description.is_empty() { return .Str(schema.description.clone()) }
         if name == "types" { return labels(type_names(schema)) }
         if name == "queryType" { return .Str(schema.query_root.clone()) }
         if name == "mutationType" && object_names(schema).contains(schema.mutation_root) { return .Str(schema.mutation_root.clone()) }
         if name == "subscriptionType" && object_names(schema).contains(schema.subscription_root) { return .Str(schema.subscription_root.clone()) }
-        if name == "directives" { return meta_directives(schema) }
+        if name == "directives" { return meta_directives(schema, include_old) }
         return .Null
     }
     if parent == "__Type" {
@@ -180,7 +193,7 @@ priv fn introspect(schema: Schema, parent: str, source: std.json.Value, field: S
         }
         if name == "name" { return .Str(t.clone()) }
         if name == "fields" && (kind == "OBJECT" || kind == "INTERFACE") {
-            return meta_output_fields(schema, t, (field.args.get("includeDeprecated") ?? .Null).as_bool() ?? false)
+            return meta_output_fields(schema, t, include_old)
         }
         if name == "interfaces" && (kind == "OBJECT" || kind == "INTERFACE") { return labels(interfaces(schema, t)) }
         if named_type(schema, t) is .Some(def) {
@@ -189,16 +202,42 @@ priv fn introspect(schema: Schema, parent: str, source: std.json.Value, field: S
             if name == "specifiedByURL" && !def.specified_by.is_empty() { return .Str(def.specified_by.clone()) }
         }
         if name == "enumValues" && kind == "ENUM" {
-            if named_type(schema, t) is .Some(def) { return labels(def.values) }
+            if named_type(schema, t) is .Some(def) {
+                let items = std.buf.new<std.json.Value>()
+                for label in def.values {
+                    let obj = std.json.object()
+                    obj.push("name", .Str(label.clone()))
+                    let visible = true
+                    for meta in def.enum_metadata {
+                        if meta.name != label { continue }
+                        if !meta.description.is_empty() { obj.push("description", .Str(meta.description.clone())) }
+                        if meta.deprecated is .Some(reason) {
+                            visible = include_old
+                            obj.push("isDeprecated", .Bool(true))
+                            obj.push("deprecationReason", .Str(reason.clone()))
+                        }
+                    }
+                    if visible { items.push(obj.finish()) }
+                }
+                return .List { items }
+            }
             return labels(meta_enum(t))
         }
         if kind == "INPUT_OBJECT" && named_type(schema, t) is .Some(def) {
-            if name == "inputFields" { return meta_inputs(schema, def.inputs) }
+            if name == "inputFields" { return meta_inputs(schema, [p.clone() for p in def.inputs if include_old || p.deprecated.is_none()]) }
             if name == "isOneOf" { return .Bool(def.one_of) }
         }
         return .Null
     }
-    if parent == "__EnumValue" && name == "name" { return source.clone() }
+    if parent == "__EnumValue" && name == "name" && source.is_str() { return source.clone() }
+    if name == "args" && !include_old && source.get_view(name) is .Some(args) {
+        let items = std.buf.new<std.json.Value>()
+        for i in 0..args.len() {
+            let arg = args.at(i) ?? .Null
+            if arg.get_view("isDeprecated").is_none() { items.push(arg) }
+        }
+        return .List { items }
+    }
     if name == "isDeprecated" || name == "isRepeatable" { return source.get(name) ?? .Bool(false) }
     source.get(name) ?? .Null
 }

@@ -10,10 +10,11 @@ priv struct Document {
     fragments: Vec<Fragment> = []
 }
 
-priv struct Fragment { name: str, condition: str, fields: Vec<Field> }
+priv struct Fragment { name: str, condition: str, fields: Vec<Field>, directives: Vec<Directive> }
 priv enum Spread { Named(str), Inline(str) }
 
 priv struct Operation {
+    directives: Vec<Directive>
     pub kind: str,
     pub name: str,
     pub fields: Vec<Field>,
@@ -21,6 +22,7 @@ priv struct Operation {
 }
 
 priv struct Variable {
+    directives: Vec<Directive>
     pub name: str,
     pub type_name: str,
     pub fallback: Option<Input>,
@@ -127,6 +129,28 @@ priv fn block_value(raw: str) -> str {
     std.text.join(result, "\n").replace("\\\"\"\"", "\"\"\"")
 }
 
+priv fn braced_escape(mut p: Parser) -> str fails { SyntaxError } {
+    p.at += 3
+    let start = p.at
+    let n: u32 = 0
+    while p.peek() != '}' {
+        let c = p.peek()
+        if p.at - start >= 6 { fail p.error("Unicode escape exceeds six digits") }
+        n *= 16
+        if digit(c) { n += (c - '0').to_u32() }
+        else if c >= 'a' && c <= 'f' { n += (c - 'a').to_u32() + 10 }
+        else if c >= 'A' && c <= 'F' { n += (c - 'A').to_u32() + 10 }
+        else { fail p.error("Invalid Unicode escape") }
+        p.at += 1
+    }
+    if start == p.at || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff) { fail p.error("Invalid Unicode scalar") }
+    p.at += 1
+    let text = ""
+    std.text.push_scalar(mut text, n)
+    let quoted = std.json.encode(text)
+    quoted[1..quoted.len()-1].clone()
+}
+
 pub fn Parser.literal(mut p: Parser) -> std.json.Value fails { SyntaxError } {
     let start = p.at
     if p.peek() == '"' {
@@ -145,12 +169,25 @@ pub fn Parser.literal(mut p: Parser) -> std.json.Value fails { SyntaxError } {
             fail p.error("Unterminated block string")
         }
         p.at += 1
+        let part = start
+        let normalized = ""
         while p.at < p.source.len() && p.peek() != '"' {
+            if p.peek() == '\\' && p.source[p.at..p.source.len()].starts_with("\\u{") {
+                normalized.push(p.source[part..p.at])
+                normalized.push(braced_escape(mut p)?)
+                part = p.at
+                continue
+            }
             if p.peek() == '\\' { p.at += 1 }
             if p.at < p.source.len() { p.at += 1 }
         }
         if p.at == p.source.len() { fail p.error("Unterminated string") }
         p.at += 1
+        if part != start {
+            normalized.push(p.source[part..p.at])
+            p.ignore()
+            return std.json.Value.parse(normalized) catch { std.json.Bad { .. } => fail p.error("Invalid string") }
+        }
     } else {
         if p.peek() != '-' && !digit(p.peek()) { fail p.error("Expected a scalar") }
         while digit(p.peek()) || p.peek() == '-' || p.peek() == '+' ||
@@ -206,34 +243,36 @@ priv fn Parser.variables(mut p: Parser) -> Vec<Variable> fails { SyntaxError } {
     let vars: Vec<Variable> = []
     if !p.take('(') { return vars }
     loop {
+        if p.peek() == '"' { let _ = p.description()? }
         p.expect("$")?
         let name = p.name()?
         p.expect(":")?
         let type_name = p.type_ref(0)?
         let fallback: Option<Input> = if p.take('=') { .Some(p.input(0, true)?) } else { .None }
-        vars.push(Variable { name, type_name, fallback })
+        let directives = p.directives(true)?
+        vars.push(Variable { name, type_name, fallback, directives })
         if p.take(')') { break }
     }
     vars
 }
 
-priv fn Parser.arguments(mut p: Parser) -> Vec<Argument> fails { SyntaxError } {
+pub fn Parser.arguments(mut p: Parser, constant: bool = false) -> Vec<Argument> fails { SyntaxError } {
     let args: Vec<Argument> = []
     if !p.take('(') { return args }
     loop {
         let name = p.name()?
         p.expect(":")?
-        args.push(Argument { name, value: p.input()? })
+        args.push(Argument { name, value: p.input(0, constant)? })
         if p.take(')') { break }
     }
     args
 }
 
-priv fn Parser.directives(mut p: Parser) -> Vec<Directive> fails { SyntaxError } {
+priv fn Parser.directives(mut p: Parser, constant: bool = false) -> Vec<Directive> fails { SyntaxError } {
     let items: Vec<Directive> = []
     while p.take('@') {
         let name = p.name()?
-        items.push(Directive { name, arguments: p.arguments()? })
+        items.push(Directive { name, arguments: p.arguments(constant)? })
     }
     items
 }
@@ -292,15 +331,18 @@ priv fn parse(source: str) -> Document fails { SyntaxError } {
         let kind = "Query"
         let name = ""
         let variables: Vec<Variable> = []
+        let directives: Vec<Directive> = []
         if p.peek() != '{' {
+            if p.peek() == '"' { let _ = p.description()? }
             let keyword = p.name()?
             if keyword == "fragment" {
                 let fragment = p.name()?
                 if fragment == "on" { fail p.error("Invalid fragment name") }
                 if p.name()? != "on" { fail p.error("Expected 'on'") }
                 let condition = p.name()?
+                let annotations = p.directives()?
                 let fields = p.selections(1)?
-                doc.fragments.push(Fragment { name: fragment, condition, fields })
+                doc.fragments.push(Fragment { name: fragment, condition, fields, directives: annotations })
                 if p.at == source.len() { break }
                 continue
             }
@@ -309,9 +351,10 @@ priv fn parse(source: str) -> Document fails { SyntaxError } {
             else if keyword != "query" { fail p.error("Expected query or mutation") }
             if name_start(p.peek()) { name = p.name()? }
             variables = p.variables()?
+            directives = p.directives()?
         }
         let fields = p.selections(1)?
-        doc.operations.push(Operation { kind, name, fields, variables })
+        doc.operations.push(Operation { kind, name, fields, variables, directives })
         if p.at == source.len() { break }
     }
     doc

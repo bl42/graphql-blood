@@ -2,12 +2,12 @@
 
 Baseline: [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) and [Blood v0.0.19](https://github.com/anomalyco/blood/tree/2d107f137191b2c89b36998034017627a48fbf34). This is a clean native implementation. The table describes tested behaviors and known gaps; it is not a conformance certification.
 
-| Area | 0.0.1 | Remaining gaps on the development branch |
+| Area | Development branch (after 0.0.1) | Remaining gaps |
 | --- | --- | --- |
-| Schema | Code-first fields, named objects, Query and Mutation, five built-in scalars, lists, non-null wrappers | SDL, enums, input objects, custom scalars, interfaces, unions, schema directives, federation |
-| Documents | Named or anonymous operations, aliases, comments, variables, defaults, literal lists, `@skip`, `@include`, `__typename` | Block strings, variables inside list literals, full introspection and subscriptions |
-| Validation | Schema references and duplicates, field/argument checks, selected operation, variable types and coercion | Complete specification validation, unused variables, complete variable subtyping, precise source locations |
-| Execution | Synchronous, ordered field resolution, partial data, error paths, non-null propagation, request context | Parallel query execution, cancellation, incremental delivery, full GraphQL result coercion, plugin lifecycle and error formatting hooks |
+| Schema | Code-first objects, typed IDs, input objects, enums, unions, SDL parsing and printing, schema and type extensions, interface inheritance, custom scalar codecs, nested defaults, `@oneOf`, deprecations | Custom annotations at every SDL location, federation |
+| Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
+| Validation | Operation and fragment checks, field merging, unused variables, list and non-null compatibility, object coercion, source locations for syntax, selection and execution errors | Complete specification validation, all error locations, reporting multiple validation failures at once |
+| Execution | Synchronous, ordered field resolution, partial data, error paths, non-null propagation, request context, explicit resolver batching | Parallel query execution, cancellation, incremental delivery, full GraphQL result coercion, plugin lifecycle and error formatting hooks |
 | Transport | JSON POST, preflight-protected GET, operationName and variables, method restrictions, loopback HTTP | Full content negotiation, CORS, alternate preflight headers, batch mode, persisted queries, streaming, landing page and server lifecycle hooks |
 | Operations | In-process execution and injectable Blood services | Cache control, response/document caches, GraphOS reporting, usage metrics, JS plugin compatibility |
 
@@ -15,7 +15,9 @@ Baseline: [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api
 
 ## Design notes
 
-The development branch supports named spreads and inline fragments with or without a type condition. Conditions must match the enclosing concrete object. All operations are checked for field conflicts, fragment references, cycles, and variable declarations. Only the selected operation binds supplied variables. Compatible fields merge recursively in first-included order, including at mutation roots.
+The development branch supports named spreads and inline fragments with or without a type condition. Interfaces and unions select branches using the concrete object's `__typename`. All operations are checked for field conflicts, fragment references, cycles, and variable declarations. Only the selected operation binds supplied variables. Compatible fields merge recursively in first-included order, including at mutation roots. The executor reports the first validation failure.
+
+`@derive(graphql.Api)` discovers `std.Json` input structs and enum arguments. Derive `graphql.Output` on unit enums and on unions of distinct projected object types. Union payloads with computed descendants are currently unsupported. Use SDL and a manual `Resolver` for interfaces, custom scalar codecs, and custom field directives. `graphql.subscribe` is a synchronous pull API for manual schemas with an `EventSource` layer. HTTP streaming, WebSockets and SSE are outside this API.
 
 The 512 parsed selections include spreads. Collection also limits each operation to 512 expanded field visits, the document to 4,096 selection visits, and traversal to 64 levels including fragment boundaries. Skipped branches are checked. A repeated named spread is collected once per merged parent group; a skipped spread can be revisited when included later.
 
@@ -39,13 +41,15 @@ The parser and schema routines have no host effects. `validate_request` checks t
 
 ## Reproduce the checks
 
+[The reference suite](scripts/reference.mjs) runs against the greetings listener on port 4000. CI installs GraphQL.js 17.1.0 in a temporary directory for this comparison. It checks response order, rejection of invalid documents and variables, and reconstruction of the schema from two introspection queries. The server itself runs entirely in Blood.
+
 ```sh
 blood pkg fetch
 blood test --engine native --release
 blood test --engine native --guard
 blood test --seeds 64
 blood check
-blood lint api.blood fields.blood typed.blood fields_tests.blood output.blood internal.blood document.blood execute.blood schema.blood http.blood examples/greetings/main.blood
+blood lint api.blood fields.blood typed.blood fields_tests.blood output.blood internal.blood document.blood document_tests.blood execute.blood execute_tests.blood schema.blood http.blood inputs_tests.blood introspection.blood sdl.blood sdl_tests.blood subscription.blood subscription_tests.blood examples/greetings/main.blood
 blood build greetings.main -o .blood/greetings
 bash scripts/consumer.sh
 ```

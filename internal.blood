@@ -30,6 +30,14 @@ pub fn enum_value(mut draft: Draft, name: str) {
 
 pub fn enum_output(name: str) -> std.json.Value { .Str(name.clone()) }
 
+pub fn union_output<T: graphql.Output>(name: str, member: T) -> std.json.Value {
+    let value = T.project(member)
+    let .Object { keys, values } = move value else { return .Null }
+    keys.push("__typename")
+    values.push(.Str(name.clone()))
+    .Object { keys, values }
+}
+
 pub trait Derived {}
 
 pub fn store<T: Derived>() -> Vec<T> { [] }
