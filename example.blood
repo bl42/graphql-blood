@@ -1,0 +1,30 @@
+namespace graphql
+
+priv layer Greetings: Resolver {
+    fn resolve(call: Call) -> std.json.Value {
+        let name = (call.args.get("name") ?? .Null).as_str() ?? "world"
+        .Str("Hello, $name!")
+    }
+}
+
+priv fn greeting_schema() -> Schema {
+    Schema { fields: [
+        Definition { name: "hello", type_name: "String!", arguments: [
+            Parameter { name: "name", type_name: "String" },
+        ] },
+    ] }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Greetings } {
+        let result: Option<()> = try serve(greeting_schema(), 4000)
+        if result.is_none() { return 1 }
+    }
+    0
+}
+
+test "greeting example defaults to world" {
+    provide { Greetings } {
+        assert execute(greeting_schema(), Request { query: "{hello}" }).body == r#"{"data":{"hello":"Hello, world!"}}"#
+    }
+}

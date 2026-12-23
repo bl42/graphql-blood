@@ -1,0 +1,279 @@
+namespace graphql
+
+pub struct Request {
+    pub query: str
+    pub operation_name: str = ""
+    pub variables: std.json.Value = .Null
+    pub context: std.json.Value = .Null
+    pub read_only: bool = false
+}
+
+pub struct Response {
+    pub status: u16
+    pub body: str
+}
+
+pub struct Call {
+    pub parent: str
+    pub name: str
+    pub source: std.json.Value
+    pub args: std.json.Value
+    pub context: std.json.Value
+}
+
+/// Both fields are sent to the caller. Map private failures before returning.
+pub struct FieldError {
+    pub message: str
+    pub code: str = "INTERNAL_SERVER_ERROR"
+}
+
+pub service Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError }
+}
+
+/// Read fields from JSON objects, starting with the request context.
+pub layer Properties: Resolver {
+    fn resolve(call: Call) -> std.json.Value {
+        if call.source.is_null() { return call.context.get(call.name) ?? .Null }
+        call.source.get(call.name) ?? .Null
+    }
+}
+
+priv struct Selection {
+    name: str
+    key: str
+    output: str
+    args: std.json.Value
+    children: Vec<Selection>
+}
+
+priv struct Rejection {
+    message: str
+    code: str = "GRAPHQL_VALIDATION_FAILED"
+    status: u16 = 400
+}
+
+priv fn select_operation(ops: Vec<Operation>, name: str) -> Operation fails { Rejection } {
+    let names: Vec<str> = []
+    let selected: Option<Operation> = .None
+    for op in ops {
+        if names.contains(op.name) || (ops.len() > 1 && op.name.is_empty()) {
+            fail Rejection { message: "Operations must have unique names." }
+        }
+        names.push(op.name.clone())
+        if op.name == name || (name.is_empty() && ops.len() == 1) {
+            selected = .Some(op.clone())
+        }
+    }
+    let .Some(op) = selected else {
+        fail Rejection { message: "Specify a valid operation name.", code: "OPERATION_RESOLUTION_FAILURE" }
+    }
+    op
+}
+
+priv fn bind_variables(op: Operation, supplied: std.json.Value) -> std.json.Value fails { Rejection } {
+    if !supplied.is_null() && !supplied.is_object() {
+        fail Rejection { message: "Variables must be an object.", code: "BAD_USER_INPUT" }
+    }
+    let names: Vec<str> = []
+    let obj = std.json.object()
+    for v in op.variables {
+        if names.contains(v.name) || !is_scalar(base_type(v.type_name)) {
+            fail Rejection { message: "Invalid variable declaration: ${v.name}." }
+        }
+        names.push(v.name.clone())
+        if v.fallback is .Some(default_value) {
+            let _ = coerce(v.type_name, default_value) catch {
+                CoercionError { message } => fail Rejection { message },
+            }
+        }
+        let raw = supplied.get(v.name) ?? (v.fallback ?? .Null)
+        let value = coerce(v.type_name, raw) catch {
+            CoercionError { message } => fail Rejection { message, code: "BAD_USER_INPUT" },
+        }
+        if supplied.get_view(v.name).is_some() || v.fallback.is_some() {
+            obj.push(v.name, value)
+        }
+    }
+    obj.finish()
+}
+
+priv fn input_value(input: Input, expected: str, vars: Vec<Variable>, values: std.json.Value) -> Option<std.json.Value> fails { Rejection } {
+    match input {
+        .Literal(value) => {
+            let result = coerce(expected, value) catch {
+                CoercionError { message } => fail Rejection { message },
+            }
+            .Some(result)
+        },
+        .Variable(name) => {
+            for v in vars {
+                if v.name == name {
+                    let t = v.type_name
+                    if t != expected && t != "$expected!" && !("$t!" == expected && v.fallback.is_some()) {
+                        fail Rejection { message: "Variable $name has type $t; expected $expected." }
+                    }
+                    let .Some(value) = values.get_view(name) else { return .None }
+                    if value.is_null() && expected.ends_with("!") {
+                        fail Rejection { message: "Variable $name cannot be null.", code: "BAD_USER_INPUT" }
+                    }
+                    return .Some(value.to_owned())
+                }
+            }
+            fail Rejection { message: "Undeclared variable $name." }
+        },
+    }
+}
+
+priv fn arguments(field: Field, def: Definition, vars: Vec<Variable>, values: std.json.Value, mut remaining: u64) -> std.json.Value fails { Rejection } {
+    let obj = std.json.object()
+    let seen: Vec<str> = []
+    for arg in field.arguments {
+        if seen.contains(arg.name) { fail Rejection { message: "Duplicate argument ${arg.name}." } }
+        let known = false
+        for param in def.arguments {
+            if param.name == arg.name {
+                known = true
+                if input_value(arg.value, param.type_name, vars, values)? is .Some(value) {
+                    let size = value.encode().len()
+                    if size > remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
+                    remaining -= size
+                    obj.push(arg.name, value)
+                }
+            }
+        }
+        if !known { fail Rejection { message: "Unknown argument ${arg.name}." } }
+        seen.push(arg.name.clone())
+    }
+    for param in def.arguments {
+        if param.type_name.ends_with("!") && !seen.contains(param.name) {
+            fail Rejection { message: "Missing required argument ${param.name}." }
+        }
+    }
+    obj.finish()
+}
+
+/// Validate the entire selected operation before allowing any resolver effects.
+priv fn prepare(schema: Schema, parent: str, fields: Vec<Field>, vars: Vec<Variable>, values: std.json.Value, mut remaining: u64) -> Vec<Selection> fails { Rejection } {
+    let plan: Vec<Selection> = []
+    let keys: Vec<str> = []
+    for field in fields {
+        if keys.contains(field.alias) { fail Rejection { message: "Duplicate response key ${field.alias}." } }
+        keys.push(field.alias.clone())
+        let def = if field.name == "__typename" {
+            Definition { name: "__typename", type_name: "String!" }
+        } else {
+            let .Some(d) = lookup(schema, parent, field.name) else {
+                fail Rejection { message: "Cannot query field ${field.name} on type $parent." }
+            }
+            d
+        }
+        let child = base_type(def.type_name)
+        if is_scalar(child) != field.children.is_empty() {
+            fail Rejection { message: "Invalid selection set for ${field.name}." }
+        }
+        let args = arguments(field, def, vars, values, mut remaining)?
+        let children = prepare(schema, child, field.children, vars, values, mut remaining)?
+        let include = true
+        let seen: Vec<str> = []
+        for directive in field.directives {
+            if seen.contains(directive.name) || (directive.name != "skip" && directive.name != "include") {
+                fail Rejection { message: "Invalid directive ${directive.name}." }
+            }
+            seen.push(directive.name.clone())
+            let condition = input_value(directive.condition, "Boolean!", vars, values)? ?? .Null
+            if condition.as_bool() == .Some(directive.name == "skip") { include = false }
+        }
+        if include {
+            plan.push(Selection { name: field.name.clone(), key: field.alias.clone(), output: def.type_name.clone(), args, children })
+        }
+    }
+    plan
+}
+
+priv fn problem(message: str, code: str, path: Vec<str>) -> str {
+    let location = if path.is_empty() { "" } else { ",\"path\":[${std.text.join(path, ",")}]" }
+    "{\"message\":${std.json.encode(message)}$location,\"extensions\":{\"code\":${std.json.encode(code)}}}"
+}
+
+priv fn complete(output: str, value: std.json.Value, children: Vec<Selection>, context: std.json.Value, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+    if value.is_null() {
+        if output.ends_with("!") {
+            errors.push(problem("Cannot return null for a non-nullable field.", "INTERNAL_SERVER_ERROR", path))
+        }
+        return "null"
+    }
+    if output.starts_with("[") && value.is_array() {
+        let end = output.len() - (if output.ends_with("!") { 2 } else { 1 })
+        let item = output[1..end].clone()
+        let items: Vec<str> = []
+        for i in 0..value.len() {
+            path.push("$i")
+            let result = complete(item, value.at(i) ?? .Null, children, context, mut path, mut errors)
+            let _ = path.pop() ?? ""
+            if result == "null" && item.ends_with("!") { return "null" }
+            items.push(result)
+        }
+        return "[${std.text.join(items, ",")}]"
+    }
+    if !output.starts_with("[") {
+        if !children.is_empty() || !is_scalar(base_type(output)) {
+            return resolve_object(base_type(output), value, children, context, mut path, mut errors)
+        }
+        if (try coerce(output, value)) is .Ok(scalar) { return scalar.encode() }
+    }
+    errors.push(problem("Invalid result for $output.", "INTERNAL_SERVER_ERROR", path))
+    "null"
+}
+
+priv fn resolve_object(parent: str, source: std.json.Value, plan: Vec<Selection>, context: std.json.Value, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+    let entries: Vec<str> = []
+    for field in plan {
+        let key = std.json.encode(field.key)
+        path.push(key.clone())
+        let result = if field.name == "__typename" {
+            std.json.encode(parent)
+        } else {
+            let call = Call { parent: parent.clone(), name: field.name.clone(), source: source.clone(), args: field.args.clone(), context: context.clone() }
+            match (try Resolver.resolve(call)) {
+                .Ok(value) => complete(field.output, value, field.children, context, mut path, mut errors),
+                .Err(e) => {
+                    errors.push(problem(e.message, e.code, path))
+                    "null"
+                },
+            }
+        }
+        let _ = path.pop() ?? ""
+        if result == "null" && field.output.ends_with("!") { return "null" }
+        entries.push("$key:$result")
+    }
+    "{${std.text.join(entries, ",")}}"
+}
+
+priv fn dispatch(schema: Schema, request: Request) -> Response needs { Resolver } fails { Rejection } {
+    validate_schema(schema) catch {
+        CoercionError { message } => fail Rejection { message, code: "INTERNAL_SERVER_ERROR", status: 500 },
+    }
+    if request.query.len() > 65536 { fail Rejection { message: "Operation too large.", status: 413 } }
+    let operations = parse(request.query) catch {
+        SyntaxError { message } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED" },
+    }
+    let op = select_operation(operations, request.operation_name)?
+    if request.read_only && op.kind != "Query" {
+        fail Rejection { message: "GET only supports queries.", code: "BAD_REQUEST", status: 405 }
+    }
+    let values = bind_variables(op, request.variables)?
+    let remaining: u64 = 1048576
+    let plan = prepare(schema, op.kind, op.fields, op.variables, values, mut remaining)?
+    let errors: Vec<str> = []
+    let path: Vec<str> = []
+    let data = resolve_object(op.kind, .Null, plan, request.context, mut path, mut errors)
+    let extra = if errors.is_empty() { "" } else { ",\"errors\":[${std.text.join(errors, ",")}]" }
+    Response { status: 200, body: "{\"data\":$data$extra}" }
+}
+
+pub fn execute(schema: Schema, request: Request) -> Response needs { Resolver } {
+    dispatch(schema, request) catch {
+        Rejection { message, code, status } => Response { status, body: "{\"errors\":[${problem(message, code, [])}]}" },
+    }
+}

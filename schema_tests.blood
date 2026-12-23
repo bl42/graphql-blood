@@ -1,0 +1,68 @@
+namespace graphql
+
+test "field lookup respects the parent and defaults to Query" {
+    let schema = Schema { fields: [
+        Definition { name: "node", type_name: "[Node!]!", arguments: [Parameter { name: "ids", type_name: "[ID!]!" }] },
+        Definition { parent: "Node", name: "node", type_name: "Node" },
+    ] }
+    validate_schema(schema)?
+    assert lookup(schema, "Query", "node").map { move f => f.arguments[0].name.clone() } == .Some("ids")
+    assert lookup(schema, "Node", "node").map { move f => f.type_name } == .Some("Node")
+    assert lookup(schema, "Mutation", "node").is_none()
+    assert base_type("[[Node!]!]!") == "Node"
+    assert !is_scalar("Node")
+}
+
+test "schema rejects missing roots, conflicting fields, invalid names and unknown types" {
+    let field = Definition { name: "a", type_name: "Int" }
+    assert (try validate_schema(Schema { fields: [] })).is_err()
+    assert (try validate_schema(Schema { fields: [field.clone(), field.clone()] })).is_err()
+    for name in ["", "0a", "a-b", "__internal", "é"] {
+        assert (try validate_schema(Schema { fields: [Definition { name: name.clone(), type_name: "Int" }] })).is_err()
+    }
+    for type_name in ["", "Unknown", "Int!!", "[]", "[Int", "Int]", "Int![]", "[Int!!]"] {
+        assert (try validate_schema(Schema { fields: [Definition { name: "x", type_name: type_name.clone() }] })).is_err()
+    }
+    for parent in ["String", "bad-name", "__Type"] {
+        assert (try validate_schema(Schema { fields: [field.clone(), Definition { parent: parent.clone(), name: "b", type_name: "ID" }] })).is_err()
+    }
+}
+
+test "arguments require distinct valid names and scalar input types" {
+    let arg = Parameter { name: "id", type_name: "ID!" }
+    let cases: Vec<Vec<Parameter>> = [[arg.clone(), arg], [Parameter { name: "__id", type_name: "ID" }], [Parameter { name: "x", type_name: "[Query!]" }]]
+    for arguments in cases {
+        let schema = Schema { fields: [Definition { name: "a", type_name: "String", arguments: arguments.clone() }] }
+        assert (try validate_schema(schema)).is_err()
+    }
+}
+
+test "scalar inputs enforce JSON kinds, finite floats and signed 32-bit Int" {
+    for n in ["-2147483648", "2147483647"] {
+        assert coerce("Int!", std.json.Value.parse(n)?)?.encode() == n
+    }
+    for n in ["-2147483649", "2147483648", "1.5", "true", "\"1\""] {
+        assert (try coerce("Int", std.json.Value.parse(n)?)).is_err()
+    }
+    assert coerce("Float", std.json.Value.from_i64(1))?.as_f64() == .Some(1.0)
+    assert coerce("Float", std.json.Value.parse("1.5")?)?.encode() == "1.5"
+    assert (try coerce("Float", std.json.Value.parse("1e400")?)).is_err()
+    assert coerce("String", .Str("ok"))? == .Str("ok")
+    assert coerce("Boolean", .Bool(false))? == .Bool(false)
+    assert coerce("ID", .Str("001"))? == .Str("001")
+    assert (try coerce("ID", std.json.Value.parse("1.5")?)).is_err()
+    for t in ["String", "Boolean", "Float", "ID", "Node"] {
+        assert (try coerce(t, std.json.Value.parse("{}")?)).is_err()
+    }
+}
+
+test "lists coerce each ID, promote singletons and enforce nullability per level" {
+    assert coerce("[ID!]!", std.json.Value.parse("[42,\"b\"]")?)?.encode() == "[\"42\",\"b\"]"
+    assert coerce("[[ID!]!]", std.json.Value.from_i64(2))?.encode() == "[[\"2\"]]"
+    assert coerce("[Int!]", .Null)?.is_null()
+    assert coerce("[Int]!", std.json.Value.parse("[null]")?)?.encode() == "[null]"
+    assert (try coerce("[Int!]!", std.json.Value.parse("[null]")?)).is_err()
+    for t in ["[Int!]!", "String!", "Node", "[Node]", "Int!!"] {
+        assert (try coerce(t, .Null)).is_err()
+    }
+}

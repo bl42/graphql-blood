@@ -1,0 +1,135 @@
+namespace graphql
+
+pub struct Schema {
+    pub fields: Vec<Definition>,
+}
+
+pub struct Definition {
+    pub parent: str = "Query",
+    pub name: str,
+    pub type_name: str,
+    pub arguments: Vec<Parameter> = [],
+}
+
+pub struct Parameter {
+    pub name: str,
+    pub type_name: str,
+}
+
+pub struct CoercionError {
+    pub message: str,
+}
+
+pub fn lookup(schema: Schema, parent: str, name: str) -> Option<Definition> {
+    for field in schema.fields {
+        if field.parent == parent && field.name == name { return .Some(field.clone()) }
+    }
+    .None
+}
+
+pub fn is_scalar(type_name: str) -> bool {
+    type_name == "String" || type_name == "Int" || type_name == "Float" ||
+        type_name == "Boolean" || type_name == "ID"
+}
+
+priv fn schema_name(name: str) -> bool {
+    if name.is_empty() || name.starts_with("__") { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b == '_' || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') { continue }
+        if i == 0 || b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+/// Unwrap a type reference, returning an empty name for malformed wrappers.
+pub fn base_type(type_name: str) -> str {
+    let start: u64 = 0
+    let end = type_name.len()
+    while start < end {
+        if type_name.byte(end - 1) == '!' { end -= 1 }
+        if start == end { return "" }
+        if type_name.byte(start) != '[' {
+            let name = type_name[start..end].clone()
+            if schema_name(name) { return name }
+            return ""
+        }
+        if type_name.byte(end - 1) != ']' { return "" }
+        start += 1
+        end -= 1
+    }
+    ""
+}
+
+pub fn validate_schema(schema: Schema) -> () fails { CoercionError } {
+    let objects: Set<str> = Set.new()
+    let fields: Set<str> = Set.new()
+    for field in schema.fields {
+        let key = "${field.parent}.${field.name}"
+        if !schema_name(field.parent) || is_scalar(field.parent) || !schema_name(field.name) {
+            fail CoercionError { message: "Invalid field $key" }
+        }
+        if !fields.insert(key.clone()) { fail CoercionError { message: "Duplicate field $key" } }
+        let _ = objects.insert(field.parent.clone())
+        let args: Set<str> = Set.new()
+        for arg in field.arguments {
+            if !schema_name(arg.name) || !args.insert(arg.name.clone()) {
+                fail CoercionError { message: "Invalid or duplicate argument ${arg.name} on $key" }
+            }
+            if !is_scalar(base_type(arg.type_name)) {
+                fail CoercionError { message: "Invalid input type ${arg.type_name} for $key(${arg.name})" }
+            }
+        }
+    }
+    if !objects.contains("Query") { fail CoercionError { message: "Query must define a field" } }
+    for field in schema.fields {
+        let name = base_type(field.type_name)
+        if !is_scalar(name) && !objects.contains(name) {
+            fail CoercionError { message: "Invalid output type ${field.type_name} for ${field.parent}.${field.name}" }
+        }
+    }
+}
+
+pub fn coerce(type_name: str, value: std.json.Value) -> std.json.Value fails { CoercionError } {
+    if !is_scalar(base_type(type_name)) {
+        fail CoercionError { message: "Invalid input type $type_name" }
+    }
+    coerce_input(type_name, value)?
+}
+
+priv fn coerce_input(t: str, value: std.json.Value) -> std.json.Value fails { CoercionError } {
+    let end = t.len()
+    if t.ends_with("!") {
+        if value.is_null() { fail CoercionError { message: "Expected $t, received null" } }
+        end -= 1
+    }
+    if value.is_null() { return .Null }
+    if t.starts_with("[") {
+        let inner = t[1..end - 1].clone()
+        let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
+        if value is .List(input) {
+            for i in 0..input.len() {
+                items.push(coerce_input(inner, input[i])?)
+            }
+        } else {
+            items.push(coerce_input(inner, value)?)
+        }
+        return .List { items }
+    }
+    let name = t[0..end].clone()
+    if (name == "String" || name == "ID") && value.is_str() { return value.clone() }
+    if name == "Boolean" && value.is_bool() { return value.clone() }
+    if name == "Float" && value.as_f64().is_some() { return value.clone() }
+    if name == "Int" {
+        if value.as_i64() is .Some(n) {
+            if n >= -2147483648 && n <= 2147483647 { return value.clone() }
+        }
+    }
+    if name == "ID" && value.is_number() {
+        let digits = value.encode()
+        if digits != "null" && !digits.contains(".") && !digits.contains("e") && !digits.contains("E") {
+            return .Str(digits)
+        }
+    }
+    fail CoercionError { message: "Expected $t" }
+}

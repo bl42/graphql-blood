@@ -1,0 +1,69 @@
+namespace graphql
+
+priv layer HttpTestResolver: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } { .Null }
+}
+
+test "HTTP endpoint only allows GET and POST on /graphql" {
+    provide { HttpTestResolver, EmptyContext } {
+        provide { GraphQLApp(Schema { fields: [] }) } {
+            assert http.call_req(http.TestReq.get("/other")).status == 404
+            let rejected = http.call_req(http.TestReq.delete("/graphql"))
+            assert rejected.status == 405
+            assert (rejected.header("Allow") ?? "") == "GET, POST"
+            assert http.call_req(http.TestReq.head("/graphql")).status == 405
+            assert http.call_req(http.TestReq.post("/graphql").body_text("{}")).status == 415
+            assert http.call_req(http.TestReq.post("/graphql").body_json("[]")).status == 400
+            assert http.call_req(http.TestReq.get("/graphql?query=x")).status == 400
+        }
+    }
+}
+
+priv layer FromHeader: Context {
+    fn build(req: http.Request) -> std.json.Value {
+        let fields = std.json.object()
+        fields.push("name", .Str(req.header("x-name") ?? "anonymous"))
+        fields.finish()
+    }
+}
+
+test "request context comes from the server even if a client supplies context" {
+    let schema = Schema { fields: [Definition { name: "name", type_name: "String!" }] }
+    provide { Properties, FromHeader, GraphQLApp(schema) } {
+        let req = http.TestReq.post("/graphql").header("x-name", "Alice").body_json(r#"{"query":"{name}","context":{"name":"Bob"}}"#)
+        let response = http.call_req(req)
+        assert response.status == 200
+        assert response.body_text()? == r#"{"data":{"name":"Alice"}}"#
+        let rejected = http.call_req(http.TestReq.get("/graphql?query=mutation%7Bx%7D").header("apollo-require-preflight", "true"))
+        assert rejected.status == 405
+        assert (rejected.header("Allow") ?? "") == "POST"
+    }
+}
+
+test "HTTP POST accepts JSON parameters and leaves context to the server" {
+    let .Ok(req) = try decode_post("Application/JSON; charset=utf-8", r#"{"query":"query Q { x }","operationName":"Q","variables":{"n":1},"context":"spoof"}"#) else { assert false; return }
+    assert req.query == "query Q { x }"
+    assert req.operation_name == "Q"
+    assert req.variables.encode() == r#"{"n":1}"#
+    assert req.context.is_null()
+    assert !req.read_only
+}
+
+test "HTTP POST rejects unsupported media, batches and invalid envelopes" {
+    assert (try decode_post("text/plain", r#"{"query":"{x}"}"#)).is_err()
+    for body in ["{", "{}", r#"[{"query":"{x}"}]"#, r#"{"query":2}"#, r#"{"query":"{x}","variables":[]}"#, r#"{"query":"{x}","operationName":1}"#, r#"{"query":"{x}","extensions":false}"#] {
+        assert (try decode_post("application/json", body)).is_err()
+    }
+}
+
+test "HTTP GET requires preflight and decodes a read-only operation" {
+    let target = "query=query+Q+%7Bx%7D&operationName=Q&variables=%7B%22n%22%3A1%7D"
+    assert (try decode_get(" ", target)).is_err()
+    assert (try decode_get("true", "query=x&query=y")).is_err()
+    assert (try decode_get("true", "query=x&variables=[]")).is_err()
+    let .Ok(req) = try decode_get("true", target) else { assert false; return }
+    assert req.read_only
+    assert req.query == "query Q {x}"
+    assert req.operation_name == "Q"
+    assert req.variables.encode() == r#"{"n":1}"#
+}

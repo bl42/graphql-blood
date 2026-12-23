@@ -1,0 +1,27 @@
+name: Blood
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.19
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz -o blood.tar.gz
+          echo '1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8  blood.tar.gz' | sha256sum -c -
+          mkdir toolchain
+          tar -xzf blood.tar.gz -C toolchain
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - run: blood pkg fetch
+      - run: blood test --engine native --release
+      - run: blood test --engine native --guard
+      - run: blood test --seeds 64
+      - run: blood check
+      - run: blood lint document.blood execute.blood schema.blood http.blood example.blood
+      - run: blood build graphql.main -o "$RUNNER_TEMP/greetings"

@@ -1,0 +1,138 @@
+namespace graphql
+
+priv fn fixture() -> Schema {
+    Schema { fields: [
+        Definition { name: "echo", type_name: "String!", arguments: [Parameter { name: "text", type_name: "String!" }] },
+        Definition { name: "viewer", type_name: "User" },
+        Definition { name: "users", type_name: "[User]" },
+        Definition { parent: "User", name: "name", type_name: "String!" },
+        Definition { name: "secret", type_name: "String" },
+        Definition { parent: "Mutation", name: "save", type_name: "Boolean!" },
+    ] }
+}
+
+priv layer Example: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        match call.name {
+            "echo" => call.args.get("text") ?? .Null,
+            "viewer" => call.context.clone(),
+            "users" => std.json.Value.parse(r#"[{"name":"Alice"},{}]"#) ?? .Null,
+            "secret" => fail FieldError { message: "Access denied", code: "FORBIDDEN" },
+            "save" => .Bool(true),
+            _ => call.source.get(call.name) ?? .Null,
+        }
+    }
+}
+
+priv fn run_request(req: Request) -> Response {
+    provide { Example } { execute(fixture(), req) }
+}
+
+test "named operation, default argument, alias, directive and context" {
+    let response = run_request(Request {
+        query: r#"query A { secret } query B($x: String! = "ok") { out: echo(text: $x) viewer { __typename name } secret @skip(if: true) }"#,
+        operation_name: "B",
+        context: std.json.Value.parse(r#"{"name":"Ben"}"#)?,
+    })
+    assert response.status == 200
+    assert response.body == r#"{"data":{"out":"ok","viewer":{"__typename":"User","name":"Ben"}}}"#
+}
+
+test "syntax and selection errors omit data" {
+    for query in ["{", "{ missing }", "{ echo }", "{ viewer }", "{ viewer { unknown } }", "{ secret @skip(if:true) missing }"] {
+        let response = run_request(Request { query: query.clone() })
+        assert response.status == 400
+        assert !response.body.contains("\"data\"")
+    }
+}
+
+test "list variables, literals and singleton coercion" {
+    let schema = Schema { fields: [
+        Definition { name: "echo", type_name: "[String!]!", arguments: [Parameter { name: "text", type_name: "[String!]!" }] },
+    ] }
+    provide { Example } {
+        for query in [r#"{echo(text:["a","b"])}"#, r#"query($xs:[String!]! = ["a","b"]){echo(text:$xs)}"#] {
+            assert execute(schema, Request { query: query.clone() }).body == r#"{"data":{"echo":["a","b"]}}"#
+        }
+        assert execute(schema, Request { query: r#"{echo(text:"a")}"# }).body == r#"{"data":{"echo":["a"]}}"#
+    }
+}
+
+test "reject bare enum tokens in string arguments" {
+    assert run_request(Request { query: "{ echo(text: hello) }" }).status == 400
+}
+
+test "operation selection must be unambiguous" {
+    let doc = "query A { secret } query B { secret }"
+    for name in ["", "C"] {
+        let response = run_request(Request { query: doc.clone(), operation_name: name.clone() })
+        assert response.body.contains("OPERATION_RESOLUTION_FAILURE")
+    }
+}
+
+test "invalid variable defaults are rejected even when replaced" {
+    let response = run_request(Request {
+        query: r"query($s:String! = false) { echo(text:$s) }",
+        variables: std.json.Value.parse(r#"{"s":"safe"}"#)?,
+    })
+    assert response.status == 400
+    assert response.body.contains("GRAPHQL_VALIDATION_FAILED")
+}
+
+test "bound selection count even for shallow queries" {
+    let doc = "{"
+    for i in 0..513 { doc.push("a$i:secret ") }
+    doc.push("}")
+    assert run_request(Request { query: doc }).status == 400
+}
+
+test "root non-null failure bubbles to data" {
+    let schema = Schema { fields: [Definition { name: "secret", type_name: "String!" }] }
+    provide { Example } {
+        let result = execute(schema, Request { query: "{secret}" })
+        assert result.status == 200
+        assert result.body.contains(r#""data":null"#)
+        assert result.body.contains("FORBIDDEN")
+    }
+}
+
+test "large repeated variables exceed the argument budget" {
+    let text = "12345678"
+    for _ in 0..15 { text.push(text.clone()) }
+    let vars = std.json.object()
+    vars.push("s", .Str(text))
+    let result = run_request(Request {
+        query: r"query($s:String!){ a:echo(text:$s) b:echo(text:$s) c:echo(text:$s) d:echo(text:$s) e:echo(text:$s) }",
+        variables: vars.finish(),
+    })
+    assert result.status == 413
+}
+
+test "read only requests refuse mutations" {
+    let response = run_request(Request { query: "mutation { save }", read_only: true })
+    assert response.status == 405
+    assert run_request(Request { query: "mutation { save }" }).body == r#"{"data":{"save":true}}"#
+}
+
+test "errors retain partial data, aliases and list indices" {
+    let response = run_request(Request { query: "{ x: secret users { name } }" })
+    assert response.status == 200
+    assert response.body.contains(r#""data":{"x":null,"users":[{"name":"Alice"},null]}"#)
+    assert response.body.contains(r#""path":["users",1,"name"]"#)
+    assert response.body.contains(r#""path":["x"]"#)
+    assert response.body.contains("FORBIDDEN")
+}
+
+test "null variable fails before execution" {
+    let response = run_request(Request { query: r"query Q($t:String!) { echo(text:$t) }", variables: std.json.Value.parse(r#"{"t":null}"#)? })
+    assert response.status == 400
+    assert response.body.contains("BAD_USER_INPUT")
+}
+
+test "arbitrary variable contents round trip as data" (seed: u64) {
+    let text = "hello \"$seed\" \n } # 🩸"
+    let variables = std.json.object()
+    variables.push("t", .Str(text.clone()))
+    let response = run_request(Request { query: r"query Q($t:String!) { echo(text:$t) }", variables: variables.finish() })
+    assert std.json.Value.parse(response.body)?.get("data")?.get("echo")?.as_str() == .Some(text)
+}

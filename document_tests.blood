@@ -1,0 +1,56 @@
+namespace graphql
+
+test "parse named operations with defaults, aliases and conditional selections" {
+    let ops = parse(r"query Read($id: ID!, $show: Boolean = true) {
+        me: member(id: $id) @include(if: $show) { id name @skip(if: false) }
+    } mutation Save { save }")?
+    assert ops.len() == 2
+    assert ops[0].kind == "Query" && ops[0].name == "Read"
+    assert ops[1].kind == "Mutation" && ops[1].name == "Save"
+    assert ops[0].variables[0].name == "id"
+    assert ops[0].variables[0].type_name == "ID!"
+    assert ops[0].variables[0].fallback.is_none()
+    assert ops[0].variables[1].fallback is .Some(.Bool(true))
+    let field = ops[0].fields[0]
+    assert field.alias == "me" && field.name == "member"
+    assert field.arguments[0].name == "id"
+    assert field.arguments[0].value is .Variable("id")
+    assert field.directives[0].name == "include"
+    assert field.directives[0].condition is .Variable("show")
+    assert field.children[0].alias == "id"
+    assert field.children[1].directives[0].name == "skip"
+    assert field.children[1].directives[0].condition is .Literal(.Bool(false))
+}
+
+test "anonymous query preserves scalar values and ignores comments outside strings" {
+    let ops = parse("# hi\r{ f(s: \"é#\\\"\", x: -2.5e+3, n: null, i: 42) } # end")?
+    assert ops[0].kind == "Query" && ops[0].name == ""
+    let args = ops[0].fields[0].arguments
+    assert args[0].value is .Literal(.Str("é#\""))
+    assert args[1].value is .Literal(.Number(std.json.Number { text: "-2.5e+3" }))
+    assert args[2].value is .Literal(.Null)
+    assert args[3].value is .Literal(.Number(std.json.Number { text: "42" }))
+}
+
+test "reject malformed or unsupported documents" {
+    for source in ["", "{}", "{ f", "{ f() }", "{ f(x: 01) }", "{ f(a: 1b: 2) }",
+        "{ f(a: \"oops) }", "{ f @include(x:true) }", "{ f @other }",
+        r"query($x:Int=$y){f}", "subscription S {f}", "{ f } é"] {
+        let result = try parse(source)
+        assert result.is_err()
+    }
+}
+
+test "accept 64 selection levels and reject deeper nesting" {
+    let source = ""
+    for _ in 0..64 { source.push("{ f ") }
+    for _ in 0..64 { source.push("}") }
+    assert parse(source)?.len() == 1
+    let result = try parse("{ f $source }")
+    assert result.is_err()
+}
+
+test "syntax errors identify missing punctuation and its byte offset" {
+    let result = try parse("{ f(x 1) }")
+    assert result is .Err(SyntaxError { message: "Expected ':' at byte 6" })
+}

@@ -1,0 +1,216 @@
+namespace graphql
+
+pub struct SyntaxError { pub message: str }
+
+pub struct Operation {
+    pub kind: str,
+    pub name: str,
+    pub fields: Vec<Field>,
+    pub variables: Vec<Variable>,
+}
+
+pub struct Variable {
+    pub name: str,
+    pub type_name: str,
+    pub fallback: Option<std.json.Value>,
+}
+
+pub struct Field {
+    pub name: str,
+    pub alias: str,
+    pub arguments: Vec<Argument>,
+    pub children: Vec<Field>,
+    pub directives: Vec<Directive>,
+}
+
+pub struct Argument { pub name: str, pub value: Input }
+pub struct Directive { pub name: str, pub condition: Input }
+pub enum Input { Literal(std.json.Value), Variable(str) }
+
+priv struct Parser { source: str, at: u64, fields: u64 = 0 }
+
+priv fn Parser.error(p: Parser, message: str) -> SyntaxError {
+    SyntaxError { message: "$message at byte ${p.at}" }
+}
+
+priv fn Parser.peek(p: Parser) -> u8 {
+    if p.at < p.source.len() { p.source.byte(p.at) } else { 0 }
+}
+
+priv fn Parser.ignore(mut p: Parser) {
+    while p.at < p.source.len() {
+        let c = p.peek()
+        if c == '#' {
+            while p.at < p.source.len() && p.peek() != '\n' && p.peek() != '\r' { p.at += 1 }
+        } else if c == ' ' || c == ',' || c == '\t' || c == '\n' || c == '\r' {
+            p.at += 1
+        } else if c == 0xef && p.source.len() - p.at >= 3 &&
+            p.source.byte(p.at + 1) == 0xbb && p.source.byte(p.at + 2) == 0xbf {
+            // GraphQL treats the UTF-8 byte order mark as whitespace.
+            p.at += 3
+        } else { break }
+    }
+}
+
+priv fn Parser.take(mut p: Parser, c: u8) -> bool {
+    if p.peek() != c { return false }
+    p.at += 1
+    p.ignore()
+    true
+}
+
+priv fn Parser.expect(mut p: Parser, token: str) fails { SyntaxError } {
+    if !p.take(token.byte(0)) { fail p.error("Expected '$token'") }
+}
+
+priv fn name_start(c: u8) -> bool {
+    c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn Parser.name(mut p: Parser) -> str fails { SyntaxError } {
+    if !name_start(p.peek()) { fail p.error("Expected a name") }
+    let start = p.at
+    while name_start(p.peek()) || digit(p.peek()) { p.at += 1 }
+    let text = p.source[start..p.at].clone()
+    p.ignore()
+    text
+}
+
+priv fn Parser.literal(mut p: Parser, depth: u64) -> std.json.Value fails { SyntaxError } {
+    if depth > 16 { fail p.error("Input nesting exceeds 16") }
+    if p.take('[') {
+        let items = std.buf.new<std.json.Value>()
+        while !p.take(']') {
+            items.push(p.literal(depth + 1)?)
+        }
+        return .List { items }
+    }
+    if name_start(p.peek()) {
+        let word = p.name()?
+        if word == "true" { return .Bool(true) }
+        if word == "false" { return .Bool(false) }
+        if word == "null" { return .Null }
+        fail p.error("Unsupported enum literal")
+    }
+    let start = p.at
+    if p.peek() == '"' {
+        p.at += 1
+        while p.at < p.source.len() && p.peek() != '"' {
+            if p.peek() == '\\' { p.at += 1 }
+            if p.at < p.source.len() { p.at += 1 }
+        }
+        if p.at == p.source.len() { fail p.error("Unterminated string") }
+        p.at += 1
+    } else {
+        if p.peek() != '-' && !digit(p.peek()) { fail p.error("Expected a scalar") }
+        while digit(p.peek()) || p.peek() == '-' || p.peek() == '+' ||
+            p.peek() == '.' || p.peek() == 'e' || p.peek() == 'E' { p.at += 1 }
+        if name_start(p.peek()) { fail p.error("Invalid number") }
+    }
+    let value = std.json.Value.parse(p.source[start..p.at]) catch {
+        std.json.Bad { .. } => fail p.error("Invalid scalar"),
+    }
+    p.ignore()
+    value
+}
+
+priv fn Parser.input(mut p: Parser) -> Input fails { SyntaxError } {
+    if p.take('$') { return .Variable(p.name()?) }
+    .Literal(p.literal(0)?)
+}
+
+priv fn Parser.type_ref(mut p: Parser, depth: u64) -> str fails { SyntaxError } {
+    if depth > 16 { fail p.error("Type nesting exceeds 16") }
+    let name = if p.take('[') {
+        let item = p.type_ref(depth + 1)?
+        p.expect("]")?
+        "[$item]"
+    } else { p.name()? }
+    if p.take('!') { name.push("!") }
+    name
+}
+
+priv fn Parser.variables(mut p: Parser) -> Vec<Variable> fails { SyntaxError } {
+    let vars: Vec<Variable> = []
+    if !p.take('(') { return vars }
+    loop {
+        p.expect("$")?
+        let name = p.name()?
+        p.expect(":")?
+        let type_name = p.type_ref(0)?
+        let fallback: Option<std.json.Value> = if p.take('=') { .Some(p.literal(0)?) } else { .None }
+        vars.push(Variable { name, type_name, fallback })
+        if p.take(')') { break }
+    }
+    vars
+}
+
+priv fn Parser.arguments(mut p: Parser) -> Vec<Argument> fails { SyntaxError } {
+    let args: Vec<Argument> = []
+    if !p.take('(') { return args }
+    loop {
+        let name = p.name()?
+        p.expect(":")?
+        args.push(Argument { name, value: p.input()? })
+        if p.take(')') { break }
+    }
+    args
+}
+
+priv fn Parser.directives(mut p: Parser) -> Vec<Directive> fails { SyntaxError } {
+    let items: Vec<Directive> = []
+    while p.take('@') {
+        let name = p.name()?
+        if name != "skip" && name != "include" { fail p.error("Unsupported directive @$name") }
+        p.expect("(")?
+        if p.name()? != "if" { fail p.error("Expected if argument") }
+        p.expect(":")?
+        let condition = p.input()?
+        p.expect(")")?
+        items.push(Directive { name, condition })
+    }
+    items
+}
+
+priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { SyntaxError } {
+    if depth > 64 { fail p.error("Selection depth exceeds 64") }
+    p.expect("{")?
+    let fields: Vec<Field> = []
+    loop {
+        p.fields += 1
+        if p.fields > 512 { fail p.error("Document exceeds 512 fields") }
+        let alias = p.name()?
+        let name = if p.take(':') { p.name()? } else { alias.clone() }
+        let arguments = p.arguments()?
+        let directives = p.directives()?
+        let children: Vec<Field> = if p.peek() == '{' { p.selections(depth + 1)? } else { [] }
+        fields.push(Field { name, alias, arguments, children, directives })
+        if p.take('}') { break }
+    }
+    fields
+}
+
+/// Parse executable queries and mutations with scalar inputs and field selections.
+pub fn parse(source: str) -> Vec<Operation> fails { SyntaxError } {
+    let p = Parser { source: source.clone(), at: 0 }
+    p.ignore()
+    let ops: Vec<Operation> = []
+    loop {
+        let kind = "Query"
+        let name = ""
+        let variables: Vec<Variable> = []
+        if p.peek() != '{' {
+            let keyword = p.name()?
+            if keyword == "mutation" { kind = "Mutation" }
+            else if keyword != "query" { fail p.error("Expected query or mutation") }
+            if name_start(p.peek()) { name = p.name()? }
+            variables = p.variables()?
+        }
+        let fields = p.selections(1)?
+        ops.push(Operation { kind, name, fields, variables })
+        if p.at == source.len() { break }
+    }
+    ops
+}
