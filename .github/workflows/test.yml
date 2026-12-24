@@ -24,6 +24,11 @@ jobs:
       - run: blood test --seeds 64
       - run: blood check
       - run: blood lint graphql/*.blood dataloader/*.blood examples/*/main.blood plugins/*/*.blood
+      - name: Verify benchmark round completeness and expected backend reads
+        run: |
+          python3 -B benchmarks/engines.py --report benchmarks/engines.csv
+          python3 -B benchmarks/report.py benchmarks/four.csv
+          python3 -B benchmarks/report.py benchmarks/workers.csv
       - name: Exercise configured server and plugin lifecycle
         run: |
           blood build configured.main --release -o "$RUNNER_TEMP/configured"

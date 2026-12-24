@@ -6,3 +6,5 @@
 *.exp
 *.o
 *.obj
+benchmarks/rust/target/
+benchmarks/__pycache__/

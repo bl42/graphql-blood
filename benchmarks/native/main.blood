@@ -5,13 +5,20 @@ priv struct Post { pub title: str, priv author_id: str }
 @derive(graphql.Output)
 priv struct Author { pub name: str }
 
-priv service Repository {
+priv shareable service Repository {
     fn begin()
     fn posts() -> Vec<Post>
     fn read(keys: u64)
+    fn start_read() -> u64
+    fn finish_read(at: u64)
 }
 
-priv layer Fixture(size: u64, distinct: u64, work_ns: u64, trace: bool): Repository needs { std.sys.Stdio } {
+priv fn wait_until(at: u64) needs { std.sys.Clock } {
+    let now = std.perf.now_ns()
+    if now < at { std.time.sleep(std.time.nanos(at - now)) }
+}
+
+priv layer Fixture(size: u64, distinct: u64, work_ns: u64, trace: bool, io: bool): Repository needs { std.sys.Stdio, std.sys.Clock } {
     fn begin() {
         if trace { std.sys.Stdio.write_out("0\n") ?? return }
     }
@@ -20,14 +27,42 @@ priv layer Fixture(size: u64, distinct: u64, work_ns: u64, trace: bool): Reposit
     }
     fn read(keys: u64) {
         if trace { std.sys.Stdio.write_out("$keys\n") ?? return }
-        if work_ns > 0 {
+        if io { wait_until(std.perf.now_ns() + work_ns) }
+        else if work_ns > 0 {
             let start = std.perf.now_ns()
             while std.perf.now_ns() - start < work_ns {}
         }
     }
+    fn start_read() -> u64 {
+        if trace { std.sys.Stdio.write_out("1\n") ?? return 0 }
+        std.perf.now_ns() + work_ns
+    }
+    fn finish_read(at: u64) { wait_until(at) }
 }
 
 priv fn lookup(id: str) -> Author { Author { name: "Name $id" } }
+
+priv struct Read { priv id: str, priv at: u64 }
+
+@derive(graphql.Api)
+priv service Timed {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> graphql.Async<Author,Read>
+    fn finish_author(state: Read) -> Author fails { graphql.FieldError }
+}
+
+priv layer Timed.Live: Timed needs { Repository } {
+    fn posts() -> Vec<Post> { Repository.begin(); Repository.posts() }
+    fn author(parent: Post) -> graphql.Async<Author,Read> {
+        .Pending(Read {id:parent.author_id.clone(), at:Repository.start_read()})
+    }
+    fn finish_author(state: Read) -> Author fails { graphql.FieldError } {
+        Repository.finish_read(state.at)
+        lookup(state.id)
+    }
+}
 
 @derive(graphql.Api)
 priv service Direct {
@@ -69,6 +104,13 @@ priv layer Loaded.Live: Loaded needs { Repository } {
     }
 }
 
+priv layer Workers(loaded: bool): graphql.Worker needs { Repository } {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        if loaded { return provide { Loaded.Live } { Loaded.execute(operation) } }
+        provide { Timed.Live } { Timed.execute(operation) }
+    }
+}
+
 // Profile in process with the schema installed and the optional cache warm.
 priv fn measure(query: str, rounds: u64) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
     let request = graphql.Request { query: query.clone() }
@@ -89,15 +131,33 @@ priv fn measure(query: str, rounds: u64) -> u8 needs { graphql.Execution, std.sy
     0
 }
 
+priv fn engine(args: Vec<str>) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
+    let request = graphql.Request {query:args[6].clone()}
+    let first = graphql.Execution.run(request)
+    if first.status != 200 { return 8 }
+    for i in 7..args.len() {
+        let count = std.num.parse_u64(args[i]) ?? return 1
+        let start = std.perf.now_ns()
+        for _ in 0..count {
+            let reply = graphql.Execution.run(request)
+            if reply.status != 200 || reply.body != first.body { return 9 }
+        }
+        let elapsed = std.perf.now_ns() - start
+        std.sys.Stdio.write_out("$elapsed\n")?
+    }
+    std.sys.Stdio.write_out("${first.body}\n")?
+    0
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
-    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, http.WorkerLimitExceeded } {
     let args = std.os.args()
     if args.len() == 6 && args[0] == "profile" {
         let count = std.num.parse_u64(args[2]) ?? return 1
         let distinct = std.num.parse_u64(args[3]) ?? return 1
         let rounds = std.num.parse_u64(args[4]) ?? return 1
         if rounds == 0 || (count > 0 && distinct == 0) { return 1 }
-        provide { Fixture(count, distinct, 0, false), graphql.Cancellation.Disabled } {
+        provide { Fixture(count, distinct, 0, false, false), graphql.Cancellation.Disabled } {
             return match args[1] {
                 "direct" => provide { Direct.Live, Direct.Runner, graphql.Execution.Typed } { measure(args[5], rounds)? },
                 "loader" => provide { Loaded.Live, Loaded.Runner, graphql.Execution.Typed } { measure(args[5], rounds)? },
@@ -106,14 +166,30 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
             }
         }
     }
-    if args.len() != 6 { return 1 }
-    let port = std.num.parse_u64(args[0]) ?? return 2
+    if args.len() < 6 { return 1 }
+    let in_process = args[0] == "engine"
+    let port = if in_process { 0u64 } else { std.num.parse_u64(args[0]) ?? return 2 }
     let size = std.num.parse_u64(args[2]) ?? return 3
     let distinct = std.num.parse_u64(args[3]) ?? return 4
     let us = std.num.parse_u64(args[4]) ?? return 5
     if port > 65535 || (size > 0 && distinct == 0) || us > 1000000 { return 6 }
-    provide { Fixture(size, distinct, us * 1000, args[5] == "trace") } {
+    let io = args[5].ends_with("-io")
+    provide { Fixture(size, distinct, us * 1000, args[5].starts_with("trace"), io) } {
+        if in_process && args.len() >= 8 {
+            provide { graphql.Cancellation.Disabled } {
+                if args[1] == "blood-loader" {
+                    return provide { Loaded.Live, Loaded.Runner, graphql.Execution.Typed } { engine(args)? }
+                }
+                if io { return provide { Timed.Live, Timed.Runner, graphql.Execution.Typed } { engine(args)? } }
+                return provide { Direct.Live, Direct.Runner, graphql.Execution.Typed } { engine(args)? }
+            }
+        }
+        if args.len() != 6 { return 1 }
         match args[1] {
+            "workers" | "workers-loader" if io => provide { std.tasks.PoolTasks, Workers(args[1] == "workers-loader") } {
+                graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:32}})?
+            },
+            "blood" if io => provide { Timed.Live } { Timed.serve(port.to_u16())? },
             "blood" => provide { Direct.Live } { Direct.serve(port.to_u16())? },
             "blood-loader" => provide { Loaded.Live } { Loaded.serve(port.to_u16())? },
             "configured" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer } {

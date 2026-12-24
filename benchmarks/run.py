@@ -1,4 +1,4 @@
-"""Compare Apollo and Blood servers or measure optional execution controls on Linux."""
+"""Compare GraphQL HTTP servers or measure optional execution controls on Linux."""
 import argparse
 import csv
 import http.client
@@ -15,6 +15,9 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 MODES = ["apollo", "blood", "apollo-loader", "blood-loader"]
+RUST = ["juniper", "async-graphql"]
+FOUR = MODES + RUST + [name + "-loader" for name in RUST]
+WITH_WORKERS = FOUR + ["workers", "workers-loader"]
 CACHE_MODES = ["configured", "cache", "configured-loader", "cache-loader"]
 DISCONNECT_MODES = ["configured", "disconnect", "configured-loader", "disconnect-loader"]
 BUDGET_MODES = ["configured", "budget"]
@@ -30,6 +33,8 @@ DEFAULT_CASES = [
 CASES = DEFAULT_CASES + [
     ("variable", 0, 0, 0, 16),
     ("envelope", 0, 0, 0, 16),
+    ("io", 100, 10, 5000, 16),
+    ("io-one", 100, 10, 5000, 1),
 ]
 SEED = 20261223
 FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
@@ -47,12 +52,20 @@ def build_native(work):
     sp.run(["blood", "build", "bench.main", "--release", "-o", "server"], cwd=work, check=True)
 
 
-def build(work, modes):
+def build(work, modes, http=True):
     build_native(work)
-    shutil.copyfile(HERE / "client.go", work / "client.go")
-    commands = [
-        ["go", "build", "-o", "client", "client.go"],
-    ]
+    commands = []
+    if http:
+        shutil.copyfile(HERE / "client.go", work / "client.go")
+        commands.append(["go", "build", "-o", "client", "client.go"])
+    if "juniper" in modes:
+        rust = HERE / "rust"
+        sp.run(["cargo", "build", "--release", "--locked"], cwd=rust, check=True)
+        metadata = sp.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
+                                   cwd=rust, text=True)
+        target = Path(json.loads(metadata)["target_directory"])
+        shutil.copyfile(target / "release/graphql-bench", work / "rust")
+        (work / "rust").chmod(0o755)
     if "apollo" in modes:
         for name in ("package.json", "package-lock.json", "apollo.mjs"):
             shutil.copyfile(HERE / name, work / name)
@@ -77,17 +90,24 @@ def messages(size, distinct, name=""):
     return '{"query":"{posts{title author{name}}}"}', expected.encode()
 
 
-def start(work, cpu, mode, size, distinct, cost, trace):
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    exe = ["node", "apollo.mjs"] if mode.startswith("apollo") else ["./server"]
+def command(cpu, mode, size, distinct, cost, trace, port, io):
+    name = mode.removesuffix("-loader")
+    exe = ["node", "apollo.mjs"] if name in ("apollo", "graphql-js") else ["./rust" if name in RUST else "./server"]
+    output = ("trace" if trace else "time") + ("-io" if io else "")
     cmd = ["taskset", "-c", str(cpu), *exe, str(port), mode, str(size), str(distinct),
-           str(cost), "trace" if trace else "time"]
-    env = dict(os.environ, NODE_ENV="production", BLOOD_THREADS="1")
+           str(cost), output]
+    env = dict(os.environ, NODE_ENV="production", BLOOD_THREADS="24" if name == "workers" else "1")
     for name in list(env):
         if name.startswith("APOLLO_") or name in ("NODE_OPTIONS", "BLOOD_RT_NOCACHE", "BLOOD_RT_SCRUB"):
             del env[name]
+    return cmd, env
+
+
+def start(work, cpu, mode, size, distinct, cost, trace, io=False):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    cmd, env = command(cpu, mode, size, distinct, cost, trace, port, io)
     server = sp.Popen(cmd, cwd=work, env=env, stdout=trace or sp.DEVNULL)
     try:
         deadline = time.monotonic() + 15
@@ -112,11 +132,11 @@ def stop(server):
         server.wait()
 
 
-def preflight(work, cpu, mode, size, distinct, cost, body, expected):
+def preflight(work, cpu, mode, size, distinct, cost, body, expected, io=False):
     """Two consecutive operations must each issue their own expected reads."""
     reads = ([distinct] if mode.endswith("-loader") else [1] * size) if size else []
     with tempfile.TemporaryFile() as trace:
-        server, port = start(work, cpu, mode, size, distinct, cost, trace)
+        server, port = start(work, cpu, mode, size, distinct, cost, trace, io)
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             for _ in range(2):
@@ -139,8 +159,9 @@ def measure(work, args, case, writer, out):
     modes = args.modes
     name, size, distinct, cost, clients = case
     body, expected = messages(size, distinct, name)
+    io = name.startswith("io")
     (work / "expected.json").write_bytes(expected)
-    counts = {mode: preflight(work, args.cpu, mode, size, distinct, cost, body, expected)
+    counts = {mode: preflight(work, args.cpu, mode, size, distinct, cost, body, expected, io)
               for mode in modes}
     print(name, "verified calls and keys:", counts, flush=True)
     if args.check:
@@ -148,7 +169,7 @@ def measure(work, args, case, writer, out):
     servers = {}
     try:
         for mode in modes:
-            servers[mode] = start(work, args.cpu, mode, size, distinct, cost, None)
+            servers[mode] = start(work, args.cpu, mode, size, distinct, cost, None, io)
         rng = random.Random(SEED + CASES.index(case))
         for trial in range(1, args.rounds + 1):
             order = rng.sample(modes, len(modes))
@@ -180,6 +201,10 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("local.csv"))
     parser.add_argument("--check", action="store_true", help="verify responses and reads only")
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--four", dest="modes", action="store_const", const=FOUR,
+                            help="include Juniper and async-graphql")
+    comparison.add_argument("--workers", dest="modes", action="store_const", const=WITH_WORKERS,
+                            help="compare all four plus the bounded Blood HTTP worker listener on I/O cases")
     comparison.add_argument("--cache", dest="modes", action="store_const", const=CACHE_MODES,
                             help="compare direct and loader resolvers with the document cache off and on")
     comparison.add_argument("--disconnect", dest="modes", action="store_const", const=DISCONNECT_MODES,
@@ -189,6 +214,12 @@ def main():
     parser.set_defaults(modes=MODES)
     parser.add_argument("--cases", nargs="+", choices=[c[0] for c in CASES], default=[c[0] for c in DEFAULT_CASES])
     args = parser.parse_args()
+    if args.modes == FOUR and set(args.cases) & {"variable", "envelope"}:
+        parser.error("Rust fixtures accept only the fixed query envelope")
+    if args.modes == WITH_WORKERS and not all(c.startswith("io") for c in args.cases):
+        parser.error("--workers requires --cases io and/or io-one")
+    if args.modes not in (MODES, FOUR, WITH_WORKERS) and any(c.startswith("io") for c in args.cases):
+        parser.error("the I/O fixtures require default mode or --four")
     if args.rounds < 1 or args.seconds < 1 or args.cpu not in os.sched_getaffinity(0):
         parser.error("choose positive rounds and seconds, and an available server CPU")
     load_cpus = sp.check_output(["taskset", "-c", args.load_cpus, "python3", "-c",

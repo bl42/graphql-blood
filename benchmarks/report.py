@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from statistics import median
 
-from run import BUDGET_MODES, CACHE_MODES, CASES, DISCONNECT_MODES, FIELDS, MODES
+from run import BUDGET_MODES, CACHE_MODES, CASES, DISCONNECT_MODES, FIELDS, FOUR, MODES, WITH_WORKERS
 
 LABELS = {
     "hello": "Greeting",
@@ -15,10 +15,14 @@ LABELS = {
     "serial": "100 posts, 10 authors, 1 client",
     "variable": "Greeting with a variable directive",
     "envelope": "Greeting with a 16 KiB request",
+    "io": "5 ms waits, 16 clients",
+    "io-one": "5 ms waits, 1 client",
 }
 
 COMPARISONS = {
     frozenset(MODES): "Apollo and Blood",
+    frozenset(FOUR): "four servers",
+    frozenset(WITH_WORKERS): "four servers plus worker listener",
     frozenset(CACHE_MODES): "document caching",
     frozenset(DISCONNECT_MODES[:2]): "query disconnect detection",  # Older direct-only runs
     frozenset(DISCONNECT_MODES): "query disconnect detection",
@@ -98,6 +102,14 @@ def main():
     print(f"{len(all_rows)} measurements, {sum(r['requests'] for r in all_rows):,} checked requests, "
           f"{sum(r['new_connections'] for r in all_rows)} new connections during measurement.")
     comparison = frozenset(next(iter(samples.values())))
+    if comparison in (frozenset(FOUR), frozenset(WITH_WORKERS)):
+        for name, modes in samples.items():
+            print(f"\n{LABELS[name]}: median req/s, p50 ms, p95 ms")
+            for mode in WITH_WORKERS if "workers" in comparison else FOUR:
+                runs = modes[mode]
+                print(f"{mode:22s} {median(r['rps'] for r in runs):10,.1f} "
+                      f"{median(r['p50_ns'] for r in runs)/1e6:8.3f} {median(r['p95_ns'] for r in runs)/1e6:8.3f}")
+        return
     if "configured" in comparison:
         feature = COMPARISONS[comparison]
         enabled, = [m for m in comparison if m != "configured" and not m.endswith("-loader")]
