@@ -1,5 +1,18 @@
 namespace graphql_studio
 
+test "a successful HTTP response that ignores traces does not count as delivery" {
+    let q = Queue.new()
+    defer q.close()
+    let config = Config {graph_ref:"test@current", schema_id:"fixture", api_key:"test-key"}
+    provide { std.sys.Clock.Fixed, http.Client.Stub(http.ClientStubConfig.empty()),
+              graphql.Diagnostics.Disabled, Diagnostics.Studio(q, 1) } {
+        http.ClientStubCtrl.on_post("/api/ingress/traces", 200, r#"{"tracesIgnored":true}"#)
+        graphql.Diagnostics.record(graphql.OperationTrace {status:400, outcome:.ParseError})
+        assert q.flush(config) == 1
+        assert q.stats().sent == 0 && q.stats().failed == 1
+    }
+}
+
 test "shutdown submits multiple batches without double-counting or dropping accepted traces" {
     let q = Queue.new(70)
     defer q.close()

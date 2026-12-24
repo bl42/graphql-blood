@@ -68,7 +68,11 @@ priv fn send(config: Config, items: Vec<Item>) -> bool needs { http.Client } {
     let encoded = report(config, items)
     request = request.with_bytes_body(move gzip(encoded.view_of()))
     let response = http.Client.execute(request) ?? return false
-    response.status >= 200 && response.status < 300
+    if !response.is_ok() { return false }
+    if response.body.is_empty() { return true }
+    // GraphOS can acknowledge the report while declining all its traces.
+    let result = std.json.Value.parse(response.text() ?? return false) ?? return false
+    (result.get("tracesIgnored") ?? .Null).as_bool() != .Some(true)
 }
 
 /// Drain at most 32 observations per request. Failed submissions are counted
