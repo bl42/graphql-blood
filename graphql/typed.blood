@@ -690,12 +690,17 @@ priv fn render_body(f: Frame, mut out: [u8], max_bytes: u64) -> u64 {
     std.json.put(mut out, mut at, "{\"data\":")
     if f.slots[0].dead { std.json.put(mut out, mut at, "null") }
     else { at = render(f, 0, mut out, at, max_bytes) }
-    if !f.errors.is_empty() {
+    render_tail(f.errors, mut out, at, max_bytes)
+}
+
+priv fn render_tail(errors: Vec<str>, mut out: [u8], start: u64, max_bytes: u64) -> u64 {
+    let at = start
+    if !errors.is_empty() {
         std.json.put(mut out, mut at, ",\"errors\":[")
-        for i in 0..f.errors.len() {
+        for i in 0..errors.len() {
             if at > max_bytes { return at }
             if i > 0 { std.json.put(mut out, mut at, ",") }
-            std.json.put(mut out, mut at, f.errors[i])
+            std.json.put(mut out, mut at, errors[i])
         }
         std.json.put(mut out, mut at, "]")
     }

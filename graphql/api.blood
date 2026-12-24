@@ -35,6 +35,32 @@ pub trait interface {}
         wrong_resolver, serve_typed, field_argument, projected_property, accept_stored, accept_optional_object, accept_text, std.json.Value, FieldError])
 pub trait Api {}
 
+/// Api plus a bounded concurrent runner. The worker layer requires a
+/// shareable service; ordinary Api derivations keep their original effects.
+@deriver(derive_concurrent_api, attr_owner: interface,
+    outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve",
+              "layer {T}.QueryWorker", "layer {T}.Concurrent"],
+    uses: [internal.QueryWorker, run_concurrent, start_worker, std.tasks.Tasks,
+        query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
+        has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
+        needs_keys, collecting, internal.lookup_field,
+        Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
+        internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
+        internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
+        internal.declare, internal.enum_value, internal.input_field,
+        field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
+        internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
+        internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
+        wrong_resolver, serve_typed, field_argument, projected_property, accept_stored, accept_optional_object, accept_text, std.json.Value, FieldError])
+pub trait ConcurrentApi {}
+
+@budget(max_steps: 12000000)
+pub fn derive_concurrent_api(s: std.meta.Schema) -> std.meta.DerivePlan {
+    api_plan(s, true) catch {
+        std.meta.Refused { field, reason } => .Refuse { field, reason },
+    }
+}
+
 priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: Vec<std.meta.Def>, depth: u64) -> str fails { std.meta.Refused } {
     if depth > 32 { fail std.meta.Refused { field: "", reason: "GraphQL type nesting too deep" } }
     if std.meta.instance_item(s, ty, "std.Option") is .Some(item) {
@@ -161,12 +187,13 @@ priv fn describe(mut b: std.meta.Builder, helper: std.meta.Def, labels: Vec<str>
     invoke(mut b, helper, args)
 }
 
-priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let service_info = std.meta.def_info(s, s.target)
     let .Service { ops, mounts, .. } = service_info.shape else {
         fail std.meta.Refused { field: "", reason: "Apply graphql.Api to a service" }
     }
     if !mounts.is_empty() { fail std.meta.Refused { field: "", reason: "Service mounts are unsupported" } }
+    if concurrent { return typed_plan(s, ops, true)? }
     let computed = std.meta.declared_use(s, "graphql.field")?
     for op in ops {
         for attr in op.attrs {
@@ -279,7 +306,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     api_items(s, move b, stmts, dispatch, runner, false)?
 }
 
-priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let service_info = std.meta.def_info(s, s.target)
     let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
     let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
@@ -330,6 +357,25 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
             std.meta.ParamSig { name: "port", ty: port, convention: .Read, attrs: [], refined: .None },
         ], return_type: unit, needs, overflow: .Default, body: server },
     ]
+    if worker_body is .Some(work) {
+        let worker = std.meta.declared_use(s, "graphql.internal.QueryWorker")?
+        let tasks = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s, "std.tasks.Tasks")?,args:[]})
+        let limit = std.meta.push_ty(mut b, .Scalar(.U64))
+        let args: Vec<std.meta.CallArg> = [std.meta.read_arg(call),
+            std.meta.CallArg {convention:.Move, value:std.meta.param(mut b, 1)},
+            std.meta.inout_arg(std.meta.param(mut b, 2))]
+        let local_runner = std.meta.push_expr(mut b, .Provide {services:[disabled], body:work})
+        items.push(.Layer {name:"${service_info.name}.QueryWorker", params:[], needs:[target], target:.Some(worker),
+            ops:[std.meta.ImplFn {name:"run", overflow:.Default, body:local_runner}]})
+        args.push(std.meta.read_arg(std.meta.local(mut b, "width")))
+        let run = invoke(mut b, std.meta.declared_use(s, "graphql.run_concurrent")?, args)
+        let workers = std.meta.push_expr(mut b, .Provide {services:[std.meta.emitted_def(5)], body:run})
+        let scoped = std.meta.push_expr(mut b, .Provide {services:[std.meta.emitted_def(2)], body:workers})
+        items.push(.Layer {name:"${service_info.name}.Concurrent", needs:[target,cancellation,tasks], target:.Some(service),
+            params:[std.meta.ParamSig {name:"width", ty:limit, convention:.Read, attrs:[], refined:.None}],
+            ops:[std.meta.ImplFn {name:"schema", overflow:.Default, body:valid},
+                 std.meta.ImplFn {name:"run", overflow:.Default, body:scoped}]})
+    }
     std.meta.items(b, items)
 }
 

@@ -1,0 +1,65 @@
+namespace concurrent
+
+@derive(graphql.ConcurrentApi)
+priv shareable service Dashboard {
+    @graphql.query
+    fn viewer() -> str
+    @graphql.query
+    fn leagues() -> i32
+    @graphql.query
+    fn tournaments() -> i32
+}
+
+// Fixed waits simulate independent backend reads. No network access required.
+priv layer Dashboard.Demo(delayed: bool): Dashboard needs { std.tasks.Tasks } {
+    fn viewer() -> str {
+        if delayed { std.tasks.sleep(std.time.millis(20)) ?? () }
+        "Ada"
+    }
+    fn leagues() -> i32 {
+        if delayed { std.tasks.sleep(std.time.millis(40)) ?? () }
+        7
+    }
+    fn tournaments() -> i32 {
+        if delayed { std.tasks.sleep(std.time.millis(30)) ?? () }
+        3
+    }
+}
+
+priv fn measure(count: u64) -> u64 needs { graphql.Handler } {
+    let request = graphql.Request {query:"{viewer leagues tournaments}"}
+    let start = std.perf.now_ns()
+    for _ in 0..count {
+        let reply = graphql.Handler.run(request)
+        assert reply.status == 200 && reply.body == r#"{"data":{"viewer":"Ada","leagues":7,"tournaments":3}}"#
+    }
+    (std.perf.now_ns() - start) / count
+}
+
+pub fn main() needs { std.sys.Stdio } fails { graphql.SchemaError, std.sys.IoError } {
+    std.sys.Stdio.write_out("round,delayed,width,operations,ns_per_operation\n")?
+    for delayed in [false,true] {
+        let count: u64 = if delayed { 1 } else { 512 }
+        provide { std.tasks.PoolTasks, Dashboard.Demo(delayed) } {
+            for round in 0..12 {
+                for i in 0..3 {
+                    let width = (round + i) % 3 + 1
+                    let elapsed = if width == 1 {
+                        provide { Dashboard.Runner, graphql.Execution.Typed, graphql.Production } { measure(count) }
+                    } else {
+                        provide { Dashboard.Concurrent(width), graphql.Execution.Scoped, graphql.Production } { measure(count) }
+                    }
+                    std.sys.Stdio.write_out("$round,$delayed,$width,$count,$elapsed\n")?
+                }
+            }
+        }
+    }
+}
+
+test "the configured HTTP server serves independent query roots in request order" {
+    provide { std.tasks.PoolTasks, Dashboard.Demo(false), Dashboard.Concurrent(3),
+              graphql.Execution.Scoped, graphql.Production, graphql.Server } {
+        let req = http.TestReq.post("/graphql").body_json(r#"{"query":"{tournaments viewer leagues}"}"#)
+        assert http.call_req(req).body_text()? == r#"{"data":{"tournaments":3,"viewer":"Ada","leagues":7}}"#
+    }
+}

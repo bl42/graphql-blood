@@ -1,0 +1,8 @@
+Package {
+    name: "concurrent"
+    entry: "concurrent.main"
+    deps: [
+        Dep { name: "graphql", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

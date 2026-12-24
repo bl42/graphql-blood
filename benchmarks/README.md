@@ -2,6 +2,17 @@
 
 This benchmark asks two questions: how much work can each server do when a lookup is cheap, and when does batching justify its overhead? It measures the complete HTTP path on one machine. The [raw CSV](results.csv) and [summary script](report.py) accompany the [main README](../README.md#performance).
 
+## Concurrent query roots
+
+Run `BLOOD_THREADS=4 blood run --release concurrent.main` from the repository root. The [native example](../examples/concurrent/main.blood) rotates three configurations across 12 rounds and checks all 18,468 responses. Each delayed round times one request per configuration; each in-memory round averages 512 requests per configuration. Medians from a local run on 24 December 2026:
+
+| Three root fields | Serial runner | Width 2 | Width 3 |
+| --- | ---: | ---: | ---: |
+| Simulated waits of 20, 40 and 30 ms | 90.27 ms | 70.24 ms | 40.18 ms |
+| In-memory values | 1.13 µs | 5.00 µs | 5.10 µs |
+
+These are in-process `Handler.run` times. The delayed case uses `std.tasks.sleep`; actual latency depends on the backend and connection pool. At width two, the third field starts after both earlier fields finish. Scheduling and separate worker frames cost more than the three in-memory reads. [Configuration and serial fallbacks](../docs/plugins.md#concurrent-query-roots).
+
 ## Results · 23 December 2026
 
 All 28,186,544 timed requests across 168 samples returned the expected result. The client opened no new connections during measurement. Its busiest sample used 2.94 of seven assigned logical CPUs on average. Each row below uses 16 clients unless stated otherwise.

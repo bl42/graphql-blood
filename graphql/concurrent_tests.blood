@@ -1,0 +1,195 @@
+namespace graphql
+
+@derive(ConcurrentApi)
+priv shareable service Reads {
+    @query
+    fn value(n: i32) -> i32
+    @query
+    fn broken() -> Option<str> fails { FieldError }
+    @query
+    fn fatal() -> str fails { FieldError }
+}
+
+priv layer Reads.Live(started: std.sync.Channel<i32>, finished: std.sync.Channel<i32>): Reads {
+    fn value(n: i32) -> i32 {
+        if n == 1 {
+            let _ = started.try_send(n)
+            if !(finished.recv_timeout(1_000_000_000) is .Ok(2)) { return -1 }
+        } else if n == 2 {
+            if !(started.recv_timeout(1_000_000_000) is .Ok(1)) { return -2 }
+            let _ = finished.try_send(n)
+        }
+        n
+    }
+    fn broken() -> Option<str> fails { FieldError } { fail FieldError {message:"private"} }
+    fn fatal() -> str fails { FieldError } { fail FieldError {message:"fatal"} }
+}
+
+test "independent query roots overlap and retain response order across cached executions" {
+    let started = std.sync.Channel.new<i32>(1)
+    let finished = std.sync.Channel.new<i32>(1)
+    defer { started.release(); finished.release() }
+    provide { std.tasks.PoolTasks, Reads.Live(started,finished), Reads.Concurrent(2), Production,
+              Execution.Scoped, DocumentCache.Memory(4) } {
+        let a: i32 = if std.tasks.Tasks.width() > 1 { 1 } else { 4 }
+        let b = a + 1
+        let req = Request {query:"{a:value(n:$a) b:value(n:$b) c:value(n:3)}"}
+        for _ in 0..2 {
+            assert Handler.run(req).body == "{\"data\":{\"a\":$a,\"b\":$b,\"c\":3}}"
+        }
+        assert DocumentCache.stats().hits == 1
+        for i in 4..20 {
+            let variables = std.json.Value.parse("{\"n\":$i}")?
+            let request = Request {query:r"query($n:Int!){a:value(n:$n) ...F} fragment F on Query{b:value(n:3) a:value(n:$n)}",variables}
+            assert Handler.run(request).body == "{\"data\":{\"a\":$i,\"b\":3}}"
+        }
+        for query in ["{a:broken b:value(n:4) c:broken}", "{a:value(n:3) b:fatal}", "{a:value(n:5) __typename}",
+                      "{a:fatal b:broken}", "{a:broken b:fatal c:broken}"] {
+            let request = Request {query:query.clone(),settings:Settings {mask_internal_errors:true}}
+            assert Handler.run(request).body == Reads.execute(request).body
+        }
+    }
+}
+
+test "parallel completion attributes failures to one operation and enforces the total encoded size" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    let started = std.sync.Channel.new<i32>(1)
+    let finished = std.sync.Channel.new<i32>(1)
+    defer { started.release(); finished.release(); reports.release_mutex() }
+    provide { std.tasks.PoolTasks, Reads.Live(started,finished) } {
+        let a: i32 = if std.tasks.Tasks.width() > 1 { 1 } else { 4 }
+        let b = a + 1
+        let request = Request {query:"{first:value(n:$a) second:value(n:$b) third:broken}"}
+        let reply = provide { Reads.Concurrent(2), Production, Execution.Scoped, Capture(reports,1) } { Handler.run(request) }
+        assert reply.body.starts_with("{\"data\":{\"first\":$a,\"second\":$b,\"third\":null},\"errors\":[")
+        assert !reply.body.contains("private")
+        provide { Reads.Concurrent(2), Production, Execution.Scoped, Capture(reports,1), Limits.Execution(Budget {max_response_bytes:reply.body.len()}) } {
+            assert Handler.run(request).body == reply.body
+        }
+        provide { Reads.Concurrent(2), Production, Execution.Scoped, Capture(reports,1), Limits.Execution(Budget {max_response_bytes:reply.body.len()-1}) } {
+            assert Handler.run(request).body.contains("response bytes")
+        }
+    }
+    let traces = take_reports(reports)
+    assert traces.len() == 3 && traces[0].outcome == .FieldError && traces[2].outcome == .Limited
+    assert traces[0].fields.len() == 3 && traces[0].fields[2].errors == 1
+    assert traces[0].fields[0].name == "value" && traces[0].fields[1].parents == 1
+    assert traces[0].execution.is_some() && traces[0].serialization.is_some()
+}
+
+@derive(ConcurrentApi)
+priv shareable service Updates {
+    @query
+    fn articles() -> Vec<Article>
+    @query
+    fn title() -> str
+    @query
+    fn fatal() -> str fails { FieldError }
+    @mutation
+    fn write(n: i32) -> Article
+    @field
+    fn label(parent: Article) -> dataloader.Load<str>
+    fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,LookupError>>
+}
+
+priv layer Updates.Live(events: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Updates {
+    fn articles() -> Vec<Article> {
+        [Article {title:"one",writer:"A"},Article {title:"two",writer:"A"}]
+    }
+    fn title() -> str {
+        events.with_mutex(|mut v: Vec<str>| { v.push("title") })
+        "é\"\\\n"
+    }
+    fn fatal() -> str fails { FieldError } { fail FieldError {message:"failed"} }
+    fn write(n: i32) -> Article {
+        events.with_mutex(|mut v: Vec<str>| { v.push("write$n") })
+        Article {title:"$n",writer:"A"}
+    }
+    fn label(parent: Article) -> dataloader.Load<str> { .Key(parent.writer.clone()) }
+    fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,LookupError>> {
+        events.with_mutex(|mut v: Vec<str>| { v.push(std.text.join(keys,",")) })
+        [dataloader.Row {key:key.clone(),result:.Ok(key.clone())} for key in keys]
+    }
+}
+
+test "a non-null failure prevents dispatch beyond the configured width" {
+    let events = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer events.release_mutex()
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(2), Execution.Scoped, Production } {
+        let reply = Handler.run(Request {query:"{first:title fatal last:title}"})
+        assert reply.body.contains(r#""data":null"#)
+        assert reply.body.contains(r#""path":["fatal"]"#)
+    }
+    assert events.with_mutex(|mut v: Vec<str>| { std.text.join(v,",") }) == "title"
+}
+
+test "mutation roots wait for their descendants and start fresh loader epochs" {
+    let events = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer events.release_mutex()
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(4), Execution.Scoped, Production } {
+        let reply = Handler.run(Request {query:"mutation {a:write(n:1){label} b:write(n:2){label}}"})
+        assert reply.body == r#"{"data":{"a":{"label":"A"},"b":{"label":"A"}}}"#
+        assert events.with_mutex(|mut v: Vec<str>| { std.text.join(v,",") }) == "write1,A,write2,A"
+    }
+}
+
+test "loader aliases share keys within a request and concurrent traces retain nested parents" {
+    let events = std.sync.Shared.new_mutex<Vec<str>>([])
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer { events.release_mutex(); reports.release_mutex() }
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(3), Execution.Scoped, Production,
+              DocumentCache.Memory(4), Capture(reports,1) } {
+        for _ in 0..2 {
+            let reply = Handler.run(Request {query:"{title articles{title label other:label}}"})
+            assert reply.body == r#"{"data":{"title":"é\"\\\n","articles":[{"title":"one","label":"A","other":"A"},{"title":"two","label":"A","other":"A"}]}}"#
+        }
+        let reply = Handler.run(Request {query:"{a:articles{label} b:articles{label}}"})
+        assert reply.body == r#"{"data":{"a":[{"label":"A"},{"label":"A"}],"b":[{"label":"A"},{"label":"A"}]}}"#
+    }
+    let names = events.with_mutex(|mut v: Vec<str>| { v.sort(); std.text.join(v,",") })
+    assert names == "A,A,A,title,title"
+    let traces = take_reports(reports)
+    assert traces.len() == 3 && traces[1].cache_hit
+    assert traces[1].fields.len() == 5 && traces[1].fields[3].ancestor == .Some(1)
+    assert traces[1].fields[3].parents == 2 && traces[1].fields[3].unique_keys == 1
+}
+
+test "operation limits stop excess work across roots and before expired dispatch" {
+    let events = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer events.release_mutex()
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(2), Execution.Scoped, Plugins,
+              Settings.Fixed(Settings {budget:Budget {max_resolver_calls:1}}) } {
+        assert Handler.run(Request {query:"{title b:title}"}).body.contains("resolver calls")
+    }
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(2), Execution.Scoped, Plugins,
+              Settings.Fixed(Settings {budget:Budget {max_list_items:3}}) } {
+        assert Handler.run(Request {query:"{articles{title} b:articles{label}}"}).body.contains("list items")
+    }
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(2), Execution.Scoped, Plugins,
+              Settings.Fixed(Settings {budget:Budget {max_loader_keys:0}}) } {
+        assert Handler.run(Request {query:"{articles{label} __typename}"}).body.contains("loader keys")
+    }
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(2), Execution.Scoped, Plugins,
+              Settings.Fixed(Settings {budget:Budget {timeout_ms:0}}) } {
+        let reply = Handler.run(Request {query:"{title b:title}"})
+        assert reply.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert std.json.Value.parse(reply.body)?.get("errors")?.len() == 1
+    }
+    assert events.with_mutex(|mut v: Vec<str>| { std.text.join(v,",") }) == "title"
+}
+
+priv layer PeerGone: Cancellation needs { Cancellation } {
+    fn disconnected() -> bool { true }
+    ..
+}
+
+test "watched queries reject disconnected peers before launching work and leave mutations enabled" {
+    let events = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer events.release_mutex()
+    provide { std.tasks.PoolTasks, Updates.Live(events), Updates.Concurrent(2), Execution.Scoped, Production,
+              std.sys.Poll.Test, Cancellation.OnDisconnect([.Query]), PeerGone } {
+        assert Handler.run(Request {query:"{title b:title}"}).status == 499
+        assert Handler.run(Request {query:"mutation {write(n:1){title}}"}).status == 200
+    }
+    assert events.with_mutex(|mut v: Vec<str>| { std.text.join(v,",") }) == "write1"
+}

@@ -1,0 +1,221 @@
+namespace graphql
+
+// Generated schemas only populate these four collections. Keep them validated
+// between requests without sharing Schema's function-valued scalar codecs.
+priv struct GeneratedSchema {
+    fields: Vec<Definition>
+    types: Vec<TypeDefinition>
+    batches: Vec<str>
+    loaders: Vec<str>
+    typed: bool
+}
+
+priv fn store_schema(move s: Schema) -> GeneratedSchema {
+    GeneratedSchema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders, typed:s.typed}
+}
+
+priv fn schema_slot() -> std.sync.Mutex<Option<GeneratedSchema>> needs { internal.Runner } fails { SchemaError } {
+    std.sync.Mutex.new<Option<GeneratedSchema>>(.Some(store_schema(internal.Runner.schema()?)))
+}
+
+priv fn drop_schema_slot(move slot: std.sync.Mutex<Option<GeneratedSchema>>) { let _ = slot.into_inner() }
+
+// Never hold the lock over validation or user code. Overlapping requests
+// can independently construct a schema when the reusable one is in use.
+priv fn take_schema(slot: std.sync.Mutex<Option<GeneratedSchema>>) -> Schema needs { internal.Runner } fails { SchemaError } {
+    let saved = slot.with(|mut item: Option<GeneratedSchema>| { item.take() })
+    let .Some(s) = move saved else { return internal.Runner.schema()? }
+    Schema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders, typed:s.typed}
+}
+
+priv fn put_schema(slot: std.sync.Mutex<Option<GeneratedSchema>>, move schema: Schema) {
+    let saved = Option.Some(store_schema(move schema))
+    slot.with(|mut item: Option<GeneratedSchema>| { item = saved.take() })
+}
+
+pub layer Execution.Scoped: Execution needs { internal.Runner } fails { SchemaError } {
+    let slot: std.sync.Mutex<Option<GeneratedSchema>> = schema_slot()?
+    defer drop_schema_slot(move slot)
+    fn run(request: Request) -> Response {
+        let schema = take_schema(slot) ?? return internal.invalid_schema()
+        defer put_schema(slot, move schema)
+        run_direct(schema, request)
+    }
+    fn observed(request: Request, mut r: Recording) -> Response {
+        let schema = take_schema(slot) ?? return internal.invalid_schema()
+        defer put_schema(slot, move schema)
+        let plan = observed_plan(schema, request, mut r) catch { e => return request_error(e) }
+        internal.Runner.run(schema, move Prepared {settings:request.settings, plan}, mut r)
+    }
+    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> {
+        let schema = take_schema(slot) ?? return .Some(internal.invalid_schema())
+        defer put_schema(slot, move schema)
+        let plan = cached_plan(schema, request, cache, mut r) catch { e => return .Some(request_error(e)) }
+        .Some(internal.Runner.run(schema, move Prepared {settings:request.settings, plan}, mut r))
+    }
+}
+
+pub struct QueryJob {
+    priv field: Selection
+    priv settings: Settings
+    priv usage: Meter
+}
+
+/// Workers share the operation's start time, never a mutable frame or store.
+pub fn start_worker(schema: Schema, move job: QueryJob, mut r: Recording) -> Frame {
+    let fields: Vec<Selection> = [move job.field]
+    if !r.active.is_empty() { trace_plan(mut fields, "Query", .None, mut r.active[0].fields) }
+    let f = Frame {usage:job.usage, settings:job.settings}
+    f.slots.push(Slot {parent:0,key:0})
+    schedule(mut f, schema, "Query", move fields, move Parents {count:1})
+    f
+}
+
+priv struct Work {
+    settings: Settings
+    usage: Meter
+    batches: Vec<str>
+    loaders: Vec<str>
+    observed: bool
+    start: u64
+}
+
+priv struct Completed { frame: Frame, traces: Vec<FieldTrace> }
+
+priv fn work_one(work: Work, field: Selection) -> Completed needs { internal.QueryWorker } {
+    let r = Recording {start:work.start}
+    if work.observed { r.active = [OperationTrace {}] }
+    let schema = Schema {fields:[], typed:true}
+    if !field.scalar {
+        schema.batches = work.batches.clone()
+        schema.loaders = work.loaders.clone()
+    }
+    let job = QueryJob {field:field.clone(),settings:work.settings,usage:work.usage}
+    let frame = internal.QueryWorker.run(schema, move job, mut r)
+    let traces: Vec<FieldTrace> = []
+    if work.observed {
+        end_group(frame, mut r)
+        traces = std.mem.take(mut r.active[0].fields)
+    }
+    Completed {frame,traces}
+}
+
+priv fn uses_loader(loaders: Vec<str>, parent: str, field: Selection) -> bool {
+    if loaders.contains("$parent.${field.name}") { return true }
+    if !field.children.is_empty() {
+        let name = base_type(field.output)
+        for child in field.children { if uses_loader(loaders, name, child) { return true } }
+    }
+    for branch in field.branches {
+        for child in branch.fields { if uses_loader(loaders, branch.name, child) { return true } }
+    }
+    false
+}
+
+// Keep one execution frame whenever two roots could share a loader cache,
+// the caller owns a disconnect watcher, or work must spend a shared counter.
+priv fn independent(schema: Schema, op: Prepared) -> bool needs { Cancellation } {
+    if op.plan.kind != .Query || op.plan.fields.len() < 2 || Cancellation.watches(.Query) { return false }
+    let b = op.settings.budget
+    let loading = false
+    for field in op.plan.fields {
+        if field.name == "__schema" || field.name == "__type" { return false }
+        if b.max_resolver_calls != std.u64.MAX && (!field.scalar || b.max_resolver_calls < op.plan.fields.len()) { return false }
+        if b.max_list_items != std.u64.MAX && (!field.scalar || field.output.starts_with("[")) { return false }
+        if !schema.loaders.is_empty() && uses_loader(schema.loaders, "Query", field) {
+            if loading { return false }
+            loading = true
+        }
+    }
+    true
+}
+
+priv struct Joined {
+    frames: Vec<Frame> = []
+    errors: Vec<str> = []
+    dead: bool = false
+    limited: bool = false
+    estimate: u64 = 16
+}
+
+priv fn join_field(mut data: Joined, move result: Completed, mut r: Recording) {
+    if !r.active.is_empty() {
+        let base = r.active[0].fields.len()
+        for field in mut result.traces {
+            if field.ancestor is .Some(i) { field.ancestor = .Some(base + i) }
+        }
+        r.active[0].fields.append_move(move result.traces)
+    }
+    // The pool has joined every launched sibling. Keep their timings, but
+    // preserve the serial error boundary once null has reached the root.
+    if data.dead { return }
+    let f = move result.frame
+    data.errors.append_move(std.mem.take(mut f.errors))
+    data.limited = f.usage.stopped
+    data.dead = data.limited || f.slots[0].dead
+    data.estimate += f.slots.len() * 16 + std.num.min(f.extra_bytes, f.slots.len() * 64)
+    data.frames.push(move f)
+}
+
+priv fn render_joined(data: Joined, mut out: [u8], limit: u64) -> u64 {
+    let at: u64 = 0
+    std.json.put(mut out, mut at, "{\"data\":")
+    if data.dead { std.json.put(mut out, mut at, "null") }
+    else {
+        for i in 0..data.frames.len() {
+            // Overlap adjacent object delimiters and replace them with one comma.
+            let start = if i == 0 { at } else { at - 1 }
+            at = render(data.frames[i], 0, mut out, start, limit)
+            if at > limit { return at }
+            if i != 0 && start < out.len { out[start] = ',' }
+        }
+    }
+    render_tail(data.errors, mut out, at, limit)
+}
+
+priv fn finish_joined(data: Joined, usage: Meter, mut r: Recording) -> Response {
+    begin_serialization(mut r, data.errors.len())
+    let limit = usage.left.max_response_bytes
+    let capacity = std.num.min(limit, if data.dead { 16u64 } else { data.estimate })
+    let out = std.bytes.Bytes.zeroed(capacity)
+    let size = render_joined(data, mut out.slice_mut(0, capacity), limit)
+    if size > limit {
+        end_serialization(mut r, true)
+        return limit_response("response bytes")
+    }
+    if size > capacity {
+        out = std.bytes.Bytes.zeroed(size)
+        let written = render_joined(data, mut out.slice_mut(0, size), limit)
+        assert written == size
+    } else { out.truncate(size) }
+    let body = out.into_str_lossy()
+    let late = !data.limited && expired(usage)
+    end_serialization(mut r, late || data.limited)
+    if late { return limit_response("time") }
+    Response {status:200,body}
+}
+
+pub fn run_concurrent(schema: Schema, move op: Prepared, mut r: Recording, width: u64) -> Response
+    needs { internal.Runner, internal.QueryWorker, Cancellation, std.tasks.Tasks } {
+    if width < 2 || !independent(schema, op) || std.tasks.Tasks.width() < 2 {
+        return internal.Runner.run(schema, move op, mut r)
+    }
+    let work = Work {settings:op.settings, usage:meter(op.settings.budget), batches:schema.batches.clone(),
+                     loaders:schema.loaders.clone(), observed:!r.active.is_empty(), start:r.start}
+    if work.observed {
+        r.active[0].kind = .Some(.Query)
+        r.phase = std.perf.now_ns()
+    }
+    let fields = move op.plan.fields
+    let data = Joined {frames:Vec.with_capacity<Frame>(fields.len())}
+    let start: u64 = 0
+    while start < fields.len() && !data.dead {
+        let end = start + std.num.min(width, fields.len() - start)
+        let results = std.tasks.par_map(fields.view_of()[start..end], |field: Selection| -> Completed {
+            work_one(work, field)
+        })
+        for result in move results { join_field(mut data, move result, mut r) }
+        start = end
+    }
+    finish_joined(data, work.usage, mut r)
+}

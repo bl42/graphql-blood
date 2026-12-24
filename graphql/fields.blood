@@ -91,7 +91,7 @@ priv fn binding(s: std.meta.Schema, op: std.meta.OpSig) -> Option<Binding> fails
     .Some(item)
 }
 
-priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: bool = false) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let fetches = loaders(s, ops)?
     let bindings: Vec<Binding> = []
     let keys: Vec<str> = []
@@ -187,7 +187,7 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.Der
             }
         }
     }
-    generate_fields(s, bindings, objects, typed, fetches)?
+    generate_fields(s, bindings, objects, typed, fetches, concurrent)?
 }
 
 priv fn leaf_def(s: std.meta.Schema, ty: std.meta.Ty) -> Option<std.meta.Def> {
@@ -441,7 +441,7 @@ priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.
     std.meta.push_expr(mut b, .TailLoop { inits: [], body: step })
 }
 
-priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>, concurrent: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let b = std.meta.builder(s)
     let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
     let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
@@ -567,15 +567,27 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let again = std.meta.push_expr(mut b, .Recur { args: [] })
     let next = std.meta.block_tail(mut b, [step], again)
     let finish = helper(s, mut b, "finish_frame", [std.meta.read_arg(frame),recording])?
+    let request = std.meta.param(mut b, 1)
+    let params: Vec<std.meta.CallArg> = [std.meta.read_arg(schema), std.meta.CallArg {convention:.Move,value:request}, recording]
+    let init = helper(s, mut b, "start", params)?
+    let frame_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Frame")?, args: [] })
+    let worker: Option<std.meta.Expr> = .None
+    if concurrent {
+        let start = helper(s, mut b, "start_worker", params)?
+        let result = std.meta.push_expr(mut b, .Move { value:frame })
+        worker = .Some(execution_loop(mut b, locals.clone(), frame_ty, start, more, next, result))
+    }
+    let runner = execution_loop(mut b, move locals, frame_ty, init, more, next, finish)
+    let unsupported = helper(s, mut b, "wrong_resolver", [])?
+    let refuse = propagate(mut b, unsupported)
+    api_items(s, move b, stmts, refuse, runner, true, worker)?
+}
+
+priv fn execution_loop(mut b: std.meta.Builder, move locals: Vec<std.meta.Step>, frame_ty: std.meta.Ty,
+    init: std.meta.Expr, more: std.meta.Expr, next: std.meta.Expr, finish: std.meta.Expr) -> std.meta.Expr {
     let stop = std.meta.push_expr(mut b, .Break { value: finish })
     let branch = std.meta.if_expr(mut b, more, next, stop)
     let run = std.meta.push_expr(mut b, .TailLoop { inits: [], body: branch })
-    let request = std.meta.param(mut b, 1)
-    let init = helper(s, mut b, "start", [std.meta.read_arg(schema), std.meta.CallArg {convention:.Move,value:request}, recording])?
-    let frame_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Frame")?, args: [] })
     locals.push(.Let { name: "frame", ty: frame_ty, value: init })
-    let runner = std.meta.seq(mut b, locals, run)
-    let unsupported = helper(s, mut b, "wrong_resolver", [])?
-    let refuse = propagate(mut b, unsupported)
-    api_items(s, move b, stmts, refuse, runner, true)?
+    std.meta.seq(mut b, locals, run)
 }

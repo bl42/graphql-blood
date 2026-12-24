@@ -6,6 +6,10 @@ pub service Runner {
     fn run(schema: graphql.Schema, move operation: graphql.Prepared, mut recording: graphql.Recording) -> graphql.Response
 }
 
+pub shareable service QueryWorker {
+    fn run(schema: graphql.Schema, move job: graphql.QueryJob, mut recording: graphql.Recording) -> graphql.Frame
+}
+
 pub layer TypedHandler(schema: graphql.Schema): graphql.HttpHandler needs { Runner } {
     fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
         graphql.run_direct(schema, operation)

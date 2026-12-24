@@ -72,6 +72,42 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 | `ResponsePolicy` | Modify HTTP replies, including decoding and negotiation errors. CORS preflight returns directly from the outer middleware. |
 | `Lifecycle` | `listen` calls `start` before binding and defers `stop` even on bind failure. `stopping()` requests a graceful drain on a 100 ms tick. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
 
+### Concurrent query roots
+
+When independent root resolvers spend most of their time waiting on backends, the native task pool can overlap those waits. Use a `shareable service` and shareable dependencies. Blood checks that the same application layer can run on multiple threads. Give each request its own authorization context and use a connection pool or other thread-safe client.
+
+```blood
+@derive(graphql.ConcurrentApi)
+priv shareable service Dashboard {
+    @graphql.query
+    fn viewer() -> str
+    @graphql.query
+    fn leagues() -> i32
+}
+
+priv layer Dashboard.Live: Dashboard {
+    fn viewer() -> str { "Ada" }
+    fn leagues() -> i32 { 7 }
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { graphql.SchemaError, http.RouteConflict, std.sys.IoError } {
+    provide { std.tasks.PoolTasks, Dashboard.Live, Dashboard.Concurrent(2),
+              graphql.Execution.Scoped, graphql.Production, graphql.Server } {
+        graphql.listen(4000)?
+    }
+}
+```
+
+Use `Execution.Scoped` with `Server` here. The layer reuses validated generated schema metadata and keeps the full schema local to the calling thread. `Dashboard.Runner`, `Dashboard.execute(request)` and `Dashboard.serve(4000)?` retain serial execution. The ordinary `@derive(graphql.Api)` requires no task pool.
+
+- Width is a per-operation upper bound. Merged query roots run in document-order groups of up to that width. The pool joins a group before starting the next. Width zero or one, a single selected root, or a single-worker pool uses the serial runner.
+- Each worker completes one root subtree with its own typed stores. Nested fields inside that subtree use the existing selection and batching rules. [Top-level mutation fields](https://spec.graphql.org/September2026/#sec-Normal-and-Serial-Execution) finish their entire subtrees in order, including loader dispatch, before the next write.
+- The caller serializes one ordered response and records one sampled operation trace. A non-null failure reaching the root stops subsequent groups. Already launched siblings finish; errors follow the serial null-propagation boundary.
+- Workers use one elapsed-time origin. The response-byte limit applies to the complete envelope. The runner stays serial for `__schema` or `__type`, queries watched by `Cancellation.OnDisconnect`, and operations where multiple roots select loaders. It also stays serial for finite resolver limits unless all roots are leaves and the limit covers them, and for finite list limits unless all roots are non-list leaves. This preserves request-wide counters, loader deduplication and socket checks.
+
+Keep cheap in-memory resolvers serial. Run `BLOOD_THREADS=4 blood run --release concurrent.main` to [measure the difference](../benchmarks/README.md#concurrent-query-roots) locally. The example verifies each response.
+
 ### Execution budgets
 
 Depth and complexity bound the document. A small query such as `{posts{author{name}}}` can still return thousands of posts. Use `Limits.Execution` to cap the work each validated operation can perform:

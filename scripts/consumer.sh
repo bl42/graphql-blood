@@ -48,6 +48,14 @@ mkdir configured
     blood build configured.main --release -o offline-diagnostics
     ./offline-diagnostics > reports.bin
     test -s reports.bin
+    sed 's/^namespace concurrent$/namespace configured/' "$root/examples/concurrent/main.blood" > main.blood
+    blood test --engine native
+    sed -i 's/shareable service Dashboard/service Dashboard/' main.blood
+    if blood check >diagnostic 2>&1; then
+        echo "Accepted a concurrent API with an unshared service" >&2
+        exit 1
+    fi
+    grep -F 'shareable' diagnostic || { cat diagnostic >&2; exit 1; }
 )
 rm -r configured
 manifest() {

@@ -74,6 +74,8 @@ Add `graphql.Cancellation.OnDisconnect([.Query])` to stop scheduling query work 
 
 Add `graphql.DocumentCache.Memory(128)` to [reuse validated documents](docs/plugins.md#document-cache) across requests. Variables, permission checks, resolver results and loader rows stay local to each request.
 
+For independent backend reads, [bounded query concurrency](docs/plugins.md#concurrent-query-roots) lets a `shareable service` run multiple query roots at once. Opt in with `@derive(graphql.ConcurrentApi)` and `Blog.Concurrent(3)`. Mutations stay serial. The [runnable benchmark](examples/concurrent/main.blood) measures both delayed and in-memory resolvers.
+
 [Settings and plugin guide](docs/plugins.md) · [Runnable server with Redis, console and OpenTelemetry](examples/configured/main.blood) · [Request-scoped HTTP](#request-scoped-http)
 
 For [execution diagnostics](docs/plugins.md#execution-diagnostics), install `graphql_otel.Diagnostics.OpenTelemetry`, `graphql_studio.Diagnostics.Studio`, `graphql_console.Diagnostics.Console`, or a custom `graphql.Diagnostics` layer. They share phase timings, selection groups and DataLoader counters. Collection is off by default. The [offline example](examples/diagnostics/main.blood) moves formatting and span construction to a bounded worker and captures both network exports locally.
