@@ -1,5 +1,7 @@
 # Blood, Apollo Server, Juniper and async-graphql
 
+For real SQL reads with a limited connection pool, see the [PostgreSQL comparison](postgres.md).
+
 Local Linux measurements, 24 December 2026. All four resolved the same
 `{posts{title author{name}}}` query. Each operation constructed 100 posts
 and returned the same ordered JSON. The author source had 10 distinct keys

@@ -1,0 +1,178 @@
+# Four GraphQL servers on one PostgreSQL database
+
+[Raw samples](postgres.csv) · [Runner](postgres.py) · [Seed](postgres/seed.sql) · [In-memory benchmarks](four.md)
+
+On 24 December 2026, **Blood led all loader cases and async-graphql led
+all direct cases**. The suite checked 422,414 timed operations plus 400,559
+warmup and reference operations across 192 samples. PostgreSQL recorded
+13,870,883 application SQL executions.
+
+## Engine and database
+
+Median microseconds per operation, including the database round trips. Lower
+is better. All four loaders issued one author query per operation in the
+10-author engine case.
+
+| Authors and strategy | Blood | Apollo Server | Juniper | async-graphql |
+|---|---:|---:|---:|---:|
+| 10, direct | 1,148.40 | 1,767.39 | 1,005.24 | **944.39** |
+| 10, loader | **82.52** | 664.31 | 550.91 | 1,213.94 |
+| 100, direct | 1,148.35 | 1,765.01 | 1,002.25 | **936.98** |
+| 100, loader | **151.16** | 742.95 | 637.62 | 1,307.91 |
+
+With ten distinct authors, Blood's loader reduced execution time by a
+factor of 13.9. For async-graphql, waiting for the default 1 ms batching
+window took longer than overlapping 100 indexed lookups on this local
+database. Batching still cut its SQL statement count from 101 to two.
+
+## HTTP
+
+Each cell shows **requests/s (p95 latency in ms)**. Both queries return 100
+posts. At 64 clients and ten authors, Blood served 23.2 times as many
+requests per second with the loader as with direct reads. Against the next
+fastest loader, async-graphql, it served 6.4 times as many.
+
+| Authors | Clients | Strategy | Blood | Apollo Server | Juniper | async-graphql |
+|---:|---:|---|---:|---:|---:|---:|
+| 10 | 1 | Direct | 834 (1.23) | 490 (2.73) | 976 (1.05) | 1,038 (0.99) |
+| 10 | 1 | Loader | 8,690 (0.13) | 1,236 (1.83) | 1,622 (0.64) | 800 (1.29) |
+| 10 | 16 | Direct | 875 (19.42) | 354 (70.06) | 967 (18.60) | 1,036 (16.73) |
+| 10 | 16 | Loader | 18,423 (1.19) | 1,182 (23.83) | 1,883 (8.93) | 3,825 (4.49) |
+| 10 | 64 | Direct | 870 (75.48) | 290 (250.76) | 863 (80.92) | 951 (70.84) |
+| 10 | 64 | Loader | 20,169 (3.31) | 643 (131.33) | 1,504 (45.92) | 3,146 (23.04) |
+| 100 | 1 | Direct | 836 (1.23) | 500 (2.67) | 975 (1.05) | 1,041 (0.99) |
+| 100 | 1 | Loader | 5,378 (0.22) | 1,085 (1.74) | 1,439 (0.73) | 743 (1.44) |
+| 100 | 16 | Direct | 876 (19.38) | 357 (64.48) | 972 (17.41) | 1,044 (16.22) |
+| 100 | 16 | Loader | 15,886 (1.13) | 1,086 (29.33) | 1,772 (9.59) | 3,307 (5.16) |
+| 100 | 64 | Direct | 875 (75.01) | 285 (254.27) | 852 (80.31) | 946 (70.44) |
+| 100 | 64 | Loader | 16,501 (4.00) | 591 (137.14) | 1,450 (47.56) | 2,765 (26.56) |
+
+### How many batches reached PostgreSQL?
+
+Blood, Apollo and Juniper averaged one author statement per loader operation
+in every sample. async-graphql did the same in process and at one HTTP
+client. Its default loader split batches under concurrent HTTP load:
+
+| Authors | Clients | async-graphql author calls/op | Author rows returned/op |
+|---:|---:|---:|---:|
+| 10 | 16 | 1.99 | 19.86 |
+| 10 | 64 | 2.17 | 21.02 |
+| 100 | 16 | 1.98 | 100 |
+| 100 | 64 | 2.20 | 100 |
+
+For the ten-author case, these batches fetched some authors more than once.
+With 100 distinct keys, the same 100 rows arrived in multiple batches.
+All four servers returned the same response in both cases.
+
+### Peak server memory
+
+Median peak resident memory in MiB for the ten-author loader. The CSV and
+offline report include the other cases. At one client the Rust servers used
+less memory than Blood. At 64 clients Blood used the least. Blood caps
+active HTTP workers at 16, so some of the 64 requests wait in the queue.
+
+| Clients | Blood | Apollo Server | Juniper | async-graphql |
+|---:|---:|---:|---:|---:|
+| 1 | 10.4 | 173.6 | 6.2 | 6.9 |
+| 16 | 10.4 | 296.4 | 12.7 | 13.1 |
+| 64 | 10.9 | 276.4 | 33.3 | 29.1 |
+
+## What each request does
+
+```graphql
+{ posts { title author { name } } }
+```
+
+Each implementation executes the same prepared, parameterized SQL over
+loopback TCP, with a maximum of four PostgreSQL connections per process:
+
+```sql
+SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100;
+-- Direct: one call for each post.
+SELECT id, name FROM authors WHERE id = $1;
+-- Loader: one call per group of distinct keys collected by the loader.
+SELECT id, name FROM authors WHERE id = ANY($1::text[]);
+```
+
+The runner initializes one PostgreSQL 17.12 cluster and seeds it once with
+100,000 posts and 10,000 authors. Each of two groups has 50,000 posts. The
+first page contains 100 posts by either 10 or 100 distinct authors. Each
+request reads the same indexed first page for its group. The tables are
+vacuumed and analyzed before testing. The workload favors a warm cache and
+doesn't measure disk-bound scans, writes, network-distance effects or varied
+page access.
+
+### Isolation and verification
+
+- Exactly one GraphQL process runs at a time. The runner waits for it to exit
+  and checks that no benchmark reader remains connected before the next
+  sample. Each round shuffles the eight server and resolver combinations with
+  a deterministic seed. Each sample uses a fresh process and pool. PostgreSQL
+  stays up throughout, with 128 MiB shared buffers.
+- The application role has read-only access to the two tables. The runner
+  uses a private local socket for administration, loopback with a random
+  password for applications, and removes the cluster on normal exit.
+  This is a local test setup. Blood's native PostgreSQL authentication is
+  pre-alpha and unaudited.
+- Every response must match the expected ordered JSON. The engine loops
+  compare each result with an initial response that the runner independently
+  checks. The HTTP client verifies every response, including warmup, against
+  independently constructed JSON.
+- `pg_stat_statements` resets before each sample. The runner checks statement
+  shapes, call counts and returned rows for the reader role across the entire
+  sample, **including warmup**. One posts query returns 100 rows per operation.
+  Direct mode requires 100 single-row author queries per operation. Loader
+  mode records actual batches and rows, including extra reads when a loader
+  dispatches before all sibling keys arrive. SQL ratios are totals divided by
+  posts calls across all rounds. These counters are aggregate measurements.
+
+### Implementations
+
+| Server | Driver and execution | Request-local loader |
+|---|---|---|
+| [Blood 0.0.19](postgres/main.blood) | Native `pg`, four tasks each owning a connection, shared FIFO; `graphql.Async` tickets for direct reads | `dataloader.Load` |
+| [Apollo Server 6.0.1](apollo.mjs) | Node 22.24.0, `pg` 8.23.1 pool, default document cache | DataLoader.js 2.2.3 |
+| [Juniper 0.18.0](rust/src/main.rs) | `tokio-postgres` 0.7.19, `deadpool-postgres` 0.15.0 | `dataloader` 0.18.0 cached loader, default 10 yields |
+| [async-graphql 7.2.1](rust/src/main.rs) | Same Rust driver and pool | Built-in `DataLoader` with `HashMapCache`, default 1 ms dispatch delay |
+
+Blood uses 16 HTTP workers, a 128-request admission bound and
+`BLOOD_THREADS=24`. Rust uses Axum and a current-thread Tokio runtime. Apollo
+uses its standalone server. All application threads share logical CPU 13.
+PostgreSQL uses CPUs 0–3; the Go driver uses CPUs 8–11 on the same AMD Ryzen
+AI MAX+ 395 Linux host. Driver costs, pool scheduling, result decoding and
+the different concurrency models all contribute to these measurements.
+
+### Timing
+
+Each table uses medians of three rounds. Engine runs have one reference
+operation, 100 warmups and either 200 direct or 500 loader operations per
+sample. They time one operation at a time, from query text through encoded
+JSON verification, including real database calls and excluding HTTP.
+
+HTTP uses closed-loop keep-alive requests, a one-second warmup per sample,
+then one second of load plus completion of requests in flight. The driver
+rejects new HTTP connections during measurement. Latencies are medians of
+per-run nearest-rank percentiles. Peak resident memory is Linux `VmHWM` of
+the GraphQL server process, including startup and warmup, excluding PostgreSQL
+and the load driver. The CSV uses zero for HTTP-only metrics in engine rows.
+Short samples are sensitive to scheduling, clock speeds and garbage collection.
+
+## Reproduce
+
+Run as an unprivileged user with Linux `taskset`, Python 3.10+, Blood 0.0.19,
+Clang, Node.js 22, npm, Go, Rust/Cargo and PostgreSQL 17 with
+`pg_stat_statements`. The runner creates a temporary cluster and needs no
+existing database or credentials. Adjust the CPU lists to fit your machine.
+
+```sh
+python3 -B benchmarks/postgres.py --check --clients 0 16
+python3 -B benchmarks/postgres.py --pool 4 --rounds 3 --seconds 1 \
+  --authors 10 100 --clients 0 1 16 64 \
+  --cpu 13 --db-cpus 0-3 --load-cpus 8-11 --out local-postgres.csv
+python3 -B benchmarks/postgres.py --report local-postgres.csv
+```
+
+On NixOS, prefix the first two commands with
+`nix shell nixpkgs#postgresql_17 nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc nixpkgs#go -c`.
+Use a new output path for each run. To verify the published measurements
+offline, run `python3 -B benchmarks/postgres.py --report benchmarks/postgres.csv`.

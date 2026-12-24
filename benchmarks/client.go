@@ -33,6 +33,7 @@ func main() {
 	clients := flag.Int("clients", 16, "concurrent requests")
 	warm := flag.Duration("warm", time.Second, "unmeasured warmup")
 	duration := flag.Duration("duration", 3*time.Second, "measurement window")
+	countWarm := flag.Bool("count-warm", false, "include warmup count for database accounting")
 	flag.Parse()
 	expected, err := os.ReadFile(*want)
 	if err != nil {
@@ -74,6 +75,7 @@ func main() {
 	}
 
 	results := make([][]int64, *clients)
+	warmups := make([]int, *clients)
 	var ready, done sync.WaitGroup
 	ready.Add(*clients)
 	done.Add(*clients)
@@ -86,6 +88,7 @@ func main() {
 			samples := make([]int64, 0, 16384)
 			for time.Now().Before(warmEnd) {
 				request()
+				warmups[index]++
 			}
 			ready.Done()
 			<-start
@@ -114,6 +117,14 @@ func main() {
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
 	count := len(all)
-	fmt.Printf("%d,%d,%d,%d,%d,%d\n", count, elapsed.Nanoseconds(),
+	fmt.Printf("%d,%d,%d,%d,%d,%d", count, elapsed.Nanoseconds(),
 		all[(count*50-1)/100], all[(count*95-1)/100], dials.Load(), cpu)
+	if *countWarm {
+		total := 0
+		for _, n := range warmups {
+			total += n
+		}
+		fmt.Printf(",%d", total)
+	}
+	fmt.Println()
 }

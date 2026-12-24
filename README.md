@@ -6,6 +6,10 @@ A native [Blood](https://github.com/anomalyco/blood) GraphQL server inspired by 
 
 ## Performance
 
+**[PostgreSQL comparison](benchmarks/postgres.md)** · 24 December 2026
+
+With four database connections, 64 HTTP clients and 100 posts by ten authors, Blood handled **20,169 requests/s** with its loader (3.31 ms p95). With 101 SQL calls per request, async-graphql led at **951 requests/s** and Blood handled **870**. Each server ran separately against the same warm local PostgreSQL database.
+
 **[Four-server benchmarks: Blood, Apollo Server, Juniper and async-graphql](benchmarks/four.md)** · 24 December 2026
 
 Resolving 100 posts with 10 distinct authors in memory took **8.10 µs** in Blood, **88.94 µs** in async-graphql, **135.84 µs** in Juniper and **162.96 µs** in Apollo Server. These are in-process medians from query text through checked JSON. With 5 ms simulated waits, the same direct operations took 5.14–6.41 ms. The comparison includes each server's loader, HTTP results with one and 16 clients, and the difference between Blood's ordinary and worker listeners.

@@ -1,0 +1,201 @@
+namespace bench
+
+@derive(graphql.Output)
+priv struct Post { pub title: str, priv author_id: str, priv slot: u64 }
+@derive(graphql.Output)
+priv struct Author { pub name: str }
+
+// One task owns each blocking connection. HTTP and engine callers share the
+// same bounded FIFO. Replies belong to the operation that submitted the work.
+priv struct Reply { priv slot: u64, priv rows: Vec<(str,str)> }
+priv linear struct Job {
+    priv stmt: u64, priv key: str, priv slot: u64, priv sink: std.sync.Sink<Reply>
+}
+priv fn discard(move job: Job) {
+    let Job {stmt,key,slot,sink} = move job
+    sink.release()
+}
+priv fn cell(bytes: Option<Vec<u8>>) -> str {
+    let .Some(value) = bytes else { return "" }
+    std.text.from_utf8(value) ?? ""
+}
+priv fn select(mut conn: pg.Conn, stmt: u64, key: str) -> Vec<(str,str)> needs {std.sys.Net, std.sys.Poll} {
+    let sql = match stmt {
+        1 => "SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100",
+        2 => "SELECT id, name FROM authors WHERE id = $1",
+        _ => "SELECT id, name FROM authors WHERE id = ANY($1::text[])",
+    }
+    let result = conn.query(sql, [pg.Param.text(key)], stmt, .Auto) ?? return []
+    [(cell(row[0]),cell(row[1])) for row in result.rows]
+}
+priv fn worker(config: pg.Config, jobs: std.sync.Channel<Job>, ready: std.sync.Channel<bool>)
+    needs {std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Random, std.sys.TlsRoots, std.sys.Clock} {
+    let conn = pg.connect(config) ?? { let _ = ready.send(false); return }
+    defer conn.close()
+    let _ = ready.send(true)
+    loop {
+        let job = jobs.recv() ?? return
+        let Job {stmt,key,slot,sink} = move job
+        let rows = select(mut conn, stmt, key)
+        let _ = sink.send(Reply {slot,rows:move rows})
+        sink.release()
+    }
+}
+
+priv service Database {
+    fn posts() -> Vec<Post>
+    fn start(parent: Post) -> graphql.Async<Author,u64>
+    fn finish(slot: u64) -> Author fails {graphql.FieldError}
+    fn batch(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>>
+}
+priv fn submit(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>, stmt: u64, key: str, slot: u64) -> bool {
+    let job = Job {stmt,key:key.clone(),slot,sink:replies.sink()}
+    match jobs.send(move job) {
+        .Ok(_) => true,
+        .Err(.Closed {item}) => { discard(move item); false },
+        .Err(.Full {item}) => { discard(move item); false },
+    }
+}
+priv layer Session(jobs: std.sync.Channel<Job>, replies: std.sync.Channel<Reply>,
+                   saved: std.sync.Shared<std.sync.Mutex<Map<u64,Author>>>, cohort: str): Database {
+    fn posts() -> Vec<Post> {
+        if !submit(jobs,replies,1,cohort,0) { return [] }
+        let result = replies.recv() ?? return []
+        let posts: Vec<Post> = []
+        for row in result.rows {
+            let (title,id) = row
+            let slot = posts.len()
+            posts.push(Post {title:title.clone(),author_id:id.clone(),slot})
+        }
+        posts
+    }
+    fn start(parent: Post) -> graphql.Async<Author,u64> {
+        if !submit(jobs,replies,2,parent.author_id,parent.slot) {
+            return .Failed(graphql.FieldError {message:"closed database queue"})
+        }
+        .Pending(parent.slot)
+    }
+    fn finish(slot: u64) -> Author fails {graphql.FieldError} {
+        if saved.with_mutex(|mut m: Map<u64,Author>| { m.remove(slot) }) is .Some(value) { return value }
+        loop {
+            let reply = replies.recv() ?? fail graphql.FieldError {message:"closed database queue"}
+            if reply.rows.len() != 1 { fail graphql.FieldError {message:"missing author"} }
+            let (_,name) = reply.rows[0]
+            let value = Author {name:name.clone()}
+            if slot == reply.slot { return value }
+            saved.with_mutex(|mut m: Map<u64,Author>| { m.insert(reply.slot,value.clone()) })
+            continue
+        }
+    }
+    fn batch(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>> {
+        let values: Vec<Option<str>> = [.Some(k.clone()) for k in keys]
+        let ids = pg.encode_text_array(values.view_of())
+        if !submit(jobs,replies,3,ids,0) { return [] }
+        let result = replies.recv() ?? return []
+        let rows: Vec<dataloader.Row<Author,graphql.FieldError>> = []
+        for row in result.rows {
+            let (key,name) = row
+            rows.push(dataloader.Row<Author,graphql.FieldError> {key:key.clone(),result:.Ok(Author {name:name.clone()})})
+        }
+        rows
+    }
+}
+
+@derive(graphql.Api)
+priv service Direct {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> graphql.Async<Author,u64>
+    fn finish_author(slot: u64) -> Author fails {graphql.FieldError}
+}
+priv layer Direct.Live: Direct needs {Database} {
+    fn posts() -> Vec<Post> { Database.posts() }
+    fn author(parent: Post) -> graphql.Async<Author,u64> { Database.start(parent) }
+    fn finish_author(slot: u64) -> Author fails {graphql.FieldError} { Database.finish(slot)? }
+}
+
+@derive(graphql.Api)
+priv service Loaded {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> dataloader.Load<Author>
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>>
+}
+priv layer Loaded.Live: Loaded needs {Database} {
+    fn posts() -> Vec<Post> { Database.posts() }
+    fn author(parent: Post) -> dataloader.Load<Author> { .Key(parent.author_id.clone()) }
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>> { Database.batch(keys) }
+}
+
+priv fn execute(jobs: std.sync.Channel<Job>, cohort: str, loaded: bool, operation: graphql.Request) -> graphql.Response {
+    let replies = std.sync.Channel.unbounded<Reply>()
+    // Keep the receiver open between the posts read and the first author read.
+    let keep = replies.sink()
+    let saved = std.sync.Shared.new_mutex<Map<u64,Author>>(Map.new())
+    defer { keep.release(); replies.release(); saved.release_mutex() }
+    provide { Session(jobs,replies,saved,cohort) } {
+        if loaded { return provide { Loaded.Live } { Loaded.execute(operation) } }
+        provide { Direct.Live } { Direct.execute(operation) }
+    }
+}
+priv layer Workers(jobs: std.sync.Channel<Job>, cohort: str, loaded: bool): graphql.Worker {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        execute(jobs,cohort,loaded,operation)
+    }
+}
+priv fn run(args: Vec<str>, jobs: std.sync.Channel<Job>) -> u8
+    needs {std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks}
+    fails {std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded} {
+    let loaded = args[1].ends_with("-loader")
+    if args[0] == "engine" {
+        let req = graphql.Request {query:args[6].clone()}
+        let expected = execute(jobs,args[3],loaded,req)
+        for i in 7..args.len() {
+            let count = std.num.parse_u64(args[i]) ?? return 1
+            let start = std.perf.now_ns()
+            for _ in 0..count {
+                let reply = execute(jobs,args[3],loaded,req)
+                if reply.status != 200 || reply.body != expected.body { return 2 }
+            }
+            let elapsed = std.perf.now_ns() - start
+            std.sys.Stdio.write_out("$elapsed\n")?
+        }
+        std.sys.Stdio.write_out("${expected.body}\n")?
+    } else {
+        let port = std.num.parse_u64(args[0]) ?? return 1
+        provide { Workers(jobs,args[3],loaded) } {
+            graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:128}})?
+        }
+    }
+    0
+}
+pub fn main() -> u8 needs {std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
+                           std.sys.Dns, std.sys.Random, std.sys.TlsRoots} {
+    let args = std.os.args()
+    if args.len() < 6 || args[5] != "postgres" { return 1 }
+    let port = std.num.parse_u64(std.sys.Env.var("BENCH_PORT") ?? return 1) ?? return 1
+    let width = std.num.parse_u64(std.sys.Env.var("BENCH_POOL") ?? return 1) ?? return 1
+    let config = pg.Config {host:"127.0.0.1",port:port.to_u16(),user:"reader",database:"postgres",
+                            password:std.sys.Env.var("BENCH_SECRET") ?? return 1,sslmode:.Disable}
+    let jobs = std.sync.Channel.new<Job>(2048)
+    let ready = std.sync.Channel.new<bool>(width)
+    defer { jobs.close_drain(|move item: Job| { discard(move item) }); ready.release() }
+    let status = 1u8
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+            for _ in 0..width {
+                let task: std.tasks.Task<(),std.tasks.NoError> = fork { worker(config,jobs,ready) }
+                tasks.push_linear(move task)
+            }
+            let ok = true
+            for _ in 0..width { if !(ready.recv() ?? false) { ok = false } }
+            if ok { status = run(args,jobs) ?? 3 }
+            jobs.close()
+            for task in move tasks { std.tasks.Task.join_ok<()>(move task) }
+        }
+    }
+    status
+}

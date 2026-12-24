@@ -16,6 +16,11 @@ const trace = output.startsWith('trace')
 const io = output.endsWith('-io')
 const loaded = mode.endsWith('-loader')
 const lookup = id => ({ name: `Name ${id}` })
+const pool = output === 'postgres' ? new (await import('pg')).Pool({
+  host: '127.0.0.1', port: Number(process.env.BENCH_PORT), user: 'reader',
+  database: 'postgres', password: process.env.BENCH_SECRET, ssl: false,
+  max: Number(process.env.BENCH_POOL),
+}) : null
 
 function read(keys) {
   if (trace) writeSync(1, `${keys}\n`)
@@ -27,6 +32,13 @@ function read(keys) {
 }
 
 async function batch(keys) {
+  if (pool) {
+    const { rows } = await pool.query({
+      name: 'batch', text: 'SELECT id, name FROM authors WHERE id = ANY($1::text[])', values: [keys],
+    })
+    const byId = new Map(rows.map(row => [row.id, row]))
+    return keys.map(id => byId.get(id))
+  }
   const pending = read(keys.length)
   if (pending) await pending
   return keys.map(lookup)
@@ -45,6 +57,10 @@ const schema = makeExecutableSchema({
         return 'Hello, world!'
       },
       posts() {
+        if (pool) return pool.query({
+          name: 'posts', text: 'SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100',
+          values: [String(distinct)],
+        }).then(result => result.rows)
         if (trace) writeSync(1, '0\n')
         const result = []
         for (let i = 0; i < size; i++) {
@@ -57,6 +73,9 @@ const schema = makeExecutableSchema({
       author: loaded
         ? (post, _args, ctx) => ctx.authors.load(post.author_id)
         : post => {
+            if (pool) return pool.query({
+              name: 'author', text: 'SELECT id, name FROM authors WHERE id = $1', values: [post.author_id],
+            }).then(result => result.rows[0])
             const pending = read(1)
             if (pending) return pending.then(() => lookup(post.author_id))
             return lookup(post.author_id)
@@ -88,6 +107,7 @@ if (port === 'engine') {
   }
   console.log(expected)
   if (!core) await server.stop()
+  if (pool) await pool.end()
 } else {
   await startStandaloneServer(server, {
     listen: { port: Number(port), host: '127.0.0.1' },

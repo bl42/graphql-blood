@@ -9,6 +9,7 @@ use std::{
 
 #[derive(Clone, Copy)]
 struct Fixture {
+    db: Option<&'static deadpool_postgres::Pool>,
     size: usize,
     distinct: usize,
     loaded: bool,
@@ -24,7 +25,22 @@ impl Fixture {
         }
     }
 
-    fn posts(&self) -> Vec<Post> {
+    async fn posts(&self) -> Vec<Post> {
+        if let Some(db) = self.db {
+            let rows = select(
+                db,
+                "SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100",
+                &self.distinct.to_string(),
+            )
+            .await;
+            return rows
+                .iter()
+                .map(|r| Post {
+                    title: r.get(0),
+                    id: r.get(1),
+                })
+                .collect();
+        }
         self.begin();
         (0..self.size)
             .map(|i| Post {
@@ -47,9 +63,61 @@ impl Fixture {
     }
 
     async fn batch(&self, keys: &[String]) -> HashMap<String, Author> {
+        if let Some(db) = self.db {
+            let rows = select(
+                db,
+                "SELECT id, name FROM authors WHERE id = ANY($1::text[])",
+                &keys,
+            )
+            .await;
+            return rows
+                .iter()
+                .map(|r| (r.get(0), Author { name: r.get(1) }))
+                .collect();
+        }
         self.read(keys.len()).await;
         keys.iter().map(|k| (k.clone(), lookup(k))).collect()
     }
+
+    async fn author(&self, id: &str) -> Author {
+        if let Some(db) = self.db {
+            let rows = select(db, "SELECT id, name FROM authors WHERE id = $1", &id).await;
+            return Author {
+                name: rows[0].get(1),
+            };
+        }
+        self.read(1).await;
+        lookup(id)
+    }
+}
+
+async fn select(
+    db: &deadpool_postgres::Pool,
+    sql: &str,
+    key: &(dyn tokio_postgres::types::ToSql + Sync),
+) -> Vec<tokio_postgres::Row> {
+    let conn = db.get().await.unwrap();
+    let stmt = conn.prepare_cached(sql).await.unwrap();
+    conn.query(&stmt, &[key]).await.unwrap()
+}
+
+fn database() -> &'static deadpool_postgres::Pool {
+    use std::{env::var, sync::OnceLock};
+    static DB: OnceLock<deadpool_postgres::Pool> = OnceLock::new();
+    DB.get_or_init(|| {
+        let mut config = tokio_postgres::Config::new();
+        config
+            .host("127.0.0.1")
+            .port(var("BENCH_PORT").unwrap().parse().unwrap())
+            .user("reader")
+            .dbname("postgres")
+            .password(var("BENCH_SECRET").unwrap());
+        let manager = deadpool_postgres::Manager::new(config, tokio_postgres::NoTls);
+        deadpool_postgres::Pool::builder(manager)
+            .max_size(var("BENCH_POOL").unwrap().parse().unwrap())
+            .build()
+            .unwrap()
+    })
 }
 
 struct Query(Fixture);
@@ -82,7 +150,7 @@ impl Query {
         "Hello, world!"
     }
     async fn posts(&self) -> Vec<Post> {
-        self.0.posts()
+        self.0.posts().await
     }
 }
 
@@ -100,8 +168,7 @@ impl Post {
                 .unwrap()
                 .unwrap()
         } else {
-            f.read(1).await;
-            lookup(&self.id)
+            f.author(&self.id).await
         }
     }
 }
@@ -126,8 +193,8 @@ impl Query {
         "Hello, world!"
     }
     #[graphql(name = "posts")]
-    fn list(&self) -> Vec<Post> {
-        self.0.posts()
+    async fn list(&self) -> Vec<Post> {
+        self.0.posts().await
     }
 }
 
@@ -142,8 +209,7 @@ impl Post {
         if let Some(loader) = &context.loader {
             loader.load(self.id.clone()).await
         } else {
-            context.fixture.read(1).await;
-            lookup(&self.id)
+            context.fixture.author(&self.id).await
         }
     }
 }
@@ -187,6 +253,7 @@ async fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mode = &args[2];
     let f = Fixture {
+        db: (args[6] == "postgres").then(database),
         size: args[3].parse().unwrap(),
         distinct: args[4].parse().unwrap(),
         loaded: mode.ends_with("-loader"),
