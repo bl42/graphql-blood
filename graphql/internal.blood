@@ -48,7 +48,21 @@ pub fn store<T: Derived>() -> Vec<T> { [] }
 pub enum Stored {
     Absent,
     Parent { index: u64 },
+    Concrete { branch: u64, index: u64 },
+    Projected { branch: u64, value: std.json.Value },
     List { items: Vec<Stored> },
+}
+
+// Require derived traversal for the enum too: a custom Output projection
+// may redact data that matching its variants directly would disclose.
+pub fn concrete<U: Derived,T: Derived>(branch: u64, mut values: Vec<T>, move value: T) -> Stored {
+    let index = values.len()
+    values.push(value)
+    .Concrete {branch, index}
+}
+
+pub fn projected<T: graphql.Output>(branch: u64, value: T) -> Stored {
+    .Projected {branch, value:T.project(value)}
 }
 
 pub fn retain<T: Derived + std.Clone>(mut values: Vec<T>, value: T) -> Stored {

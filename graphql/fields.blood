@@ -159,13 +159,24 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.Der
             if !found { fail std.meta.Refused { field: item.parent.clone(), reason: "Unreachable field parent" } }
         }
     }
-    // Propagate the marker requirement backwards along stored edges only.
+    // Follow stored edges through both structs and payload enums. A member
+    // without computed descendants can still use its own Output projection.
     let changed = true
     while changed {
         changed = false
         for d in objects {
             let info = std.meta.def_info(s, d)
             if typed.contains(info.name) { continue }
+            if info.shape is .Enum {variants,..} {
+                for v in variants {
+                    if !v.fields.is_empty() && typed.contains(union_member(s, v)?) {
+                        typed.push(info.name.clone())
+                        changed = true
+                        break
+                    }
+                }
+                continue
+            }
             let .Struct { fields, .. } = info.shape else { continue }
             for f in fields {
                 if !f.private && typed.contains(leaf_name(s, f.ty)) {
@@ -176,23 +187,33 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> std.meta.Der
             }
         }
     }
-    for d in objects {
-        if std.meta.def_info(s, d).shape is .Enum { variants, .. } {
-            for v in variants {
-                if !v.fields.is_empty() && typed.contains(union_member(s, v)?) {
-                    fail std.meta.Refused { field: v.name.clone(), reason: "Union members must be projected objects without computed descendants" }
-                }
-            }
-        }
-    }
     generate_fields(s, bindings, objects, typed, fetches)?
 }
 
+priv fn leaf_def(s: std.meta.Schema, ty: std.meta.Ty) -> Option<std.meta.Def> {
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(inner) { return leaf_def(s, inner) }
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(inner) { return leaf_def(s, inner) }
+    if std.meta.ty_node(s, ty) is .Named { def, .. } { return .Some(def) }
+    .None
+}
+
 priv fn leaf_name(s: std.meta.Schema, ty: std.meta.Ty) -> str {
-    if std.meta.instance_item(s, ty, "std.Option") is .Some(inner) { return leaf_name(s, inner) }
-    if std.meta.instance_item(s, ty, "std.Vec") is .Some(inner) { return leaf_name(s, inner) }
-    if std.meta.ty_node(s, ty) is .Named { def, .. } { return std.meta.def_info(s, def).name }
+    if leaf_def(s, ty) is .Some(def) { return std.meta.def_info(s, def).name }
     ""
+}
+
+// A stored list can append to its own parent store directly or through a
+// concrete variant. Snapshot only these edges before traversing the value.
+priv fn stores_parent(s: std.meta.Schema, ty: std.meta.Ty, parent: std.meta.Def) -> bool {
+    let .Some(def) = leaf_def(s, ty) else { return false }
+    if def.id == parent.id { return true }
+    if std.meta.def_info(s, def).shape is .Enum {variants,..} {
+        for v in variants {
+            if !v.fields.is_empty() && std.meta.ty_node(s, v.fields[0].ty) is .Named {def:member,..} &&
+                member.id == parent.id { return true }
+        }
+    }
+    false
 }
 
 priv fn helper(s: std.meta.Schema, mut b: std.meta.Builder, name: str, args: Vec<std.meta.CallArg>, types: Vec<std.meta.Ty> = []) -> std.meta.Expr fails { std.meta.Refused } {
@@ -239,6 +260,28 @@ priv fn pack(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: s
         let list_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.internal.Items")?, args: [] })
         let body = std.meta.block_tail(mut b, [collect], output)
         return std.meta.let_expr(mut b, list, list_ty, init, body)
+    }
+    if std.meta.ty_node(s, ty) is .Named {def,..} && std.meta.def_info(s, def).shape is .Enum {variants,..} {
+        // describe_types and the planner preserve declaration order, even
+        // for branches with no selected fields. Dispatch on the variant once.
+        let arms: Vec<std.meta.MatchArm> = []
+        for i in 0..variants.len() {
+            let v = variants[i]
+            let member = union_member(s, v)?
+            let payload = std.meta.local(mut b, local)
+            let branch = std.meta.u64_lit(mut b, i)
+            let result = if typed.contains(member) {
+                let store = std.meta.local(mut b, "store_$member")
+                let item = if owned { payload } else { helper(s, mut b, "internal.snapshot", [std.meta.read_arg(payload)], [v.fields[0].ty])? }
+                helper(s, mut b, "internal.concrete", [std.meta.read_arg(branch), std.meta.inout_arg(store),
+                    std.meta.CallArg {convention:.Move,value:item}], [ty,v.fields[0].ty])?
+            } else {
+                helper(s, mut b, "internal.projected", [std.meta.read_arg(branch), std.meta.read_arg(payload)], [v.fields[0].ty])?
+            }
+            arms.push(variant(mut b, def, v.name, v.fields[0].name, local, result))
+        }
+        let input = if owned { std.meta.push_expr(mut b, .Move { value }) } else { value }
+        return std.meta.match_expr(mut b, input, arms)
     }
     let store = std.meta.local(mut b, "store_$name")
     if owned {
@@ -461,7 +504,8 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
         let completed = if item.batch {
             complete_batch(s, mut b, typed, item, returned)?
         } else if std.meta.instance_item(s, item.result, "std.Vec") is .Some(elem) &&
-            std.meta.ty_node(s, elem) is .Named { def, .. } && typed.contains(std.meta.def_info(s, def).name) {
+            std.meta.ty_node(s, elem) is .Named { def, .. } && typed.contains(std.meta.def_info(s, def).name) &&
+            std.meta.def_info(s, def).shape is .Struct {
             let store = std.meta.local(mut b, "store_${std.meta.def_info(s, def).name}")
             helper(s, mut b, "accept_list", [std.meta.inout_arg(frame), std.meta.inout_arg(store),
                 std.meta.CallArg { convention: .Move, value: returned }], [elem])?
@@ -493,8 +537,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             if !typed.contains(info.name) { continue }
             let src = source_expr(s, mut b, info.name)?
             let value = std.meta.field_expr(mut b, src, f.name)
-            // A recursive stored list would otherwise mutate the store it borrows.
-            let recursive = leaf_name(s, f.ty) == info.name
+            let recursive = stores_parent(s, f.ty, d)
             if recursive {
                 value = helper(s, mut b, "internal.snapshot", [std.meta.read_arg(value)], [f.ty])?
             }
@@ -504,7 +547,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             arms.push(std.meta.arm(mut b, pat, body))
         }
     }
-    describe_types(s, mut b, objects, mut inputs, mut stmts)?
+    describe_types(s, mut b, objects, mut inputs, mut stmts, bindings)?
     let fallback = helper(s, mut b, "projected_property", [std.meta.read_arg(frame)])?
     let projected = propagate(mut b, fallback)
     let local = std.meta.local(mut b, "property")

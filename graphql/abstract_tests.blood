@@ -1,0 +1,275 @@
+namespace graphql
+
+@derive(Output)
+priv struct Story { pub id: ID, pub title: str, priv writer: str }
+@derive(Output)
+priv struct Reporter { pub id: ID, pub name: str }
+@derive(Output)
+priv enum NewsHit { Article(Story), Person(Reporter) }
+
+@derive(Output)
+@interface(fields: "id")
+priv enum NewsNode { Story(Story), Reporter(Reporter) }
+
+@derive(Api)
+priv service Archive {
+    @query
+    fn node() -> Option<NewsNode>
+}
+
+priv layer Archive.Test: Archive {
+    fn node() -> Option<NewsNode> { .Some(.Reporter(reporter("Z"))) }
+}
+
+test "projected interfaces expose only declared fields and report the concrete type" {
+    provide { Archive.Test } {
+        let sdl = Archive.schema()?.sdl()
+        assert sdl.contains("interface NewsNode") && sdl.contains("type Story implements NewsNode")
+        let _ = Schema.parse(sdl)?
+        assert Archive.execute(Request {query:"{node{__typename id ... on Reporter{name}}}"}).body ==
+            r#"{"data":{"node":{"__typename":"Reporter","id":"Z","name":"Writer Z"}}}"#
+        assert Archive.execute(Request {query:"{node{name}}"}).status == 400
+    }
+}
+
+@derive(Api)
+priv service News {
+    @query
+    fn search() -> Vec<NewsHit>
+    @field
+    fn byline(parent: Story) -> dataloader.Load<Reporter>
+    fn reporters(keys: Vec<str>) -> Vec<dataloader.Row<Reporter,FieldError>>
+}
+
+priv fn story(id: str, writer: str) -> Story {
+    Story {id:ID {value:id.clone()},title:"News $id",writer:writer.clone()}
+}
+
+priv fn reporter(id: str) -> Reporter {
+    Reporter {id:ID {value:id.clone()},name:"Writer $id"}
+}
+
+priv layer News.Test: News {
+    fn search() -> Vec<NewsHit> {
+        [.Article(story("1","A")), .Person(reporter("Z")), .Article(story("2","B")), .Article(story("3","A"))]
+    }
+    fn byline(parent: Story) -> dataloader.Load<Reporter> { .Key(parent.writer.clone()) }
+    fn reporters(keys: Vec<str>) -> Vec<dataloader.Row<Reporter,FieldError>> {
+        assert keys == ["A","B"]
+        let rows = [dataloader.Row<Reporter,FieldError> {key:k.clone(),result:.Ok(reporter(k))} for k in keys]
+        rows.reverse()
+        rows
+    }
+}
+
+test "mixed union rows retain private loader keys and batch only matching fragments" {
+    provide { News.Test } {
+        let res = News.execute(Request {query:"{search{__typename ... on Story{a:byline{name} b:byline{id}} ... on Reporter{name}}}"})
+        assert res.body == r#"{"data":{"search":[{"__typename":"Story","a":{"name":"Writer A"},"b":{"id":"A"}},{"__typename":"Reporter","name":"Writer Z"},{"__typename":"Story","a":{"name":"Writer B"},"b":{"id":"B"}},{"__typename":"Story","a":{"name":"Writer A"},"b":{"id":"A"}}]}}"#
+        assert News.execute(Request {query:"{search{... on Story{writer}}}"}).status == 400
+        assert News.execute(Request {query:"{search{id}}"}).status == 400
+    }
+}
+
+test "abstract results charge only selected resolvers, source rows and unique keys" {
+    provide { News.Test } {
+        let query = "{search{... on Story{byline{name}}}}"
+        let exact = Budget {max_list_items:4,max_loader_keys:2,max_resolver_calls:4}
+        let result = News.execute(Request {query:query.clone(),settings:Settings {budget:exact}})
+        assert result.body == r#"{"data":{"search":[{"byline":{"name":"Writer A"}},{},{"byline":{"name":"Writer B"}},{"byline":{"name":"Writer A"}}]}}"#
+        for budget in [Budget {max_list_items:3},Budget {max_loader_keys:1},Budget {max_resolver_calls:3}] {
+            let limited = News.execute(Request {query:query.clone(),settings:Settings {budget}})
+            assert limited.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        }
+    }
+}
+
+@derive(Output)
+@interface(fields: "id, editor")
+priv enum Edited { Story(Story), Reporter(Reporter) }
+
+@derive(Api)
+priv service Desk {
+    @query
+    fn entries() -> Vec<Edited>
+    @field(name:"editor")
+    fn storyEditor(parent: Story) -> dataloader.Load<str>
+    @field(name:"editor")
+    fn reporterEditor(parent: Reporter) -> dataloader.Load<str>
+    fn editors(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
+}
+
+priv layer Desk.Test: Desk {
+    fn entries() -> Vec<Edited> { [.Story(story("1","A")), .Reporter(reporter("B")), .Story(story("2","A"))] }
+    fn storyEditor(parent: Story) -> dataloader.Load<str> { .Key(parent.writer.clone()) }
+    fn reporterEditor(parent: Reporter) -> dataloader.Load<str> { .Key(parent.id.value.clone()) }
+    fn editors(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> {
+        [dataloader.Row<str,FieldError> {key:k.clone(),result:.Ok("$k/${keys.len()}")} for k in keys]
+    }
+}
+
+test "a shared interface loader batches across concrete types and cached plans" {
+    provide { Desk.Test, Desk.Runner, Execution.Typed, Production, DocumentCache.Memory(1) } {
+        for _ in 0..2 {
+            let result = Handler.run(Request {query:"{entries{editor}}"})
+            assert result.body == r#"{"data":{"entries":[{"editor":"A/2"},{"editor":"B/2"},{"editor":"A/2"}]}}"#
+        }
+        assert DocumentCache.stats().hits == 1
+    }
+}
+
+@derive(Output)
+@interface(fields: "id, label")
+priv enum Labeled { Person(Reporter), Article(Story) }
+
+@derive(Output)
+priv struct Edition { pub items: Vec<Option<Labeled>> }
+
+@derive(Api)
+priv service Library {
+    @query
+    fn edition() -> Edition
+    @query
+    fn nodes() -> Vec<NewsNode>
+    @field(name: "label")
+    fn headline(parent: Story, prefix: str) -> str fails { FieldError }
+    @field(name: "label")
+    fn credit(parent: Reporter, prefix: str, suffix: Option<str>) -> Option<str>
+    @field
+    fn next(parent: Story) -> Option<NewsNode>
+}
+
+priv layer Library.Test: Library {
+    fn edition() -> Edition {
+        Edition {items:[.Some(.Article(story("1","A"))),.None,.Some(.Person(reporter("Z"))),.Some(.Article(story("2","B")))]}
+    }
+    fn nodes() -> Vec<NewsNode> { [.Story(story("1","A")), .Reporter(reporter("Z"))] }
+    fn headline(parent: Story, prefix: str) -> str fails { FieldError } {
+        if parent.writer == "B" { fail FieldError {message:"withheld"} }
+        "$prefix${parent.title}"
+    }
+    fn credit(parent: Reporter, prefix: str, suffix: Option<str>) -> Option<str> {
+        .Some("$prefix${parent.name}${suffix ?? ""}")
+    }
+    fn next(parent: Story) -> Option<NewsNode> { .Some(.Reporter(reporter(parent.writer))) }
+}
+
+priv layer Library.Manual: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        if call.name == "edition" {
+            return std.json.Value.parse(r#"{"items":[{"__typename":"Story","id":"1","title":"News 1"},null,{"__typename":"Reporter","id":"Z","name":"Writer Z"},{"__typename":"Story","id":"2","title":"News 2"}]}"#) ?? .Null
+        }
+        if call.name == "label" {
+            if (call.source.get("id") ?? .Null) == .Str("2") { fail FieldError {message:"withheld"} }
+            let text = call.source.get("title") ?? call.source.get("name") ?? .Null
+            let prefix = call.args.get("prefix") ?? .Null
+            return .Str("${prefix.as_str() ?? ""}${text.as_str() ?? ""}")
+        }
+        call.source.get(call.name) ?? .Null
+    }
+}
+
+test "derived interfaces match SDL for mixed lists, computed arguments, aliases and non-null error paths" {
+    let manual = Schema.parse("type Query { edition: Edition! } type Edition { items: [Labeled]! } interface Labeled { id: ID! label(prefix:String!):String } type Story implements Labeled { id:ID! title:String! label(prefix:String!):String! } type Reporter implements Labeled { id:ID! name:String! label(prefix:String!):String }")?
+    provide { Library.Test, Library.Manual } {
+        let query = r#"{edition{rows:items{__typename id caption:label(prefix:"*") ... on Reporter{name} ... on Story{title}}}}"#
+        let expected = execute(manual, Request {query:query.clone()})
+        let result = Library.execute(Request {query})
+        assert result.body == expected.body
+        assert result.body.contains(r#""caption":"*News 1""#) && result.body.contains(r#""caption":"*Writer Z""#)
+        assert result.body.contains(r#""path":["edition","rows",3,"caption"]"#)
+    }
+}
+
+test "multiple interfaces preserve concrete dispatch through nested abstract results and stored aliases" {
+    provide { Library.Test } {
+        let schema = Library.schema()?
+        let _ = Schema.parse(schema.sdl())?
+        let result = Library.execute(Request {query:"{edition{a:items{... on Story{next{__typename id}}} b:items{... on NewsNode{id}}} nodes{... on Labeled{id} ... on Story{title}}}"})
+        assert result.body == r#"{"data":{"edition":{"a":[{"next":{"__typename":"Reporter","id":"A"}},null,{},{"next":{"__typename":"Reporter","id":"B"}}],"b":[{"id":"1"},null,{"id":"Z"},{"id":"2"}]},"nodes":[{"id":"1","title":"News 1"},{"id":"Z"}]}}"#
+        let types = Library.execute(Request {query:r#"{__type(name:"Labeled"){kind possibleTypes{name} fields{name}}}"#})
+        assert types.body == r#"{"data":{"__type":{"kind":"INTERFACE","possibleTypes":[{"name":"Reporter"},{"name":"Story"}],"fields":[{"name":"id"},{"name":"label"}]}}}"#
+    }
+}
+
+test "extra optional arguments stay selectable on the implementing type" {
+    provide { Library.Test } {
+        let invalid = Library.execute(Request {query:r#"{edition{items{label(prefix:"*",suffix:"!")}}}"#})
+        assert invalid.status == 400
+        let res = Library.execute(Request {query:r#"{edition{items{... on Reporter{label(prefix:"*",suffix:"!")}}}}"#})
+        assert res.body == r#"{"data":{"edition":{"items":[{},null,{"label":"*Writer Z!"},{}]}}}"#
+    }
+}
+
+@derive(Output)
+priv struct Section { priv code: str, pub children: Vec<SectionEntry> }
+@derive(Output)
+priv enum SectionEntry { Section(Section), Story(Story) }
+@derive(Api)
+priv service Contents {
+    @query
+    fn root() -> Section
+    @field
+    fn label(parent: Section) -> str
+}
+
+priv layer Contents.Test: Contents {
+    fn root() -> Section {
+        Section {code:"top",children:[.Section(Section {code:"sub",children:[.Story(story("1","A"))]})]}
+    }
+    fn label(parent: Section) -> str { parent.code.clone() }
+}
+
+test "recursive stored unions preserve parents for later selections" {
+    provide { Contents.Test } {
+        let result = Contents.execute(Request {query:"{root{children{... on Section{children{... on Story{title}} label}} label}}"})
+        assert result.body == r#"{"data":{"root":{"children":[{"children":[{"title":"News 1"}],"label":"sub"}],"label":"top"}}}"#
+    }
+}
+
+@derive(Api)
+priv service Wire {
+    @query
+    fn lookup(id: str) -> dataloader.Load<Option<NewsNode>>
+    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<Option<NewsNode>,FieldError>>
+    @field
+    fn detail(parent: Story) -> str
+}
+
+priv layer Wire.Test: Wire {
+    fn lookup(id: str) -> dataloader.Load<Option<NewsNode>> { .Key(id.clone()) }
+    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<Option<NewsNode>,FieldError>> {
+        assert keys == ["A","B","absent"]
+        [dataloader.Row {key:"B",result:.Ok(.Some(.Reporter(reporter("B"))))},
+         dataloader.Row {key:"A",result:.Ok(.Some(.Story(story("1","A"))))},
+         dataloader.Row {key:"absent",result:.Ok(.None)}]
+    }
+    fn detail(parent: Story) -> str { "by ${parent.writer}" }
+}
+
+test "deferred interface values retain their variant across aliases and nullable misses" {
+    provide { Wire.Test } {
+        let result = Wire.execute(Request {query:r#"{a:lookup(id:"A"){id} b:lookup(id:"B"){... on Reporter{name}} c:lookup(id:"A"){... on Story{detail}} d:lookup(id:"absent"){id}}"#})
+        assert result.body == r#"{"data":{"a":{"id":"1"},"b":{"name":"Writer B"},"c":{"detail":"by A"},"d":null}}"#
+    }
+}
+
+@derive(Output)
+priv struct WithTags { pub tags: Vec<Option<str>> }
+@derive(Output)
+priv struct MaybeTags { pub tags: Option<Vec<str>> }
+@derive(Output)
+@interface(fields:"tags")
+priv enum Tagged { A(WithTags), B(MaybeTags) }
+@derive(Api)
+priv service Tags {
+    @query
+    fn tagged() -> Vec<Tagged>
+}
+
+test "interface list contracts infer outer and element nullability independently" {
+    let schema = Tags.schema()?
+    assert schema.coordinate("Tagged.tags")? is .Some(field) && field.type_name == "[String]"
+    assert schema.coordinate("WithTags.tags")? is .Some(a) && a.type_name == "[String]!"
+    assert schema.coordinate("MaybeTags.tags")? is .Some(b) && b.type_name == "[String!]"
+}

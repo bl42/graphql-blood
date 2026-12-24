@@ -1,0 +1,93 @@
+namespace graphql
+
+// Resolve against the public GraphQL coordinate, including renamed, batched
+// and deferred fields after their transport wrappers have been removed.
+priv fn implementation(s: std.meta.Schema, contract: str, name: str, v: std.meta.Variant,
+    bindings: Vec<Binding>) -> Definition fails { std.meta.Refused } {
+    let parent = union_member(s, v)?
+    let types: Vec<std.meta.Def> = []
+    if std.meta.ty_node(s, v.fields[0].ty) is .Named {def,..} &&
+        std.meta.def_info(s, def).shape is .Struct {fields,..} {
+        for f in fields {
+            if f.name != name { continue }
+            if f.private { fail std.meta.Refused {field:"$parent.$name",reason:"Private fields cannot implement $contract.$name"} }
+            return Definition {parent,name:name.clone(),type_name:api_type(s, f.ty, false, mut types, 0)?}
+        }
+    }
+    for item in bindings {
+        if item.parent != parent || item.name != name { continue }
+        let result = Definition {parent,name:name.clone(),type_name:api_type(s, item.result, false, mut types, 0)?}
+        for i in 1..item.sig.params.len() {
+            let p = item.sig.params[i]
+            result.arguments.push(Parameter {name:p.name.clone(),type_name:api_type(s, p.ty, true, mut types, 0)?})
+        }
+        return result
+    }
+    fail std.meta.Refused {field:parent,reason:"Missing interface field $contract.$name"}
+}
+
+// Infer the least restrictive nullability at each level of the list.
+priv fn shared_output(a: str, b: str) -> Option<str> {
+    if a == b { return .Some(a.clone()) }
+    let x = nullable(a)
+    let y = nullable(b)
+    if x == y { return .Some(x) }
+    if x.starts_with("[") && y.starts_with("[") &&
+        shared_output(x[1..x.len()-1].clone(), y[1..y.len()-1].clone()) is .Some(inner) {
+        let suffix = if a.ends_with("!") && b.ends_with("!") { "!" } else { "" }
+        return .Some("[$inner]$suffix")
+    }
+    .None
+}
+
+// Arguments are invariant. Extra optional arguments belong only to the
+// concrete object; required arguments must be shared.
+priv fn shared_arguments(contract: str, current: Definition, other: Definition) -> Vec<Parameter> fails { std.meta.Refused } {
+    let site = "${other.parent}.${other.name}"
+    let common: Vec<Parameter> = []
+    for arg in current.arguments {
+        let found = false
+        for candidate in other.arguments {
+            if candidate.name != arg.name { continue }
+            if candidate.type_name != arg.type_name {
+                fail std.meta.Refused {field:site,reason:"Incompatible $contract argument ${arg.name}"}
+            }
+            found = true
+            common.push(arg.clone())
+        }
+        if !found && arg.type_name.ends_with("!") {
+            fail std.meta.Refused {field:site,reason:"Missing $contract argument ${arg.name}"}
+        }
+    }
+    for arg in other.arguments {
+        if !arg.type_name.ends_with("!") { continue }
+        let found = for c in common { if c.name == arg.name { break true } } else { false }
+        if !found { fail std.meta.Refused {field:site,reason:"Extra required $contract argument ${arg.name}"} }
+    }
+    common
+}
+
+priv fn describe_interface(s: std.meta.Schema, mut b: std.meta.Builder, mut stmts: Vec<std.meta.Expr>,
+    contract: str, names: str, variants: Vec<std.meta.Variant>, bindings: Vec<Binding>) fails { std.meta.Refused } {
+    let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
+    let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
+    let seen: Vec<str> = []
+    for raw in names.split(",") {
+        let name = raw.trim()
+        if !schema_name(name) || seen.contains(name) {
+            fail std.meta.Refused {field:contract.clone(),reason:"Invalid or duplicate interface field '$name'"}
+        }
+        seen.push(name.clone())
+        let def = implementation(s, contract, name, variants[0], bindings)?
+        for i in 1..variants.len() {
+            let other = implementation(s, contract, name, variants[i], bindings)?
+            let .Some(output) = shared_output(def.type_name, other.type_name) else {
+                fail std.meta.Refused {field:"${other.parent}.$name",reason:"Incompatible $contract.$name: ${def.type_name} and ${other.type_name}"}
+            }
+            def.type_name = output
+            def.arguments = shared_arguments("$contract.$name", def, other)?
+        }
+        stmts.push(describe(mut b, field_fn, [contract.clone(),name,def.type_name.clone()]))
+        for arg in def.arguments { stmts.push(describe(mut b, arg_fn, [arg.name.clone(),arg.type_name.clone()])) }
+    }
+}

@@ -169,7 +169,73 @@ pub service Library {
 }
 ```
 
-`{lookup(options:{visibility:Public id:3})}` passes the string `"3"` in `options.id.value`. Enum literals are unquoted; enum values in JSON variables are strings. For a union result, derive `graphql.Output` on an enum whose variants each wrap one distinct output struct. See [native examples](graphql/inputs_tests.blood) and the [consumer tests](scripts/consumer-tests.txt).
+`{lookup(options:{visibility:Public id:3})}` passes the string `"3"` in `options.id.value`. Enum literals are unquoted; enum values in JSON variables are strings.
+
+### Typed unions and interfaces
+
+Derive `graphql.Output` on an enum whose variants each wrap one distinct output struct. This gives you a union. Add `@graphql.interface(fields: "id")` to expose a shared field directly. For several fields, use a comma-separated string such as `"id, label"`.
+
+```blood
+@derive(graphql.Output)
+pub struct Post { pub id: graphql.ID, pub title: str, priv author_id: str }
+@derive(graphql.Output)
+pub struct Author { pub id: graphql.ID, pub name: str }
+
+@derive(graphql.Output)
+pub enum SearchResult { Post(Post), Author(Author) }
+
+@derive(graphql.Output)
+@graphql.interface(fields: "id")
+pub enum Node { Post(Post), Author(Author) }
+
+@derive(graphql.Api)
+pub service Directory {
+    @graphql.query
+    fn search() -> Vec<SearchResult>
+    @graphql.query
+    fn nodes() -> Vec<Node>
+    @graphql.field
+    fn author(parent: Post) -> Author
+}
+```
+
+When decoding a database row, your repository chooses `.Post(post)` or `.Author(author)` using the row's discriminator. The payload struct supplies `__typename`. `Directory` can return mixed lists in database order. Only matching fragments run, and a selected `Post.author` receives the original post with its private key.
+
+If your database layer returns owned rows, consume each row to reuse its string buffers:
+
+```blood
+pub struct SearchRow {
+    pub kind: str
+    pub id: str
+    pub label: str
+    pub author_id: Option<str>
+}
+
+pub fn into_result(move row: SearchRow) -> SearchResult fails { graphql.FieldError } {
+    let id = graphql.ID { value: move row.id }
+    match row.kind {
+        "post" => {
+            let .Some(author_id) = move row.author_id else {
+                fail graphql.FieldError { message: "Missing post author" }
+            }
+            .Post(Post { id, title: move row.label, author_id })
+        },
+        "author" => .Author(Author { id, name: move row.label }),
+        _ => fail graphql.FieldError { message: "Unknown search result type" },
+    }
+}
+```
+
+For a materialized `Vec<SearchRow>`, reserve `Vec.with_capacity<SearchResult>(rows.len())` and iterate `for row in move rows { results.push(into_result(move row)?) }`. This allocates the destination vector once. Database decoding and GraphQL execution have their own allocations. With Blood's `sql` package you can also [decode directly into `Vec<SearchResult>`](docs/typed-fields.md#decoding-mixed-sql-results).
+
+```graphql
+{
+  search { __typename ... on Post { title author { name } } ... on Author { name } }
+  nodes { id ... on Post { title } }
+}
+```
+
+Both `Post` and `Author` implement `Node`. A type can occur in multiple reachable interface enums. Shared fields may be stored, computed or loaded in batches. The derive checks names and signatures and infers nullability from all members. See the [typed contract](docs/typed-fields.md#derive-contract) and [working examples](graphql/abstract_tests.blood).
 
 ### Nested field resolvers
 

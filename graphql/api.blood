@@ -13,8 +13,14 @@ pub trait query {}
 pub trait mutation {}
 pub trait field {}
 
+pub struct InterfaceOptions { pub fields: str }
+
+/// The comma-separated public fields shared by an output enum's members.
+@deriver(attrs: InterfaceOptions, expand_derives: [Output])
+pub trait interface {}
+
 /// Derive a schema and a resolver layer from a typed service.
-@deriver(derive_api,
+@deriver(derive_api, attr_owner: interface,
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve"],
     uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
@@ -23,7 +29,7 @@ pub trait field {}
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
         internal.declare, internal.enum_value, internal.input_field,
-        field, internal.store, internal.retain, internal.retain_owned, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
+        field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
         wrong_resolver, serve_typed, field_argument, projected_property, accept_stored, accept_optional_object, accept_text, std.json.Value, FieldError])
@@ -48,6 +54,9 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
         .Named { def, .. } => {
             let info = std.meta.def_info(s, def)
             if info.path == "graphql.ID" { return "ID!" }
+            if !std.meta.def_attrs(s, def).is_empty() && !(info.shape is .Enum) {
+                fail std.meta.Refused {field:info.name,reason:"Apply @graphql.interface to a payload enum"}
+            }
             if !info.generic_path.is_empty() || !schema_name(info.name) || is_scalar(info.name) || info.name == "Query" || info.name == "Mutation" {
                 fail std.meta.Refused { field: info.name, reason: "Expected a named GraphQL output object" }
             }
@@ -58,10 +67,14 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
                 }
             }
             objects.push(def)
-            if !input && info.shape is .Enum { variants, .. } {
+            if info.shape is .Enum { variants, .. } {
+                let members: Vec<str> = []
                 for v in variants {
                     if v.fields.is_empty() { continue }
-                    let _ = union_member(s, v)?
+                    if input { fail std.meta.Refused {field:info.name,reason:"GraphQL unions and interfaces are output types"} }
+                    let member = union_member(s, v)?
+                    if members.contains(member) { fail std.meta.Refused {field:info.name,reason:"Duplicate member $member"} }
+                    members.push(member)
                     let _ = api_type(s, v.fields[0].ty, false, mut objects, depth + 1)?
                 }
             }
@@ -81,7 +94,7 @@ priv fn union_member(s: std.meta.Schema, v: std.meta.Variant) -> str fails { std
 }
 
 priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec<std.meta.Def>,
-    mut inputs: Vec<std.meta.Def>, mut stmts: Vec<std.meta.Expr>) fails { std.meta.Refused } {
+    mut inputs: Vec<std.meta.Def>, mut stmts: Vec<std.meta.Expr>, bindings: Vec<Binding> = []) fails { std.meta.Refused } {
     let declare = std.meta.declared_use(s, "graphql.internal.declare")?
     let member = std.meta.declared_use(s, "graphql.internal.input_field")?
     let label = std.meta.declared_use(s, "graphql.internal.enum_value")?
@@ -95,14 +108,23 @@ priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec
     }
     let i: u64 = 0
     while i < inputs.len() {
-        let info = std.meta.def_info(s, inputs[i])
+        let def = inputs[i]
+        let info = std.meta.def_info(s, def)
         i += 1
         match info.shape {
             .Enum { variants, .. } => {
-                let union = !variants.is_empty() && !variants[0].fields.is_empty()
-                stmts.push(describe(mut b, declare, [info.name.clone(), if union { "UNION" } else { "ENUM" }]))
+                let payload = !variants.is_empty() && !variants[0].fields.is_empty()
+                let attrs = std.meta.def_attrs(s, def)
+                let kind = if payload { "UNION" } else { "ENUM" }
+                if !attrs.is_empty() {
+                    if !payload { fail std.meta.Refused {field:info.name,reason:"An interface requires concrete object variants"} }
+                    let names = std.meta.attr_str(attrs, "fields", "")?
+                    describe_interface(s, mut b, mut stmts, info.name, names, variants, bindings)?
+                    kind = "INTERFACE"
+                }
+                stmts.push(describe(mut b, declare, [info.name.clone(), kind]))
                 for v in variants {
-                    if union {
+                    if payload {
                         let name = union_member(s, v)?
                         stmts.push(describe(mut b, label, [name]))
                         continue

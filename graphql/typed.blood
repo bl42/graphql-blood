@@ -88,6 +88,7 @@ pub struct Frame {
     priv cursor: u64 = 0
     priv end: u64 = 0
     priv children: Parents = Parents {}
+    priv groups: Vec<Parents> = []
 }
 
 // Selections are already merged and filtered. Each visible object emits
@@ -100,7 +101,7 @@ priv fn add_prefix(mut f: Frame, name: str, first: bool, count: u64) {
 // Paths only need the quoted name, without the delimiter and colon.
 priv fn path_key(key: str) -> str { key[1..key.len() - 1].clone() }
 
-priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents) {
+priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents, gather: bool = true) {
     if parents.count == 0 { return }
     let first = f.stack.len()
     while !fields.is_empty() {
@@ -119,9 +120,13 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
         f.stack.push(Task { parent: parent.clone(), field, parents: group,
             key, coordinate, leaf_key, batch, scalar })
     }
-    // Queue key collection ahead of sibling completion. Keep original tasks
-    // in response order and never look ahead into another mutation step.
-    if schema.loaders.is_empty() || parent == "Mutation" || f.stack.len() - first < 2 { return }
+    if gather && parent != "Mutation" { gather_keys(mut f, schema, first) }
+}
+
+// Queue key collection ahead of sibling completion. The same source can
+// serve several concrete types within a selection, never across mutations.
+priv fn gather_keys(mut f: Frame, schema: Schema, first: u64) {
+    if schema.loaders.is_empty() || f.stack.len() - first < 2 { return }
     for i in first..f.stack.len() {
         if !schema.loaders.contains(f.stack[i].coordinate) || f.stack[i].field.argument_error.is_some() { continue }
         // Key collection needs arguments and parent positions. Leave the
@@ -134,6 +139,18 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
         task.gather = true
         f.stack.push(task)
     }
+}
+
+priv fn schedule_groups(mut f: Frame, schema: Schema) {
+    let .Some(done) = std.mem.replace(mut f.current, .None) else { return }
+    let first = f.stack.len()
+    while !f.groups.is_empty() {
+        let group = f.groups.pop() catch { NotFound { .. } => return }
+        let i = f.groups.len()
+        let fields = std.mem.take(mut done.field.branches[i].fields)
+        schedule(mut f, schema, done.field.branches[i].name, move fields, move group, false)
+    }
+    gather_keys(mut f, schema, first)
 }
 
 priv fn scalar_selection(fields: Vec<Selection>) -> bool {
@@ -314,6 +331,16 @@ pub fn accept_text(mut f: Frame, move text: str) {
     set_text(mut f, i, move text)
 }
 
+// Keep the response slots in source order. Only the parent indices used
+// for nested resolution are partitioned by the concrete enum variant.
+priv fn group_member(mut f: Frame, branch: u64, i: u64) {
+    if branch >= f.groups.len() {
+        f.groups.reserve(branch + 1 - f.groups.len())
+        while f.groups.len() <= branch { f.groups.push(Parents {}) }
+    }
+    f.groups[branch].append(i)
+}
+
 priv fn attach_stored(mut f: Frame, parent: u64, key: u64, output: str, move value: internal.Stored) {
     let required = output.ends_with("!")
     let i = link(mut f, parent, key, required, output.starts_with("["), false)
@@ -323,6 +350,16 @@ priv fn attach_stored(mut f: Frame, parent: u64, key: u64, output: str, move val
             f.slots[i].payload = .Stored
             f.slots[i].index = index
             f.children.append(i)
+        },
+        .Concrete {branch, index} => {
+            f.slots[i].payload = .Stored
+            f.slots[i].index = index
+            group_member(mut f, branch, i)
+        },
+        .Projected {branch, value:json} => {
+            if json.is_null() { set_leaf(mut f, i, move json); return }
+            keep_json(mut f, i, move json)
+            group_member(mut f, branch, i)
         },
         .List { items } => {
             if !spend(mut f.usage.left.max_list_items, items.len()) {
@@ -517,7 +554,7 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
                         schedule(mut f, schema, branch.name, move branch.fields, move group)
                     }
                 }
-            }
+            } else if !f.groups.is_empty() { schedule_groups(mut f, schema) }
         }
         let task = f.stack.pop() catch { NotFound { .. } => return false }
         if task.parent == "Mutation" { f.epoch += 1 }

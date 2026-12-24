@@ -1,5 +1,40 @@
 namespace consumer
 
+test "owned search rows select a concrete payload and reject invalid discriminators" {
+    let title = "An article title longer than a small inline string"
+    let rows = [SearchRow {kind:"post",id:"1",label:title.clone(),author_id:.Some("2")},
+                SearchRow {kind:"author",id:"2",label:"Ada",author_id:.None}]
+    let results = Vec.with_capacity<SearchResult>(rows.len())
+    for row in move rows { results.push(into_result(move row)?) }
+    assert results[0] is .Post(post) && post.title == title && post.author_id == "2"
+    assert results[1] is .Author(author) && author.name == "Ada"
+    for kind in ["other","post"] {
+        let row = SearchRow {kind:kind.clone(),id:"3",label:"invalid",author_id:.None}
+        assert (try into_result(move row)).is_err()
+    }
+}
+
+priv layer Directory.Test: Directory {
+    fn search() -> Vec<SearchResult> {
+        [.Post(Post {id:graphql.ID {value:"1"},title:"Ink",author_id:"2"}),
+         .Author(Author {id:graphql.ID {value:"2"},name:"Ada"})]
+    }
+    fn nodes() -> Vec<Node> {
+        [.Author(Author {id:graphql.ID {value:"2"},name:"Ada"}),
+         .Post(Post {id:graphql.ID {value:"1"},title:"Ink",author_id:"2"})]
+    }
+    fn author(parent: Post) -> Author {
+        Author {id:graphql.ID {value:parent.author_id.clone()},name:"Ada"}
+    }
+}
+
+test "consumer resolves the README union and interface with typed parents" {
+    provide { Directory.Test } {
+        let res = Directory.execute(graphql.Request {query:"{search{__typename ... on Post{title author{id name}} ... on Author{name}} nodes{id ... on Post{title}}}"})
+        assert res.body == r#"{"data":{"search":[{"__typename":"Post","title":"Ink","author":{"id":"2","name":"Ada"}},{"__typename":"Author","name":"Ada"}],"nodes":[{"id":"2"},{"id":"1","title":"Ink"}]}}"#
+    }
+}
+
 priv fn passthrough(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
 
 test "external clients can validate operations and inspect coordinates with custom scalar defaults" {

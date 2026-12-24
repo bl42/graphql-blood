@@ -65,6 +65,8 @@ test "$result" = '{"data":{"hello":"Hello, Blood!"}}'
 
 # Add HTTP directly for the scoped README example.
 manifest 2
+sed -n '/^### Typed unions and interfaces/,/^### Nested field resolvers/p' "$root/README.md" |
+    sed -n '/^```blood$/,/^```$/p' | sed '/^```/d' >> main.blood
 sed -n '/^### Request-scoped HTTP/,/^### Manual schemas/p' "$root/README.md" |
     sed -n '/^@derive(graphql.Api)/,/^```$/p' | sed '/^```/d' >> main.blood
 cp "$root/scripts/consumer-tests.txt" consumer_tests.blood
@@ -84,6 +86,7 @@ pub struct Custom { pub text: str }
 impl graphql.Output for Custom {
     fn project(value: Self) -> std.json.Value { .Null }
 }
+${3:-}
 @derive(graphql.Api)
 pub service Example {
     @graphql.query
@@ -133,3 +136,18 @@ bad_field $'@graphql.field(bulk: true)\n    fn name(parent: Row) -> str'
 bad_field $'@graphql.field\n    fn name(parent: Row) -> str fails { PrivateError }' 'no impl of `graphql.Error`'
 reject $'@graphql.field\n    fn name(parent: Row) -> str' 'Unreachable field parent'
 reject $'@graphql.query\n    fn custom() -> Custom\n    @graphql.field\n    fn label(parent: Custom) -> str' 'graphql.internal.Derived'
+
+abstract=$'@graphql.query\n    fn search() -> Vec<Hit>'
+reject $'@graphql.query\n    fn invalid(arg: Hit) -> str' 'GraphQL unions and interfaces are output types' '@derive(graphql.Output) @graphql.interface(fields:"title") pub enum Hit { A(Row) }'
+reject "$abstract" 'Duplicate member Row' '@derive(graphql.Output) pub enum Hit { A(Row), B(Row) }'
+reject "$abstract"$'\n    @graphql.field fn label(parent: Row) -> str' 'graphql.internal.Derived' 'pub enum Hit { A(Row) }
+impl graphql.Output for Hit { fn project(value: Self) -> std.json.Value { .Null } }'
+reject "$abstract" 'Union variants require one concrete object' '@derive(graphql.Output) pub enum Hit { A(str) }'
+reject "$abstract" 'Private fields cannot implement Hit.key' '@derive(graphql.Output) @graphql.interface(fields:"key") pub enum Hit { A(Row) }'
+reject "$abstract" 'Missing interface field Hit.title' '@derive(graphql.Output) @graphql.interface(fields:"title") pub enum Hit { A(Row), B(Custom) }'
+reject "$abstract" 'Invalid or duplicate interface field' '@derive(graphql.Output) @graphql.interface(fields:"title,title") pub enum Hit { A(Row) }'
+reject "$abstract" 'Invalid or duplicate interface field' '@derive(graphql.Output) @graphql.interface(fields:"") pub enum Hit { A(Row) }'
+reject "$abstract" 'Incompatible Hit.title' '@derive(graphql.Output) pub struct Other { pub title: i32 }
+@derive(graphql.Output) @graphql.interface(fields:"title") pub enum Hit { A(Row), B(Other) }'
+reject "$abstract"$'\n    @graphql.field(name:"price") fn first(parent:Row, units:i32) -> str\n    @graphql.field(name:"price") fn second(parent:Other, units:str) -> str' 'Incompatible Hit.price argument units' '@derive(graphql.Output) pub struct Other { pub title: str }
+@derive(graphql.Output) @graphql.interface(fields:"price") pub enum Hit { A(Row), B(Other) }'

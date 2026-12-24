@@ -68,7 +68,32 @@ For fixed dependencies `Blog.serve(port)?` still works. Layers outside `serve` l
 - For an ordinary field the first parameter, by position, must be a borrowed, concrete struct with `@derive(graphql.Output)`. Reject missing, mutable, moved, optional, scalar, list and generic parents. The parent is never a client argument. Remaining arguments and return wrappers follow the existing scalar, `Option` and `Vec` rules. Do not infer a field by parameter name.
 - Resolve by `(parent type identity, GraphQL field name)`. Check GraphQL names and reserved `__` prefixes, duplicate type names, duplicate bindings and collisions with stored fields. Never let a computed field reuse a private key's name. Reject two methods targeting the same coordinate even if their arguments differ. Alias syntax in the query is independent of `name:`.
 - Starting from root results, walk public stored fields and computed results, unwrapping lists and optionals. Iterate to a fixed point by type identity; cycles are legal, disconnected field parents are errors. A type can have just computed fields. Reject empty reachable objects. Diagnostics identify the operation, parameter or coordinate.
+- A payload enum exposes a union by default. `@graphql.interface(fields: "id, label")` declares a GraphQL interface with explicit field names. Each public variant must wrap one distinct object. A member can implement several reachable interfaces. Use the concrete struct as the parent of computed fields; `@graphql.field(name: "label")` lets different methods expose the same field name.
+- Derivation compares the public field signatures after extracting loader and batch result types. Shared outputs must have the same named type and list shape. Each level is nullable if any implementation allows null there. Common arguments must agree by name and type; an argument unique to some members must be optional and remains available on those members. Use SDL for interface inheritance or to declare a different common supertype.
 - `@derive(graphql.Output)` emits the usual projection and an internal marker implementation for typed traversal. Require the marker via generated trait bounds on each computed parent and every stored object ancestor leading to one. A handwritten `Output` alone lacks that marker; refuse it there rather than bypass custom redaction. Manually implementing the internal marker is unsupported. Subtrees without computed descendants still use their `Output` implementations, including custom ones. Private fields participate in neither schema nor projection. Use dedicated output types.
+
+## Decoding mixed SQL results
+
+With Blood's optional `sql` package, add `@derive(sql.Row)` to the [README's `SearchRow`](../README.md#typed-unions-and-interfaces). Use its column mapping to implement `sql.Row` for the enum. The query returns one vector of typed results and keeps the discriminator out of the public schema.
+
+```blood
+impl sql.Row for SearchResult {
+    fn columns() -> Vec<str> { SearchRow.columns() }
+    fn from_indexed(r: sql.Record, map: [u32]) -> SearchResult fails { sql.Error } {
+        let row = SearchRow.from_indexed(r, map)?
+        into_result(move row) catch { graphql.FieldError { .. } => fail sql.Error.Decode }
+    }
+}
+
+pub fn search_rows() -> Vec<SearchResult> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<SearchResult>(
+        "SELECT 'post' AS kind,id,title AS label,author_id FROM posts UNION ALL SELECT 'author',id,name,NULL FROM authors",
+        [],
+    )?
+}
+```
+
+This example assumes text IDs. Use an explicit `ORDER BY` when clients require a particular order. `sql.Row` reads a borrowed `sql.Record`, so decoding long text into an owned `str` can allocate. Moving the decoded fields into the variant avoids a second string copy. The application layer chooses how to map `sql.Error` into a public GraphQL error.
 
 ## Execution contract
 
