@@ -107,3 +107,14 @@ python3 -B benchmarks/report.py local.csv
 ```
 
 Allow about 13 minutes. The output file must be new. Use `--check` for the response and repository checks alone, or `--cases repeated work` for just the two matching ten-author fixtures. On NixOS, `nix shell nixpkgs#go -c python3 -B benchmarks/run.py ...` can supply Go.
+
+## Disconnect detection
+
+`--disconnect` runs the same direct resolvers through `graphql.Production` and `graphql.TypedServer` twice: once with default settings and once with `graphql.Cancellation.OnDisconnect([.Query])`. It needs Blood, Go, Python and `taskset`. The driver verifies each response and the preflight checks each repository call as above.
+
+```sh
+python3 -B benchmarks/run.py --disconnect --cases hello repeated work --out disconnect.csv
+python3 -B benchmarks/report.py disconnect.csv
+```
+
+The comparison measures throughput while clients remain connected. It includes the listener choice: the default can use io_uring on Linux, while disconnect detection uses Blood's poll reactor. `hello` generally finishes before the first socket probe. `repeated` exercises many field checks, and `work` normally lasts long enough for multiple probes. The [socket tests](../scripts/disconnect.py) separately exercise clients leaving during execution.

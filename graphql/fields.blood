@@ -344,7 +344,7 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     let completed = complete_value(s, mut b, typed, ty, returned)?
     let accept = std.meta.let_expr(mut b, "returned", ty, result, completed)
     let handle = on_error(s, mut b, accept, field_error)?
-    let finish = for_parents(s, mut b, handle)?
+    let finish = for_parents(s, mut b, handle, "next_projection")?
     let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache)], [ty])?
     let decide = std.meta.seq(mut b, steps, collect)
     let queue = std.meta.if_expr(mut b, need, decide, unit)
@@ -355,9 +355,9 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
 }
 
 /// Match the coordinate and decode its arguments once for a whole selection.
-priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.Expr, step_name: str = "next_parent") -> std.meta.Expr fails { std.meta.Refused } {
     let frame = std.meta.local(mut b, "frame")
-    let more = helper(s, mut b, "next_parent", [std.meta.inout_arg(frame)])?
+    let more = helper(s, mut b, step_name, [std.meta.inout_arg(frame)])?
     let again = std.meta.push_expr(mut b, .Recur { args: [] })
     let unit = std.meta.unit(mut b)
     let stop = std.meta.push_expr(mut b, .Break { value: unit })
@@ -466,7 +466,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
                 value = helper(s, mut b, "internal.snapshot", [std.meta.read_arg(value)], [f.ty])?
             }
             let completed = complete_value(s, mut b, typed, f.ty, value)?
-            let body = for_parents(s, mut b, completed)?
+            let body = for_parents(s, mut b, completed, "next_projection")?
             let pat = std.meta.str_pat(mut b, "${info.name}.${f.name}")
             arms.push(std.meta.arm(mut b, pat, body))
         }
@@ -479,7 +479,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let json = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "std.json.Value")?, args: [] })
     let accept = std.meta.let_expr(mut b, "property", json, projected, put)
     let wild = std.meta.wild_pat(mut b)
-    let properties = for_parents(s, mut b, accept)?
+    let properties = for_parents(s, mut b, accept, "next_projection")?
     arms.push(std.meta.arm(mut b, wild, properties))
     let key = helper(s, mut b, "coordinate", [std.meta.read_arg(frame)])?
     let dispatch = std.meta.match_expr(mut b, key, arms)

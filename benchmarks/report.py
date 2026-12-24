@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from statistics import median
 
-from run import CASES, FIELDS, MODES
+from run import CASES, DISCONNECT_MODES, FIELDS, MODES
 
 LABELS = {
     "hello": "Greeting",
@@ -27,7 +27,7 @@ def load(path):
             mode = row.pop("server")
             values = {k: int(v) for k, v in row.items()}
             size, distinct, cost, clients = (values[k] for k in ("posts", "authors", "work_us", "clients"))
-            if mode not in MODES or (case, size, distinct, cost, clients) not in CASES:
+            if mode not in MODES + DISCONNECT_MODES or (case, size, distinct, cost, clients) not in CASES:
                 raise ValueError(f"unknown configuration on line {reader.line_num}")
             expected = (int(size > 0), distinct) if mode.endswith("-loader") else (size, size)
             if (values["fetches"], values["keys"]) != expected:
@@ -39,15 +39,16 @@ def load(path):
             samples.setdefault(case, {}).setdefault(mode, []).append(values)
     if not samples:
         raise ValueError("empty CSV")
+    expected_modes = DISCONNECT_MODES if "configured" in next(iter(samples.values())) else MODES
     rounds = len(next(iter(next(iter(samples.values())).values())))
     for name, modes in samples.items():
-        if set(modes) != set(MODES):
+        if set(modes) != set(expected_modes):
             raise ValueError(f"missing server for {name}")
         for runs in modes.values():
             if [r["round"] for r in runs] != list(range(1, rounds + 1)):
                 raise ValueError(f"missing or duplicate rounds for {name}")
         for i in range(rounds):
-            if sorted(runs[i]["order"] for runs in modes.values()) != [1, 2, 3, 4]:
+            if sorted(runs[i]["order"] for runs in modes.values()) != list(range(1, len(modes) + 1)):
                 raise ValueError(f"invalid round order for {name}")
     return samples
 
@@ -84,6 +85,12 @@ def main():
     all_rows = [r for modes in samples.values() for runs in modes.values() for r in runs]
     print(f"{len(all_rows)} measurements, {sum(r['requests'] for r in all_rows):,} checked requests, "
           f"{sum(r['new_connections'] for r in all_rows)} new connections during measurement.")
+    if "configured" in next(iter(samples.values())):
+        print("\nMedian requests per second with query disconnect detection off and on:")
+        for name, modes in samples.items():
+            off, on = [median(r["rps"] for r in modes[mode]) for mode in DISCONNECT_MODES]
+            print(f"{name}: {off:,.0f} off, {on:,.0f} on ({on/off-1:+.1%})")
+        return
     for title, text in tables(samples):
         print(f"\n### {title}\n\n{text}")
     print("\nThroughput ratios (medians before division):")

@@ -292,15 +292,27 @@ pub fn check_count<T>(mut f: Frame, results: Vec<T>) -> bool {
     false
 }
 
-/// Recheck liveness after a field failure can null a containing list.
+/// Resolver calls and loader key decisions always get a checkpoint.
 pub fn next_parent(mut f: Frame) -> bool needs { Cancellation } {
-    if f.watch {
+    if f.watch && f.current.is_some() {
         if f.rejected.is_some() { return false }
         if Cancellation.disconnected() {
             f.rejected = .Some(disconnected_response())
             return false
         }
     }
+    parent_ready(mut f)
+}
+
+/// Stored values and cached rows need no resolver dispatch. Sample the clock
+/// every 32 items here; advance checks again at the selection boundary.
+pub fn next_projection(mut f: Frame) -> bool needs { Cancellation } {
+    if f.watch && f.cursor % 32 == 0 { return next_parent(mut f) }
+    parent_ready(mut f)
+}
+
+/// Recheck liveness after a field failure can null a containing list.
+priv fn parent_ready(mut f: Frame) -> bool {
     let .Some(t) = f.current else { return false }
     // A loader already evaluated every slot. Preserve its errors even when
     // an earlier non-null failure hides the rest of the list.

@@ -81,7 +81,9 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 
 The layer takes a list of `graphql.OperationKind` values: `.Query`, `.Mutation`, `.Subscription`. Omitting the layer or passing `[]` leaves cancellation off. A named operation uses the selected operation's kind, including after a persisted-query lookup. Both presets leave cancellation off.
 
-`graphql.listen` uses Blood's HTTP/1.1 poll reactor when a query or mutation is watched. The executor checks between fields, parents and loader work. It probes socket readiness locally at most once per millisecond per request, starting after the first millisecond. Short operations may finish before the first probe. On Linux each probe opens an epoll descriptor, registers the socket, checks readiness with a zero timeout, then closes the descriptor. This sends no heartbeats and adds no round trips to outgoing HTTP or database calls.
+`graphql.listen` uses Blood's HTTP/1.1 poll reactor when a query or mutation is watched. The executor checks between resolver calls and before starting loader reads. While copying stored fields or completing cached loader rows, the typed executor checks every 32 items and at selection boundaries.
+
+The listener reserves eight bytes per connection slot (80,000 bytes at Blood's default limit). The first local socket probe can run after one millisecond. Later probes are at least one millisecond apart. Short operations may finish before the first probe. On Linux the first probe opens an epoll descriptor and registers the client socket. Each probe checks readiness with a zero timeout. The handler closes the descriptor when the request ends, even on a keep-alive connection. This sends no heartbeats and adds no round trips to outgoing HTTP or database calls. See the [disconnect benchmark](../benchmarks/README.md#disconnect-detection).
 
 A socket hangup or error counts as a disconnect, including a TCP write half-close. Pipelined data and the `Connection: close` header alone allow execution to continue. Detection is best effort: if a probe fails, work continues. Behind a proxy, only the proxy's connection to this server is visible.
 

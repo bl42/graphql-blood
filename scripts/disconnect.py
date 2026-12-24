@@ -10,9 +10,10 @@ import sys
 from configured import port, ready
 
 
-def wire(query):
+def wire(query, *, close=False):
     body = json.dumps({"query": query}).encode()
     return (b"POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+            + (b"Connection: close\r\n" if close else b"")
             + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
 
 
@@ -53,9 +54,18 @@ def exercise(binary, mode):
                 data += chunk
             assert b'"later":true' in data and data.count(b"HTTP/1.1 200") == 2
 
+        # A healthy check after the first resolver must not hide a later disconnect.
+        # Reuse this socket across two requests, then force the next client to run
+        # long enough to check its own connection too.
+        if mode in ("queries", "both"):
+            with socket.create_connection(("127.0.0.1", number), timeout=4) as client:
+                client.sendall(wire("{slow later}") + wire("{slow second:slow later}"))
+                assert line() == b"started" and line() == b"finished" and line() == b"later"
+                assert line() == b"started" and line() == b"finished" and line() == b"started"
+            assert line() == b"finished"
         # Connection: close asks for a final response before closing the socket.
         with socket.create_connection(("127.0.0.1", number), timeout=4) as client:
-            client.sendall(wire("{slow later}").replace(b"Host:", b"Connection: close\r\nHost:"))
+            client.sendall(wire("{slow later}", close=True))
             assert line() == b"started" and line() == b"finished" and line() == b"later"
             with client.makefile("rb") as response:
                 assert response.read().endswith(b'{"data":{"slow":true,"later":true}}')

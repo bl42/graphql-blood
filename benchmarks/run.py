@@ -1,4 +1,4 @@
-"""Build from the current checkout and compare the four HTTP servers on Linux."""
+"""Compare Apollo and Blood servers or measure disconnect detection on Linux."""
 import argparse
 import csv
 import http.client
@@ -15,6 +15,7 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 MODES = ["apollo", "blood", "apollo-loader", "blood-loader"]
+DISCONNECT_MODES = ["configured", "disconnect"]
 # workload, posts, distinct authors, simulated microseconds per call, clients
 CASES = [
     ("hello", 0, 0, 0, 16),
@@ -29,21 +30,24 @@ FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
           "requests,elapsed_ns,p50_ns,p95_ns,new_connections,client_cpu_ns").split(",")
 
 
-def build(work):
+def build(work, modes):
     for package in ["graphql", "dataloader", "plugins", "examples/configured"]:
         shutil.copytree(ROOT / package, work / package)
     shutil.copytree(HERE / "native", work / "bench")
     shutil.copyfile(ROOT / "package.lock", work / "package.lock")
     manifest = (ROOT / "workspace.blood").read_text()
     (work / "workspace.blood").write_text(manifest.replace("examples/greetings", "bench"))
-    for name in ("package.json", "package-lock.json", "apollo.mjs", "client.go"):
-        shutil.copyfile(HERE / name, work / name)
-    for command in [
+    shutil.copyfile(HERE / "client.go", work / "client.go")
+    commands = [
         ["blood", "pkg", "fetch"],
         ["blood", "build", "bench.main", "--release", "-o", "server"],
-        ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
         ["go", "build", "-o", "client", "client.go"],
-    ]:
+    ]
+    if "apollo" in modes:
+        for name in ("package.json", "package-lock.json", "apollo.mjs"):
+            shutil.copyfile(HERE / name, work / name)
+        commands.append(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"])
+    for command in commands:
         sp.run(command, cwd=work, env=dict(os.environ, CGO_ENABLED="0"), check=True)
 
 
@@ -115,21 +119,22 @@ def preflight(work, cpu, mode, size, distinct, cost, body, expected):
 
 
 def measure(work, args, case, writer, out):
+    modes = args.modes
     name, size, distinct, cost, clients = case
     body, expected = messages(size, distinct)
     (work / "expected.json").write_bytes(expected)
     counts = {mode: preflight(work, args.cpu, mode, size, distinct, cost, body, expected)
-              for mode in MODES}
+              for mode in modes}
     print(name, "verified calls and keys:", counts, flush=True)
     if args.check:
         return
     servers = {}
     try:
-        for mode in MODES:
+        for mode in modes:
             servers[mode] = start(work, args.cpu, mode, size, distinct, cost, None)
         rng = random.Random(SEED + CASES.index(case))
         for trial in range(1, args.rounds + 1):
-            order = rng.sample(MODES, len(MODES))
+            order = rng.sample(modes, len(modes))
             for pos, mode in enumerate(order, 1):
                 server, port = servers[mode]
                 sample = sp.check_output([
@@ -157,8 +162,10 @@ def main():
     parser.add_argument("--seconds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("local.csv"))
     parser.add_argument("--check", action="store_true", help="verify responses and reads only")
+    parser.add_argument("--disconnect", action="store_true", help="compare configured Blood with query cancellation off and on")
     parser.add_argument("--cases", nargs="+", choices=[c[0] for c in CASES])
     args = parser.parse_args()
+    args.modes = DISCONNECT_MODES if args.disconnect else MODES
     if args.rounds < 1 or args.seconds < 1 or args.cpu not in os.sched_getaffinity(0):
         parser.error("choose positive rounds and seconds, and an available server CPU")
     load_cpus = sp.check_output(["taskset", "-c", args.load_cpus, "python3", "-c",
@@ -167,7 +174,7 @@ def main():
         parser.error("choose separate CPUs for the load generator and server")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        build(work)
+        build(work, args.modes)
         with open(os.devnull if args.check else args.out, "w" if args.check else "x", newline="") as out:
             writer = csv.writer(out, lineterminator="\n")
             writer.writerow(FIELDS)

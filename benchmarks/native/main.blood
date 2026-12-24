@@ -82,6 +82,13 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
         match args[1] {
             "blood" => provide { Direct.Live } { Direct.serve(port.to_u16())? },
             "blood-loader" => provide { Loaded.Live } { Loaded.serve(port.to_u16())? },
+            "configured" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer } {
+                graphql.listen(port.to_u16())?
+            },
+            "disconnect" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer,
+                                      graphql.Cancellation.OnDisconnect([.Query]) } {
+                graphql.listen(port.to_u16())?
+            },
             _ => return 7,
         }
     }
