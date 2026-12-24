@@ -41,15 +41,15 @@ priv fn start_batch<T>(f: Frame, mut c: LoadCache<T>) {
         c.epoch = f.epoch
     }
     if f.cursor == 0 && f.current is .Some(t) {
-        c.active = LoadBatch { slots: Vec.with_capacity(t.parents.len()) }
+        c.active = LoadBatch { slots: Vec.with_capacity(t.parents.count) }
     }
 }
 
 priv fn record_decision<T>(mut f: Frame, mut c: LoadCache<T>, decision: Decision) {
     let .Some(t) = f.current else { return }
-    c.active.slots.push(LoadSlot { parent: t.parents[f.cursor], decision })
+    c.active.slots.push(LoadSlot { parent: parent_at(t.parents, f.cursor), decision })
     f.cursor += 1
-    if f.cursor == t.parents.len() {
+    if f.cursor == t.parents.count {
         // Pop ready values and errors in parent order without cloning them.
         c.active.local.reverse()
         if t.gather {
@@ -115,7 +115,7 @@ pub fn loaded_value<T: std.Clone>(f: Frame, mut c: LoadCache<T>) -> T fails { Fi
     if f.cursor == 0 && c.gathered.remove(t.key) is .Some(batch) { c.active = batch }
     // A sibling failure can filter parents between gather and completion.
     // The survivors keep their original order, so skip each dead slot once.
-    let parent = t.parents[f.cursor]
+    let parent = parent_at(t.parents, f.cursor)
     while c.active.next < c.active.slots.len() {
         let slot = c.active.slots[c.active.next]
         c.active.next += 1

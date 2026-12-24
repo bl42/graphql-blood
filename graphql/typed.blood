@@ -12,8 +12,10 @@ pub fn wrong_resolver() -> std.json.Value fails { FieldError } {
     fail FieldError { message: "Computed fields require typed execution" }
 }
 
-/// A response slot contains either a projected value or an index into a typed
-/// store. Only scalar leaves are encoded directly into the response.
+// Keep scalar text inline. Indices refer to a typed store or Frame.values.
+@derive(Copy)
+priv enum Payload { Empty, Stored, Text, Encoded, Json }
+
 priv struct Slot {
     parent: u64
     // List position for list items, otherwise an index into Frame.keys.
@@ -21,20 +23,46 @@ priv struct Slot {
     required: bool = false
     list: bool = false
     scalar: bool = false
-    source: std.json.Value = .Null
-    store_index: u64 = std.u64.MAX
+    dead: bool = false
+    payload: Payload = .Empty
+    index: u64 = 0
+    text: str = ""
     // Index zero is the root and cannot be a child.
     first: u64 = 0
     last: u64 = 0
     next: u64 = 0
-    dead: bool = false
+}
+
+// Siblings usually visit a contiguous run of slots. Materialize indices
+// only when nested lists, nulls or runtime type filtering introduce gaps.
+priv struct Parents {
+    first: u64 = 0
+    count: u64 = 0
+    sparse: Vec<u64> = []
+}
+
+priv fn parent_at(p: Parents, i: u64) -> u64 {
+    if p.sparse.is_empty() { return p.first + i }
+    p.sparse[i]
+}
+
+priv fn Parents.append(mut p: Parents, index: u64, count: u64 = 1) {
+    if p.count == 0 { p.first = index }
+    if !p.sparse.is_empty() || index != p.first + p.count {
+        if p.sparse.is_empty() {
+            p.sparse.reserve(p.count + count)
+            for i in 0..p.count { p.sparse.push(p.first + i) }
+        }
+        for i in 0..count { p.sparse.push(index + i) }
+    }
+    p.count += count
 }
 
 priv struct Task {
     gather: bool = false
     parent: str
     field: Selection
-    parents: Vec<u64>
+    parents: Parents
     key: u64
     coordinate: str
     leaf_key: Option<u64> = .None
@@ -48,44 +76,53 @@ pub struct Frame {
     priv settings: Settings = Settings {}
     priv completing_load: bool = false
     priv epoch: u64 = 0
-    priv loaders: Vec<str> = []
     priv slots: Vec<Slot> = []
+    priv values: Vec<std.json.Value> = []
     priv keys: Vec<str> = []
     priv stack: Vec<Task> = []
-    priv batches: Vec<str> = []
     priv errors: Vec<str> = []
     priv rejected: Option<Response> = .None
     priv current: Option<Task> = .None
     priv cursor: u64 = 0
     priv end: u64 = 0
-    priv children: Vec<u64> = []
+    priv children: Parents = Parents {}
 }
 
-priv fn schedule(mut f: Frame, parent: str, move fields: Vec<Selection>, move parents: Vec<u64>) {
-    if parents.is_empty() { return }
+// GraphQL response names are validated identifiers. Write the colon once
+// per selection; error paths only need the quoted name.
+priv fn path_key(key: str) -> str { key[0..key.len() - 1].clone() }
+
+priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents) {
+    if parents.count == 0 { return }
     let first = f.stack.len()
     while !fields.is_empty() {
         let field = fields.pop() catch { NotFound { .. } => return }
         let coordinate = "$parent.${field.name}"
-        let batch = f.batches.contains(coordinate)
+        let batch = schema.batches.contains(coordinate)
         let key = f.keys.len()
-        f.keys.push(std.json.encode(field.key))
+        f.keys.push("\"${field.key}\":")
         let leaf_key: Option<u64> = .None
         if !field.children.is_empty() && !field.output.starts_with("[") && scalar_selection(field.children) {
             leaf_key = .Some(f.keys.len())
-            for child in field.children { f.keys.push(std.json.encode(child.key)) }
+            for child in field.children { f.keys.push("\"${child.key}\":") }
         }
         let scalar = field.scalar
-        let group = if fields.is_empty() { std.mem.take(mut parents) } else { parents.clone() }
+        let group = if fields.is_empty() { std.mem.replace(mut parents, Parents {}) } else { parents.clone() }
         f.stack.push(Task { parent: parent.clone(), field, parents: group,
             key, coordinate, leaf_key, batch, scalar })
     }
     // Queue key collection ahead of sibling completion. Keep original tasks
     // in response order and never look ahead into another mutation step.
-    if f.loaders.is_empty() || parent == "Mutation" || f.stack.len() - first < 2 { return }
+    if schema.loaders.is_empty() || parent == "Mutation" || f.stack.len() - first < 2 { return }
     for i in first..f.stack.len() {
-        if !f.loaders.contains(f.stack[i].coordinate) || f.stack[i].field.argument_error.is_some() { continue }
+        if !schema.loaders.contains(f.stack[i].coordinate) || f.stack[i].field.argument_error.is_some() { continue }
+        // Key collection needs arguments and parent positions. Leave the
+        // descendant plan exclusively with the task that completes the field.
+        let children = std.mem.take(mut f.stack[i].field.children)
+        let branches = std.mem.take(mut f.stack[i].field.branches)
         let task = f.stack[i].clone()
+        f.stack[i].field.children = children
+        f.stack[i].field.branches = branches
         task.gather = true
         f.stack.push(task)
     }
@@ -101,9 +138,9 @@ priv fn scalar_selection(fields: Vec<Selection>) -> bool {
 pub fn start(schema: Schema, move operation: Prepared) -> Frame needs { Cancellation } {
     let plan = move operation.plan
     let f = Frame { usage: meter(operation.settings.budget), watch: Cancellation.watches(plan.kind),
-                    settings: operation.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
+                    settings: operation.settings }
     f.slots.push(Slot { parent: 0, key: 0 })
-    schedule(mut f, plan.root, move plan.fields, move [0])
+    schedule(mut f, schema, plan.root, move plan.fields, move Parents {count:1})
     f
 }
 
@@ -121,10 +158,11 @@ priv fn slot_path(f: Frame, index: u64) -> Vec<str> {
     let i = index
     while i != 0 {
         let key = f.slots[i].key
-        reverse.push(if f.slots[f.slots[i].parent].list { "$key" } else { f.keys[key].clone() })
+        reverse.push(if f.slots[f.slots[i].parent].list { "$key" } else { path_key(f.keys[key]) })
         i = f.slots[i].parent
     }
-    [reverse[reverse.len() - 1 - j].clone() for j in 0..reverse.len()]
+    reverse.reverse()
+    reverse
 }
 
 priv fn stop_frame(mut f: Frame, reason: str, list: Option<u64> = .None) {
@@ -133,9 +171,9 @@ priv fn stop_frame(mut f: Frame, reason: str, list: Option<u64> = .None) {
     let path: Vec<str> = []
     if list is .Some(index) {
         path = slot_path(f, index)
-    } else if !t.parents.is_empty() {
-        path = slot_path(f, t.parents[std.num.min(f.cursor, t.parents.len() - 1)])
-        path.push(f.keys[t.key].clone())
+    } else if t.parents.count > 0 {
+        path = slot_path(f, parent_at(t.parents, std.num.min(f.cursor, t.parents.count - 1)))
+        path.push(path_key(f.keys[t.key]))
     }
     stop_execution(mut f.usage, mut f.errors, reason, path, t.field.location)
     f.rejected = .Some(finish_result(mut f.usage, "null", f.errors))
@@ -168,6 +206,7 @@ priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
     f.errors.push(field_problem(f.settings, e, path, location))
 }
 
+@inline(always)
 priv fn link(mut f: Frame, parent: u64, key: u64, required: bool, list: bool, scalar: bool) -> u64 {
     let i = f.slots.len()
     let last = f.slots[parent].last
@@ -180,10 +219,9 @@ priv fn link(mut f: Frame, parent: u64, key: u64, required: bool, list: bool, sc
 priv fn attach(mut f: Frame, parent: u64, key: u64, output: str, scalar: bool, move value: std.json.Value, error: Option<FieldError>) {
     let i = link(mut f, parent, key, output.ends_with("!"), output.starts_with("["), scalar)
     if error is .Some(e) { invalidate(mut f, i, e); return }
-    if value.is_null() {
-        f.slots[i].dead = true
-        if output.ends_with("!") { invalidate(mut f, i, FieldError { message: "Cannot return null for a non-nullable field." }) }
-    } else if output.starts_with("[") {
+    if value.is_null() || (scalar && !f.slots[i].list) {
+        set_leaf(mut f, i, move value)
+    } else if f.slots[i].list {
         let .List { items } = move value else { invalidate(mut f, i, FieldError { message: "Expected a list" }); return }
         if !spend(mut f.usage.left.max_list_items, items.len()) {
             stop_frame(mut f, "list items", .Some(i))
@@ -199,14 +237,41 @@ priv fn attach(mut f: Frame, parent: u64, key: u64, output: str, scalar: bool, m
             j += 1
         }
     } else {
-        f.slots[i].source = value
-        if !scalar { f.children.push(i) }
+        keep_json(mut f, i, move value)
+        f.children.append(i)
     }
+}
+
+priv fn keep_json(mut f: Frame, i: u64, move value: std.json.Value) {
+    f.slots[i].payload = .Json
+    f.slots[i].index = f.values.len()
+    f.values.push(value)
+}
+
+@inline(always)
+priv fn set_leaf(mut f: Frame, i: u64, move value: std.json.Value) {
+    match move value {
+        .Str(text) => { f.slots[i].payload = .Text; f.slots[i].text = text },
+        .Number(n) => { f.slots[i].payload = .Encoded; f.slots[i].text = std.json.encode(n) },
+        .Bool(b) => { f.slots[i].payload = .Encoded; f.slots[i].text = if b { "true" } else { "false" } },
+        .Null => {
+            f.slots[i].dead = true
+            if f.slots[i].required { invalidate(mut f, i, FieldError { message: "Cannot return null for a non-nullable field." }) }
+        },
+        other => keep_json(mut f, i, move other),
+    }
+}
+
+// A leaf has no children. Only null needs its declared type for bubbling.
+@inline(always)
+priv fn attach_leaf(mut f: Frame, parent: u64, key: u64, required: bool, move value: std.json.Value) {
+    let i = link(mut f, parent, key, required, false, true)
+    set_leaf(mut f, i, move value)
 }
 
 priv fn record(mut f: Frame, move value: std.json.Value, error: Option<FieldError>) {
     let .Some(t) = f.current else { return }
-    let parent = t.parents[f.cursor]
+    let parent = parent_at(t.parents, f.cursor)
     let key = t.key
     let scalar = t.scalar
     let output = t.field.output.clone()
@@ -214,7 +279,26 @@ priv fn record(mut f: Frame, move value: std.json.Value, error: Option<FieldErro
     attach(mut f, parent, key, output, scalar, move value, error)
 }
 
-pub fn accept(mut f: Frame, move value: std.json.Value) { record(mut f, move value, .None) }
+pub fn accept(mut f: Frame, move value: std.json.Value) {
+    if f.current is .Some(t) && t.scalar && !t.field.output.starts_with("[") {
+        let parent = parent_at(t.parents, f.cursor)
+        let key = t.key
+        let required = t.field.output.ends_with("!")
+        f.cursor += 1
+        attach_leaf(mut f, parent, key, required, move value)
+    } else { record(mut f, move value, .None) }
+}
+
+/// A native str is already a non-null leaf. Move it straight to its slot.
+pub fn accept_text(mut f: Frame, move text: str) {
+    let .Some(t) = f.current else { return }
+    let parent = parent_at(t.parents, f.cursor)
+    let key = t.key
+    f.cursor += 1
+    let i = link(mut f, parent, key, true, false, true)
+    f.slots[i].payload = .Text
+    f.slots[i].text = text
+}
 
 priv fn attach_stored(mut f: Frame, parent: u64, key: u64, output: str, move value: internal.Stored) {
     let required = output.ends_with("!")
@@ -222,8 +306,9 @@ priv fn attach_stored(mut f: Frame, parent: u64, key: u64, output: str, move val
     match move value {
         .Absent => f.slots[i].dead = true,
         .Parent(index) => {
-            f.slots[i].store_index = index
-            f.children.push(i)
+            f.slots[i].payload = .Stored
+            f.slots[i].index = index
+            f.children.append(i)
         },
         .List { items } => {
             if !spend(mut f.usage.left.max_list_items, items.len()) {
@@ -244,36 +329,35 @@ priv fn attach_stored(mut f: Frame, parent: u64, key: u64, output: str, move val
 
 pub fn accept_stored(mut f: Frame, move value: internal.Stored) {
     let .Some(t) = f.current else { return }
-    let parent = t.parents[f.cursor]
+    let parent = parent_at(t.parents, f.cursor)
     let key = t.key
     let output = t.field.output.clone()
     f.cursor += 1
     attach_stored(mut f, parent, key, output, move value)
 }
 
-/// Complete a scalar selection on a projected object in place. Nulls still
-/// go through attach so their original path and bubbling are preserved.
+/// Complete a scalar selection on a projected object in place.
 pub fn accept_object<T: Output>(mut f: Frame, value: T) {
     if f.current is .Some(t) && t.leaf_key is .Some(key) &&
         T.project_member(value, t.field.children[0].name) is .Some(projected) {
-        let parent = t.parents[f.cursor]
+        let parent = parent_at(t.parents, f.cursor)
         let field = t.key
-        let output = t.field.children[0].output.clone()
+        let first_required = t.field.children[0].output.ends_with("!")
         let count = t.field.children.len()
         f.cursor += 1
         let required = t.field.output.ends_with("!")
         let object = link(mut f, parent, field, required, false, false)
-        attach(mut f, object, key, output, true, move projected, .None)
+        attach_leaf(mut f, object, key, first_required, move projected)
         for j in 1..count {
             if f.slots[object].dead { break }
             let .Some(task) = f.current else { return }
-            let name = task.field.children[j].name.clone()
-            let ty = task.field.children[j].output.clone()
-            if T.project_member(value, name) is .Some(member) {
-                attach(mut f, object, key + j, ty, true, move member, .None)
+            let child_required = task.field.children[j].output.ends_with("!")
+            if T.project_member(value, task.field.children[j].name) is .Some(member) {
+                attach_leaf(mut f, object, key + j, child_required, move member)
             } else {
-                let error = FieldError { message: "Missing output field ${base_type(task.field.output)}.$name" }
-                attach(mut f, object, key + j, ty, true, move std.json.Value.Null, .Some(error))
+                let error = FieldError { message: "Missing output field ${base_type(task.field.output)}.${task.field.children[j].name}" }
+                let i = link(mut f, object, key + j, child_required, false, true)
+                invalidate(mut f, i, error)
             }
         }
         return
@@ -294,7 +378,7 @@ pub fn accept_list<T: internal.Derived + std.Clone>(mut f: Frame, mut store: Vec
         return
     }
     let .Some(t) = f.current else { return }
-    let parent = t.parents[f.cursor]
+    let parent = parent_at(t.parents, f.cursor)
     let key = t.key
     // Budget a small number of immediate child slots. Bound speculation on
     // wide selections because an early failure can invalidate the whole list.
@@ -308,12 +392,16 @@ pub fn accept_list<T: internal.Derived + std.Clone>(mut f: Frame, mut store: Vec
     let count = values.len()
     store.append_move(move values)
     f.slots.reserve(count + 1 + std.num.min(count * std.num.min(width, 8u64), 4096u64))
-    f.children.reserve(count)
     let list = link(mut f, parent, key, true, true, false)
+    if count == 0 { return }
+    // The sibling links and store indices are known for this whole run.
+    let first = f.slots.len()
+    f.slots[list].first = first
+    f.slots[list].last = first + count - 1
+    f.children.append(first, count)
     for j in 0..count {
-        let child = link(mut f, list, j, true, false, false)
-        f.slots[child].store_index = start + j
-        f.children.push(child)
+        let next = if j + 1 < count { first + j + 1 } else { 0 }
+        f.slots.push(Slot { parent: list, key: j, required: true, payload: .Stored, index: start + j, next })
     }
 }
 
@@ -321,7 +409,7 @@ pub fn item_error<E: Error>(mut f: Frame, e: E) { record(mut f, move std.json.Va
 
 pub fn failed<E: Error>(mut f: Frame, e: E) {
     // Argument decoding is retried by the original task at its response slot.
-    if f.current is .Some(t) && t.gather { f.cursor = t.parents.len(); return }
+    if f.current is .Some(t) && t.gather { f.cursor = t.parents.count; return }
     let public = E.public_error(e)
     while f.cursor < f.end { record(mut f, move std.json.Value.Null, .Some(public.clone())) }
 }
@@ -350,9 +438,9 @@ pub fn next_parent(mut f: Frame) -> bool {
     let .Some(t) = f.current else { return false }
     // A loader already evaluated every slot. Preserve its errors even when
     // an earlier non-null failure hides the rest of the list.
-    while !f.completing_load && !f.errors.is_empty() && f.cursor < t.parents.len() && !live(f.slots, t.parents[f.cursor]) { f.cursor += 1 }
-    if f.cursor == t.parents.len() { return false }
-    f.end = if t.batch { t.parents.len() } else { f.cursor + 1 }
+    while !f.completing_load && !f.errors.is_empty() && f.cursor < t.parents.count && !live(f.slots, parent_at(t.parents, f.cursor)) { f.cursor += 1 }
+    if f.cursor == t.parents.count { return false }
+    f.end = if t.batch { t.parents.count } else { f.cursor + 1 }
     true
 }
 
@@ -365,7 +453,7 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
         if f.current is .Some(t) {
             // One checkpoint after the whole selection, and before root
             // fields (including writes) and explicit batch dispatch.
-            if (!ready || t.batch || t.parents[f.cursor] == 0) && interrupted(mut f) { return false }
+            if (!ready || t.batch || parent_at(t.parents, f.cursor) == 0) && interrupted(mut f) { return false }
             if ready {
                 if t.field.argument_error is .Some(message) {
                     let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
@@ -374,7 +462,10 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
                 }
                 if t.field.name != "__typename" {
                     if !t.parent.starts_with("__") && !t.field.name.starts_with("__") { return true }
-                    let value = introspect(schema, t.parent, f.slots[t.parents[f.cursor]].source, t.field)
+                    let p = parent_at(t.parents, f.cursor)
+                    let value = if f.slots[p].payload is .Json {
+                        introspect(schema, t.parent, f.values[f.slots[p].index], t.field)
+                    } else { introspect(schema, t.parent, .Null, t.field) }
                     accept(mut f, move value)
                     continue
                 }
@@ -382,28 +473,36 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
                 accept(mut f, move std.json.Value.Str(name))
                 continue
             }
-            if !f.children.is_empty() {
+            if f.children.count > 0 {
                 let parent = base_type(t.field.output)
                 let .Some(done) = std.mem.replace(mut f.current, .None) else { return false }
-                let children = std.mem.take(mut f.children)
+                let children = std.mem.replace(mut f.children, Parents {})
                 if done.field.branches.is_empty() {
-                    schedule(mut f, parent, move done.field.children, move children)
+                    schedule(mut f, schema, parent, move done.field.children, move children)
                 } else {
                     for branch in move done.field.branches {
-                        let group: Vec<u64> = []
-                        for i in children {
-                            let kind = f.slots[i].source.get("__typename") ?? .Null
-                            if kind.as_str() == .Some(branch.name.clone()) { group.push(i) }
+                        let group = Parents {}
+                        for j in 0..children.count {
+                            let i = parent_at(children, j)
+                            if f.slots[i].payload is .Json && f.values[f.slots[i].index].get_view("__typename") is .Some(kind) &&
+                                kind.as_str_view() is .Some(name) && name == branch.name { group.append(i) }
                         }
-                        schedule(mut f, branch.name, move branch.fields, move group)
+                        schedule(mut f, schema, branch.name, move branch.fields, move group)
                     }
                 }
             }
         }
         let task = f.stack.pop() catch { NotFound { .. } => return false }
         if task.parent == "Mutation" { f.epoch += 1 }
-        if !f.errors.is_empty() { task.parents = [p for p in task.parents if live(f.slots, p)] }
-        f.slots.reserve(task.parents.len())
+        if !f.errors.is_empty() {
+            let remaining = Parents {}
+            for j in 0..task.parents.count {
+                let p = parent_at(task.parents, j)
+                if live(f.slots, p) { remaining.append(p) }
+            }
+            task.parents = remaining
+        }
+        f.slots.reserve(task.parents.count)
         f.current = .Some(task)
         f.completing_load = false
         f.cursor = 0
@@ -418,7 +517,11 @@ pub fn coordinate(f: Frame) -> str {
 
 pub fn source_index(f: Frame) -> u64 {
     let .Some(t) = f.current else { return std.u64.MAX }
-    f.slots[t.parents[f.cursor]].store_index
+    store_index(f.slots[parent_at(t.parents, f.cursor)])
+}
+
+priv fn store_index(slot: Slot) -> u64 {
+    if slot.payload is .Stored { slot.index } else { std.u64.MAX }
 }
 
 pub fn field_argument<T: std.Json>(f: Frame, name: str) -> T fails { FieldError } {
@@ -428,7 +531,11 @@ pub fn field_argument<T: std.Json>(f: Frame, name: str) -> T fails { FieldError 
 
 pub fn projected_property(f: Frame) -> std.json.Value fails { FieldError } {
     let .Some(t) = f.current else { fail FieldError { message: "Missing field" } }
-    f.slots[t.parents[f.cursor]].source.get(t.field.name) catch {
+    let p = parent_at(t.parents, f.cursor)
+    let .Json = f.slots[p].payload else {
+        fail FieldError { message: "Missing output field ${t.coordinate}" }
+    }
+    f.values[f.slots[p].index].get(t.field.name) catch {
         NotFound { .. } => fail FieldError { message: "Missing output field ${t.coordinate}" },
     }
 }
@@ -439,7 +546,7 @@ pub fn whole_store<T>(f: Frame, store: Vec<T>) -> bool {
     let .Some(t) = f.current else { return false }
     if f.end - f.cursor != store.len() { return false }
     for i in 0..store.len() {
-        if f.slots[t.parents[f.cursor + i]].store_index != i { return false }
+        if store_index(f.slots[parent_at(t.parents, f.cursor + i)]) != i { return false }
     }
     true
 }
@@ -448,28 +555,35 @@ pub fn parents<T: std.Clone>(f: Frame, store: Vec<T>) -> Vec<T> {
     let .Some(t) = f.current else { return [] }
     let group: Vec<T> = Vec.with_capacity(f.end - f.cursor)
     for i in f.cursor..f.end {
-        let index = f.slots[t.parents[i]].store_index
+        let index = store_index(f.slots[parent_at(t.parents, i)])
         group.push(store[index].clone())
     }
     group
 }
 
-priv fn render(slots: Vec<Slot>, keys: Vec<str>, i: u64, mut out: str, max_bytes: u64) {
+priv fn render(slots: Vec<Slot>, keys: Vec<str>, values: Vec<std.json.Value>, i: u64, mut out: str, max_bytes: u64) {
     if slots[i].dead { out.push("null"); return }
     let list = slots[i].list
     if !list && slots[i].scalar {
-        if slots[i].source.as_str_view() is .Some(text) && std.json.find_escape(text, 0) == text.len() {
-            out.push("\"")
-            out.push(text)
-            out.push("\"")
-        } else { out.push(slots[i].source.encode()) }
+        match slots[i].payload {
+            .Text => {
+                if std.json.find_escape(slots[i].text, 0) == slots[i].text.len() {
+                    out.push("\"")
+                    out.push(slots[i].text)
+                    out.push("\"")
+                } else { out.push(std.json.encode(slots[i].text)) }
+            },
+            .Encoded => out.push(slots[i].text),
+            .Json => out.push(values[slots[i].index].encode()),
+            _ => out.push("null"),
+        }
         return
     }
     out.push(if list { "[" } else { "{" })
     let child = slots[i].first
     while child != 0 {
-        if !list { out.push(keys[slots[child].key]); out.push(":") }
-        render(slots, keys, child, mut out, max_bytes)
+        if !list { out.push(keys[slots[child].key]) }
+        render(slots, keys, values, child, mut out, max_bytes)
         if out.len() > max_bytes { return }
         child = slots[child].next
         if child != 0 { out.push(",") }
@@ -482,7 +596,7 @@ pub fn finish_frame(f: Frame) -> Response needs { Cancellation } {
     let max_bytes = f.usage.left.max_response_bytes
     let out = std.text.with_capacity(std.num.min(f.slots.len() * 12, max_bytes))
     out.push("{\"data\":")
-    render(f.slots, f.keys, 0, mut out, max_bytes)
+    render(f.slots, f.keys, f.values, 0, mut out, max_bytes)
     if !fits_response(max_bytes, out.len() - "{\"data\":".len(), f.errors) { return limit_response("response bytes") }
     if !f.errors.is_empty() {
         out.push(",\"errors\":[")

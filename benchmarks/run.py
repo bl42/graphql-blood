@@ -36,17 +36,21 @@ FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
           "requests,elapsed_ns,p50_ns,p95_ns,new_connections,client_cpu_ns").split(",")
 
 
-def build(work, modes):
+def build_native(work):
     for package in ["graphql", "dataloader", "plugins", "examples/configured"]:
         shutil.copytree(ROOT / package, work / package)
     shutil.copytree(HERE / "native", work / "bench")
     shutil.copyfile(ROOT / "package.lock", work / "package.lock")
     manifest = (ROOT / "workspace.blood").read_text()
     (work / "workspace.blood").write_text(manifest.replace("examples/greetings", "bench"))
+    sp.run(["blood", "pkg", "fetch"], cwd=work, check=True)
+    sp.run(["blood", "build", "bench.main", "--release", "-o", "server"], cwd=work, check=True)
+
+
+def build(work, modes):
+    build_native(work)
     shutil.copyfile(HERE / "client.go", work / "client.go")
     commands = [
-        ["blood", "pkg", "fetch"],
-        ["blood", "build", "bench.main", "--release", "-o", "server"],
         ["go", "build", "-o", "client", "client.go"],
     ]
     if "apollo" in modes:

@@ -52,8 +52,12 @@ pub enum Stored {
 }
 
 pub fn retain<T: Derived + std.Clone>(mut values: Vec<T>, value: T) -> Stored {
+    retain_owned(mut values, move value.clone())
+}
+
+pub fn retain_owned<T: Derived>(mut values: Vec<T>, move value: T) -> Stored {
     let id = values.len()
-    values.push(value.clone())
+    values.push(value)
     .Parent(id)
 }
 

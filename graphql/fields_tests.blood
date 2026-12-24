@@ -624,6 +624,26 @@ test "introspection of computed graphs excludes private keys and bypasses applic
     }
 }
 
+test "typed siblings preserve sparse rows, escaped strings and earlier projections after a failure" {
+    let ctx = std.json.Value.parse(r#"{"viewer":"long \"quoted\" name\nwith unicode 🎱","denied":"B"}"#)?
+    provide { Context.Fixed(ctx), Trace.Test, Journal.Test } {
+        let result = Journal.execute(Request {query:"{matrix{title by:author{name} again:title note{text} replies{text}}}"})
+        let body = std.json.Value.parse(result.body)?
+        let matrix = body.get("data")?.get("matrix")?
+        assert matrix.at(1)?.encode() == "[]"
+        for i in [0u64,2] {
+            let row = matrix.at(i)?
+            assert row.at(1)?.is_null() && row.at(2)?.is_null()
+            let item = row.at(0)?
+            assert item.get("title")? == item.get("again")?
+            assert item.get("by")?.get("name")?.as_str() == .Some("long \"quoted\" name\nwith unicode 🎱:A")
+            assert item.get("note")?.get("text")?.as_str() == .Some("hidden")
+            assert item.get("replies")?.len() == 2
+            assert result.body.contains("\"path\":[\"matrix\",$i,2,\"by\"]")
+        }
+    }
+}
+
 test "aliased scalar projections keep type names, order and nullable boundaries" {
     provide { Context.Empty, Trace.Test, Journal.Test } {
         let names = Journal.execute(Request { query: "{strict{author{kind:__typename a:name b:name}}}" })
@@ -773,5 +793,25 @@ test "stored children can share the same type as their computed parent" {
     provide { Tree.Test } {
         let result = Tree.execute(Request { query: "{root{children{label} label}}" })
         assert result.body == r#"{"data":{"root":{"children":[{"label":"leaf"}],"label":"root"}}}"#
+    }
+}
+
+priv layer Tree.LongLabels: Tree {
+    fn root() -> Category {
+        Category { key: "parent with more than 23 bytes", children: [
+            Category { key: "child with a \"quote\" and a newline\n", children: [] },
+        ] }
+    }
+    fn label(parent: Category) -> str { parent.key.clone() }
+}
+
+test "revisiting recursive children preserves long labels and response byte limits" {
+    provide { Tree.LongLabels } {
+        let query = "{root{a:children{label} label b:children{alias:label}}}"
+        let expected = r#"{"data":{"root":{"a":[{"label":"child with a \"quote\" and a newline\n"}],"label":"parent with more than 23 bytes","b":[{"alias":"child with a \"quote\" and a newline\n"}]}}}"#
+        let exact = Settings {budget:Budget {max_response_bytes:expected.len()}}
+        assert Tree.execute(Request {query:query.clone(),settings:exact}).body == expected
+        let short = Settings {budget:Budget {max_response_bytes:expected.len() - 1}}
+        assert Tree.execute(Request {query,settings:short}).body.contains("EXECUTION_LIMIT_EXCEEDED")
     }
 }

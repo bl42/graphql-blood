@@ -69,9 +69,43 @@ priv layer Loaded.Live: Loaded needs { Repository } {
     }
 }
 
+// Profile in process with the schema installed and the optional cache warm.
+priv fn measure(query: str, rounds: u64) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
+    let request = graphql.Request { query: query.clone() }
+    let first = graphql.Execution.run(request)
+    let body = std.json.Value.parse(first.body) ?? return 8
+    if first.status != 200 || body.get_view("errors").is_some() { return 8 }
+    let allocs = std.perf.heap_allocs()
+    let bytes = std.perf.heap_bytes()
+    let copies = std.perf.buffer_copies()
+    for _ in 0..rounds {
+        let reply = graphql.Execution.run(request)
+        if reply.status != 200 || reply.body != first.body { return 9 }
+    }
+    let n = (std.perf.heap_allocs() - allocs) / rounds
+    let b = (std.perf.heap_bytes() - bytes) / rounds
+    let c = (std.perf.buffer_copies() - copies) / rounds
+    std.sys.Stdio.write_out("$n allocations, $b bytes, $c buffer copies per operation, ${first.body.len()} response bytes\n")?
+    0
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
     let args = std.os.args()
+    if args.len() == 6 && args[0] == "profile" {
+        let count = std.num.parse_u64(args[2]) ?? return 1
+        let distinct = std.num.parse_u64(args[3]) ?? return 1
+        let rounds = std.num.parse_u64(args[4]) ?? return 1
+        if rounds == 0 || (count > 0 && distinct == 0) { return 1 }
+        provide { Fixture(count, distinct, 0, false), graphql.Cancellation.Disabled } {
+            return match args[1] {
+                "direct" => provide { Direct.Live, Direct.Runner, graphql.Execution.Typed } { measure(args[5], rounds)? },
+                "loader" => provide { Loaded.Live, Loaded.Runner, graphql.Execution.Typed } { measure(args[5], rounds)? },
+                "cache" => provide { Direct.Live, Direct.Runner, graphql.Execution.Typed, graphql.DocumentCache.Memory(1) } { measure(args[5], rounds)? },
+                _ => 1,
+            }
+        }
+    }
     if args.len() != 6 { return 1 }
     let port = std.num.parse_u64(args[0]) ?? return 2
     let size = std.num.parse_u64(args[2]) ?? return 3

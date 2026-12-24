@@ -108,6 +108,21 @@ python3 -B benchmarks/report.py local.csv
 
 Allow about 13 minutes. The output file must be new. Use `--check` for the response and repository checks alone, or `--cases repeated work` for just the two matching ten-author fixtures. On NixOS, `nix shell nixpkgs#go -c python3 -B benchmarks/run.py ...` can supply Go.
 
+## Typed execution allocations
+
+Use Blood and Python to profile the same fixture in process, without HTTP or simulated backend delays:
+
+```sh
+python3 -B benchmarks/allocations.py
+python3 -B benchmarks/allocations.py --posts 1000 --authors 50
+python3 -B benchmarks/allocations.py --query '{posts{title first:author{name} second:author{name}}}'
+python3 -B benchmarks/allocations.py --sites loader
+```
+
+The default query selects `title` and `author { name }` for 100 posts and ten authors. `direct` and `loader` use the typed executor with caching off. `cache` runs direct resolvers with a one-entry document cache. Each mode builds the schema and executes one warmup request, then checks 500 responses against the first one. `--rounds` changes the repetition count. `--sites` runs `blood profile --alloc` for a single mode and includes startup and warmup in its totals.
+
+The per-operation counters cover the resolver fixture, planning, execution and serialization. Allocated bytes measure allocation volume, not peak resident memory. `std.perf.buffer_copies()` counts runtime buffer copies; a zero count still allows inline value copies and writing the response. Use the HTTP benchmark separately to measure throughput.
+
 ## Document cache
 
 `--cache` runs direct and loader resolvers with `graphql.Production` and `graphql.TypedServer`, each with and without `graphql.DocumentCache.Memory(128)`. Each server receives one repeated query per workload, so timing measures a warm cache. The two-request preflight still requires fresh repository reads on each request. The report compares median throughput with caching off and on separately for each resolver type.
