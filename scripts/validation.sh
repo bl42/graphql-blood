@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/examples/greetings"
 cp "$root"/*.blood "$root"/package.lock "$work/"
 cp -R "$root/dataloader" "$root/graphql" "$root/plugins" "$work/"
-cp -R "$root/examples/configured" "$work/examples/"
+cp -R "$root/examples/configured" "$root/examples/diagnostics" "$work/examples/"
 cp "$root/examples/greetings/package.blood" "$work/examples/greetings/"
 cp "$root/scripts/validation-driver.txt" "$work/examples/greetings/main.blood"
 cp "$root/scripts/validation.mjs" "$work/"

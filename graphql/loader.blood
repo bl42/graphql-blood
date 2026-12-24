@@ -21,18 +21,37 @@ pub struct LoadCache<T> {
 
 pub fn load_cache<T>() -> LoadCache<T> { LoadCache { cache: dataloader.Cache.new<T,FieldError>(), gathered: Map.new() } }
 
-pub fn needs_keys<T>(f: Frame, c: LoadCache<T>) -> bool {
+pub fn needs_keys<T>(f: Frame, c: LoadCache<T>, mut r: Recording) -> bool {
+    if !r.active.is_empty() { r.pending = if c.epoch == f.epoch { c.cache.pending_count() } else { 0 } }
     let .Some(t) = f.current else { return true }
     if c.epoch != f.epoch || t.gather { return true }
     if c.first is .Some((key, _)) && key == t.key { return false }
     !c.gathered.contains(t.key)
 }
 
-pub fn collecting<T>(mut f: Frame, c: LoadCache<T>) -> bool needs { Cancellation } {
+priv fn observe_keys<T>(f: Frame, c: LoadCache<T>, mut r: Recording) {
+    let .Some(t) = f.current else { return }
+    let i = t.field.trace_index.to_u64()
+    // A separate gather pass has already counted the decisions.
+    if r.active[0].fields[i].parents != 0 { return }
+    let local = c.active.local.len()
+    if t.gather {
+        if c.first is .Some((key, batch)) && key == t.key { local = batch.local.len() }
+        else if c.gathered.get_view(t.key) is .Some(batch) { local = batch.local.len() }
+    }
+    r.active[0].fields[i].keys = t.parents.count - local
+    r.active[0].fields[i].unique_keys = c.cache.pending_count() - r.pending
+}
+
+pub fn collecting<T>(mut f: Frame, c: LoadCache<T>, mut r: Recording) -> bool needs { Cancellation } {
     // An interrupted collection must never flush its partial key set.
     if f.rejected.is_some() { return true }
+    if !r.active.is_empty() { observe_keys(f, c, mut r) }
     if f.current is .Some(t) && t.gather { return true }
-    c.cache.has_pending() && interrupted(mut f)
+    if !c.cache.has_pending() { return false }
+    if interrupted(mut f) { return true }
+    if !r.active.is_empty() && f.current is .Some(t) { r.active[0].fields[t.field.trace_index.to_u64()].batches += 1 }
+    false
 }
 
 @inline(always)

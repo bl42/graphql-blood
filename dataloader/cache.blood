@@ -51,6 +51,7 @@ pub fn Cache.pending<T,E>(c: Cache<T,E>) -> Vec<str> {
 /// Includes pending keys as well as completed rows and cached failures.
 pub fn Cache.contains<T,E>(c: Cache<T,E>, key: str) -> bool { c.index.contains_str(key) }
 pub fn Cache.has_pending<T,E>(c: Cache<T,E>) -> bool { c.entries.len() < c.index.len() }
+pub fn Cache.pending_count<T,E>(c: Cache<T,E>) -> u64 { c.index.len() - c.entries.len() }
 
 pub fn Cache.resolve<T,E>(mut c: Cache<T,E>, move rows: Vec<Row<T,E>>) {
     c.resolve_with(move rows, |move e: E| { e })

@@ -1,0 +1,57 @@
+namespace graphql_studio
+
+test "shutdown submits multiple batches without double-counting or dropping accepted traces" {
+    let q = Queue.new(70)
+    defer q.close()
+    let config = Config {graph_ref:"test@current", schema_id:"fixture", api_key:"test-key"}
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()),
+              graphql.Diagnostics.Disabled, Diagnostics.Studio(q, 1) } {
+        http.ClientStubCtrl.on_post("/api/ingress/traces", 200, "{}")
+        for _ in 0..70 {
+            graphql.Diagnostics.record(graphql.OperationTrace {status:400, outcome:.ParseError})
+        }
+        let _ = with_worker<u64>(q, config, || -> u64 { 42 })
+        assert q.stats().sent == 70 && q.stats().dropped == 0
+        assert q.len() == 0 && http.ClientStubCtrl.request_count() == 3
+    }
+}
+
+test "Studio shutdown drains queued traces" {
+    let q = Queue.new()
+    defer q.close()
+    let config = Config {graph_ref:"test@current", schema_id:"fixture", api_key:"test-key"}
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/api/ingress/traces", 200, "{}")
+        let value = with_worker<u64>(q, config, || -> u64 {
+            provide { graphql.Diagnostics.Disabled, Diagnostics.Studio(q, 1) } {
+                graphql.Diagnostics.record(graphql.OperationTrace {status:400, outcome:.ParseError})
+            }
+            42
+        })
+        assert value == 42 && q.stats().sent == 1
+    }
+}
+
+test "a full queue and a failing Studio endpoint leave execution intact" {
+    let q = Queue.new(1)
+    defer q.close()
+    let config = Config {graph_ref:"test@current", schema_id:"fixture", api_key:"test-key"}
+    let schema = graphql.Schema.parse("type Query { ok:String }")?
+    provide { std.sys.Clock.Fixed, http.Client.Stub(move http.ClientStubConfig.empty()),
+              graphql.Production, graphql.Context.Empty, graphql.Resolver.Properties,
+              graphql.Execution.Manual(schema), Diagnostics.Studio(q, 1) } {
+        http.ClientStubCtrl.on_post("/api/ingress/traces", 503, "down")
+        for _ in 0..2 {
+            let reply = graphql.Handler.run(graphql.Request {query:"{ok}"})
+            assert reply.body == r#"{"data":{"ok":null}}"#
+        }
+        assert q.stats().dropped == 1 && http.ClientStubCtrl.request_count() == 0
+        assert q.flush(config) == 1
+        assert q.stats().failed == 1 && http.ClientStubCtrl.request_count() == 1
+        assert http.ClientStubCtrl.open_body_count() == 0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/api/ingress/traces", 200, "{}")
+        assert graphql.Handler.run(graphql.Request {query:"{ok}"}).status == 200
+        assert q.flush(config) == 1 && q.stats().sent == 1
+    }
+}

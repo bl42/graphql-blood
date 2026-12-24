@@ -1,5 +1,65 @@
 namespace graphql_otel
 
+test "OTLP shutdown exports queued diagnostics and leaves failed submissions in SDK counters" {
+    let q = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
+    defer q.release()
+    provide { std.sys.Clock.Live, std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/traces", 503, "unavailable")
+        let value = with_worker<u64>(q, otel.OtlpHttpConfig {max_retries:0}, || -> u64 {
+            let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 7)
+            provide { graphql.Diagnostics.Disabled, Diagnostics.OpenTelemetry(move tracer, q, 1) } {
+                graphql.Diagnostics.record(graphql.OperationTrace {status:200})
+            }
+            42
+        })
+        assert value == 42 && q.stats().export_errors == 1 && q.is_empty()
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "loader spans carry batch counts and use selection offsets" {
+    let q = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
+    defer q.release()
+    let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 7)
+    provide { std.sys.Clock.Fixed, graphql.Diagnostics.Disabled, Diagnostics.OpenTelemetry(move tracer, q, 1) } {
+        graphql.Diagnostics.record(graphql.OperationTrace {status:200, kind:.Some(.Query), duration_ns:500,
+            fields:[graphql.FieldTrace {parent:"Post", name:"author", output:"Author", start_ns:80,
+                    duration_ns:200, parents:100, keys:99, unique_keys:10, batches:1}]})
+    }
+    let spans = q.drain_all()
+    assert spans.len() == 2 && spans[1].name == "Post.author"
+    assert spans[1].start_time_unix_nano == spans[0].start_time_unix_nano + 80
+    assert spans[1].end_time_unix_nano == spans[0].start_time_unix_nano + 280
+    let json = otel.encode_spans_json(q.resource(), spans.view_of())
+    assert json.contains("graphql.loader.keys") && json.contains("graphql.loader.unique_keys")
+    assert json.contains("graphql.loader.batches")
+}
+
+test "sampled phase and field spans share a request, exclude client data and mark field errors" {
+    let queue = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
+    defer queue.release()
+    let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 7)
+    let schema = graphql.Schema.parse("type Query { ok(value:String):String! }")?
+    provide { std.sys.Clock.Fixed, graphql.Production, graphql.Context.Empty, graphql.Resolver.Properties,
+              graphql.Execution.Manual(schema), Diagnostics.OpenTelemetry(move tracer, queue, 2) } {
+        for _ in 0..2 {
+            let reply = graphql.Handler.run(graphql.Request {query:r#"query Secret { hidden:ok(value:"password") }"#})
+            assert reply.status == 200 && reply.body.contains("errors")
+        }
+    }
+    let spans = queue.drain_all()
+    assert spans.len() == 6 && spans[0].name == "graphql.request" && spans[0].status.code == .Error
+    for i in 1..spans.len() {
+        assert spans[i].context.trace_id == spans[0].context.trace_id
+        assert spans[i].parent_span_id == spans[0].context.span_id
+        assert spans[i].start_time_unix_nano >= spans[0].start_time_unix_nano
+        assert spans[i].end_time_unix_nano <= spans[0].end_time_unix_nano
+    }
+    assert spans[5].name == "Query.ok" && spans[5].status.code == .Error
+    let json = otel.encode_spans_json(queue.resource(), spans.view_of())
+    assert !json.contains("Secret") && !json.contains("password") && !json.contains("hidden")
+}
+
 priv layer Example: graphql.Handler {
     fn run(request: graphql.Request) -> graphql.Response {
         graphql.Response.error(400, "Private diagnostic", "BAD_REQUEST")

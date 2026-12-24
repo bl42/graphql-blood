@@ -411,10 +411,11 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
         let handle = on_error(s, mut b, accept, field_error)?
         for_parents(s, mut b, handle)?
     }
-    let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache)], [ty])?
+    let recording = std.meta.inout_arg(std.meta.param(mut b, 2))
+    let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache),recording], [ty])?
     let decide = std.meta.seq(mut b, steps, collect)
     let queue = std.meta.if_expr(mut b, need, decide, unit)
-    let early = helper(s, mut b, "collecting", [std.meta.inout_arg(frame), std.meta.read_arg(cache)], [ty])?
+    let early = helper(s, mut b, "collecting", [std.meta.inout_arg(frame), std.meta.read_arg(cache),recording], [ty])?
     let resolve = std.meta.block_tail(mut b, [flush,rewind], finish)
     let resume = std.meta.if_expr(mut b, early, unit, resolve)
     std.meta.block_tail(mut b, [queue], resume)
@@ -561,15 +562,16 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let dispatch = std.meta.match_expr(mut b, key, arms)
     let step = on_error(s, mut b, dispatch, field_error)?
     let schema = std.meta.param(mut b, 0)
-    let more = helper(s, mut b, "advance", [std.meta.inout_arg(frame), std.meta.read_arg(schema)])?
+    let recording = std.meta.inout_arg(std.meta.param(mut b, 2))
+    let more = helper(s, mut b, "advance", [std.meta.inout_arg(frame), std.meta.read_arg(schema), recording])?
     let again = std.meta.push_expr(mut b, .Recur { args: [] })
     let next = std.meta.block_tail(mut b, [step], again)
-    let finish = helper(s, mut b, "finish_frame", [std.meta.read_arg(frame)])?
+    let finish = helper(s, mut b, "finish_frame", [std.meta.read_arg(frame),recording])?
     let stop = std.meta.push_expr(mut b, .Break { value: finish })
     let branch = std.meta.if_expr(mut b, more, next, stop)
     let run = std.meta.push_expr(mut b, .TailLoop { inits: [], body: branch })
     let request = std.meta.param(mut b, 1)
-    let init = helper(s, mut b, "start", [std.meta.read_arg(schema), std.meta.CallArg {convention:.Move,value:request}])?
+    let init = helper(s, mut b, "start", [std.meta.read_arg(schema), std.meta.CallArg {convention:.Move,value:request}, recording])?
     let frame_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Frame")?, args: [] })
     locals.push(.Let { name: "frame", ty: frame_ty, value: init })
     let runner = std.meta.seq(mut b, locals, run)

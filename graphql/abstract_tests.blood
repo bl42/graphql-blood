@@ -62,6 +62,45 @@ priv layer News.Test: News {
     }
 }
 
+test "one typed group per alias counts shared loader dispatch once and preserves parent order" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { News.Test, News.Runner, Execution.Typed, Production, Capture(reports, 1) } {
+        let req = Request {query:"{search{... on Story{a:byline{name} b:byline{id}}}}"}
+        assert Handler.run(req).body == News.execute(req).body
+    }
+    let xs = take_reports(reports)
+    assert xs.len() == 1 && xs[0].outcome == .Success
+    let calls: u64 = 0
+    let keys: u64 = 0
+    let groups: u64 = 0
+    for field in xs[0].fields {
+        if field.name != "byline" { continue }
+        assert field.parent == "Story" && field.parents == 3 && field.keys == 3
+        assert field.duration_ns <= xs[0].duration_ns
+        keys += field.unique_keys
+        calls += field.batches
+        groups += 1
+    }
+    assert groups == 2 && keys == 2 && calls == 1
+}
+
+test "a disconnect and a response budget failure each finish exactly one trace" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { News.Test, News.Runner, Execution.Typed, Production, Capture(reports, 1),
+              std.sys.Poll.Test, Cancellation.OnDisconnect([.Query]), Gone } {
+        assert Handler.run(Request {query:"{search{__typename}}"}).status == 499
+    }
+    provide { News.Test, News.Runner, Execution.Typed, Production, Capture(reports, 1),
+              Limits.Execution(Budget {max_response_bytes:1}) } {
+        assert Handler.run(Request {query:"{search{__typename}}"}).body.contains("EXECUTION_LIMIT_EXCEEDED")
+    }
+    let xs = take_reports(reports)
+    assert xs.len() == 2 && xs[0].outcome == .Cancelled && xs[1].outcome == .Limited
+    assert xs[0].fields[0].parents == 0 && xs[1].fields[0].parents == 1
+}
+
 test "mixed union rows retain private loader keys and batch only matching fragments" {
     provide { News.Test } {
         let res = News.execute(Request {query:"{search{__typename ... on Story{a:byline{name} b:byline{id}} ... on Reporter{name}}}"})

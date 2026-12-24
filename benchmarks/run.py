@@ -37,7 +37,7 @@ FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
 
 
 def build_native(work):
-    for package in ["graphql", "dataloader", "plugins", "examples/configured"]:
+    for package in ["graphql", "dataloader", "plugins", "examples"]:
         shutil.copytree(ROOT / package, work / package)
     shutil.copytree(HERE / "native", work / "bench")
     shutil.copyfile(ROOT / "package.lock", work / "package.lock")

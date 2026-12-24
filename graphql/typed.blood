@@ -160,8 +160,9 @@ priv fn scalar_selection(fields: Vec<Selection>) -> bool {
     true
 }
 
-pub fn start(schema: Schema, move operation: Prepared) -> Frame needs { Cancellation } {
+pub fn start(schema: Schema, move operation: Prepared, mut r: Recording) -> Frame needs { Cancellation } {
     let plan = move operation.plan
+    begin_execution(mut r, mut plan)
     let f = Frame { usage: meter(operation.settings.budget), watch: Cancellation.watches(plan.kind),
                     settings: operation.settings }
     f.slots.push(Slot { parent: 0, key: 0 })
@@ -510,7 +511,7 @@ pub fn next_parent(mut f: Frame) -> bool {
 
 /// Finish a selection across all its parents before scheduling descendants.
 /// The stack keeps the next root mutation behind the entire previous subtree.
-pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
+pub fn advance(mut f: Frame, schema: Schema, mut r: Recording) -> bool needs { Cancellation } {
     while true {
         if f.rejected.is_some() { return false }
         let ready = next_parent(mut f)
@@ -519,6 +520,10 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
             // fields (including writes) and explicit batch dispatch.
             if (!ready || t.batch || parent_at(t.parents, f.cursor) == 0) && interrupted(mut f) { return false }
             if ready {
+                if !r.active.is_empty() && r.group == 0 {
+                    r.group = std.perf.now_ns()
+                    r.before = f.errors.len()
+                }
                 if t.field.argument_error is .Some(message) {
                     let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
                     failed(mut f, error)
@@ -537,6 +542,7 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
                 accept(mut f, move std.json.Value.Str(name))
                 continue
             }
+            if !r.active.is_empty() { end_group(f, mut r) }
             if f.children.count > 0 {
                 let parent = base_type(t.field.output)
                 let .Some(done) = std.mem.replace(mut f.current, .None) else { return false }
@@ -697,7 +703,17 @@ priv fn render_body(f: Frame, mut out: [u8], max_bytes: u64) -> u64 {
     at
 }
 
-pub fn finish_frame(f: Frame) -> Response needs { Cancellation } {
+pub fn finish_frame(f: Frame, mut r: Recording) -> Response needs { Cancellation } {
+    if !r.active.is_empty() {
+        end_group(f, mut r)
+        begin_serialization(mut r, f.errors.len())
+    }
+    let result = serialize_frame(f, mut r)
+    end_serialization(mut r, f.usage.stopped)
+    result
+}
+
+priv fn serialize_frame(f: Frame, mut r: Recording) -> Response needs { Cancellation } {
     if f.rejected is .Some(res) { return res.clone() }
     let max_bytes = f.usage.left.max_response_bytes
     // Reserve 16 bytes per slot plus room for long names, text and inline
@@ -706,7 +722,10 @@ pub fn finish_frame(f: Frame) -> Response needs { Cancellation } {
     let capacity = std.num.min(count * 16 + std.num.min(f.extra_bytes, count * 64), max_bytes)
     let out = std.bytes.Bytes.zeroed(capacity)
     let size = render_body(f, mut out.slice_mut(0, capacity), max_bytes)
-    if size > max_bytes { return limit_response("response bytes") }
+    if size > max_bytes {
+        if !r.active.is_empty() { r.active[0].outcome = .Limited }
+        return limit_response("response bytes")
+    }
     if size > capacity {
         // Escaping and error details can exceed the estimate. Only replay
         // serialization of the completed frame, never resolver execution.
@@ -716,6 +735,9 @@ pub fn finish_frame(f: Frame) -> Response needs { Cancellation } {
     } else { out.truncate(size) }
     let body = out.into_str_lossy()
     if f.watch && Cancellation.disconnected() { return disconnected_response() }
-    if expired(f.usage) { return limit_response("time") }
+    if expired(f.usage) {
+        if !r.active.is_empty() { r.active[0].outcome = .Limited }
+        return limit_response("time")
+    }
     Response { status: 200, body }
 }

@@ -1,0 +1,126 @@
+namespace graphql_studio
+
+/// Trusted server metadata. Keep credentials in the worker, outside traces.
+pub struct Config {
+    pub graph_ref: str
+    pub schema_id: str
+    pub api_key: str
+    pub client_name: str = ""
+    pub client_version: str = ""
+}
+
+@derive(Copy)
+pub struct Stats { pub sent: u64 = 0, pub failed: u64 = 0, pub dropped: u64 = 0 }
+
+priv struct Item { trace: graphql.OperationTrace, end_ns: u64 }
+
+pub struct Queue {
+    priv items: std.sync.Channel<Item>
+    priv totals: std.sync.Shared<std.sync.Mutex<Stats>>
+}
+
+pub fn Queue.new(capacity: u64 = 256) -> Queue {
+    Queue {items:std.sync.Channel.new<Item>(std.num.max(capacity, 1u64)), totals:std.sync.Shared.new_mutex<Stats>(Stats {})}
+}
+
+pub fn Queue.stats(q: Queue) -> Stats { q.totals.with_mutex(|mut stats: Stats| { stats }) }
+pub fn Queue.len(q: Queue) -> u64 { q.items.len() }
+
+pub fn Queue.close(move q: Queue) {
+    q.items.close()
+    q.items.release()
+    q.totals.release_mutex()
+}
+
+pub layer Diagnostics.Studio(queue: Queue, every: u64): graphql.Diagnostics needs { graphql.Diagnostics, std.sys.Clock } {
+    fn sample(ticket: u64) -> bool { graphql.sampled(ticket, every) || graphql.Diagnostics.sample(ticket) }
+    fn record(trace: graphql.OperationTrace) {
+        // Policy and APQ rejections have no GraphQL document to report.
+        if graphql.sampled(trace.ticket, every) &&
+            (trace.kind.is_some() || trace.outcome == .ParseError || trace.outcome == .ValidationError) {
+            let end_ns = trace.end_unix_ns()
+            if queue.items.try_send(Item {trace:trace.clone(), end_ns}).is_err() {
+                queue.totals.with_mutex(|mut s: Stats| { s.dropped += 1 })
+            }
+        }
+        graphql.Diagnostics.record(trace)
+    }
+}
+
+priv fn gzip(input: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = [31,139,8,0,0,0,0,0,0,3]
+    std.compress.deflate.deflate_level_into(input, 6, mut bytes)
+    let tail: [u8;8] = [0;8]
+    std.bytes.store_u32_le_slice(mut tail, 0, std.hash.crc32_from(0, input))
+    std.bytes.store_u32_le_slice(mut tail, 4, input.len.to_u32())
+    bytes.push_bytes(tail)
+    bytes
+}
+
+priv fn send(config: Config, items: Vec<Item>) -> bool needs { http.Client } {
+    if config.api_key.is_empty() || config.graph_ref.is_empty() || config.schema_id.is_empty() { return false }
+    let request = http.ClientRequest.post("https://usage-reporting.api.apollographql.com/api/ingress/traces")
+    request = request.with_header("x-api-key", config.api_key) ?? return false
+    request = request.with_header("user-agent", "graphql-blood/0.0.1") ?? return false
+    request = request.with_header("content-encoding", "gzip") ?? return false
+    request = request.with_header("accept", "application/json") ?? return false
+    request = request.with_timeout(http.ClientTimeout {total_ms:5000}).with_max_response_bytes(65536)
+    let encoded = report(config, items)
+    request = request.with_bytes_body(move gzip(encoded.view_of()))
+    let response = http.Client.execute(request) ?? return false
+    response.status >= 200 && response.status < 300
+}
+
+/// Drain at most 32 observations per request. Failed submissions are counted
+/// and discarded; retrying a report can double-count a successful submission.
+pub fn Queue.flush(q: Queue, config: Config) -> u64 needs { http.Client } {
+    let items: Vec<Item> = []
+    while items.len() < 32 && q.items.try_recv() is .Ok(item) { items.push(move item) }
+    if items.is_empty() { return 0 }
+    submit(q, config, items)
+    items.len()
+}
+
+priv fn submit(q: Queue, config: Config, items: Vec<Item>) needs { http.Client } {
+    let ok = send(config, items)
+    q.totals.with_mutex(|mut s: Stats| {
+        if ok { s.sent += items.len() } else { s.failed += items.len() }
+    })
+}
+
+priv fn worker(q: Queue, config: Config, owner: u64) needs { http.Client, std.sys.Clock } {
+    if std.perf.thread_id() == owner { return }
+    while !q.items.is_closed() {
+        let first = q.items.recv() ?? return
+        let items: Vec<Item> = [move first]
+        let start = std.sys.Clock.now()
+        while items.len() < 32 {
+            let elapsed = std.sys.Clock.now() - start
+            if elapsed >= 100_000_000 { break }
+            let .Ok(next) = q.items.recv_timeout(100_000_000 - elapsed) else { break }
+            items.push(move next)
+        }
+        submit(q, config, items)
+    }
+}
+
+/// Run with a dedicated client and the task pool. An inline fork falls back
+/// to shutdown flushing. Stop starting submissions after the shutdown budget.
+@inline
+pub fn with_worker<R: ?Discard>(q: Queue, config: Config, body: || -> R from { body } fails E) -> R
+    needs { http.Client, std.sys.Clock, std.tasks.Tasks } fails E {
+    let owner = std.perf.thread_id()
+    scope {
+        let task = fork { worker(q, config, owner) }
+        defer {
+            let start = std.sys.Clock.now()
+            q.items.close()
+            let _ = std.tasks.Task.join(move task)
+            while std.sys.Clock.now() - start < 5_000_000_000 && q.flush(config) > 0 {}
+            let left: Vec<Item> = []
+            let dropped = q.items.drain(mut left)
+            q.totals.with_mutex(|mut s: Stats| { s.dropped += dropped })
+        }
+        body()?
+    }
+}

@@ -1,0 +1,87 @@
+namespace graphql_otel
+
+priv fn worker(q: otel.SharedBatchProcessor, config: otel.OtlpHttpConfig, stop: std.sync.Channel<bool>,
+    owner: u64) needs { http.Client, std.sys.Clock } {
+    if std.perf.thread_id() == owner { return }
+    let exporter = otel.OtlpHttpExporter.new(move config.clone())
+    while !stop.is_closed() {
+        if q.should_flush(std.sys.Clock.now() / 1_000_000) {
+            if (try exporter.flush_shared_batch(q)).is_err() {
+                // The SDK accounts for the failed batch. Avoid spinning on
+                // a saturated queue while the collector is unavailable.
+                let _ = stop.recv_timeout(100_000_000)
+            }
+        } else { let _ = stop.recv_timeout(10_000_000) }
+    }
+}
+
+/// The SDK owns retry policy and failure counters. Bound the last flush to
+/// the queue snapshot after joining the background drainer.
+@inline
+pub fn with_worker<R: ?Discard>(q: otel.SharedBatchProcessor, config: otel.OtlpHttpConfig,
+    body: || -> R from { body } fails E) -> R needs { http.Client, std.sys.Clock, std.tasks.Tasks } fails E {
+    let stop = std.sync.Channel.new<bool>(1)
+    defer stop.release()
+    let owner = std.perf.thread_id()
+    scope {
+        let task = fork { worker(q, config, stop, owner) }
+        defer {
+            stop.close()
+            let _ = std.tasks.Task.join(move task)
+            let exporter = otel.OtlpHttpExporter.new(move config.clone())
+            let _ = exporter.flush_shared_all(q) ?? q.stats()
+        }
+        body()?
+    }
+}
+
+priv fn phase(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, parent: otel.SpanContext,
+    start: u64, name: str, interval: Option<graphql.Interval>, failed: bool) {
+    let .Some(t) = interval else { return }
+    let span = tracer.start_span(name, .Internal, parent, start + t.start_ns)
+    if failed { span.set_status(.Error) }
+    let _ = queue.end_span(move span, start + t.start_ns + t.duration_ns)
+}
+
+priv fn emit(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, trace: graphql.OperationTrace, start: u64) {
+    let root = tracer.start_span("graphql.request", .Server, otel.SpanContext.invalid(), start)
+    if !root.is_recording() { return }
+    root.set_str("graphql.operation.type", trace.operation())
+    root.set_str("graphql.outcome", trace.result())
+    root.set_int("graphql.response.status", trace.status.to_i64())
+    root.set_int("graphql.errors", trace.errors.to_i64())
+    root.set_bool("graphql.document.cache_hit", trace.cache_hit)
+    if trace.outcome != .Success { root.set_status(.Error) }
+    let parent = root.context.clone()
+    if !queue.end_span(move root, start + trace.duration_ns) { return }
+    phase(mut tracer, queue, parent, start, "graphql.parse", trace.parse, trace.outcome == .ParseError)
+    phase(mut tracer, queue, parent, start, "graphql.validation", trace.validation, trace.outcome == .ValidationError)
+    phase(mut tracer, queue, parent, start, "graphql.execution", trace.execution, trace.outcome != .Success)
+    phase(mut tracer, queue, parent, start, "graphql.serialization", trace.serialization, false)
+    for f in trace.fields {
+        if f.parents == 0 { continue }
+        let span = tracer.start_span("${f.parent}.${f.name}", .Internal, parent, start + f.start_ns)
+        span.set_int("graphql.parents", f.parents.to_i64())
+        if f.errors > 0 { span.set_status(.Error); span.set_int("graphql.errors", f.errors.to_i64()) }
+        if f.keys > 0 || f.batches > 0 {
+            span.set_int("graphql.loader.keys", f.keys.to_i64())
+            span.set_int("graphql.loader.unique_keys", f.unique_keys.to_i64())
+            span.set_int("graphql.loader.batches", f.batches.to_i64())
+        }
+        let _ = queue.end_span(move span, start + f.start_ns + f.duration_ns)
+    }
+}
+
+/// Reconstruct wall timestamps from monotonic offsets with one clock read.
+pub layer Diagnostics.OpenTelemetry(move tracer: otel.Tracer, queue: otel.SharedBatchProcessor, every: u64):
+    graphql.Diagnostics needs { graphql.Diagnostics, std.sys.Clock } {
+    let state: std.sync.Shared<std.sync.Mutex<otel.Tracer>> = shared_tracer(move tracer)
+    fn sample(ticket: u64) -> bool { graphql.sampled(ticket, every) || graphql.Diagnostics.sample(ticket) }
+    fn record(trace: graphql.OperationTrace) {
+        if graphql.sampled(trace.ticket, every) {
+            let start = trace.end_unix_ns().saturating_sub(trace.duration_ns)
+            state.with_mutex(|mut t: otel.Tracer| { emit(mut t, queue, trace, start) })
+        }
+        graphql.Diagnostics.record(trace)
+    }
+}

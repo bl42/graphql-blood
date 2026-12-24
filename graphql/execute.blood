@@ -96,6 +96,7 @@ priv struct Selection {
     inputs: Vec<Argument>
     visited: Vec<u64> = []
     scalar: bool
+    trace_index: u32 = 0
     branches: Vec<Branch> = []
 }
 
@@ -840,7 +841,7 @@ priv fn rejection(status: u16, message: str, code: str, location: Option<Locatio
     Response { status, body: "{\"errors\":[${problem(message, code, [], location)}]}" }
 }
 
-priv fn complete(schema: Schema, settings: Settings, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, watch: bool = false) -> str needs { Resolver, Cancellation } {
+priv fn complete(schema: Schema, settings: Settings, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, mut r: Recording, watch: bool = false) -> str needs { Resolver, Cancellation } {
     // Only the root result starts a new subtree. Its list and nested fields
     // share the operation deadline without reading the clock per item.
     if path.len() == 1 && watch && Cancellation.disconnected() { return "null" }
@@ -864,7 +865,7 @@ priv fn complete(schema: Schema, settings: Settings, output: str, value: std.jso
         let items: Vec<str> = []
         for i in 0..value.len() {
             path.push("$i")
-            let result = complete(schema, settings, item, value.at(i) ?? .Null, selection, mut path, mut errors, mut usage, watch)
+            let result = complete(schema, settings, item, value.at(i) ?? .Null, selection, mut path, mut errors, mut usage, mut r, watch)
             let _ = path.pop() ?? ""
             if usage.stopped { return "null" }
             if result == "null" && item.ends_with("!") { return "null" }
@@ -878,14 +879,14 @@ priv fn complete(schema: Schema, settings: Settings, output: str, value: std.jso
             let actual = if abstract_type(schema, concrete) { (value.get("__typename") ?? .Null).as_str() ?? "" } else { concrete.clone() }
             for branch in selection.branches {
                 if branch.name == actual && implements_type(schema, actual, concrete) {
-                    return resolve_object(schema, settings, actual, value, branch.fields, mut path, mut errors, mut usage, watch)
+                    return resolve_object(schema, settings, actual, value, branch.fields, mut path, mut errors, mut usage, mut r, watch)
                 }
             }
             errors.push(field_problem(settings, FieldError {message:"Invalid runtime type for $output."}, path, .Some(selection.location)))
             return "null"
         }
         if !selection.scalar {
-            return resolve_object(schema, settings, base_type(output), value, selection.children, mut path, mut errors, mut usage, watch)
+            return resolve_object(schema, settings, base_type(output), value, selection.children, mut path, mut errors, mut usage, mut r, watch)
         }
         if serialize_scalar(schema, output, value) is .Some(scalar) { return scalar.encode() }
     }
@@ -893,10 +894,13 @@ priv fn complete(schema: Schema, settings: Settings, output: str, value: std.jso
     "null"
 }
 
-priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: std.json.Value, plan: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, watch: bool = false) -> str needs { Resolver, Cancellation } {
+priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: std.json.Value, plan: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, mut r: Recording, watch: bool = false) -> str needs { Resolver, Cancellation } {
     let entries: Vec<str> = []
     for field in plan {
         if path.is_empty() && watch && Cancellation.disconnected() { return "null" }
+        let started = if r.active.is_empty() { 0u64 } else { std.perf.now_ns() }
+        // A nested resolver accounts for its own failures before returning.
+        let before = if r.active.is_empty() { 0u64 } else { errors.len() - r.active[0].errors }
         let key = std.json.encode(field.key)
         path.push(key.clone())
         let result = if path.len() == 1 && expired(usage) {
@@ -909,19 +913,25 @@ priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: 
             std.json.encode(parent)
         } else if parent.starts_with("__") || field.name.starts_with("__") {
             let value = introspect(schema, parent, source, field)
-            complete(schema, settings, field.output, value, field, mut path, mut errors, mut usage, watch)
+            complete(schema, settings, field.output, value, field, mut path, mut errors, mut usage, mut r, watch)
         } else if !spend(mut usage.left.max_resolver_calls, 1) {
             stop_execution(mut usage, mut errors, "resolver calls", path, field.location)
             "null"
         } else {
             let call = Call { parent: parent.clone(), name: field.name.clone(), source: source.clone(), args: field.args.clone(), directives: field.directives.clone() }
             match (try Resolver.resolve(call)) {
-                .Ok(value) => complete(schema, settings, field.output, value, field, mut path, mut errors, mut usage, watch),
+                .Ok(value) => complete(schema, settings, field.output, value, field, mut path, mut errors, mut usage, mut r, watch),
                 .Err(e) => {
                     errors.push(field_problem(settings, e, path, .Some(field.location)))
                     "null"
                 },
             }
+        }
+        if !r.active.is_empty() {
+            let i = field.trace_index.to_u64()
+            let own = errors.len() - r.active[0].errors - before
+            r.active[0].errors += own
+            add_group(mut r.active[0].fields[i], started - r.start, std.perf.now_ns() - started, 1, own)
         }
         let _ = path.pop() ?? ""
         if usage.stopped { return "null" }
@@ -1071,16 +1081,20 @@ pub fn execute_configured(schema: Schema, request: Request) -> Response needs { 
     let plan = validate_request(schema, request) catch {
         e => return request_error(e),
     }
-    execute_prepared(schema, move Prepared { settings:request.settings, plan })
+    let r = Recording {}
+    execute_prepared(schema, move Prepared { settings:request.settings, plan }, mut r)
 }
 
-pub fn execute_prepared(schema: Schema, move operation: Prepared) -> Response needs { Resolver, Cancellation } {
+pub fn execute_prepared(schema: Schema, move operation: Prepared, mut r: Recording) -> Response needs { Resolver, Cancellation } {
     let plan = move operation.plan
+    begin_execution(mut r, mut plan)
     let errors: Vec<str> = []
     let path: Vec<str> = []
     let watch = Cancellation.watches(plan.kind)
     let usage = meter(operation.settings.budget)
-    let data = resolve_object(schema, operation.settings, plan.root, .Null, plan.fields, mut path, mut errors, mut usage, watch)
-    if watch && Cancellation.disconnected() { return disconnected_response() }
-    finish_result(mut usage, data, errors)
+    let data = resolve_object(schema, operation.settings, plan.root, .Null, plan.fields, mut path, mut errors, mut usage, mut r, watch)
+    begin_serialization(mut r, errors.len())
+    let reply = if watch && Cancellation.disconnected() { disconnected_response() } else { finish_result(mut usage, data, errors) }
+    end_serialization(mut r, usage.stopped)
+    reply
 }

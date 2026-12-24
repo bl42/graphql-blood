@@ -35,8 +35,12 @@ jobs:
           package-manager-cache: false
       - name: Install test-only GraphQL.js and Apollo Server references
         run: |
-          cp scripts/reference.mjs scripts/apollo-http.mjs "$RUNNER_TEMP/"
-          npm install --prefix "$RUNNER_TEMP" --no-save --ignore-scripts --no-audit graphql@17.1.0 @apollo/server@6.0.1
+          cp scripts/reference.mjs scripts/apollo-http.mjs scripts/diagnostics.mjs "$RUNNER_TEMP/"
+          npm install --prefix "$RUNNER_TEMP" --no-save --ignore-scripts --no-audit graphql@17.1.0 @apollo/server@6.0.1 @apollo/usage-reporting-protobuf@4.1.2
+      - name: Decode offline Studio reports with Apollo
+        run: |
+          blood build diagnostics.main --release -o "$RUNNER_TEMP/diagnostics"
+          node "$RUNNER_TEMP/diagnostics.mjs" "$RUNNER_TEMP/diagnostics"
       - name: Exercise the generated HTTP listener
         run: |
           "$RUNNER_TEMP/greetings" &

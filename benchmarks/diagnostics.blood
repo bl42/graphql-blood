@@ -1,0 +1,83 @@
+namespace bench
+
+// Measure the caller's cost. Check delivery outside the timed window so
+// a saturated queue cannot masquerade as a fast exporter.
+priv fn timed(rounds: u64, reference: str) -> (u64,u64,u64) needs { graphql.Handler } {
+    let req = graphql.Request {query:"{posts{title author{name}}}"}
+    let before = std.perf.heap_allocs()
+    let bytes = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    for _ in 0..rounds {
+        let reply = graphql.Handler.run(req)
+        assert reply.status == 200 && reply.body == reference
+    }
+    let elapsed = std.perf.now_ns() - start
+    (elapsed, std.perf.heap_allocs() - before, std.perf.heap_bytes() - bytes)
+}
+
+priv fn buffered(buffer: graphql.TraceQueue, every: u64, rounds: u64, reference: str) -> (u64,u64,u64)
+    needs { std.sys.Stdio } fails { graphql.SchemaError } {
+    provide { Fixture(100,10,0,false), Loaded.Live, Loaded.Runner, graphql.Execution.Typed, graphql.Production,
+              graphql.Diagnostics.Buffered(buffer, every) } { timed(rounds, reference) }
+}
+
+priv fn trial(mode: str, every: u64, rounds: u64, reference: str) -> (u64,u64,u64)
+    needs { Repository, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } fails { graphql.SchemaError } {
+    let q = graphql_studio.Queue.new(rounds)
+    defer q.close()
+    let buffer = graphql.TraceQueue.new(rounds)
+    defer buffer.close()
+    let spans = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("profile"),
+        otel.BatchConfig {max_queue_size:rounds * 12})
+    defer spans.release()
+    let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 123)
+    let measured = if mode == "worker" {
+        provide { graphql.Diagnostics.Disabled, graphql_otel.Diagnostics.OpenTelemetry(move tracer, spans, 1),
+                  graphql_studio.Diagnostics.Studio(q, 1) } {
+            graphql.with_diagnostics<(u64,u64,u64)>(buffer, || -> (u64,u64,u64) {
+                buffered(buffer, every, rounds, reference) ?? (0u64,0u64,0u64)
+            })
+        }
+    } else { provide { Loaded.Live, Loaded.Runner, graphql.Execution.Typed, graphql.Cancellation.Disabled } {
+        match mode {
+            "disabled" => provide { graphql.Production } { timed(rounds, reference) },
+            "buffered" => provide { graphql.Production, graphql.Diagnostics.Buffered(buffer, every) } { timed(rounds, reference) },
+            "studio" => provide { graphql.Production, graphql_studio.Diagnostics.Studio(q, every) } { timed(rounds, reference) },
+            "console" => provide { graphql.Production, graphql_console.Diagnostics.Console(every) } { timed(rounds, reference) },
+            "otel" => provide { graphql.Production, graphql_otel.Diagnostics.OpenTelemetry(move tracer, spans, every) } { timed(rounds, reference) },
+            _ => provide { graphql.Production, graphql_otel.Diagnostics.OpenTelemetry(move tracer, spans, every),
+                           graphql_studio.Diagnostics.Studio(q, every) } { timed(rounds, reference) },
+        }
+    } }
+    let samples = (rounds + every - 1) / every
+    check_delivery(q.stats(), q.len(), spans.stats(), mode, samples, buffer.len())
+    measured
+}
+
+priv fn check_delivery(s: graphql_studio.Stats, queued: u64, o: otel.BatchStats, mode: str, samples: u64, buffered: u64) {
+    assert s.dropped == 0 && o.dropped == 0
+    if mode == "otel" || mode == "both" || mode == "worker" { assert o.enqueued >= samples * 8 }
+    if mode == "studio" || mode == "both" || mode == "worker" { assert queued == samples }
+    if mode == "buffered" { assert buffered == samples }
+}
+
+pub fn main() needs { std.sys.Clock, std.sys.Stdio } fails { graphql.SchemaError, std.sys.IoError } {
+    provide { Fixture(100, 10, 0, false), std.tasks.PoolTasks } {
+        let req = graphql.Request {query:"{posts{title author{name}}}"}
+        let reference = provide { Loaded.Live } { Loaded.execute(req) }
+        assert reference.body.len() == 5210
+        let rounds: u64 = 512
+        let modes: Vec<str> = ["disabled", "otel", "studio", "console", "both", "buffered", "worker"]
+        let rates: Vec<u64> = [1,100]
+        for i in 0u64..31u64 {
+            for j in 0..modes.len() {
+                let mode = modes[(i + j) % modes.len()]
+                for every in rates {
+                    if mode == "disabled" && every > 1 { continue }
+                    let (elapsed,n,b) = trial(mode, every, rounds, reference.body)?
+                    if i > 0 { std.sys.Stdio.write_out("$i,$mode,$every,$rounds,$elapsed,$n,$b\n")? }
+                }
+            }
+        }
+    }
+}

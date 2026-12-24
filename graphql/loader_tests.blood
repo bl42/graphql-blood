@@ -34,6 +34,22 @@ priv layer Directory.Test: Directory {
     }
 }
 
+test "loader diagnostics exclude local values and failed decisions from key counts" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { Directory.Test, Directory.Runner, Production, Execution.Typed, Capture(reports, 1) } {
+        let res = Handler.run(Request {query:"{entries{visible a:detail b:detail}}"})
+        assert std.json.Value.parse(res.body)?.get("errors")?.len() == 4
+    }
+    let xs = take_reports(reports)
+    assert xs.len() == 1 && xs[0].errors == 4 && xs[0].outcome == .FieldError
+    let fields = xs[0].fields
+    assert fields.len() == 4 && fields[1].errors == 2
+    assert fields[2].keys == 4 && fields[3].keys == 4
+    assert fields[2].unique_keys + fields[3].unique_keys == 3
+    assert fields[2].batches + fields[3].batches == 1
+}
+
 test "loader aliases keep original decisions when an earlier sibling nulls some parents" {
     provide { Directory.Test } {
         let res = Directory.execute(Request {

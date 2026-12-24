@@ -1,5 +1,20 @@
 namespace graphql_console
 
+test "the diagnostic tree shows grouped work and never prints aliases, arguments or errors" {
+    let schema = graphql.Schema.parse("type Query { echo(value:String):String }")?
+    provide { std.sys.Stdio.Capture, graphql.Production, graphql.Context.Empty, graphql.Resolver.Properties,
+              graphql.Execution.Manual(schema), Diagnostics.Console(2) } {
+        for _ in 0..3 {
+            let reply = graphql.Handler.run(graphql.Request {query:r#"query Secret { hidden:echo(value:"password") }"#})
+            assert reply.status == 200
+        }
+        let logs = std.sys.Stdio.CaptureControl.stderr_text()?
+        assert logs.split("Query.echo").len() == 3
+        assert logs.contains("parents=1") && logs.contains("validation") && logs.contains("serialization")
+        assert !logs.contains("hidden") && !logs.contains("password") && !logs.contains("Secret")
+    }
+}
+
 priv layer Denied: graphql.Handler {
     fn run(request: graphql.Request) -> graphql.Response {
         graphql.Response.error(401, "Denied", "UNAUTHENTICATED")

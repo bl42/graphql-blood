@@ -1,5 +1,42 @@
 namespace graphql_console
 
+priv fn phase(mut text: str, name: str, timing: Option<graphql.Interval>) {
+    if timing is .Some(t) { text.push("\n  $name ${t.duration_ns}ns") }
+}
+
+pub fn render(trace: graphql.OperationTrace) -> str {
+    let text = "graphql ${trace.operation()} ${trace.result()} status=${trace.status} ${trace.duration_ns}ns errors=${trace.errors}"
+    if trace.cache_hit { text.push(" cache=hit") }
+    phase(mut text, "parse", trace.parse)
+    phase(mut text, "validation", trace.validation)
+    phase(mut text, "execution", trace.execution)
+    for field in trace.fields {
+        if field.parents == 0 { continue }
+        text.push("\n    ")
+        let at = field.ancestor
+        while at is .Some(i) {
+            text.push("  ")
+            at = trace.fields[i].ancestor
+        }
+        text.push("${field.parent}.${field.name} ${field.duration_ns}ns parents=${field.parents}")
+        if field.keys > 0 {
+            text.push(" keys=${field.keys} unique=${field.unique_keys} deduplicated=${field.keys - field.unique_keys} batches=${field.batches}")
+        }
+        if field.errors > 0 { text.push(" errors=${field.errors}") }
+    }
+    phase(mut text, "serialization", trace.serialization)
+    text
+}
+
+/// Local, synchronous output; install only for development.
+pub layer Diagnostics.Console(every: u64): graphql.Diagnostics needs { graphql.Diagnostics, std.sys.Stdio } {
+    fn sample(ticket: u64) -> bool { graphql.sampled(ticket, every) || graphql.Diagnostics.sample(ticket) }
+    fn record(trace: graphql.OperationTrace) {
+        if graphql.sampled(trace.ticket, every) { std.sys.Stdio.eprintln(render(trace)) }
+        graphql.Diagnostics.record(trace)
+    }
+}
+
 priv fn log_reply(start: u64, move reply: graphql.Response) -> graphql.Response needs { std.sys.Stdio } {
     let elapsed = std.perf.now_ns() - start
     std.sys.Stdio.eprintln("graphql status=${reply.status} duration_ns=$elapsed")

@@ -1,0 +1,134 @@
+namespace graphql_studio
+
+// Apollo usage-reporting-protobuf 4.1.2, reports.proto. Send sampled traces;
+// ingress aggregates them. No original document or error strings enter here.
+priv fn timestamp(ns: u64) -> proto.Writer {
+    let w = proto.Writer.new()
+    w.uint64(1, ns / 1_000_000_000)
+    w.uint64(2, ns % 1_000_000_000)
+    w
+}
+
+priv fn problem(mut w: proto.Writer, message: str) {
+    let error = proto.Writer.new()
+    error.string(1, message)
+    w.message(11, error.view_of())
+}
+
+// Preorder traversal. A group encodes one node even for a list of parents.
+priv fn children(fields: Vec<graphql.FieldTrace>, ancestor: Option<u64>, mut at: u64, mut node: proto.Writer) {
+    while at < fields.len() && fields[at].ancestor == ancestor {
+        let i = at
+        at += 1
+        let f = fields[i]
+        let child = proto.Writer.new()
+        child.string(1, f.name)
+        child.string(3, f.output)
+        child.string(13, f.parent)
+        child.uint64(8, f.start_ns)
+        child.uint64(9, f.start_ns + f.duration_ns)
+        if f.errors > 0 { problem(mut child, "Field error") }
+        children(fields, .Some(i), mut at, mut child)
+        if f.parents > 0 { node.message(12, child.view_of()) }
+    }
+}
+
+priv fn encode_trace(item: Item, config: Config) -> proto.Writer {
+    let t = item.trace
+    let start = item.end_ns.saturating_sub(t.duration_ns)
+    let w = proto.Writer.new()
+    w.message(4, timestamp(start).view_of())
+    w.message(3, timestamp(start + t.duration_ns).view_of())
+    w.uint64(11, t.duration_ns)
+    w.string(7, config.client_name)
+    w.string(8, config.client_version)
+    let root = proto.Writer.new()
+    let at: u64 = 0
+    children(t.fields, .None, mut at, mut root)
+    if t.outcome != .Success && t.outcome != .FieldError { problem(mut root, t.result()) }
+    w.message(14, root.view_of())
+    w
+}
+
+// Anonymous shape signatures deliberately omit operation names, variable
+// identifiers, aliases, arguments and literal values. Sort sibling selections.
+priv fn shape(fields: Vec<graphql.FieldTrace>, ancestor: Option<u64>, mut at: u64) -> str {
+    let parts: Vec<str> = []
+    while at < fields.len() && fields[at].ancestor == ancestor {
+        let i = at
+        at += 1
+        let field = fields[i]
+        let part = field.name.clone()
+        if at < fields.len() && fields[at].ancestor == .Some(i) {
+            part.push(shape(fields, .Some(i), mut at))
+        }
+        if ancestor is .Some(p) && fields[p].abstract_output {
+            part = "...on ${field.parent}{$part}"
+        }
+        parts.push(part)
+    }
+    parts.sort()
+    "{${std.text.join(parts, " ")}}"
+}
+
+priv fn signature(t: graphql.OperationTrace) -> str {
+    if t.outcome == .ParseError { return "## GraphQLParseFailure\n" }
+    if t.kind.is_none() { return "## GraphQLValidationFailure\n" }
+    let at: u64 = 0
+    let body = shape(t.fields, .None, mut at)
+    if t.kind == .Some(.Query) { "# -\n$body" } else { "# -\n${t.operation()}$body" }
+}
+
+priv fn references(mut w: proto.Writer, fields: Vec<graphql.FieldTrace>) {
+    let types: Vec<str> = []
+    for f in fields {
+        if f.name.starts_with("__") || f.parent.starts_with("__") || types.contains(f.parent) { continue }
+        types.push(f.parent.clone())
+        let names: Vec<str> = []
+        let list = proto.Writer.new()
+        for other in fields {
+            if other.parent == f.parent && !other.name.starts_with("__") && !names.contains(other.name) {
+                names.push(other.name.clone())
+                list.string(1, other.name)
+            }
+        }
+        let entry = proto.Writer.new()
+        entry.string(1, f.parent)
+        entry.message(2, list.view_of())
+        w.message(4, entry.view_of())
+    }
+}
+
+priv fn report(config: Config, items: Vec<Item>) -> Vec<u8> {
+    let header = proto.Writer.new()
+    header.string(12, config.graph_ref)
+    header.string(6, "graphql-blood@0.0.1")
+    header.string(11, config.schema_id)
+    let w = proto.Writer.new()
+    w.message(1, header.view_of())
+    let signatures: Vec<str> = []
+    let groups: Vec<proto.Writer> = []
+    let operations: u64 = 0
+    for item in items {
+        if item.trace.kind.is_some() { operations += 1 }
+        let key = signature(item.trace)
+        let i = for j in 0..signatures.len() {
+            if signatures[j] == key { break j }
+        } else { signatures.len() }
+        if i == signatures.len() {
+            signatures.push(key)
+            let group = proto.Writer.new()
+            references(mut group, item.trace.fields)
+            groups.push(group)
+        }
+        groups[i].message(1, encode_trace(item, config).view_of())
+    }
+    for i in 0..groups.len() {
+        let entry = proto.Writer.new()
+        entry.string(1, signatures[i])
+        entry.message(2, groups[i].view_of())
+        w.message(5, entry.view_of())
+    }
+    w.uint64(6, operations)
+    w.finish()
+}

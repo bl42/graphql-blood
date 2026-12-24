@@ -48,15 +48,20 @@ pub layer DocumentCache.Memory(capacity: u64): DocumentCache, Execution needs { 
         cache.with(|mut c: PlanCache| { c.stats })
     }
     fn run(request: Request) -> Response {
-        if capacity > 0 && Execution.cached(request, cache) is .Some(reply) { return reply }
+        let r = Recording {}
+        if capacity > 0 && Execution.cached(request, cache, mut r) is .Some(reply) { return reply }
         Execution.run(request)
+    }
+    fn observed(request: Request, mut r: Recording) -> Response {
+        if capacity > 0 && Execution.cached(request, cache, mut r) is .Some(reply) { return reply }
+        Execution.observed(request, mut r)
     }
 }
 
-priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>) -> Plan fails { Rejection } {
+priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Plan fails { Rejection } {
     if request.query.len() > 65536 || request.operation_name.len() > request.query.len() ||
         (!request.variables.is_null() && !request.variables.is_object()) {
-        return validate_request(schema, request)?
+        return observed_plan(schema, request, mut r)?
     }
     let key = DocumentKey { query:request.query.clone(), operation:request.operation_name.clone(),
         read_only:request.read_only, introspection:request.settings.introspection,
@@ -66,13 +71,14 @@ priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<Plan
         if value.is_some() { c.stats.hits += 1 } else { c.stats.misses += 1 }
         value
     })
+    if !r.active.is_empty() { r.active[0].cache_hit = hit.is_some() }
     match move hit {
         .Some(.Fixed(plan)) => return plan,
-        .Some(.Dynamic(doc)) => return validate_document(schema, request, doc, false, false, true)?,
+        .Some(.Dynamic(doc)) => return observed_validation(schema, request, doc, mut r, true)?,
         .None => (),
     }
-    let doc = parse_request(request)?
-    let plan = validate_document(schema, request, doc, false, false)?
+    let doc = observed_parse(request, mut r)?
+    let plan = observed_validation(schema, request, doc, mut r)?
     // Never retain a variable value, a resolver result or a request context.
     let dynamic = for op in doc.operations {
         if !op.variables.is_empty() { break true }

@@ -153,3 +153,9 @@ The comparison measures throughput while clients remain connected. It includes t
 python3 -B benchmarks/run.py --budget --cases hello repeated work --out budget.csv
 python3 -B benchmarks/report.py budget.csv
 ```
+
+## Diagnostics
+
+From the repository root, run `python3 -B benchmarks/diagnostics.py --cpus 4,5 --out timings.csv` with two available CPUs and a fresh output path. The release fixture rotates through 30 measured rounds of 512 requests per configuration, after warmup. Each request checks the same 100-post, 10-author result. The one-in-100 case samples six times per round because each handler starts at ticket zero.
+
+`both` creates OpenTelemetry spans and enqueues Studio traces on the request thread. `buffered` measures only collection and handoff. `worker` moves both exporters to a scoped worker. The benchmark checks queue delivery after each round. It times the caller, excludes shutdown and HTTP transmission, and writes console output to a temporary file. It measures a synthetic in-memory repository. Network capacity, queue saturation and collector costs need separate sizing.

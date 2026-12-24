@@ -44,6 +44,10 @@ mkdir configured
     cp "$root/scripts/disconnect-driver.txt" main.blood
     blood build configured.main --release -o disconnect-server
     python3 -B "$root/scripts/disconnect.py" ./disconnect-server
+    sed 's/^namespace diagnostics$/namespace configured/' "$root/examples/diagnostics/main.blood" > main.blood
+    blood build configured.main --release -o offline-diagnostics
+    ./offline-diagnostics > reports.bin
+    test -s reports.bin
 )
 rm -r configured
 manifest() {

@@ -1,0 +1,63 @@
+namespace graphql
+
+/// Optional handoff before span construction, formatting and fan-out.
+pub struct TraceQueue {
+    priv items: std.sync.Channel<OperationTrace>
+    priv lost: std.sync.Shared<std.sync.Mutex<u64>>
+}
+
+pub fn TraceQueue.new(capacity: u64 = 256) -> TraceQueue {
+    TraceQueue {items:std.sync.Channel.new<OperationTrace>(std.num.max(1u64, capacity)),
+                lost:std.sync.Shared.new_mutex<u64>(0)}
+}
+
+pub fn TraceQueue.len(q: TraceQueue) -> u64 { q.items.len() }
+pub fn TraceQueue.dropped(q: TraceQueue) -> u64 { q.lost.with_mutex(|mut n: u64| { n }) }
+
+pub fn TraceQueue.close(move q: TraceQueue) {
+    q.items.release()
+    q.lost.release_mutex()
+}
+
+priv fn submit(q: TraceQueue, every: u64, move trace: OperationTrace) needs { Diagnostics } {
+    if Diagnostics.sample(trace.ticket) { Diagnostics.record(trace) }
+    if sampled(trace.ticket, every) && q.items.try_send(move trace).is_err() {
+        q.lost.with_mutex(|mut n: u64| { n += 1 })
+    }
+}
+
+pub layer Diagnostics.Buffered(q: TraceQueue, every: u64): Diagnostics needs { Diagnostics } {
+    fn sample(ticket: u64) -> bool { sampled(ticket, every) || Diagnostics.sample(ticket) }
+    fn record(trace: OperationTrace) { submit(q, every, move trace.clone()) }
+    fn record_owned(move trace: OperationTrace) { submit(q, every, move trace) }
+}
+
+priv fn drain_traces(q: TraceQueue, owner: u64) needs { Diagnostics, std.sys.Clock } {
+    if owner != 0 && std.perf.thread_id() == owner { return }
+    loop {
+        let trace = q.items.recv() ?? return
+        if Diagnostics.sample(trace.ticket) { Diagnostics.record(trace) }
+        // Sleep only after a wakeup, letting a burst accumulate without a
+        // cross-thread wakeup for every request. Idle workers block on recv.
+        if !q.items.is_closed() && q.items.len() == 0 { std.sys.Clock.sleep(std.time.millis(1)) }
+        while q.items.try_recv() is .Ok(next) {
+            if Diagnostics.sample(next.ticket) { Diagnostics.record(next) }
+        }
+    }
+}
+
+/// Install the sinks outside this scope and Buffered inside the server's
+/// provide. An inline fork falls back to draining at scope exit.
+pub fn with_diagnostics<R: ?Discard>(q: TraceQueue, body: || -> R from { body } fails E) -> R
+    needs { Diagnostics, std.tasks.Tasks, std.sys.Clock } fails E {
+    let owner = std.perf.thread_id()
+    scope {
+        let task = fork { drain_traces(q, owner) }
+        defer {
+            q.items.close()
+            let _ = std.tasks.Task.join(move task)
+            drain_traces(q, 0)
+        }
+        body()?
+    }
+}

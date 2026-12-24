@@ -56,7 +56,7 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 }
 ```
 
-`TypedServer` combines `Execution.Typed` with `Server`. Manual applications use `Server` alongside `Execution.Manual(schema)`. The preset provides `Handler.Live` and defaults for `Documents` and `Errors`. A custom application can install its own `Validation` alongside `Plugins` instead of using a preset.
+`TypedServer` combines `Execution.Typed` with `Server`. Manual applications use `Server` alongside `Execution.Manual(schema)`. The preset provides `Handler.Configured` and defaults for `Documents`, `Diagnostics` and `Errors`. A custom application can install its own `Validation` alongside `Plugins` instead of using a preset.
 
 `provide` resolves service dependencies. A layer that provides and needs the same service wraps the previous implementation. With `Around("inner"), Around("outer")`, the outer layer receives the request first and the reply last. Blood orders bare wrappers independently of their spelling order. Use parameterized wrappers when order matters. Bundles group bare layers; pass parameters in `provide`.
 
@@ -185,9 +185,46 @@ The store holds only query text. Every hit verifies the digest and runs the curr
 
 The counters and span error flag use response status. HTTP 200 with partial data or an APQ miss does not count as a rejected request. No plugin records query text, variables, headers or field values.
 
+## Execution diagnostics
+
+`Production` and `Development` include `Diagnostics.Disabled`. Direct `Blog.execute`, `Blog.serve`, `Execution.run`, the lower-level `Handler.Live` and subscription streams do not collect diagnostics. Install exporters in the same `provide` as the configured handler:
+
+```blood
+let spans = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("blog"))
+defer spans.release()
+let reports = graphql_studio.Queue.new(256)
+defer reports.close()
+let tracer = otel.Tracer.new(otel.TracerConfig {})?
+provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+          graphql_otel.Diagnostics.OpenTelemetry(move tracer, spans, 100),
+          graphql_studio.Diagnostics.Studio(reports, 10),
+          graphql_console.Diagnostics.Console(1000) } {
+    graphql.listen(4000)?
+}
+```
+
+The final argument is an interval: `1` collects every operation, `100` collects the first and then every hundredth, `0` skips that exporter. The handler assigns tickets starting at zero. Keep it installed across requests; recreating it per request resets sampling. If any exporter samples, the handler records one `OperationTrace` and shares it. The console formats synchronously. The other layers enqueue work. **Run a drainer** for each queue; the snippet above shows wiring only.
+
+### Background delivery
+
+The [complete example](../examples/diagnostics/main.blood) shows all three workers. `blood run diagnostics.main > reports.bin` writes the console tree to stderr and length-prefixed, gzipped Studio reports to stdout. Its HTTP stub captures all requests locally. CI reads the bytes with `@apollo/usage-reporting-protobuf` 4.1.2.
+
+1. Provide `std.tasks.PoolTasks` and a dedicated `http.Client`. Use a trusted single-hop client. `graphql_studio.with_worker(reports, config, body)` and `graphql_otel.with_worker(spans, otlp, body)` run the HTTP exporters around `body`. Supply the graph ref, executable schema ID and API key through trusted `graphql_studio.Config`. Obtain the key from the host's secret store. Set `client_name` and `client_version` only for a known client. Use the SDK's `otel.OtlpHttpConfig` for collector endpoint, timeouts and retries. Blood 0.0.19's native TLS is pre-alpha and unaudited.
+2. For high sampling rates, move span construction and formatting off the request thread too. Create `let buffer = graphql.TraceQueue.new(256)` and `defer buffer.close()`. Provide `graphql.Diagnostics.Disabled` and the exporters **outside** `graphql.with_diagnostics(buffer, body)`. Inside `body`, install the server with `graphql.Production` and `graphql.Diagnostics.Buffered(buffer, 1)`. The buffer interval gates all its downstream exporters. They apply their intervals to the original tickets, so choose multiples of the buffer interval. A worker can wait 1 ms to combine a burst. When `fork` executes inline the queue drains on scope exit.
+3. Exit the buffer scope before closing either HTTP worker. Each scope joins its worker even on failure. Full queues drop new work. Monitor `buffer.dropped()`, `spans.stats()` and `reports.stats()` (`sent`, `failed`, `dropped` count traces). The SDK can drop individual spans. Studio sends batches of up to 32, waits up to 100 ms to fill a batch and uses a five-second request timeout. Shutdown stops starting new Studio requests after five seconds; an in-flight request can still finish. Failed reports are counted and discarded. Export failures never rerun a resolver or change the GraphQL reply.
+
+### Reading a trace
+
+- `parse`, `validation`, `execution` and `serialization` are optional intervals in nanoseconds relative to the start. Fixed cache hits skip parse and validation; dynamic hits still bind variables and rebuild the selection. The manual executor completes JSON inside execution and times the final response envelope separately. Total duration also includes document lookup, policy and response formatting.
+- Fields use schema names and parent indices. The typed runner times a selection across parents as one group. Gathering and completing the same loader selection contribute to one duration. `keys` counts keyed decisions, `unique_keys` counts new misses, and `batches` counts actual DataLoader source calls on the dispatching selection. Siblings can share that call. Local values and failed decisions contribute no keys. Scalar projections fused into an object are included in its timing. Planned selections with zero parents have no separate span. Manual fields aggregate inclusive time over recursive visits. Avoid adding child durations to parent durations.
+- Outcomes distinguish rejected requests, parse and validation failures, field errors (including HTTP 200), limits and disconnects. Requests rejected outside the configured handler never reach these hooks. Custom `Execution` wrappers keep their authorization path; only built-in execution and document caching supply internal measurements.
+- No operation names, aliases, variables, arguments, keys, result data, credentials or error text are collected. Schema names **are** exported. Studio uses anonymous signatures from sorted, selected schema fields, concrete field references and a trace node per timed group. Arguments are omitted and directives affect the selected shape. This can group operations differently from Apollo Server. Counts cover sampled operations only. Policy rejections before parsing are excluded. Local protobuf verification does not establish acceptance by a hosted graph.
+
+For a custom exporter, implement a wrapper of the shareable `graphql.Diagnostics` service. `sample(ticket)` should combine a pure local decision with `graphql.Diagnostics.sample(ticket)`. In `record(trace)`, apply the same local decision to `trace.ticket`, then forward `graphql.Diagnostics.record(trace)` once. Keep the callback infallible. The [console implementation](../plugins/console/logging.blood) is a small example.
+
 ## Install optional packages
 
-For an external project using all three adapters, the following manifest builds the [configured example](../examples/configured/main.blood). Remove unused adapters and their grants. Core users can keep the [smaller manifest](../README.md#request-scoped-http). Run `blood pkg lock` and commit the lockfile.
+For an external project using all four adapters, the following manifest builds the [configured example](../examples/configured/main.blood). Remove unused adapters and their grants. Core users can keep the [smaller manifest](../README.md#request-scoped-http). Run `blood pkg lock` and commit the lockfile.
 
 ```blood
 Package {
@@ -199,6 +236,7 @@ Package {
         Dep { name: "graphql_console", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "plugins/console" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "graphql_redis", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "plugins/redis" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "graphql_otel", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "plugins/otel" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "graphql_studio", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "plugins/studio" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]

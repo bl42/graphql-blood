@@ -273,7 +273,8 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let key = invoke(mut b, std.meta.declared_use(s, "graphql.internal.key")?, [std.meta.read_arg(call)])
     let dispatch = std.meta.match_expr(mut b, key, arms)
     let req = std.meta.param(mut b, 1)
-    let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute_prepared")?, [std.meta.read_arg(call), std.meta.CallArg {convention:.Move,value:req}])
+    let recording = std.meta.param(mut b, 2)
+    let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute_prepared")?, [std.meta.read_arg(call), std.meta.CallArg {convention:.Move,value:req}, std.meta.inout_arg(recording)])
     let runner = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: legacy })
     api_items(s, move b, stmts, dispatch, runner, false)?
 }

@@ -1,0 +1,93 @@
+namespace diagnostics
+
+@derive(graphql.Output)
+priv struct Post { pub title: str, priv author_key: str }
+
+@derive(graphql.Api)
+priv service Blog {
+    @graphql.query
+    fn posts(filter: Option<str>) -> Vec<Post>
+    @graphql.query
+    fn broken() -> Option<str> fails { graphql.FieldError }
+    @graphql.field
+    fn author(parent: Post) -> dataloader.Load<str>
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>
+}
+
+priv layer Blog.Live: Blog {
+    fn broken() -> Option<str> fails { graphql.FieldError } {
+        fail graphql.FieldError {message:"sensitive backend detail"}
+    }
+    fn posts(filter: Option<str>) -> Vec<Post> {
+        [Post {title:"First",author_key:"private-id"}, Post {title:"Second",author_key:"private-id"}]
+    }
+    fn author(parent: Post) -> dataloader.Load<str> { .Key(parent.author_key.clone()) }
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>> {
+        [dataloader.Row {key:k.clone(),result:.Ok("Ada")} for k in keys]
+    }
+}
+
+priv fn exercise(buffer: graphql.TraceQueue) fails { graphql.SchemaError } {
+    provide { Blog.Live, Blog.Runner, graphql.Production, graphql.Execution.Typed,
+              graphql.DocumentCache.Memory(8), graphql.Diagnostics.Buffered(buffer, 1) } { query() }
+}
+
+priv fn observe(spans: otel.SharedBatchProcessor, reports: graphql_studio.Queue) -> bool
+    needs { std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
+    let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 123)
+    let buffer = graphql.TraceQueue.new()
+    defer buffer.close()
+    provide { graphql.Diagnostics.Disabled,
+              graphql_otel.Diagnostics.OpenTelemetry(move tracer, spans, 1),
+              graphql_studio.Diagnostics.Studio(reports, 1), graphql_console.Diagnostics.Console(2) } {
+        graphql.with_diagnostics<bool>(buffer, || -> bool { (try exercise(buffer)).is_ok() })
+    }
+}
+
+priv fn query() needs { graphql.Handler } {
+    for _ in 0..2 {
+        let reply = graphql.Handler.run(graphql.Request {
+            query:r#"query Private { secret:posts(filter:"sensitive"){title author} }"#})
+        assert reply.status == 200 && reply.body.contains("Ada")
+    }
+    assert graphql.Handler.run(graphql.Request {query:"{invalid}"}).status == 400
+    assert graphql.Handler.run(graphql.Request {query:"{"}).status == 400
+    assert graphql.Handler.run(graphql.Request {query:"{broken}"}).body.contains("errors")
+}
+
+/// Both network destinations are stubbed. Emit the captured gzip report(s)
+/// as length-prefixed bytes for the independent Apollo decoder.
+pub fn main() needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let spans = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("diagnostics"))
+    defer spans.release()
+    let reports = graphql_studio.Queue.new()
+    defer reports.close()
+    let config = graphql_studio.Config {graph_ref:"example@local", api_key:"fixture-only", schema_id:"example",
+                                       client_name:"local-demo", client_version:"1"}
+    provide { std.tasks.PoolTasks, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/api/ingress/traces", 200, "{}")
+        http.ClientStubCtrl.on_post("/v1/traces", 200, "")
+        let ok = graphql_studio.with_worker<bool>(reports, config, || -> bool {
+            graphql_otel.with_worker<bool>(spans, otel.OtlpHttpConfig {max_retries:0}, || -> bool {
+                observe(spans, reports)
+            })
+        })
+        verify(ok, spans.stats(), reports.stats())?
+    }
+}
+
+priv fn verify(ok: bool, spans: otel.BatchStats, reports: graphql_studio.Stats)
+    needs { http.ClientStubCtrl, std.sys.Stdio } fails { std.sys.IoError } {
+    assert ok && spans.exported > 0 && spans.dropped == 0
+    assert reports.sent == 5 && reports.dropped == 0
+    for request in http.ClientStubCtrl.requests() {
+        if !request.url.ends_with("/api/ingress/traces") { continue }
+        assert request.headers.get("x-api-key") == .Some("fixture-only")
+        assert request.headers.get("content-encoding") == .Some("gzip")
+        let .Bytes {data} = request.body else { return }
+        let size = std.bytes.Bytes.new()
+        size.push_u32_le(data.len().to_u32())
+        std.sys.Stdio.write_out(size.view_of())?
+        std.sys.Stdio.write_out(data.view_of())?
+    }
+}

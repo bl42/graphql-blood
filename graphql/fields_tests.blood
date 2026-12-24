@@ -96,6 +96,29 @@ test "disconnect after a computed field group stops the following selection" {
     }
 }
 
+test "diagnostics count shared sources once per query and separately across mutation roots" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, Capture(reports, 1) } {
+        let read = Handler.run(Request {query:"{articles{author{name} reviewer{name}}}"})
+        assert read.body.contains("errors") && std.text.join(Trace.list(),":") == "1:2:3:A,B,C"
+        let write = Handler.run(Request {query:"mutation{a:update{author{name}} b:update{author{name}}}"})
+        assert !write.body.contains("errors") && std.text.join(Trace.list(),":") == "1:2:3:A,B,C:A:A"
+    }
+    let xs = take_reports(reports)
+    assert xs.len() == 2 && xs[0].errors == 1 && xs[1].kind == .Some(.Mutation)
+    for i in 0..2 {
+        let keys: u64 = 0
+        let batches: u64 = 0
+        for field in xs[i].fields {
+            keys += field.unique_keys
+            batches += field.batches
+        }
+        if i == 0 { assert keys == 3 && batches == 1 }
+        else { assert keys == 2 && batches == 2 }
+    }
+}
+
 test "cached typed operations reuse validation but never loader rows or mutation results" {
     provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, DocumentCache.Memory(4) } {
         for i in 1..3 {

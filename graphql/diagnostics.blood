@@ -1,0 +1,216 @@
+namespace graphql
+
+/// Wrappers combine their sampling decisions, then forward the same borrowed
+/// observation. Tickets are local to one handler and start at zero.
+pub shareable service Diagnostics {
+    fn enabled() -> bool { true }
+    fn sample(ticket: u64) -> bool
+    fn record(trace: OperationTrace)
+    priv fn record_owned(move trace: OperationTrace) { Diagnostics.record(trace) }
+}
+
+pub layer Diagnostics.Disabled: Diagnostics {
+    fn enabled() -> bool { false }
+    fn sample(ticket: u64) -> bool { false }
+    fn record(trace: OperationTrace) {}
+}
+
+pub fn sampled(ticket: u64, every: u64) -> bool { every != 0 && ticket % every == 0 }
+
+@derive(Copy, Eq)
+pub enum Outcome { Success, Rejected, ParseError, ValidationError, FieldError, Limited, Cancelled }
+
+@derive(Copy)
+pub struct Interval { pub start_ns: u64, pub duration_ns: u64 }
+
+/// Schema coordinates only. Each entry represents one merged selection.
+/// The parent index precedes its children; roots have no parent index.
+pub struct FieldTrace {
+    pub ancestor: Option<u64> = .None
+    pub parent: str
+    pub name: str
+    pub output: str
+    pub abstract_output: bool = false
+    pub parents: u64 = 0
+    pub start_ns: u64 = 0
+    pub duration_ns: u64 = 0
+    pub errors: u64 = 0
+    pub keys: u64 = 0
+    pub unique_keys: u64 = 0
+    pub batches: u64 = 0
+}
+
+/// All offsets are relative to the operation start. Absent phases did not run.
+pub struct OperationTrace {
+    pub ticket: u64 = 0
+    pub kind: Option<OperationKind> = .None
+    pub status: u16 = 0
+    pub outcome: Outcome = .Success
+    pub duration_ns: u64 = 0
+    pub completed_ns: u64 = 0
+    pub cache_hit: bool = false
+    pub errors: u64 = 0
+    pub parse: Option<Interval> = .None
+    pub validation: Option<Interval> = .None
+    pub execution: Option<Interval> = .None
+    pub serialization: Option<Interval> = .None
+    pub fields: Vec<FieldTrace> = []
+}
+
+/// Backdate queued work to the end of the request, using a single wall read.
+pub fn OperationTrace.end_unix_ns(t: OperationTrace) -> u64 needs { std.sys.Clock } {
+    let now = std.num.max(std.sys.Clock.wall().ns, 0i64).to_u64()
+    if t.completed_ns == 0 { return now }
+    now.saturating_sub(std.perf.now_ns().saturating_sub(t.completed_ns))
+}
+
+pub fn OperationTrace.operation(t: OperationTrace) -> str {
+    match t.kind {
+        .Some(.Query) => "query",
+        .Some(.Mutation) => "mutation",
+        .Some(.Subscription) => "subscription",
+        .None => "unknown",
+    }
+}
+
+pub fn OperationTrace.result(t: OperationTrace) -> str {
+    match t.outcome {
+        .Success => "success",
+        .Rejected => "rejected",
+        .ParseError => "parse_error",
+        .ValidationError => "validation_error",
+        .FieldError => "field_error",
+        .Limited => "limited",
+        .Cancelled => "cancelled",
+    }
+}
+
+/// Opaque state passed through generated runners. The empty vector is the
+/// disabled path. Timers and field storage belong only to sampled operations.
+pub struct Recording {
+    priv active: Vec<OperationTrace> = []
+    priv start: u64 = 0
+    priv phase: u64 = 0
+    priv group: u64 = 0
+    priv before: u64 = 0
+    priv pending: u64 = 0
+}
+
+priv fn interval(r: Recording, now: u64) -> Interval {
+    Interval {start_ns:r.phase - r.start, duration_ns:now - r.phase}
+}
+
+priv fn trace_plan(mut fields: Vec<Selection>, parent: str, ancestor: Option<u64>, mut out: Vec<FieldTrace>) {
+    for field in mut fields {
+        let index = out.len()
+        field.trace_index = index.to_u32()
+        out.push(FieldTrace {ancestor, parent:parent.clone(), name:field.name.clone(), output:field.output.clone(),
+                             abstract_output:!field.branches.is_empty()})
+        if !field.children.is_empty() {
+            trace_plan(mut field.children, base_type(field.output), .Some(index), mut out)
+        }
+        for branch in mut field.branches {
+            let name = branch.name.clone()
+            trace_plan(mut branch.fields, name, .Some(index), mut out)
+        }
+    }
+}
+
+priv fn begin_execution(mut r: Recording, mut plan: Plan) {
+    if r.active.is_empty() { return }
+    r.active[0].kind = .Some(plan.kind)
+    trace_plan(mut plan.fields, plan.root, .None, mut r.active[0].fields)
+    r.phase = std.perf.now_ns()
+}
+
+priv fn add_group(mut field: FieldTrace, offset: u64, elapsed: u64, parents: u64, errors: u64) {
+    if field.parents == 0 { field.start_ns = offset }
+    field.duration_ns += elapsed
+    field.parents += parents
+    field.errors += errors
+}
+
+priv fn end_group(f: Frame, mut r: Recording) {
+    if r.group == 0 { return }
+    let .Some(t) = f.current else { return }
+    let i = t.field.trace_index.to_u64()
+    let count = if r.active[0].fields[i].parents == 0 { t.parents.count } else { 0u64 }
+    add_group(mut r.active[0].fields[i], r.group - r.start, std.perf.now_ns() - r.group, count, f.errors.len() - r.before)
+    r.group = 0
+}
+
+priv fn begin_serialization(mut r: Recording, errors: u64) {
+    if r.active.is_empty() { return }
+    let now = std.perf.now_ns()
+    r.active[0].execution = .Some(interval(r, now))
+    r.active[0].errors = errors
+    if errors > 0 { r.active[0].outcome = .FieldError }
+    r.phase = now
+}
+
+priv fn end_serialization(mut r: Recording, limited: bool) {
+    if r.active.is_empty() { return }
+    r.active[0].serialization = .Some(interval(r, std.perf.now_ns()))
+    if limited { r.active[0].outcome = .Limited }
+}
+
+priv fn observed_parse(request: Request, mut r: Recording) -> Document fails { Rejection } {
+    if r.active.is_empty() { return parse_request(request)? }
+    r.phase = std.perf.now_ns()
+    let parsed = try parse_request(request)
+    r.active[0].parse = .Some(interval(r, std.perf.now_ns()))
+    match move parsed {
+        .Ok(doc) => doc,
+        .Err(e) => { r.active[0].outcome = .ParseError; fail e },
+    }
+}
+
+priv fn observed_validation(schema: Schema, request: Request, doc: Document, mut r: Recording,
+    validated: bool = false) -> Plan fails { Rejection } {
+    if r.active.is_empty() { return validate_document(schema, request, doc, false, false, validated)? }
+    r.phase = std.perf.now_ns()
+    let result = try validate_document(schema, request, doc, false, false, validated)
+    r.active[0].validation = .Some(interval(r, std.perf.now_ns()))
+    match move result {
+        .Ok(plan) => plan,
+        .Err(e) => {
+            r.active[0].outcome = .ValidationError
+            r.active[0].errors = std.num.max(e.errors.len(), 1u64)
+            fail e
+        },
+    }
+}
+
+priv fn observed_plan(schema: Schema, request: Request, mut r: Recording) -> Plan fails { Rejection } {
+    let doc = observed_parse(request, mut r)?
+    observed_validation(schema, request, doc, mut r)?
+}
+
+priv fn dispatch(move request: Request, counter: Atomic<u64>) -> Response
+    needs { Diagnostics, Documents, Validation, Execution, Errors } {
+    let r = Recording {}
+    if Diagnostics.enabled() {
+        let ticket = counter.fetch_add(1, .Relaxed)
+        if Diagnostics.sample(ticket) {
+            r.start = std.perf.now_ns()
+            r.active = [OperationTrace {ticket}]
+        }
+    }
+    let reply = run_operation(move request, mut r)
+    if r.active.try_pop() is .Some(trace) {
+        trace.completed_ns = std.perf.now_ns()
+        trace.duration_ns = trace.completed_ns - r.start
+        trace.status = reply.status
+        if reply.status == 499 { trace.outcome = .Cancelled }
+        else if reply.status >= 400 && trace.outcome == .Success { trace.outcome = .Rejected }
+        if trace.outcome != .Success && trace.errors == 0 { trace.errors = 1 }
+        Diagnostics.record_owned(move trace)
+    }
+    reply
+}
+
+pub layer Handler.Configured: Handler needs { Diagnostics, Documents, Validation, Execution, Errors } {
+    let counter: Atomic<u64> = Atomic.new<u64>(0)
+    fn run(request: Request) -> Response { dispatch(move request.clone(), counter) }
+    fn run_owned(move request: Request) -> Response { dispatch(move request, counter) }
+}

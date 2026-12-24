@@ -76,6 +76,8 @@ Add `graphql.DocumentCache.Memory(128)` to [reuse validated documents](docs/plug
 
 [Settings and plugin guide](docs/plugins.md) · [Runnable server with Redis, console and OpenTelemetry](examples/configured/main.blood) · [Request-scoped HTTP](#request-scoped-http)
 
+For [execution diagnostics](docs/plugins.md#execution-diagnostics), install `graphql_otel.Diagnostics.OpenTelemetry`, `graphql_studio.Diagnostics.Studio`, `graphql_console.Diagnostics.Console`, or a custom `graphql.Diagnostics` layer. They share phase timings, selection groups and DataLoader counters. Collection is off by default. The [offline example](examples/diagnostics/main.blood) moves formatting and span construction to a bounded worker and captures both network exports locally.
+
 ### Fragments and merged fields
 
 Named and inline fragments can target objects, interfaces and unions. Try this query with the greetings server:

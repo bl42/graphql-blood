@@ -1,0 +1,111 @@
+namespace graphql
+
+priv fn buffered_requests(queue: TraceQueue) -> u64 {
+    let schema = Schema.parse("type Query { ok:Boolean }") ?? return 0
+    provide { PublicApi, Production, Execution.Manual(schema), Diagnostics.Buffered(queue, 1) } {
+        for _ in 0..4 {
+            if Handler.run(Request {query:"{ok}"}).status != 200 { return 0 }
+        }
+        queue.dropped()
+    }
+}
+
+test "buffered delivery bounds pending traces, drains on shutdown and preserves independent sampling" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    let queue = TraceQueue.new(3)
+    defer queue.close()
+    assert buffered_requests(queue) == 1
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, Diagnostics.Disabled, Capture(reports, 2) } {
+        let value = with_diagnostics<u64>(queue, || -> u64 { 42 })
+        assert value == 42
+        let xs = take_reports(reports)
+        assert xs.len() == 2 && xs[0].ticket == 0 && xs[1].ticket == 2
+        assert xs[1].fields[0].parents == 1 && queue.len() == 0
+    }
+}
+
+priv layer Capture(reports: std.sync.Shared<std.sync.Mutex<Vec<OperationTrace>>>, every: u64): Diagnostics needs { Diagnostics } {
+    fn sample(ticket: u64) -> bool { sampled(ticket, every) || Diagnostics.sample(ticket) }
+    fn record(trace: OperationTrace) {
+        if sampled(trace.ticket, every) { reports.with_mutex(|mut xs: Vec<OperationTrace>| { xs.push(trace.clone()) }) }
+        Diagnostics.record(trace)
+    }
+}
+
+priv fn take_reports(reports: std.sync.Shared<std.sync.Mutex<Vec<OperationTrace>>>) -> Vec<OperationTrace> {
+    reports.with_mutex(|mut xs: Vec<OperationTrace>| { std.mem.take(mut xs) })
+}
+
+test "sampled diagnostics distinguish cached execution, parse failures and validation failures" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    let other = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer { reports.release_mutex(); other.release_mutex() }
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    provide { Production, PublicApi, Execution.Manual(schema), DocumentCache.Memory(2),
+              Capture(reports, 1), Capture(other, 2) } {
+        let request = Request {query:"query Private { secret:ok }"}
+        assert Handler.run(request).body == r#"{"data":{"secret":true}}"#
+        assert Handler.run_owned(move request).status == 200
+        assert Handler.run(Request {query:"{"}).status == 400
+        assert Handler.run(Request {query:"{unknown}"}).status == 400
+    }
+    let xs = take_reports(reports)
+    let ys = take_reports(other)
+    assert xs.len() == 4 && ys.len() == 2
+    assert ys[0].ticket == xs[0].ticket && ys[1].ticket == xs[2].ticket
+    assert xs[0].parse.is_some() && xs[0].validation.is_some()
+    assert xs[0].execution.is_some() && xs[0].serialization.is_some()
+    assert xs[0].fields.len() == 1 && xs[0].fields[0].name == "ok"
+    assert xs[1].cache_hit && xs[1].parse.is_none() && xs[1].validation.is_none()
+    assert xs[1].fields[0].parents == 1
+    assert xs[2].outcome == .ParseError && xs[2].validation.is_none()
+    assert xs[3].outcome == .ValidationError && xs[3].execution.is_none()
+}
+
+test "cached variable operations rebind before selecting groups and count every validation problem" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    provide { Production, PublicApi, Execution.Manual(schema), DocumentCache.Memory(2), Capture(reports, 1) } {
+        let query = r"query($on:Boolean!){ok @include(if:$on)}"
+        for flag in ["true","false"] {
+            let variables = std.json.Value.parse("{\"on\":$flag}")?
+            assert Handler.run(Request {query:query.clone(),variables}).status == 200
+        }
+        assert Handler.run(Request {query:"{missing another}"}).status == 400
+    }
+    let xs = take_reports(reports)
+    assert xs.len() == 3 && xs[0].fields.len() == 1 && xs[1].fields.is_empty()
+    assert xs[1].cache_hit && xs[1].parse.is_none() && xs[1].validation.is_some()
+    assert xs[2].errors == 2
+}
+
+test "document rejection and custom authorization remain observable even before execution" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    provide { Production, PublicApi, Execution.Manual(schema), DenyExecution, Capture(reports, 1) } {
+        let extensions = std.json.Value.parse(r#"{"persistedQuery":{}}"#)?
+        assert Handler.run(Request {query:"",extensions}).status == 200
+        assert Handler.run(Request {query:"{ok}"}).status == 403
+    }
+    let xs = take_reports(reports)
+    assert xs.len() == 2 && xs[0].outcome == .Rejected && xs[1].outcome == .Rejected
+    assert xs[0].execution.is_none() && xs[1].execution.is_none()
+}
+
+test "manual nested failures belong to the failing field alone" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    let schema = Schema.parse("type Query { items:[Item] } type Item { title:String! }")?
+    let values = std.json.Value.parse(r#"{"items":[{},{"title":"ok"},{}]}"#)?
+    provide { Production, Context.Fixed(values), Resolver.Properties, Execution.Manual(schema), Capture(reports, 1) } {
+        let reply = Handler.run(Request {query:"{items{title}}"})
+        assert reply.status == 200 && reply.body.contains(r#"[null,{"title":"ok"},null]"#)
+    }
+    let xs = take_reports(reports)
+    assert xs.len() == 1 && xs[0].errors == 2 && xs[0].fields.len() == 2
+    assert xs[0].fields[0].errors == 0
+    assert xs[0].fields[1].parents == 3 && xs[0].fields[1].errors == 2
+}

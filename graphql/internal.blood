@@ -3,7 +3,7 @@ namespace graphql.internal
 /// A generated layer pairs the validated schema with its execution strategy.
 pub service Runner {
     fn schema() -> graphql.Schema fails { graphql.SchemaError }
-    fn run(schema: graphql.Schema, move operation: graphql.Prepared) -> graphql.Response
+    fn run(schema: graphql.Schema, move operation: graphql.Prepared, mut recording: graphql.Recording) -> graphql.Response
 }
 
 pub layer TypedHandler(schema: graphql.Schema): graphql.HttpHandler needs { Runner } {

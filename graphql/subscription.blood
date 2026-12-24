@@ -55,7 +55,8 @@ pub fn Subscription.next(mut stream: Subscription) -> Option<Response> needs { E
     let errors: Vec<str> = []
     let path: Vec<str> = [key.clone()]
     let result = provide { Cancellation.Disabled } {
-        complete(stream.schema, stream.settings, field.output, value, field, mut path, mut errors, mut usage)
+        let r = Recording {}
+        complete(stream.schema, stream.settings, field.output, value, field, mut path, mut errors, mut usage, mut r)
     }
     let data = if result == "null" && field.output.ends_with("!") { "null" } else { "{$key:$result}" }
     stream.index += 1
@@ -115,7 +116,8 @@ pub fn ResponseStream.next(mut stream: ResponseStream) -> Option<Response> needs
     let path: Vec<str> = []
     let usage = meter(stream.state.settings.budget)
     let data = provide { Cancellation.Disabled } {
-        resolve_object(stream.state.schema, stream.state.settings, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors, mut usage)
+        let r = Recording {}
+        resolve_object(stream.state.schema, stream.state.settings, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors, mut usage, mut r)
     }
     let reply = finish_result(mut usage, data, errors)
     if usage.stopped { stream.cancel() }

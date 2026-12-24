@@ -62,15 +62,21 @@ pub layer Introspection.Policy: Validation needs { Validation, Introspection } {
 pub service Execution {
     fn run(request: Request) -> Response
     // Custom executors keep their normal run path, including authorization.
-    priv fn cached(request: Request, cache: std.sync.Mutex<PlanCache>) -> Option<Response> { .None }
+    priv fn observed(request: Request, mut r: Recording) -> Response { Execution.run(request) }
+    priv fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> { .None }
 }
 
 pub layer Execution.Manual(schema: Schema): Execution needs { Resolver, Cancellation } {
     fn run(request: Request) -> Response { execute_configured(schema, request) }
-    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>) -> Option<Response> {
+    fn observed(request: Request, mut r: Recording) -> Response {
+        if schema.typed { return internal.invalid_schema() }
+        let plan = observed_plan(schema, request, mut r) catch { e => return request_error(e) }
+        execute_prepared(schema, move Prepared {settings:request.settings, plan}, mut r)
+    }
+    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> {
         if schema.typed { return .Some(internal.invalid_schema()) }
-        let plan = cached_plan(schema, request, cache) catch { e => return .Some(request_error(e)) }
-        .Some(execute_prepared(schema, move Prepared {settings:request.settings, plan}))
+        let plan = cached_plan(schema, request, cache, mut r) catch { e => return .Some(request_error(e)) }
+        .Some(execute_prepared(schema, move Prepared {settings:request.settings, plan}, mut r))
     }
 }
 
@@ -80,15 +86,20 @@ priv fn runner_schema() -> Schema needs { internal.Runner } fails { SchemaError 
 
 pub fn run_direct(schema: Schema, request: Request) -> Response needs { internal.Runner } {
     let plan = validate_request(schema, request) catch { e => return request_error(e) }
-    internal.Runner.run(schema, move Prepared {settings:request.settings, plan})
+    let r = Recording {}
+    internal.Runner.run(schema, move Prepared {settings:request.settings, plan}, mut r)
 }
 
 pub layer Execution.Typed: Execution needs { internal.Runner } fails { SchemaError } {
     let schema: Schema = runner_schema()?
     fn run(request: Request) -> Response { run_direct(schema, request) }
-    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>) -> Option<Response> {
-        let plan = cached_plan(schema, request, cache) catch { e => return .Some(request_error(e)) }
-        .Some(internal.Runner.run(schema, move Prepared {settings:request.settings, plan}))
+    fn observed(request: Request, mut r: Recording) -> Response {
+        let plan = observed_plan(schema, request, mut r) catch { e => return request_error(e) }
+        internal.Runner.run(schema, move Prepared {settings:request.settings, plan}, mut r)
+    }
+    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> {
+        let plan = cached_plan(schema, request, cache, mut r) catch { e => return .Some(request_error(e)) }
+        .Some(internal.Runner.run(schema, move Prepared {settings:request.settings, plan}, mut r))
     }
 }
 
@@ -101,22 +112,28 @@ pub layer Errors.Public: Errors {
 }
 
 pub layer Handler.Live: Handler needs { Documents, Validation, Execution, Errors } {
-    fn run(request: Request) -> Response { run_operation(move request.clone()) }
-    fn run_owned(move request: Request) -> Response { run_operation(move request) }
+    fn run(request: Request) -> Response { let r = Recording {}; run_operation(move request.clone(), mut r) }
+    fn run_owned(move request: Request) -> Response { let r = Recording {}; run_operation(move request, mut r) }
 }
 
-priv fn run_operation(move operation: Request) -> Response needs { Documents, Validation, Execution, Errors } {
+priv fn run_operation(move operation: Request, mut r: Recording) -> Response needs { Documents, Validation, Execution, Errors } {
     let registration = Documents.prepare(mut operation) catch {
-        ValidationError { response } => return Errors.format(move response),
+        ValidationError { response } => {
+            if !r.active.is_empty() { r.active[0].outcome = .Rejected }
+            return Errors.format(move response)
+        },
     }
     operation.settings = Validation.settings(operation) catch {
-        ValidationError { response } => return Errors.format(move response),
+        ValidationError { response } => {
+            if !r.active.is_empty() { r.active[0].outcome = .Rejected }
+            return Errors.format(move response)
+        },
     }
-    let reply = Execution.run(operation)
+    let reply = if r.active.is_empty() { Execution.run(operation) } else { Execution.observed(operation, mut r) }
     if reply.status == 200 && registration is .Some(hash) { Documents.remember(hash, operation.query) }
     Errors.format(move reply)
 }
 
-pub bundle Plugins = { Handler.Live, Errors.Public, Documents.Direct, Cancellation.Disabled }
+pub bundle Plugins = { Handler.Configured, Diagnostics.Disabled, Errors.Public, Documents.Direct, Cancellation.Disabled }
 pub bundle Production = { Settings.Production, Plugins }
 pub bundle Development = { Settings.Development, Plugins }
