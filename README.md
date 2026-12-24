@@ -12,12 +12,14 @@ For `{ posts { title author { name } } }` with 100 posts sharing 10 authors in m
 
 | Query | Apollo | Blood | Apollo + DataLoader.js | Blood + DataLoader |
 | --- | ---: | ---: | ---: | ---: |
-| Greeting | 29,880 | 265,245 | 30,012 | 261,072 |
-| 1 post, 1 author | 27,079 | 213,344 | 17,837 | 192,660 |
-| 100 posts, 10 authors | 6,088 | 66,829 | 2,462 | 37,834 |
-| 100 posts, 100 authors | 6,092 | 66,741 | 2,563 | 31,279 |
-| 100 posts, 10 authors, 25 µs/call | 358 | 396 | 2,333 | 19,598 |
-| 100 posts, 10 authors, 1 client | 5,778 | 32,989 | 2,566 | 23,669 |
+| Greeting | 29,880 | 265,245 **(+787.7%)** | 30,012 | 261,072 **(+769.9%)** |
+| 1 post, 1 author | 27,079 | 213,344 **(+687.8%)** | 17,837 | 192,660 **(+980.1%)** |
+| 100 posts, 10 authors | 6,088 | 66,829 **(+997.7%)** | 2,462 | 37,834 **(+1,436.5%)** |
+| 100 posts, 100 authors | 6,092 | 66,741 **(+995.5%)** | 2,563 | 31,279 **(+1,120.5%)** |
+| 100 posts, 10 authors, 25 µs/call | 358 | 396 **(+10.5%)** | 2,333 | 19,598 **(+739.9%)** |
+| 100 posts, 10 authors, 1 client | 5,778 | 32,989 **(+470.9%)** | 2,566 | 23,669 **(+822.2%)** |
+
+Percentages show Blood’s throughput gain over the Apollo configuration immediately to its left, using unrounded medians.
 
 **When does batching help?** Direct resolvers won on cheap in-memory lookups. Both loaders turned 100 calls into one batch of 10 keys for the repeated-author query. With **25 µs of simulated synchronous work per call**, batching increased throughput **6.5× on Apollo** and **49.5× on Blood**. That row models fixed overhead; no database was involved.
 

@@ -52,17 +52,23 @@ def load(path):
     return samples
 
 
-def table(samples, cell):
+def table(samples, cell, *, show_gain=False):
     rows = ["| Query | Apollo | Blood | Apollo + DataLoader.js | Blood + DataLoader |",
             "| --- | ---: | ---: | ---: | ---: |"]
     for name, modes in samples.items():
         cells = [cell(modes[mode]) for mode in MODES]
+        if show_gain:
+            rates = [median(r["rps"] for r in modes[mode]) for mode in MODES]
+            for i in (1, 3):
+                gain = rates[i] / rates[i - 1] - 1
+                cells[i] += f" **({gain:+,.1%})**"
         rows.append(f"| {LABELS[name]} | " + " | ".join(cells) + " |")
     return "\n".join(rows)
 
 
 def tables(samples):
-    yield "Requests per second", table(samples, lambda runs: f"{median(r['rps'] for r in runs):,.0f}")
+    yield "Requests per second", table(
+        samples, lambda runs: f"{median(r['rps'] for r in runs):,.0f}", show_gain=True)
     for field in ("p50_ns", "p95_ns"):
         yield field[:3] + " latency (ms)", table(
             samples, lambda runs: f"{median(r[field] for r in runs) / 1e6:.3f}")

@@ -12,12 +12,14 @@ With 100 posts and ten distinct authors, the direct servers were faster than the
 
 | Query | Apollo | Blood | Apollo + DataLoader.js | Blood + DataLoader |
 | --- | ---: | ---: | ---: | ---: |
-| Greeting | 29,880 | 265,245 | 30,012 | 261,072 |
-| 1 post, 1 author | 27,079 | 213,344 | 17,837 | 192,660 |
-| 100 posts, 10 authors | 6,088 | 66,829 | 2,462 | 37,834 |
-| 100 posts, 100 authors | 6,092 | 66,741 | 2,563 | 31,279 |
-| 100 posts, 10 authors, 25 µs/call | 358 | 396 | 2,333 | 19,598 |
-| 100 posts, 10 authors, 1 client | 5,778 | 32,989 | 2,566 | 23,669 |
+| Greeting | 29,880 | 265,245 **(+787.7%)** | 30,012 | 261,072 **(+769.9%)** |
+| 1 post, 1 author | 27,079 | 213,344 **(+687.8%)** | 17,837 | 192,660 **(+980.1%)** |
+| 100 posts, 10 authors | 6,088 | 66,829 **(+997.7%)** | 2,462 | 37,834 **(+1,436.5%)** |
+| 100 posts, 100 authors | 6,092 | 66,741 **(+995.5%)** | 2,563 | 31,279 **(+1,120.5%)** |
+| 100 posts, 10 authors, 25 µs/call | 358 | 396 **(+10.5%)** | 2,333 | 19,598 **(+739.9%)** |
+| 100 posts, 10 authors, 1 client | 5,778 | 32,989 **(+470.9%)** | 2,566 | 23,669 **(+822.2%)** |
+
+Percentages compare each Blood result with the Apollo configuration immediately to its left: `(Blood − Apollo) / Apollo × 100`, using unrounded median requests per second.
 
 ### p50 latency (ms)
 
