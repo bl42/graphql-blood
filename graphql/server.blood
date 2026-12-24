@@ -10,6 +10,7 @@ pub layer ResponsePolicy.Default: ResponsePolicy {
 
 pub layer HttpHandler.Configured: HttpHandler needs { Handler } {
     fn run(req: http.Request, operation: Request) -> Response { Handler.run(operation) }
+    fn run_owned(req: http.Request, move operation: Request) -> Response { Handler.run_owned(move operation) }
 }
 
 pub layer Server.App: http.App needs { HttpHandler, ResponsePolicy } {

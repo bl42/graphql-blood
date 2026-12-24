@@ -843,6 +843,7 @@ priv fn rejection(status: u16, message: str, code: str, location: Option<Locatio
 priv fn complete(schema: Schema, settings: Settings, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, watch: bool = false) -> str needs { Resolver, Cancellation } {
     // Only the root result starts a new subtree. Its list and nested fields
     // share the operation deadline without reading the clock per item.
+    if path.len() == 1 && watch && Cancellation.disconnected() { return "null" }
     if path.len() == 1 && expired(usage) {
         stop_execution(mut usage, mut errors, "time", path, selection.location)
         return "null"
@@ -862,7 +863,6 @@ priv fn complete(schema: Schema, settings: Settings, output: str, value: std.jso
         let item = output[1..end].clone()
         let items: Vec<str> = []
         for i in 0..value.len() {
-            if watch && Cancellation.disconnected() { return "null" }
             path.push("$i")
             let result = complete(schema, settings, item, value.at(i) ?? .Null, selection, mut path, mut errors, mut usage, watch)
             let _ = path.pop() ?? ""
@@ -896,7 +896,7 @@ priv fn complete(schema: Schema, settings: Settings, output: str, value: std.jso
 priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: std.json.Value, plan: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, watch: bool = false) -> str needs { Resolver, Cancellation } {
     let entries: Vec<str> = []
     for field in plan {
-        if watch && Cancellation.disconnected() { return "null" }
+        if path.is_empty() && watch && Cancellation.disconnected() { return "null" }
         let key = std.json.encode(field.key)
         path.push(key.clone())
         let result = if path.len() == 1 && expired(usage) {
@@ -933,6 +933,9 @@ priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: 
 
 priv struct Plan { root: str, kind: OperationKind, fields: Vec<Selection> }
 
+/// Passed by ownership to the generated executor so it can consume the selections.
+pub struct Prepared { priv settings: Settings, priv plan: Plan }
+
 pub struct ValidationError { pub response: Response }
 
 /// Check every operation and fragment without executing resolvers or supplying variables.
@@ -942,11 +945,19 @@ pub fn Schema.validate(schema: Schema, source: str, settings: Settings = Setting
     }
 }
 
-priv fn validate_request(schema: Schema, request: Request, stream: bool = false, check_only: bool = false) -> Plan fails { Rejection } {
+priv fn parse_request(request: Request) -> Document fails { Rejection } {
     if request.query.len() > 65536 { fail Rejection { message: "Operation too large.", status: 413 } }
-    let doc = parse(request.query) catch {
+    parse(request.query) catch {
         SyntaxError { message, location } => fail Rejection { message, code: "GRAPHQL_PARSE_FAILED", location: .Some(location) },
     }
+}
+
+priv fn validate_request(schema: Schema, request: Request, stream: bool = false, check_only: bool = false) -> Plan fails { Rejection } {
+    validate_document(schema, request, parse_request(request)?, stream, check_only)?
+}
+
+priv fn validate_document(schema: Schema, request: Request, doc: Document, stream: bool, check_only: bool,
+                          validated: bool = false) -> Plan fails { Rejection } {
     if doc.operations.is_empty() { fail Rejection { message: "Document contains no operations.",location:.Some(doc.fragments[0].location) } }
     // Finish document validation before reporting selection or binding errors.
     let deferred: Option<Rejection> = .None
@@ -985,7 +996,7 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false,
             report(mut state,Rejection {message:"Missing ${current.kind} root."},current.location)?
             continue
         }
-        validate_variables(schema, current, mut state)?
+        if !validated { validate_variables(schema, current, mut state)? }
         if state.errors.len() != before { continue }
         let values: std.json.Value = if !check_only && i == selected && deferred.is_none() {
             bind_variables(schema, current, request.variables) catch {
@@ -1060,11 +1071,16 @@ pub fn execute_configured(schema: Schema, request: Request) -> Response needs { 
     let plan = validate_request(schema, request) catch {
         e => return request_error(e),
     }
+    execute_prepared(schema, move Prepared { settings:request.settings, plan })
+}
+
+pub fn execute_prepared(schema: Schema, move operation: Prepared) -> Response needs { Resolver, Cancellation } {
+    let plan = move operation.plan
     let errors: Vec<str> = []
     let path: Vec<str> = []
     let watch = Cancellation.watches(plan.kind)
-    let usage = meter(request.settings.budget)
-    let data = resolve_object(schema, request.settings, plan.root, .Null, plan.fields, mut path, mut errors, mut usage, watch)
+    let usage = meter(operation.settings.budget)
+    let data = resolve_object(schema, operation.settings, plan.root, .Null, plan.fields, mut path, mut errors, mut usage, watch)
     if watch && Cancellation.disconnected() { return disconnected_response() }
     finish_result(mut usage, data, errors)
 }

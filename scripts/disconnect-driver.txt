@@ -52,7 +52,7 @@ priv layer Live: Fixture needs { std.sys.Clock, std.sys.Stdio } {
     }
     fn values(keys: Vec<str>) -> Vec<dataloader.Row<bool, graphql.FieldError>> {
         std.sys.Stdio.eprintln("flush")
-        []
+        [dataloader.Row<bool, graphql.FieldError> {key:key.clone(), result:.Ok(true)} for key in keys]
     }
     fn write() -> bool { started() }
     fn change() -> Vec<Item> { [Item {index:i.to_i32(),slow_at:4} for i in 0..20] }

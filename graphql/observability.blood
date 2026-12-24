@@ -11,19 +11,26 @@ priv struct Counters {
     duration_ns: u64 = 0
 }
 
+priv fn count_request(totals: std.sync.Shared<std.sync.Mutex<Counters>>, start: u64, move reply: Response) -> Response {
+    let elapsed = std.perf.now_ns() - start
+    std.sync.Shared.with_mutex(totals, |mut c: Counters| {
+        c.requests += 1
+        if reply.status >= 400 { c.rejected += 1 }
+        c.duration_ns += elapsed
+    })
+    reply
+}
+
 /// Exposition is separate so the application can protect its scrape endpoint.
 pub layer Metrics.Prometheus: Metrics, Handler needs { Handler } {
     let totals: std.sync.Shared<std.sync.Mutex<Counters>> = std.sync.Shared.new_mutex<Counters>(Counters {})
     fn run(request: Request) -> Response {
         let start = std.perf.now_ns()
-        let reply = Handler.run(request)
-        let elapsed = std.perf.now_ns() - start
-        std.sync.Shared.with_mutex(totals, |mut c: Counters| {
-            c.requests += 1
-            if reply.status >= 400 { c.rejected += 1 }
-            c.duration_ns += elapsed
-        })
-        reply
+        count_request(totals, start, move Handler.run(request))
+    }
+    fn run_owned(move request: Request) -> Response {
+        let start = std.perf.now_ns()
+        count_request(totals, start, move Handler.run_owned(move request))
     }
     fn render() -> str {
         let c = std.sync.Shared.with_mutex(totals, |mut c: Counters| { c })

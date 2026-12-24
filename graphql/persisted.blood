@@ -52,9 +52,9 @@ pub layer PersistedQueries.Automatic: Documents needs { Documents, QueryStore } 
         let .Some(ext) = request.extensions.get_view("persistedQuery") else {
             return Documents.prepare(mut request)?
         }
-        let version = ext.get("version") ?? fail invalid_persisted()
+        let version = ext.get_view("version") ?? fail invalid_persisted()
         if version.as_i64() != .Some(1) { fail invalid_persisted() }
-        let value = ext.get("sha256Hash") ?? fail invalid_persisted()
+        let value = ext.get_view("sha256Hash") ?? fail invalid_persisted()
         let hash = value.as_str() ?? fail invalid_persisted()
         if hash.len() != 64 || !std.enc.is_lower_hex(hash) { fail invalid_persisted() }
         let register = !request.query.is_empty()

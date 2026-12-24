@@ -21,6 +21,8 @@ The first argument is the port. Omit the duration to keep serving. The example a
 
 `Production` is a policy preset. The application still owns authentication, authorization, rate limits and deployment security. HTTP never reads settings from a client. `Blog.execute(request)` uses `request.settings` directly. The configured `Handler.run` replaces that value with the installed `Validation` service's decision for this request.
 
+Configured HTTP moves each decoded operation through the built-in handlers. For disposable input, `graphql.Handler.run_owned(move request)` uses the same path. `Handler.run(request)` preserves the caller's input by copying it before document preparation. Existing `Handler` and `HttpHandler` layers that implement only `run` still receive requests. If you also implement `run_owned`, apply the same authorization checks in both methods.
+
 ```blood
 let policy = graphql.Settings { introspection: false, max_depth: 8,
                                 max_complexity: 80, mask_internal_errors: true }
@@ -117,7 +119,7 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 
 The layer takes a list of `graphql.OperationKind` values: `.Query`, `.Mutation`, `.Subscription`. Omitting the layer or passing `[]` leaves cancellation off. A named operation uses the selected operation's kind, including after a persisted-query lookup. Both presets leave cancellation off.
 
-`graphql.listen` uses Blood's HTTP/1.1 poll reactor when a query or mutation is watched. The executor checks between resolver calls and before starting loader reads. While copying stored fields or completing cached loader rows, the typed executor checks every 32 items and at selection boundaries.
+`graphql.listen` uses Blood's HTTP/1.1 poll reactor when a query or mutation is watched. Disconnects and deadlines share execution boundaries: root fields, typed selection groups, batch dispatch and response completion. A running group can finish across all its parents. For example, a disconnect while collecting keys can let the remaining keys accumulate, but detection before the batch prevents the read. Manual execution can finish the current root subtree.
 
 The listener reserves eight bytes per connection slot (80,000 bytes at Blood's default limit). The first local socket probe can run after one millisecond. Later probes are at least one millisecond apart. Short operations may finish before the first probe. On Linux the first probe opens an epoll descriptor and registers the client socket. Each probe checks readiness with a zero timeout. The handler closes the descriptor when the request ends, even on a keep-alive connection. This sends no heartbeats and adds no round trips to outgoing HTTP or database calls. See the [disconnect benchmark](../benchmarks/README.md#disconnect-detection).
 
@@ -153,6 +155,21 @@ priv layer Endpoint: graphql.HttpHandler needs { Sessions, graphql.Execution, gr
 
 Share `Execution` only when the resolver implementation is independent of the viewer. If it needs request-local context, install the resolver, runner and execution layer in the same request scope as that context. See [the HTTP isolation test](../graphql/server_tests.blood) and [the request context example](../README.md#request-scoped-http).
 
+## Document cache
+
+```blood
+provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+          graphql.DocumentCache.Memory(128) } {
+    graphql.listen(4000)?
+}
+```
+
+Each installation wraps one typed or manual executor and its schema. A successful validation can populate one entry per exact query text, operation name, GET restriction, discovery permission, depth limit and complexity limit. Entries expire in insertion order when the capacity is reached. Zero disables storage. `graphql.DocumentCache.stats()` reports `entries`, `hits` and `misses` for this installation.
+
+Documents without variable declarations reuse the selected execution plan. Documents with variables reuse the parsed document and validated declarations, then bind variables and rebuild selections, including directives and argument limits. The handler evaluates request policy before consulting the cache. Each execution starts fresh budgets, cancellation tracking and DataLoaders. A custom executor that implements only `run` keeps its own behavior.
+
+The capacity counts entries, not bytes. Plans can take more space than their source. The cache retains query literals, so use variables for sensitive values. For workloads with little repetition, leave the layer off to avoid copying and storing documents. See the [warm-cache benchmark](../benchmarks/README.md#document-cache).
+
 ## Automatic persisted queries
 
 Send `extensions.persistedQuery` with `version: 1` and `sha256Hash` equal to the lowercase SHA-256 hex digest of the exact UTF-8 query text. Omit `query` on lookup. A miss returns HTTP 200 with `PERSISTED_QUERY_NOT_FOUND`. Retry with the same extension and the full query. A mismatch returns 400. A configured server without the APQ layer returns `PERSISTED_QUERY_NOT_SUPPORTED`. The original `Blog.serve` listener still requires query text.
@@ -160,7 +177,7 @@ Send `extensions.persistedQuery` with `version: 1` and `sha256Hash` equal to the
 The store holds only query text. Every hit verifies the digest and runs the current policy, schema, variable coercion and GET restrictions. APQ allows new registrations; use separate authorization for a trusted operation allowlist. Query text can contain sensitive literals. Protect the store and use variables for private values.
 
 - `graphql.PersistedQueries.Memory(capacity)` evicts the oldest registration first. Zero disables storage. Each document is limited to 64 KiB.
-- `graphql_redis.options(url, "blog", 300)?` builds a namespaced store with a 300-second expiry. Provide `graphql_redis.PersistedQueries.Redis(store)` in place of memory. The adapter opens a synchronous connection per operation on the cache. A failed read acts as a miss; a failed write leaves the completed GraphQL response intact.
+- `graphql_redis.options(url, "blog", 300)?` builds a namespaced store with a 300-second expiry. Provide `graphql_redis.PersistedQueries.Redis(store)` in place of memory. Each layer lazily opens one synchronous connection, serializes commands and closes it on exit. If a reused socket breaks, the adapter retries only the Redis command once on a fresh connection. A failed read acts as a miss; a failed write leaves the completed GraphQL response intact.
 
 ## Diagnostics
 

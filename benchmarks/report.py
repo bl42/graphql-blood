@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from statistics import median
 
-from run import BUDGET_MODES, CASES, DISCONNECT_MODES, FIELDS, MODES
+from run import BUDGET_MODES, CACHE_MODES, CASES, DISCONNECT_MODES, FIELDS, MODES
 
 LABELS = {
     "hello": "Greeting",
@@ -13,10 +13,14 @@ LABELS = {
     "unique": "100 posts, 100 authors",
     "work": "100 posts, 10 authors, 25 µs/call",
     "serial": "100 posts, 10 authors, 1 client",
+    "variable": "Greeting with a variable directive",
+    "envelope": "Greeting with a 16 KiB request",
 }
 
 COMPARISONS = {
     frozenset(MODES): "Apollo and Blood",
+    frozenset(CACHE_MODES): "document caching",
+    frozenset(DISCONNECT_MODES[:2]): "query disconnect detection",  # Older direct-only runs
     frozenset(DISCONNECT_MODES): "query disconnect detection",
     frozenset(BUDGET_MODES): "execution budgets",
 }
@@ -96,11 +100,13 @@ def main():
     comparison = frozenset(next(iter(samples.values())))
     if "configured" in comparison:
         feature = COMPARISONS[comparison]
-        enabled, = comparison - {"configured"}
+        enabled, = [m for m in comparison if m != "configured" and not m.endswith("-loader")]
+        variants = [(" direct", ""), (" loader", "-loader")] if "configured-loader" in comparison else [("", "")]
         print(f"\nMedian requests per second with {feature} off and on:")
         for name, modes in samples.items():
-            off, on = [median(r["rps"] for r in modes[mode]) for mode in ("configured", enabled)]
-            print(f"{name}: {off:,.0f} off, {on:,.0f} on ({on/off-1:+.1%})")
+            for label, suffix in variants:
+                off, on = [median(r["rps"] for r in modes[mode + suffix]) for mode in ("configured", enabled)]
+                print(f"{name}{label}: {off:,.0f} off, {on:,.0f} on ({on/off-1:+.1%})")
         return
     for title, text in tables(samples):
         print(f"\n### {title}\n\n{text}")

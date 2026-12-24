@@ -1,61 +1,88 @@
 namespace graphql
 
-/// One per loader in the generated request runner. Keep the order of
-/// occurrences separate from the order of repository rows.
+@derive(Copy)
+priv enum Decision { Cached(u64), Local }
+
+@derive(Copy)
+priv struct LoadSlot { parent: u64, decision: Decision }
+
+/// Keep the common keyed path compact even when T or FieldError is large.
+priv struct LoadBatch<T> {
+    slots: Vec<LoadSlot> = []
+    local: Vec<Result<T,FieldError>> = []
+    next: u64 = 0
+}
+
+/// One per source. Only tasks gathered ahead of their turn need a map entry.
 pub struct LoadCache<T> {
     priv epoch: u64 = 0
     priv cache: dataloader.Cache<T,FieldError>
-    priv slots: Map<str,Result<dataloader.Load<T>,FieldError>>
+    priv gathered: Map<u64,LoadBatch<T>>
+    priv active: LoadBatch<T> = LoadBatch {}
 }
 
-pub fn load_cache<T>() -> LoadCache<T> { LoadCache { cache: dataloader.Cache.new<T,FieldError>(), slots: Map.new() } }
-
-priv fn load_slot(f: Frame) -> str {
-    let .Some(t) = f.current else { return "" }
-    "${t.key}:${t.parents[f.cursor]}"
-}
+pub fn load_cache<T>() -> LoadCache<T> { LoadCache { cache: dataloader.Cache.new<T,FieldError>(), gathered: Map.new() } }
 
 pub fn needs_keys<T>(f: Frame, c: LoadCache<T>) -> bool {
-    c.epoch != f.epoch || !c.slots.contains(load_slot(f))
+    let .Some(t) = f.current else { return true }
+    c.epoch != f.epoch || t.gather || !c.gathered.contains(t.key)
 }
 
-pub fn collecting<T>(mut f: Frame, c: LoadCache<T>) -> bool {
+pub fn collecting<T>(mut f: Frame, c: LoadCache<T>) -> bool needs { Cancellation } {
     // An interrupted collection must never flush its partial key set.
     if f.rejected.is_some() { return true }
     if f.current is .Some(t) && t.gather { return true }
-    // The entire set of unique misses shares one deadline check.
-    if c.cache.has_pending() && expired(f.usage) {
-        stop_frame(mut f, "time")
-        return true
-    }
-    false
+    c.cache.has_pending() && interrupted(mut f)
 }
 
-priv fn reset_epoch<T>(f: Frame, mut c: LoadCache<T>) {
+priv fn start_batch<T>(f: Frame, mut c: LoadCache<T>) {
     if c.epoch != f.epoch {
         c = load_cache<T>()
         c.epoch = f.epoch
     }
+    if f.cursor == 0 && f.current is .Some(t) {
+        c.active = LoadBatch { slots: Vec.with_capacity(t.parents.len()) }
+    }
+}
+
+priv fn record_decision<T>(mut f: Frame, mut c: LoadCache<T>, decision: Decision) {
+    let .Some(t) = f.current else { return }
+    c.active.slots.push(LoadSlot { parent: t.parents[f.cursor], decision })
+    f.cursor += 1
+    if f.cursor == t.parents.len() {
+        // Pop ready values and errors in parent order without cloning them.
+        c.active.local.reverse()
+        if t.gather {
+            c.gathered.insert(t.key, move c.active)
+            c.active = LoadBatch {}
+        }
+    }
+}
+
+priv fn local_decision<T>(mut c: LoadCache<T>, move result: Result<T,FieldError>) -> Decision {
+    c.active.local.push(result)
+    .Local
 }
 
 pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<T>) {
-    reset_epoch(f, mut c)
-    if item is .Key(key) {
-        if f.usage.left.max_loader_keys != std.u64.MAX && !c.cache.contains(key) &&
-            !spend(mut f.usage.left.max_loader_keys, 1) {
-            stop_frame(mut f, "loader keys")
-            return
-        }
-        c.cache.request(key)
+    start_batch(f, mut c)
+    let decision: Decision = match move item {
+        .Ready(value) => local_decision(mut c, move .Ok(value)),
+        .Key(key) => {
+            let (i, fresh) = dataloader.internal.request(mut c.cache, key, f.usage.left.max_loader_keys > 0) catch {
+                NotFound { .. } => { stop_frame(mut f, "loader keys"); return },
+            }
+            if fresh { let _ = spend(mut f.usage.left.max_loader_keys, 1) }
+            .Cached(i)
+        },
     }
-    c.slots.insert(load_slot(f), .Ok(item))
-    f.cursor += 1
+    record_decision(mut f, mut c, decision)
 }
 
 pub fn enqueue_error<T,E: Error>(mut f: Frame, mut c: LoadCache<T>, e: E) {
-    reset_epoch(f, mut c)
-    c.slots.insert(load_slot(f), .Err(E.public_error(e)))
-    f.cursor += 1
+    start_batch(f, mut c)
+    let decision = local_decision(mut c, move .Err(E.public_error(e)))
+    record_decision(mut f, mut c, decision)
 }
 
 pub fn has_misses<T>(c: LoadCache<T>) -> bool { c.cache.has_pending() }
@@ -84,18 +111,29 @@ pub fn rewind_load(mut f: Frame) {
 }
 
 pub fn loaded_value<T: std.Clone>(f: Frame, mut c: LoadCache<T>) -> T fails { FieldError } {
-    let .Some(item) = c.slots.remove(load_slot(f)) else { fail FieldError {message:"Missing loader decision"} }
-    match move item {
-        .Err(e) => fail e,
-        .Ok(.Ready(v)) => v,
-        .Ok(.Key(key)) => read_loaded(c.cache,key)?,
+    let .Some(t) = f.current else { fail FieldError {message:"Missing loader decision"} }
+    if f.cursor == 0 && c.gathered.remove(t.key) is .Some(batch) { c.active = batch }
+    // A sibling failure can filter parents between gather and completion.
+    // The survivors keep their original order, so skip each dead slot once.
+    let parent = t.parents[f.cursor]
+    while c.active.next < c.active.slots.len() {
+        let slot = c.active.slots[c.active.next]
+        c.active.next += 1
+        let result = match slot.decision {
+            .Cached(i) => {
+                if slot.parent != parent { continue }
+                dataloader.internal.get_at(c.cache, i) catch {
+                    dataloader.Invalid.Missing => fail FieldError {message:"Missing loader result"},
+                    dataloader.Invalid.Duplicate => fail FieldError {message:"Duplicate loader result"},
+                }
+            },
+            .Local => {
+                let .Some(value) = c.active.local.try_pop() else { fail FieldError {message:"Missing loader decision"} }
+                if slot.parent != parent { continue }
+                value
+            },
+        }
+        match move result { .Ok(v) => return v, .Err(e) => fail e }
     }
-}
-
-priv fn read_loaded<T: std.Clone>(cache: dataloader.Cache<T,FieldError>, key: str) -> T fails { FieldError } {
-    let result = cache.get(key) catch {
-        dataloader.Invalid.Missing => fail FieldError {message:"Missing loader result"},
-        dataloader.Invalid.Duplicate => fail FieldError {message:"Duplicate loader result"},
-    }
-    match result { .Ok(v) => v.clone(), .Err(e) => fail e.clone() }
+    fail FieldError {message:"Missing loader decision"}
 }

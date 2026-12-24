@@ -6,16 +6,20 @@ priv layer Example: graphql.Handler {
     }
 }
 
-test "OpenTelemetry ends one failed span without collecting client text" {
+test "OpenTelemetry ends one failed span per operation without collecting client text" {
     let queue = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
     defer queue.release()
     let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 7)
     provide { std.sys.Clock.Fixed, Example, Tracing.OpenTelemetry(move tracer, queue) } {
         let reply = graphql.Handler.run(graphql.Request { query: "{secret}" })
         assert reply.status == 400
+        assert graphql.Handler.run_owned(graphql.Request { query: "{secret}" }).status == 400
     }
     let spans = queue.drain_all()
-    assert spans.len() == 1 && spans[0].name == "graphql.request"
-    assert spans[0].status.code == .Error && spans[0].context.is_valid()
-    assert spans[0].attributes.len() == 1 && spans[0].attributes[0].key == "graphql.response.status"
+    assert spans.len() == 2
+    for span in spans {
+        assert span.name == "graphql.request"
+        assert span.status.code == .Error && span.context.is_valid()
+        assert span.attributes.len() == 1 && span.attributes[0].key == "graphql.response.status"
+    }
 }

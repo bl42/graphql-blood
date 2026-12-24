@@ -98,12 +98,10 @@ priv fn scalar_selection(fields: Vec<Selection>) -> bool {
     true
 }
 
-pub fn start(schema: Schema, request: Request) -> Frame needs { Cancellation } {
-    let plan = validate_request(schema, request) catch {
-        e => return Frame { rejected: .Some(request_error(e)) },
-    }
-    let f = Frame { usage: meter(request.settings.budget), watch: Cancellation.watches(plan.kind),
-                    settings: request.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
+pub fn start(schema: Schema, move operation: Prepared) -> Frame needs { Cancellation } {
+    let plan = move operation.plan
+    let f = Frame { usage: meter(operation.settings.budget), watch: Cancellation.watches(plan.kind),
+                    settings: operation.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
     f.slots.push(Slot { parent: 0, key: 0 })
     schedule(mut f, plan.root, move plan.fields, move [0])
     f
@@ -334,27 +332,21 @@ pub fn check_count<T>(mut f: Frame, results: Vec<T>) -> bool {
     false
 }
 
-pub fn next_parent(mut f: Frame) -> bool needs { Cancellation } {
-    if f.usage.stopped { return false }
-    if f.watch && f.current.is_some() {
-        if f.rejected.is_some() { return false }
-        if Cancellation.disconnected() {
-            f.rejected = .Some(disconnected_response())
-            return false
-        }
+priv fn interrupted(mut f: Frame) -> bool needs { Cancellation } {
+    if f.watch && Cancellation.disconnected() {
+        f.rejected = .Some(disconnected_response())
+        return true
     }
-    parent_ready(mut f)
-}
-
-/// Stored values and cached rows only need occasional disconnect probes.
-pub fn next_projection(mut f: Frame) -> bool needs { Cancellation } {
-    if f.usage.stopped { return false }
-    if f.watch && f.cursor % 32 == 0 { return next_parent(mut f) }
-    parent_ready(mut f)
+    if expired(f.usage) {
+        stop_frame(mut f, "time")
+        return true
+    }
+    false
 }
 
 /// Recheck liveness after a field failure can null a containing list.
-priv fn parent_ready(mut f: Frame) -> bool {
+pub fn next_parent(mut f: Frame) -> bool {
+    if f.usage.stopped { return false }
     let .Some(t) = f.current else { return false }
     // A loader already evaluated every slot. Preserve its errors even when
     // an earlier non-null failure hides the rest of the list.
@@ -368,15 +360,12 @@ priv fn parent_ready(mut f: Frame) -> bool {
 /// The stack keeps the next root mutation behind the entire previous subtree.
 pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
     while true {
-        let ready = next_parent(mut f)
         if f.rejected.is_some() { return false }
+        let ready = next_parent(mut f)
         if f.current is .Some(t) {
             // One checkpoint after the whole selection, and before root
             // fields (including writes) and explicit batch dispatch.
-            if (!ready || t.batch || t.parents[f.cursor] == 0) && expired(f.usage) {
-                stop_frame(mut f, "time")
-                return false
-            }
+            if (!ready || t.batch || t.parents[f.cursor] == 0) && interrupted(mut f) { return false }
             if ready {
                 if t.field.argument_error is .Some(message) {
                     let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
@@ -488,7 +477,7 @@ priv fn render(slots: Vec<Slot>, keys: Vec<str>, i: u64, mut out: str, max_bytes
     out.push(if list { "]" } else { "}" })
 }
 
-pub fn finish_frame(f: Frame) -> Response {
+pub fn finish_frame(f: Frame) -> Response needs { Cancellation } {
     if f.rejected is .Some(res) { return res.clone() }
     let max_bytes = f.usage.left.max_response_bytes
     let out = std.text.with_capacity(std.num.min(f.slots.len() * 12, max_bytes))
@@ -501,6 +490,7 @@ pub fn finish_frame(f: Frame) -> Response {
         out.push("]")
     }
     out.push("}")
+    if f.watch && Cancellation.disconnected() { return disconnected_response() }
     if expired(f.usage) { return limit_response("time") }
     Response { status: 200, body: out }
 }

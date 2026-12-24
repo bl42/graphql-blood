@@ -20,18 +20,61 @@ pub fn options(url: str, prefix: str, ttl_seconds: u64) -> Store fails { Invalid
     Store { config, prefix: "$prefix:apq:", ttl: ttl_seconds }
 }
 
-/// One bounded, synchronous connection per cache operation. Failed reads are misses;
+priv fn close_connection(move connection: std.sync.Mutex<Option<redis.Client>>) needs { std.sys.Net, std.sys.Poll } {
+    match move connection.into_inner() {
+        .Some(client) => client.close(),
+        .None => (),
+    }
+}
+
+// Only retry a command on a broken, previously cached socket. A fresh
+// connection gets one attempt, and a Redis error reply is never retried.
+priv fn run<T>(mut slot: Option<redis.Client>, config: redis.Config,
+               command: |mut redis.Client| -> Result<T, redis.Error> from { command }) -> T
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { redis.Error } {
+    match move slot {
+        .Some(client) => {
+            let result = command(mut client)
+            if !client.is_closed() {
+                slot = .Some(move client)
+                return result?
+            }
+            client.close()
+        }
+        .None => (),
+    }
+    let fresh = redis.Client.connect(config) catch {
+        err => { slot = .None; fail err }
+    }
+    let result = command(mut fresh)
+    if fresh.is_closed() {
+        fresh.close()
+        slot = .None
+    } else {
+        slot = .Some(move fresh)
+    }
+    result?
+}
+
+/// One lazy synchronous connection per layer. Failed reads are misses;
 /// a failed cache write must never cause the caller to retry a completed mutation.
 pub layer PersistedQueries.Redis(store: Store): graphql.QueryStore
     needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let connection: std.sync.Mutex<Option<redis.Client>> = std.sync.Mutex.new<Option<redis.Client>>(.None)
+    defer close_connection(move connection)
     fn lookup(hash: str) -> Option<str> {
-        let client = redis.Client.connect(store.config) ?? return .None
-        defer client.close()
-        client.get_str("${store.prefix}$hash") ?? .None
+        connection.with(|mut slot: Option<redis.Client>| {
+            run(mut slot, store.config, |mut client: redis.Client| {
+                try client.get_str("${store.prefix}$hash")
+            }) ?? .None
+        })
     }
     fn save(hash: str, query: str) {
-        let client = redis.Client.connect(store.config) ?? return
-        defer client.close()
-        client.set_ex("${store.prefix}$hash", query, store.ttl) ?? return
+        connection.with(|mut slot: Option<redis.Client>| {
+            run(mut slot, store.config, |mut client: redis.Client| {
+                try client.set_ex("${store.prefix}$hash", query, store.ttl)
+            }) ?? ()
+        })
     }
 }

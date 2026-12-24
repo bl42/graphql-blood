@@ -1,12 +1,19 @@
 namespace graphql_console
 
+priv fn log_reply(start: u64, move reply: graphql.Response) -> graphql.Response needs { std.sys.Stdio } {
+    let elapsed = std.perf.now_ns() - start
+    std.sys.Stdio.eprintln("graphql status=${reply.status} duration_ns=$elapsed")
+    reply
+}
+
 /// Isolate the Stdio capability from ordinary GraphQL consumers.
 pub layer Logging.Console: graphql.Handler needs { graphql.Handler, std.sys.Stdio } {
     fn run(request: graphql.Request) -> graphql.Response {
         let start = std.perf.now_ns()
-        let reply = graphql.Handler.run(request)
-        let elapsed = std.perf.now_ns() - start
-        std.sys.Stdio.eprintln("graphql status=${reply.status} duration_ns=$elapsed")
-        reply
+        log_reply(start, move graphql.Handler.run(request))
+    }
+    fn run_owned(move request: graphql.Request) -> graphql.Response {
+        let start = std.perf.now_ns()
+        log_reply(start, move graphql.Handler.run_owned(move request))
     }
 }

@@ -41,10 +41,24 @@ def redis(enabled):
                                 stdout=subprocess.DEVNULL)
         try:
             ready(proc, number)
-            yield f"redis://127.0.0.1:{number}"
+            yield number
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+
+
+def redis_command(number, *args):
+    return subprocess.check_output(
+        ["redis-cli", "-h", "127.0.0.1", "-p", str(number), "--raw", *args],
+        text=True, timeout=3).strip()
+
+
+def apq_client(number):
+    clients = [dict(field.split("=", 1) for field in row.split())
+               for row in redis_command(number, "CLIENT", "LIST").splitlines()]
+    ids = [client["id"] for client in clients if client["name"] == "apq-test"]
+    assert len(ids) == 1, f"expected one live APQ connection, found {ids}"
+    return ids[0]
 
 
 def bind_failure(binary):
@@ -59,12 +73,12 @@ def bind_failure(binary):
         assert result.stderr.splitlines()[:2] == ["graphql starting", "graphql stopped"], result.stderr
 
 
-def exercise(binary, url, restarted):
+def exercise(binary, backend, restarted):
     number = port()
     env = os.environ.copy()
     env.pop("GRAPHQL_REDIS_URL", None)
-    if url:
-        env["GRAPHQL_REDIS_URL"] = url
+    if backend:
+        env["GRAPHQL_REDIS_URL"] = f"redis://127.0.0.1:{backend}?client_name=apq-test"
     proc = subprocess.Popen([binary, str(number), "1500"], env=env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     conn = http.client.HTTPConnection("127.0.0.1", number, timeout=4)
@@ -95,8 +109,35 @@ def exercise(binary, url, restarted):
         if not restarted:
             miss = post(200, extensions=extension)
             assert miss["errors"][0]["extensions"]["code"] == "PERSISTED_QUERY_NOT_FOUND"
+            if backend:
+                first = apq_client(backend)
             assert post(200, query=query, extensions=extension, variables={"who": "first"}) == {"data": {"hello": "Hello, first!"}}
         assert post(200, extensions=extension, variables={"who": "private-value"}) == {"data": {"hello": "Hello, private-value!"}}
+        if backend and not restarted:
+            assert apq_client(backend) == first
+            assert redis_command(backend, "CLIENT", "KILL", "ID", first) == "1"
+            assert post(200, extensions=extension, variables={"who": "read"}) == {"data": {"hello": "Hello, read!"}}
+            second = apq_client(backend)
+            assert second != first
+            key = f"demo:apq:{digest}"
+            assert redis_command(backend, "DEL", key) == "1"
+            # A Redis WRONGTYPE error is a miss on a still-usable connection.
+            assert redis_command(backend, "LPUSH", key, "wrong-type") == "1"
+            miss = post(200, extensions=extension)
+            assert miss["errors"][0]["extensions"]["code"] == "PERSISTED_QUERY_NOT_FOUND"
+            assert apq_client(backend) == second
+            assert redis_command(backend, "CLIENT", "KILL", "ID", second) == "1"
+            assert post(200, query=query, extensions=extension, variables={"who": "write"}) == {"data": {"hello": "Hello, write!"}}
+            assert redis_command(backend, "GET", key) == query
+            assert 0 < int(redis_command(backend, "TTL", key)) <= 300
+            assert apq_client(backend) != second
+            print("Redis reused one connection and recovered killed sockets on lookup and save")
+        if backend and restarted:
+            redis_command(backend, "SHUTDOWN", "NOSAVE")
+            miss = post(200, extensions=extension)
+            assert miss["errors"][0]["extensions"]["code"] == "PERSISTED_QUERY_NOT_FOUND"
+            assert post(200, query=query, extensions=extension, variables={"who": "offline"}) == {"data": {"hello": "Hello, offline!"}}
+            print("Unavailable Redis returned a miss and preserved the registration response")
         conn.close()
         out, err = proc.communicate(timeout=10)
         assert proc.returncode == 0, err
@@ -118,7 +159,7 @@ def exercise(binary, url, restarted):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("--redis", action="store_true", help="requires redis-server on PATH")
+    parser.add_argument("--redis", action="store_true", help="requires redis-server and redis-cli on PATH")
     args = parser.parse_args()
     bind_failure(args.binary.resolve())
     with redis(args.redis) as backend:

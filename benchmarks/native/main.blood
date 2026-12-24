@@ -85,6 +85,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
             "configured" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer } {
                 graphql.listen(port.to_u16())?
             },
+            "configured-loader" => provide { Loaded.Live, Loaded.Runner, graphql.Production, graphql.TypedServer } {
+                graphql.listen(port.to_u16())?
+            },
+            "cache" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer,
+                                 graphql.DocumentCache.Memory(128) } {
+                graphql.listen(port.to_u16())?
+            },
+            "cache-loader" => provide { Loaded.Live, Loaded.Runner, graphql.Production, graphql.TypedServer,
+                                        graphql.DocumentCache.Memory(128) } {
+                graphql.listen(port.to_u16())?
+            },
             "budget" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer,
                                   graphql.Limits.Execution(graphql.Budget {
                                       max_resolver_calls: 500, max_list_items: 1000, max_loader_keys: 100,
@@ -94,6 +105,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
             },
             "disconnect" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer,
                                       graphql.Cancellation.OnDisconnect([.Query]) } {
+                graphql.listen(port.to_u16())?
+            },
+            "disconnect-loader" => provide { Loaded.Live, Loaded.Runner, graphql.Production, graphql.TypedServer,
+                                             graphql.Cancellation.OnDisconnect([.Query]) } {
                 graphql.listen(port.to_u16())?
             },
             _ => return 7,

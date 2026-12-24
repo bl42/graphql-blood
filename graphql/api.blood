@@ -18,13 +18,13 @@ pub trait field {}
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve"],
     uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, needs_keys, collecting, internal.lookup_field,
-        Schema, Resolver, Request, Response, execute_configured, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
+        Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
         internal.declare, internal.enum_value, internal.input_field,
         field, internal.store, internal.retain, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
-        internal.Runner, Frame, start, advance, begin_resolver, next_parent, next_projection, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
+        internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
         wrong_resolver, serve_typed, field_argument, projected_property, accept_stored, accept_optional_object, std.json.Value, FieldError])
 pub trait Api {}
 
@@ -250,7 +250,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let key = invoke(mut b, std.meta.declared_use(s, "graphql.internal.key")?, [std.meta.read_arg(call)])
     let dispatch = std.meta.match_expr(mut b, key, arms)
     let req = std.meta.param(mut b, 1)
-    let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute_configured")?, [std.meta.read_arg(call), std.meta.read_arg(req)])
+    let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute_prepared")?, [std.meta.read_arg(call), std.meta.CallArg {convention:.Move,value:req}])
     let runner = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: legacy })
     api_items(s, move b, stmts, dispatch, runner, false)?
 }
@@ -272,7 +272,7 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
     let built = invoke(mut b, std.meta.emitted_def(0), [])
     let valid = propagate(mut b, built)
     let service = std.meta.declared_use(s, "graphql.internal.Runner")?
-    let run = invoke(mut b, service, [std.meta.read_arg(valid), std.meta.read_arg(call)], [], "run")
+    let run = invoke(mut b, std.meta.declared_use(s, "graphql.run_direct")?, [std.meta.read_arg(valid), std.meta.read_arg(call)])
     let invalid = invoke(mut b, std.meta.declared_use(s, "graphql.internal.invalid_schema")?, [])
     let any = std.meta.wild_pat(mut b)
     let rejected = std.meta.arm(mut b, any, invalid)

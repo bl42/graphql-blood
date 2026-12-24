@@ -18,6 +18,18 @@ priv layer Arguments: graphql.Resolver needs { graphql.Context } {
     }
 }
 
+// These fixtures use deterministic resolvers. Compare both cold and warm
+// configured execution to the direct API before checking the reference.
+priv fn replay(schema: graphql.Schema, req: graphql.Request) -> graphql.Response needs { graphql.Resolver } {
+    let direct = graphql.execute(schema, req)
+    let (cold, warm) = provide { graphql.Cancellation.Disabled, graphql.Execution.Manual(schema), graphql.DocumentCache.Memory(1) } {
+        (graphql.Execution.run(req), graphql.Execution.run(req))
+    }
+    assert cold.status == direct.status && cold.body == direct.body
+    assert warm.status == direct.status && warm.body == direct.body
+    direct
+}
+
 /// Standalone test driver: one JSON object per line, with no application services.
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let input = std.bytes.Bytes.new()
@@ -64,13 +76,13 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, st
             let req = graphql.Request { query: q.as_str() ?? "", variables: row.get("variables") ?? .Null }
             if row.get_view("variables").is_some() {
                 provide { graphql.Context.Fixed(ctx), Arguments } {
-                    let response = graphql.execute(schema, req)
+                    let response = replay(schema, req)
                     std.sys.Stdio.write_out("${response.body}\n")?
                 }
                 continue
             }
             provide { graphql.Context.Fixed(ctx), graphql.Resolver.Properties } {
-                let response = graphql.execute(schema, req)
+                let response = replay(schema, req)
                 std.sys.Stdio.write_out("${response.body}\n")?
             }
             continue

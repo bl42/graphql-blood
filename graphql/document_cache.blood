@@ -1,0 +1,89 @@
+namespace graphql
+
+@derive(Copy)
+pub struct CacheStats {
+    pub entries: u64 = 0
+    pub hits: u64 = 0
+    pub misses: u64 = 0
+}
+
+pub service DocumentCache {
+    fn stats() -> CacheStats
+}
+
+// The enclosing Execution instance owns one immutable schema. Only policy
+// affecting validation belongs here; budgets and error formatting are per run.
+@derive(Eq, Hash)
+priv struct DocumentKey {
+    query: str
+    operation: str
+    read_only: bool
+    introspection: bool
+    depth: u64
+    complexity: u64
+}
+
+priv enum Validated { Fixed(Plan), Dynamic(Document) }
+priv struct PlanCache {
+    capacity: u64
+    entries: Map<DocumentKey,Validated> = Map.new()
+    order: std.VecDeque<DocumentKey> = std.VecDeque.new<DocumentKey>()
+    stats: CacheStats = CacheStats {}
+}
+
+priv fn new_plan_cache(capacity: u64) -> std.sync.Mutex<PlanCache> {
+    std.sync.Mutex.new<PlanCache>(PlanCache {capacity})
+}
+
+priv fn drop_plan_cache(move cache: std.sync.Mutex<PlanCache>) {
+    let _ = cache.into_inner()
+}
+
+/// Wrap a single installed executor. No shared state or cache dependency on
+/// direct execute/serve. Validation and resolvers run outside the cache lock.
+pub layer DocumentCache.Memory(capacity: u64): DocumentCache, Execution needs { Execution } {
+    let cache: std.sync.Mutex<PlanCache> = new_plan_cache(capacity)
+    defer drop_plan_cache(move cache)
+    fn stats() -> CacheStats {
+        cache.with(|mut c: PlanCache| { c.stats })
+    }
+    fn run(request: Request) -> Response {
+        if capacity > 0 && Execution.cached(request, cache) is .Some(reply) { return reply }
+        Execution.run(request)
+    }
+}
+
+priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>) -> Plan fails { Rejection } {
+    if request.query.len() > 65536 || request.operation_name.len() > request.query.len() ||
+        (!request.variables.is_null() && !request.variables.is_object()) {
+        return validate_request(schema, request)?
+    }
+    let key = DocumentKey { query:request.query.clone(), operation:request.operation_name.clone(),
+        read_only:request.read_only, introspection:request.settings.introspection,
+        depth:request.settings.max_depth, complexity:request.settings.max_complexity }
+    let hit = cache.with(|mut c: PlanCache| {
+        let value = c.entries.lookup(key)
+        if value.is_some() { c.stats.hits += 1 } else { c.stats.misses += 1 }
+        value
+    })
+    match move hit {
+        .Some(.Fixed(plan)) => return plan,
+        .Some(.Dynamic(doc)) => return validate_document(schema, request, doc, false, false, true)?,
+        .None => (),
+    }
+    let doc = parse_request(request)?
+    let plan = validate_document(schema, request, doc, false, false)?
+    // Never retain a variable value, a resolver result or a request context.
+    let dynamic = for op in doc.operations {
+        if !op.variables.is_empty() { break true }
+    } else { false }
+    cache.with(|mut c: PlanCache| {
+        if !c.entries.contains(key) {
+            if c.entries.len() >= c.capacity && c.order.pop_front() is .Some(old) { let _ = c.entries.remove(old) }
+            c.order.push_back(key.clone())
+            c.entries.insert(key.clone(), if dynamic { .Dynamic(doc.clone()) } else { .Fixed(plan.clone()) })
+            c.stats.entries = c.entries.len()
+        }
+    })
+    plan
+}

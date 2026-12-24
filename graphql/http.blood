@@ -23,18 +23,28 @@ priv fn decode_post(content_type: str, body: [u8], configured: bool = false) -> 
         fail HttpError { status: 415, message: "Expected application/json" }
     }
     let .Ok(obj) = try std.json.Value.parse_bytes(body) else { fail HttpError {} }
-    if !obj.is_object() { fail HttpError {} }
+    let .Object { keys, values } = move obj else { fail HttpError {} }
     let req = Request { query: "" }
-    if obj.get_view("query") is .Some(query) {
-        req.query = query.as_str() ?? fail HttpError {}
-        if req.query.is_empty() { fail HttpError {} }
+    let query: Option<std.json.Value> = .None
+    let name: std.json.Value = .Null
+    // Move the envelope fields out of the parsed object. As in get_view, the last key wins.
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let value = std.mem.replace(mut values[i], move .Null)
+        if key == "query" { query = .Some(value) }
+        else if key == "operationName" { name = move value }
+        else if key == "variables" { req.variables = move value }
+        else if key == "extensions" { req.extensions = move value }
     }
-    if obj.get_view("operationName") is .Some(name) && !name.is_null() {
-        let .Some(text) = name.as_str() else { fail HttpError {} }
+    if move query is .Some(raw) {
+        let .Str(text) = move raw else { fail HttpError {} }
+        if text.is_empty() { fail HttpError {} }
+        req.query = move text
+    }
+    if !name.is_null() {
+        let .Str(text) = move name else { fail HttpError {} }
         req.operation_name = move text
     }
-    if obj.get_view("variables") is .Some(vars) { req.variables = vars.to_owned() }
-    if obj.get_view("extensions") is .Some(ext) { req.extensions = ext.to_owned() }
     validate_http_request(req, configured)?
     req
 }
@@ -48,14 +58,14 @@ priv fn decode_get(preflight: str, raw: str, operation_header: str = "", content
     let .Ok(pairs) = try http.parse_query_pairs(raw.replace("+", "%20")) else { fail HttpError {} }
     let req = Request { query: "", read_only: true }
     let seen: Set<str> = Set.new()
-    for (key, value) in pairs {
+    for (key, value) in move pairs {
         if key != "query" && key != "operationName" && key != "variables" && key != "extensions" { continue }
         if !seen.insert(move key.clone()) { fail HttpError {} }
         if key == "query" {
             if value.is_empty() { fail HttpError {} }
-            req.query = value.clone()
+            req.query = move value
         } else if key == "operationName" {
-            req.operation_name = value.clone()
+            req.operation_name = move value
         } else {
             let .Ok(json) = try std.json.Value.parse(value) else { fail HttpError {} }
             if !json.is_object() { fail HttpError {} }
@@ -75,6 +85,8 @@ priv fn http_json(status: u16, move body: str, media: str) -> http.Response {
 /// Bind request-specific services and their dependent layers together in run.
 pub service HttpHandler {
     fn run(req: http.Request, operation: Request) -> Response
+    /// The transport owns the decoded operation. Custom handlers may keep borrowing it.
+    fn run_owned(req: http.Request, move operation: Request) -> Response { HttpHandler.run(req, operation) }
 }
 
 pub layer HttpHandler.Standalone(schema: Schema): HttpHandler needs { Resolver } {
@@ -113,9 +125,9 @@ priv fn handle_graphql(req: http.Request, configured: bool = false) -> http.Resp
         _ => try decode_get(req.header("apollo-require-preflight") ?? "", std.bytes.to_str(req.query()) ?? "",
                             req.header("x-apollo-operation-name") ?? "", req.header("content-type"), configured),
     }
-    let response = match decoded {
+    let response = match move decoded {
         .Err(err) => Response.error(err.status, err.message, "BAD_REQUEST"),
-        .Ok(request) => HttpHandler.run(req, request),
+        .Ok(request) => HttpHandler.run_owned(req, move request),
     }
     if response.status == 405 {
         return http_json(405, move response.body, media).with_header("Allow", "POST")

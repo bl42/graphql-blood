@@ -69,12 +69,12 @@ priv layer LostAfterEvents(count: u64): Cancellation needs { Cancellation, Trace
     ..
 }
 
-test "a disconnect during loader key collection stops later parents and the bulk read" {
+test "a disconnect lets the current key group finish but prevents the bulk read" {
     provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, std.sys.Poll.Test,
               Cancellation.OnDisconnect([.Query]), LostAfterEvents(1) } {
         let reply = Handler.run(Request {query:"{articles{author{name} reviewer{name}}}"})
         assert reply.status == 499 && reply.body.contains("CLIENT_DISCONNECTED")
-        assert std.text.join(Trace.list(), ",") == "1"
+        assert std.text.join(Trace.list(), ",") == "1,2,3"
     }
 }
 
@@ -87,12 +87,22 @@ test "disconnect after the final key skips the pending loader read" {
     }
 }
 
-test "disconnect between computed fields stops later parents after stored field projection" {
+test "disconnect after a computed field group stops the following selection" {
     provide { Context.Empty, Trace.Test, Journal.Test, Journal.Runner, Execution.Typed, Production,
               std.sys.Poll.Test, Cancellation.OnDisconnect([.Query]), LostAfterEvents(2) } {
-        let reply = Handler.run(Request {query:"{page{posts{title author{name}}}}"})
+        let reply = Handler.run(Request {query:"{page{posts{title author{name} replies{text}}}}"})
         assert reply.status == 499
-        assert std.text.join(Trace.list(), ",") == "page,author:A"
+        assert std.text.join(Trace.list(), ",") == "page,author:A,author:B"
+    }
+}
+
+test "cached typed operations reuse validation but never loader rows or mutation results" {
+    provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, DocumentCache.Memory(4) } {
+        for i in 1..3 {
+            assert Handler.run(Request {query:"mutation{update{author{name}}}"}).status == 200
+            assert Trace.list().len() == i
+        }
+        assert DocumentCache.stats().hits == 1
     }
 }
 

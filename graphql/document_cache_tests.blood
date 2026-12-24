@@ -1,0 +1,72 @@
+namespace graphql
+
+priv layer EchoDoc: Resolver {
+    fn resolve(call: Call) -> std.json.Value {
+        if call.name == "echo" { return call.args.get("text") ?? .Null }
+        .Bool(true)
+    }
+}
+
+priv layer DenyExecution: Execution needs { Execution } {
+    fn run(request: Request) -> Response {
+        if request.query.contains("ok") { return Response.error(403,"Forbidden","FORBIDDEN") }
+        Execution.run(request)
+    }
+    ..
+}
+
+test "document cache never skips a custom execution policy" {
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    provide { EchoDoc, Cancellation.Disabled, Execution.Manual(schema), DenyExecution } {
+        provide { DocumentCache.Memory(2) } {
+            assert Execution.run(Request {query:"{ok}"}).status == 403
+        }
+    }
+}
+
+test "document cache isolates variables, directives and errors on every hit" {
+    let schema = Schema.parse("type Query { echo(text:String!):String ok:Boolean }")?
+    let text = r#"query Read($s:String!,$skip:Boolean!){echo(text:$s) ok @skip(if:$skip)}"#
+    provide { EchoDoc, Cancellation.Disabled, Execution.Manual(schema), DocumentCache.Memory(2) } {
+        let first = Execution.run(Request {query:text.clone(),variables:std.json.Value.parse(r#"{"s":"first","skip":false}"#)?})
+        assert first.body == r#"{"data":{"echo":"first","ok":true}}"#
+        assert Execution.run(Request {query:text.clone()}).status == 400
+        let next = Execution.run(Request {query:text,variables:std.json.Value.parse(r#"{"s":"next","skip":true}"#)?})
+        assert next.body == r#"{"data":{"echo":"next"}}"#
+        assert DocumentCache.stats().hits == 2
+    }
+}
+
+test "cached plans respect discovery depth cost budgets and method restrictions" {
+    let schema = Schema.parse("type Query { ok:Boolean } type Mutation {save:Boolean}")?
+    let text = "{__schema{queryType{name}}}"
+    provide { EchoDoc, Cancellation.Disabled, Execution.Manual(schema), DocumentCache.Memory(8) } {
+        assert Execution.run(Request {query:text.clone()}).status == 200
+        assert Execution.run(Request {query:text.clone(),settings:Settings {introspection:false}}).status == 400
+        assert Execution.run(Request {query:text.clone(),settings:Settings {max_depth:1}}).status == 400
+        assert Execution.run(Request {query:text,settings:Settings {max_complexity:1}}).status == 413
+        let ops = "mutation Write{save} query Read{ok}"
+        assert Execution.run(Request {query:ops.clone(),operation_name:"Write"}).status == 200
+        assert Execution.run(Request {query:ops.clone(),operation_name:"Write",read_only:true}).status == 405
+        assert Execution.run(Request {query:ops.clone(),operation_name:"Read"}).body == r#"{"data":{"ok":true}}"#
+        let blocked = Execution.run(Request {query:ops,operation_name:"Write",settings:Settings {budget:Budget {max_resolver_calls:0}}})
+        assert blocked.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert DocumentCache.stats().entries == 3
+    }
+}
+
+test "document cache bounds successful entries and zero capacity keeps nothing" {
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    provide { EchoDoc, Cancellation.Disabled, Execution.Manual(schema) } {
+        for capacity in 0..3 {
+            provide { DocumentCache.Memory(capacity) } {
+                for query in ["{ok}", "{b:ok}", "{ok}", "{ok}"] {
+                    assert Execution.run(Request {query:query.clone()}).status == 200
+                }
+                assert Execution.run(Request {query:"{missing}"}).status == 400
+                let stats = DocumentCache.stats()
+                assert stats.entries == capacity && stats.hits == capacity
+            }
+        }
+    }
+}

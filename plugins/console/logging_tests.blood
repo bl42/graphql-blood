@@ -10,7 +10,10 @@ test "the console logs status and duration without client text or credentials" {
     provide { std.sys.Stdio.Capture, Denied, Logging.Console } {
         let reply = graphql.Handler.run(graphql.Request { query: "query Secret {ok}", variables: std.json.Value.parse(r#"{"password":"hunter"}"#)? })
         assert reply.status == 401
+        assert graphql.Handler.run_owned(graphql.Request { query: "{anotherSecret}" }).status == 401
         let logs = std.sys.Stdio.CaptureControl.stderr_text()?
-        assert logs.contains("401") && logs.contains("duration_ns=") && !logs.contains("Secret") && !logs.contains("hunter")
+        assert logs.lines().len() == 2
+        for line in logs.lines() { assert line.contains("401") && line.contains("duration_ns=") }
+        assert !logs.contains("Secret") && !logs.contains("hunter")
     }
 }

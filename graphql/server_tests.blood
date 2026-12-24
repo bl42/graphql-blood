@@ -12,6 +12,56 @@ priv layer Discovery(admin: bool): Introspection {
     fn allowed() -> bool { admin }
 }
 
+priv layer RequireNamedOperation: Handler needs { Handler } {
+    fn run(request: Request) -> Response {
+        if request.operation_name.is_empty() { return Response.error(400, "Name required", "BAD_REQUEST") }
+        Handler.run(request)
+    }
+}
+
+test "HTTP dispatch honors a borrowed handler's rejection before execution" {
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    provide { PublicApi, Production, Execution.Manual(schema), RequireNamedOperation, Server } {
+        let denied = http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{ok}"}"#))
+        assert denied.status == 400 && denied.body_text()?.contains("Name required")
+        let allowed = http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"query Signed {ok}","operationName":"Signed"}"#))
+        assert allowed.body_text()? == r#"{"data":{"ok":true}}"#
+    }
+}
+
+priv layer Rewrite: Documents {
+    fn prepare(mut request: Request) -> Option<str> {
+        request.query = r"query Ready($text:String!){echo(text:$text)}"
+        request.operation_name = "Ready"
+        .None
+    }
+    fn remember(hash: str, query: str) { assert false }
+}
+
+priv layer PreparedPolicy: Validation {
+    fn settings(request: Request) -> Settings fails { ValidationError } {
+        if request.operation_name != "Ready" || request.extensions.get_view("allow").is_none() {
+            fail ValidationError { response: Response.error(403, "Forbidden", "FORBIDDEN") }
+        }
+        Settings {}
+    }
+}
+
+test "owned and borrowed requests apply document rewrites before policy and preserve caller data" {
+    let schema = Schema.parse("type Query { echo(text:String!):String }")?
+    provide { PublicApi, Cancellation.Disabled, Execution.Manual(schema), Rewrite, PreparedPolicy, Errors.Public, Handler.Live } {
+        let request = Request { query: "{unknown}", variables: std.json.Value.parse(r#"{"text":"prepared"}"#)?,
+                                settings: Settings { max_complexity: 0 } }
+        assert Handler.run(request).status == 403
+        assert request.query == "{unknown}" && request.operation_name.is_empty()
+        assert Handler.run_owned(Request { query: "{unknown}" }).status == 403
+        request.extensions = std.json.Value.parse(r#"{"allow":true}"#)?
+        assert Handler.run(request).body == r#"{"data":{"echo":"prepared"}}"#
+        assert request.query == "{unknown}" && request.operation_name.is_empty() && request.settings.max_complexity == 0
+        assert Handler.run_owned(move request).body == r#"{"data":{"echo":"prepared"}}"#
+    }
+}
+
 priv layer SessionEndpoint: HttpHandler needs { Execution, QueryStore } {
     fn run(req: http.Request, operation: Request) -> Response {
         // Test fixture for two known sessions.
@@ -29,13 +79,15 @@ test "one HTTP listener shares persisted text but isolates the authenticated dis
     let s = Schema.parse("type Query { ok:Boolean }")?
     let text = "{__schema{queryType{name}}}"
     let hash = std.enc.hex_32(std.crypto.sha256(text))
-    provide { PublicApi, Cancellation.Disabled, Execution.Manual(s), PersistedQueries.Memory(2), SessionEndpoint, Transport } {
+    provide { PublicApi, Cancellation.Disabled, Execution.Manual(s), DocumentCache.Memory(2),
+              PersistedQueries.Memory(2), SessionEndpoint, Transport } {
         assert http.call_req(persisted(hash)).status == 401
         assert http.call_req(persisted(hash, text).header("Authorization", "admin-token")).status == 200
         let denied = http.call_req(persisted(hash).header("Authorization", "user-token"))
         assert denied.status == 400 && denied.body_text()?.contains("Introspection is disabled")
         assert http.call_req(persisted(hash).header("Authorization", "admin-token")).body_text()?.contains("Query")
         assert http.call_req(persisted(hash)).status == 401
+        assert DocumentCache.stats().hits == 1
     }
 }
 
@@ -73,7 +125,7 @@ test "Prometheus exposes outcomes without client-selected labels or credentials"
     let s = Schema.parse("type Query { ok: Boolean }")?
     provide { Production, PublicApi, Execution.Manual(s), Metrics.Prometheus } {
         assert Handler.run(Request { query: "query Secret {ok}", operation_name: "Secret" }).status == 200
-        assert Handler.run(Request { query: "{unknown}", variables: std.json.Value.parse(r#"{"password":"hunter"}"#)? }).status == 400
+        assert Handler.run_owned(Request { query: "{unknown}", variables: std.json.Value.parse(r#"{"password":"hunter"}"#)? }).status == 400
         let metrics = Metrics.render()
         assert metrics.contains("graphql_requests_total 2\n") && metrics.contains("graphql_request_errors_total 1\n")
         assert !metrics.contains("Secret") && !metrics.contains("hunter")

@@ -1,0 +1,54 @@
+namespace graphql
+
+@derive(Output)
+priv struct Entry { priv id: str }
+
+@derive(Api)
+priv service Directory {
+    @query
+    fn entries() -> Vec<Option<Entry>>
+    @field
+    fn visible(parent: Entry) -> bool fails { FieldError }
+    @field
+    fn detail(parent: Entry) -> dataloader.Load<Option<str>> fails { FieldError }
+    fn details(keys: Vec<str>) -> Vec<dataloader.Row<Option<str>,FieldError>>
+}
+
+priv layer Directory.Test: Directory {
+    fn entries() -> Vec<Option<Entry>> {
+        [.Some(Entry {id:id.clone()}) for id in ["hidden","A","hidden-local","B","ready","denied","A"]]
+    }
+    fn visible(parent: Entry) -> bool fails { FieldError } {
+        if parent.id.starts_with("hidden") { fail FieldError {message:"hidden"} }
+        true
+    }
+    fn detail(parent: Entry) -> dataloader.Load<Option<str>> fails { FieldError } {
+        if parent.id == "ready" { return .Ready(.Some("local")) }
+        if parent.id == "hidden-local" { return .Ready(.Some("discard")) }
+        if parent.id == "denied" { fail FieldError {message:"denied"} }
+        .Key(parent.id.clone())
+    }
+    fn details(keys: Vec<str>) -> Vec<dataloader.Row<Option<str>,FieldError>> {
+        assert keys == ["hidden","A","B"]
+        [dataloader.Row {key:id.clone(),result:.Ok(.Some(id.clone()))} for id in ["B","hidden","A"]]
+    }
+}
+
+test "loader aliases keep original decisions when an earlier sibling nulls some parents" {
+    provide { Directory.Test } {
+        let res = Directory.execute(Request {
+            query:"{entries{visible a:detail b:detail}}",
+            settings:Settings {budget:Budget {max_loader_keys:3,max_resolver_calls:22}},
+        })
+        let body = std.json.Value.parse(res.body)?
+        let rows = body.get("data")?.get("entries")?
+        assert rows.at(0)?.is_null() && rows.at(2)?.is_null()
+        assert rows.at(1)?.encode() == r#"{"visible":true,"a":"A","b":"A"}"#
+        assert rows.at(3)?.encode() == r#"{"visible":true,"a":"B","b":"B"}"#
+        assert rows.at(4)?.encode() == r#"{"visible":true,"a":"local","b":"local"}"#
+        assert rows.at(5)?.encode() == r#"{"visible":true,"a":null,"b":null}"#
+        assert rows.at(6)?.encode() == rows.at(1)?.encode()
+        assert body.get("errors")?.len() == 4
+        assert res.body.contains(r#""path":["entries",5,"a"]"#) && res.body.contains(r#""path":["entries",5,"b"]"#)
+    }
+}

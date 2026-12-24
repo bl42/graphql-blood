@@ -15,16 +15,21 @@ import time
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 MODES = ["apollo", "blood", "apollo-loader", "blood-loader"]
-DISCONNECT_MODES = ["configured", "disconnect"]
+CACHE_MODES = ["configured", "cache", "configured-loader", "cache-loader"]
+DISCONNECT_MODES = ["configured", "disconnect", "configured-loader", "disconnect-loader"]
 BUDGET_MODES = ["configured", "budget"]
 # workload, posts, distinct authors, simulated microseconds per call, clients
-CASES = [
+DEFAULT_CASES = [
     ("hello", 0, 0, 0, 16),
     ("single", 1, 1, 0, 16),
     ("repeated", 100, 10, 0, 16),
     ("unique", 100, 100, 0, 16),
     ("work", 100, 10, 25, 16),
     ("serial", 100, 10, 0, 1),
+]
+CASES = DEFAULT_CASES + [
+    ("variable", 0, 0, 0, 16),
+    ("envelope", 0, 0, 0, 16),
 ]
 SEED = 20261223
 FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
@@ -52,9 +57,16 @@ def build(work, modes):
         sp.run(command, cwd=work, env=dict(os.environ, CGO_ENABLED="0"), check=True)
 
 
-def messages(size, distinct):
+def messages(size, distinct, name=""):
     if not size:
-        return '{"query":"{hello}"}', b'{"data":{"hello":"Hello, world!"}}'
+        body = '{"query":"{hello}"}'
+        if name == "variable":
+            body = json.dumps({"query": "query($show:Boolean!){hello @include(if:$show)}",
+                               "variables": {"show": True}})
+        elif name == "envelope":
+            body = json.dumps({"query": "{hello}", "variables": {"unused": ["a" * 90] * 128},
+                               "extensions": {"notes": ["b" * 64] * 64}})
+        return body, b'{"data":{"hello":"Hello, world!"}}'
     posts = [{"title": f"Post {i}", "author": {"name": f"Name user-{i % distinct}"}}
              for i in range(size)]
     expected = json.dumps({"data": {"posts": posts}}, separators=(",", ":"))
@@ -122,7 +134,7 @@ def preflight(work, cpu, mode, size, distinct, cost, body, expected):
 def measure(work, args, case, writer, out):
     modes = args.modes
     name, size, distinct, cost, clients = case
-    body, expected = messages(size, distinct)
+    body, expected = messages(size, distinct, name)
     (work / "expected.json").write_bytes(expected)
     counts = {mode: preflight(work, args.cpu, mode, size, distinct, cost, body, expected)
               for mode in modes}
@@ -164,12 +176,14 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("local.csv"))
     parser.add_argument("--check", action="store_true", help="verify responses and reads only")
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--cache", dest="modes", action="store_const", const=CACHE_MODES,
+                            help="compare direct and loader resolvers with the document cache off and on")
     comparison.add_argument("--disconnect", dest="modes", action="store_const", const=DISCONNECT_MODES,
-                            help="compare configured Blood with query cancellation off and on")
+                            help="compare direct and loader resolvers with query cancellation off and on")
     comparison.add_argument("--budget", dest="modes", action="store_const", const=BUDGET_MODES,
                             help="compare configured Blood with all five execution limits off and on")
     parser.set_defaults(modes=MODES)
-    parser.add_argument("--cases", nargs="+", choices=[c[0] for c in CASES])
+    parser.add_argument("--cases", nargs="+", choices=[c[0] for c in CASES], default=[c[0] for c in DEFAULT_CASES])
     args = parser.parse_args()
     if args.rounds < 1 or args.seconds < 1 or args.cpu not in os.sched_getaffinity(0):
         parser.error("choose positive rounds and seconds, and an available server CPU")
@@ -184,7 +198,7 @@ def main():
             writer = csv.writer(out, lineterminator="\n")
             writer.writerow(FIELDS)
             for case in CASES:
-                if not args.cases or case[0] in args.cases:
+                if case[0] in args.cases:
                     measure(work, args, case, writer, out)
 
 

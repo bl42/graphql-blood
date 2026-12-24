@@ -58,6 +58,19 @@ test "a consumer can serve the derived API with a production bundle and opt-in m
     }
 }
 
+test "a consumer can cache validated operations with fresh variable values" {
+    provide { Library.Live, Library.Runner, graphql.Production, graphql.TypedServer,
+              graphql.DocumentCache.Memory(2) } {
+        let text = r#"query($v:Visibility!){lookup(options:{visibility:$v id:3})}"#
+        for value in ["Public","Private"] {
+            let variables = std.json.Value.parse("{\"v\":\"$value\"}")?
+            let r = graphql.Handler.run(graphql.Request {query:text.clone(),variables})
+            assert r.body == "{\"data\":{\"lookup\":\"$value\"}}"
+        }
+        assert graphql.DocumentCache.stats().hits == 1
+    }
+}
+
 test "a consumer can cap execution across HTTP aliases without letting clients raise that cap" {
     provide { Library.Live, Library.Runner, graphql.Production, graphql.TypedServer,
               graphql.Limits.Execution(graphql.Budget {max_resolver_calls:1}) } {

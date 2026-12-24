@@ -178,6 +178,15 @@ test "HTTP POST accepts JSON parameters and leaves context to the server" {
     assert !req.read_only
 }
 
+test "HTTP POST uses the last occurrence of each envelope field, including nulls" {
+    let body = r#"{"query":false,"operationName":"old","variables":[],"extensions":{"old":true},"query":"query Latest {name}","operationName":null,"variables":{"nested":[1,2]},"extensions":null}"#
+    let req = decode_post("application/json", body)?
+    assert req.query == "query Latest {name}" && req.operation_name.is_empty()
+    assert req.variables.encode() == r#"{"nested":[1,2]}"# && req.extensions.is_null()
+    assert (try decode_post("application/json", r#"{"query":"{name}","query":null}"#)).is_err()
+    assert (try decode_post("application/json", r#"{"query":"{name}","operationName":null,"operationName":42}"#)).is_err()
+}
+
 test "HTTP POST rejects unsupported media, batches and invalid envelopes" {
     assert (try decode_post("text/plain", r#"{"query":"{x}"}"#)).is_err()
     for body in ["{", "{}", r#"[{"query":"{x}"}]"#, r#"{"query":2}"#, r#"{"query":"{x}","variables":[]}"#, r#"{"query":"{x}","operationName":1}"#, r#"{"query":"{x}","extensions":false}"#] {

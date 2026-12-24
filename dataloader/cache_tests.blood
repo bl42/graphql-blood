@@ -33,3 +33,46 @@ test "independent loaders deduplicate keys and isolate cached rows" {
     ids.request("a")
     assert ids.pending().is_empty()
 }
+
+test "later batches cannot repair invalid rows or replace earlier successes and failures" {
+    let cache = Cache.new<str,str>()
+    for key in ["ok","missing","duplicate","denied"] { cache.request(key) }
+    cache.resolve(move [
+        Row {key:"denied",result:.Err("private")},
+        Row {key:"duplicate",result:.Ok("one")},
+        Row {key:"duplicate",result:.Err("two")},
+        Row {key:"ok",result:.Ok("original")},
+        Row {key:"extra",result:.Ok("unsolicited")},
+    ])
+    assert !cache.contains("extra")
+    let rows = cache.load_many(["denied","extra","ok","extra"]) { keys =>
+        assert keys == ["extra"]
+        [Row {key:key.clone(),result:.Ok("new")} for key in ["ok","missing","duplicate","denied","extra"]]
+    }?
+    assert rows == [.Err("private"),.Ok("new"),.Ok("original"),.Ok("new")]
+    assert (try cache.get("missing")) is .Err(.Missing)
+    assert (try cache.get("duplicate")) is .Err(.Duplicate)
+    cache.request("extra")
+    cache.request("offline")
+    cache.reject("unavailable")
+    assert cache.get("extra")? == .Ok("new") && cache.get("offline")? == .Err("unavailable")
+    assert !cache.has_pending()
+}
+
+test "bulk reads preserve long repeated keys across growing batches and reversed replies" {
+    let cache = Cache.new<str,str>()
+    let first = "long shared key beyond inline storage 🎱"
+    let keys = ["directory/user/long-key-$i" for i in 0..257]
+    keys.push(first.clone())
+    keys.push(keys[0].clone())
+    cache.request(first)
+    let rows = cache.load_many(keys) { pending =>
+        assert pending.len() == 258 && pending[0] == first
+        let replies = [Row<str,str> {key:key.clone(),result:.Ok(key.clone())} for key in pending]
+        replies.reverse()
+        replies
+    }?
+    assert rows.len() == keys.len()
+    for i in 0..keys.len() { assert rows[i] == .Ok(keys[i].clone()) }
+    assert cache.get(first)? == .Ok(first.clone())
+}

@@ -27,18 +27,28 @@ def exercise(binary, mode):
 
     try:
         ready(proc, number)
-        for query, effect, cancel in [("{slow later}", b"later", mode in ("queries", "both")),
-                                      ("mutation {write commit}", b"commit", mode in ("mutations", "both"))]:
+        queries = mode in ("queries", "both")
+        mutations = mode in ("mutations", "both")
+        for query, grouped, effects, cancel in [
+            ("{slow later}", False, [b"later"], queries),
+            ("mutation {write commit}", False, [b"commit"], mutations),
+            ("{items(slowAt:0){checked} later}", True, [b"later"], queries),
+            ("{items(slowAt:9){loaded} later}", True, [b"flush", b"later"], queries),
+            ("mutation {change{checked} commit}", True, [b"commit"], mutations),
+        ]:
             with socket.create_connection(("127.0.0.1", number), timeout=4) as client:
                 client.sendall(wire(query))
                 assert line() == b"started"
             assert line() == b"finished"
+            if grouped:
+                assert line() == b"group finished"
             conn = http.client.HTTPConnection("127.0.0.1", number, timeout=4)
             conn.request("POST", "/graphql", '{"query":"{hello}"}', {"Content-Type": "application/json"})
             assert json.loads(conn.getresponse().read()) == {"data": {"hello": "world"}}
             conn.close()
             if not cancel:
-                assert line() == effect
+                for effect in effects:
+                    assert line() == effect
             assert not select.select([proc.stderr], [], [], 0)[0], (mode, query, line())
 
         # A queued request makes the socket readable without disconnecting.
@@ -69,7 +79,7 @@ def exercise(binary, mode):
             assert line() == b"started" and line() == b"finished" and line() == b"later"
             with client.makefile("rb") as response:
                 assert response.read().endswith(b'{"data":{"slow":true,"later":true}}')
-        print(f"{mode}: query, mutation, fresh connection, pipeline and Connection: close passed")
+        print(f"{mode}: query, mutation, groups, batches, fresh connection, pipeline and Connection: close passed")
     finally:
         proc.terminate()
         proc.wait(timeout=5)

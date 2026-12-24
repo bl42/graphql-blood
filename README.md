@@ -72,6 +72,8 @@ Add `graphql.Limits.Execution(graphql.Budget { max_list_items: 1000, timeout_ms:
 
 Add `graphql.Cancellation.OnDisconnect([.Query])` to stop scheduling query work after a client disconnects. This is opt-in. [Disconnect handling](docs/plugins.md#client-disconnects) explains the local socket checks, transaction implications and subscription hook.
 
+Add `graphql.DocumentCache.Memory(128)` to [reuse validated documents](docs/plugins.md#document-cache) across requests. Variables, permission checks, resolver results and loader rows stay local to each request.
+
 [Settings and plugin guide](docs/plugins.md) · [Runnable server with Redis, console and OpenTelemetry](examples/configured/main.blood) · [Request-scoped HTTP](#request-scoped-http)
 
 ### Fragments and merged fields

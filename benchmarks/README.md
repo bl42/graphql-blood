@@ -108,16 +108,27 @@ python3 -B benchmarks/report.py local.csv
 
 Allow about 13 minutes. The output file must be new. Use `--check` for the response and repository checks alone, or `--cases repeated work` for just the two matching ten-author fixtures. On NixOS, `nix shell nixpkgs#go -c python3 -B benchmarks/run.py ...` can supply Go.
 
+## Document cache
+
+`--cache` runs direct and loader resolvers with `graphql.Production` and `graphql.TypedServer`, each with and without `graphql.DocumentCache.Memory(128)`. Each server receives one repeated query per workload, so timing measures a warm cache. The two-request preflight still requires fresh repository reads on each request. The report compares median throughput with caching off and on separately for each resolver type.
+
+Two extra cases are available by name. `variable` sends a greeting with a Boolean variable controlling `@include`, so the executor must rebuild the selection. `envelope` adds unused variables and extensions to the same greeting (16,458 bytes total) to measure request handling with a larger payload. Neither changes the default six cases.
+
+```sh
+python3 -B benchmarks/run.py --cache --cases hello variable envelope repeated unique --out cache.csv
+python3 -B benchmarks/report.py cache.csv
+```
+
 ## Disconnect detection
 
-`--disconnect` runs the same direct resolvers through `graphql.Production` and `graphql.TypedServer` twice: once with default settings and once with `graphql.Cancellation.OnDisconnect([.Query])`. It needs Blood, Go, Python and `taskset`. The driver verifies each response and the preflight checks each repository call as above.
+`--disconnect` runs direct and loader resolvers through `graphql.Production` and `graphql.TypedServer`, each with default settings and with `graphql.Cancellation.OnDisconnect([.Query])`. The report compares each pair separately and also accepts older direct-only CSVs. Like `--cache`, it needs Blood, Go, Python and `taskset`.
 
 ```sh
 python3 -B benchmarks/run.py --disconnect --cases hello repeated work --out disconnect.csv
 python3 -B benchmarks/report.py disconnect.csv
 ```
 
-The comparison measures throughput while clients remain connected. It includes the listener choice: the default can use io_uring on Linux, while disconnect detection uses Blood's poll reactor. `hello` generally finishes before the first socket probe. `repeated` exercises many field checks, and `work` normally lasts long enough for multiple probes. The [socket tests](../scripts/disconnect.py) separately exercise clients leaving during execution.
+The comparison measures throughput while clients remain connected. It includes the listener choice: the default can use io_uring on Linux, while disconnect detection uses Blood's poll reactor. `hello` generally finishes before the first socket probe. `repeated` exercises 100 direct reads or one ten-key batch. In `work` the direct path normally lasts long enough for multiple probes. The [socket tests](../scripts/disconnect.py) separately exercise clients leaving during execution.
 
 ## Execution budgets
 

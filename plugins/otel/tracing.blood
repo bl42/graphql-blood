@@ -4,18 +4,30 @@ priv fn shared_tracer(move value: otel.Tracer) -> std.sync.Shared<std.sync.Mutex
     std.sync.Shared.new_mutex<otel.Tracer>(move value)
 }
 
+priv fn start_span(state: std.sync.Shared<std.sync.Mutex<otel.Tracer>>) -> otel.Span needs { std.sys.Clock } {
+    std.sync.Shared.with_mutex(state, |mut t: otel.Tracer| {
+        t.start_now("graphql.request", .Server, otel.SpanContext.invalid())
+    })
+}
+
+priv fn finish_span(move span: otel.Span, queue: otel.SharedBatchProcessor, move result: graphql.Response)
+    -> graphql.Response needs { std.sys.Clock } {
+    span.set_int("graphql.response.status", result.status.to_i64())
+    if result.status >= 400 { span.set_status(.Error) }
+    if span.finish_now() is .Some(done) { let _ = queue.on_end(move done) }
+    result
+}
+
 /// The caller owns the bounded queue and decides when and where to export.
 pub layer Tracing.OpenTelemetry(move tracer: otel.Tracer, queue: otel.SharedBatchProcessor):
     graphql.Handler needs { graphql.Handler, std.sys.Clock } {
     let state: std.sync.Shared<std.sync.Mutex<otel.Tracer>> = shared_tracer(move tracer)
     fn run(request: graphql.Request) -> graphql.Response {
-        let span = std.sync.Shared.with_mutex(state, |mut t: otel.Tracer| {
-            t.start_now("graphql.request", .Server, otel.SpanContext.invalid())
-        })
-        let result = graphql.Handler.run(request)
-        span.set_int("graphql.response.status", result.status.to_i64())
-        if result.status >= 400 { span.set_status(.Error) }
-        if span.finish_now() is .Some(done) { let _ = queue.on_end(move done) }
-        result
+        let span = start_span(state)
+        finish_span(move span, queue, move graphql.Handler.run(request))
+    }
+    fn run_owned(move request: graphql.Request) -> graphql.Response {
+        let span = start_span(state)
+        finish_span(move span, queue, move graphql.Handler.run_owned(move request))
     }
 }

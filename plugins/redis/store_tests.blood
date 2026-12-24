@@ -6,3 +6,12 @@ test "persisted queries require an explicit Redis namespace, valid URL and expir
     assert (try options("https://invalid", "blog", 30)) is .Err(_)
     let _ = options("redis://127.0.0.1:6379", "blog", 30)?
 }
+
+test "unreachable Redis leaves registrations best effort and lookups as misses" {
+    let store = options("redis://127.0.0.1:6379", "blog", 30)?
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv,
+              std.sim.SimRandom, std.sys.Dns.Memory, std.sys.TlsRoots.Live, PersistedQueries.Redis(store) } {
+        graphql.QueryStore.save("key", "{hello}")
+        assert graphql.QueryStore.lookup("key").is_none()
+    }
+}
