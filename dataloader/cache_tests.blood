@@ -59,6 +59,46 @@ test "later batches cannot repair invalid rows or replace earlier successes and 
     assert !cache.has_pending()
 }
 
+test "nullable hits and individual errors survive a rejected batch and later successful reads" {
+    let cache = Cache.new<Option<str>,str>()
+    let first = cache.load_many(["empty","private","empty"]) { keys =>
+        assert keys == ["empty","private"]
+        [Row {key:"private", result:.Err("access denied to this directory record")},
+         Row {key:"empty", result:.Ok(.None)}]
+    }?
+    assert first == [.Ok(.None),.Err("access denied to this directory record"),.Ok(.None)]
+    for key in ["a","b","private","empty"] { cache.request(key) }
+    cache.reject("service temporarily unavailable")
+    let next = cache.load_many(["b","empty","new","a","private","b"]) { keys =>
+        assert keys == ["new"]
+        [Row {key:"new",result:.Ok(.Some("available"))}]
+    }?
+    assert next == [.Err("service temporarily unavailable"),.Ok(.None),.Ok(.Some("available")),
+                    .Err("service temporarily unavailable"),.Err("access denied to this directory record"),
+                    .Err("service temporarily unavailable")]
+}
+
+test "ordered and shuffled rows can mix across pending batches without overwriting earlier results" {
+    let cache = Cache.new<str,str>()
+    cache.request("old")
+    cache.resolve(move [Row {key:"old",result:.Ok("original")}])
+    for id in ["a","b","c","d","e"] { cache.request(id) }
+    let rows: Vec<Row<str,i32>> = [
+        Row {key:"a",result:.Ok("first")},
+        Row {key:"c",result:.Err(3)}, Row {key:"old",result:.Err(0)},
+        Row {key:"b",result:.Ok("second")}, Row {key:"extra",result:.Ok("unused")},
+        Row {key:"d",result:.Ok("fourth")}, Row {key:"b",result:.Err(2)},
+    ]
+    cache.resolve_with(move rows, |move code: i32| { "error $code" })
+    assert cache.get("old")? == .Ok("original")
+    assert cache.get("a")? == .Ok("first")
+    assert (try cache.get("b")) is .Err(.Duplicate)
+    assert cache.get("c")? == .Err("error 3")
+    assert cache.get("d")? == .Ok("fourth")
+    assert (try cache.get("e")) is .Err(.Missing)
+    assert !cache.contains("extra")
+}
+
 test "bulk reads preserve long repeated keys across growing batches and reversed replies" {
     let cache = Cache.new<str,str>()
     let first = "long shared key beyond inline storage 🎱"

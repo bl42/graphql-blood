@@ -52,3 +52,47 @@ test "loader aliases keep original decisions when an earlier sibling nulls some 
         assert res.body.contains(r#""path":["entries",5,"a"]"#) && res.body.contains(r#""path":["entries",5,"b"]"#)
     }
 }
+
+@derive(Output)
+priv struct LoadedProfile { pub name: str, pub links: Vec<str> }
+
+@derive(Api)
+priv service Profiles {
+    @query
+    fn profile(id: str) -> dataloader.Load<Option<LoadedProfile>>
+    fn profiles(keys: Vec<str>) -> Vec<dataloader.Row<Option<LoadedProfile>,FieldError>>
+}
+
+priv layer Profiles.Test: Profiles {
+    fn profile(id: str) -> dataloader.Load<Option<LoadedProfile>> {
+        if id == "local" { return .Ready(.Some(LoadedProfile {name:"local",links:[]})) }
+        .Key(id.clone())
+    }
+    fn profiles(keys: Vec<str>) -> Vec<dataloader.Row<Option<LoadedProfile>,FieldError>> {
+        assert keys == ["a","denied","absent"]
+        [dataloader.Row {key:"absent",result:.Ok(.None)},
+         dataloader.Row {key:"denied",result:.Err(FieldError {message:"private",code:"FORBIDDEN"})},
+         dataloader.Row {key:"a",result:.Ok(.Some(LoadedProfile {name:"long name with \"quotes\" and 🎱",links:["one","two"]}))}]
+    }
+}
+
+test "aliases project different fields of the same loader row and replay each failure at its own path" {
+    provide { Profiles.Test } {
+        let res = Profiles.execute(Request {query:r#"{
+            first:profile(id:"a"){name} x:profile(id:"denied"){name}
+            local:profile(id:"local"){name} none:profile(id:"absent"){name}
+            again:profile(id:"a"){links alias:name} y:profile(id:"denied"){links}
+        }"#,settings:Settings {budget:Budget {max_loader_keys:3}}})
+        let body = std.json.Value.parse(res.body)?
+        let data = body.get("data")?
+        assert data.get("first")?.get("name")?.as_str() == .Some("long name with \"quotes\" and 🎱")
+        assert data.get("again")?.get("alias")? == data.get("first")?.get("name")?
+        assert data.get("again")?.get("links")?.encode() == r#"["one","two"]"#
+        assert data.get("none")?.is_null() && data.get("local")?.get("name")?.as_str() == .Some("local")
+        assert data.get("x")?.is_null() && data.get("y")?.is_null()
+        let errors = body.get("errors")?
+        assert errors.len() == 2
+        assert errors.at(0)?.get("path")?.encode() == r#"["x"]"#
+        assert errors.at(1)?.get("path")?.encode() == r#"["y"]"#
+    }
+}

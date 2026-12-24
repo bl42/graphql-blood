@@ -87,6 +87,8 @@ For fixed dependencies `Blog.serve(port)?` still works. Layers outside `serve` l
 
 An unmarked service operation taking `Vec<str>` and returning `Vec<dataloader.Row<T,E>>` connects the generated runner to a source. Its layer can delegate to any service in `needs`. Bind a field to a specific operation with `@dataloader.using(source: "by_email")` when multiple sources return `T`. Each source has an independent cache. Each row contains `key` and `result: Result<T,E>`; implement `graphql.Error` for `E` at the application boundary. Missing and duplicate rows produce errors at the affected paths. Extra rows are ignored. A whole-call failure affects all pending keys. Values and errors are cached for this execution, including duplicate keys across selections. Use compact, cloneable values.
 
+Each alias projects its own selection from the cached row. For objects without computed descendants, the executor borrows the row during projection, including when the object is optional. Objects needed as parents for later computed fields still enter the typed store. Failed keys keep their own response paths, even when several keys share a whole-call error.
+
 Sibling loader selections, including query aliases, gather keys before completion. Nested fields can add new batches after their parents resolve. Root mutations run serially and reset all loader caches before each step. Keep key selection free of writes: it may run before a sibling's failure bubbles. Keys must distinguish arguments and authorization scopes that change a result. Bound list sizes and chunk large reads in the repository. The synchronous executor does not suspend arbitrary calls or merge across requests.
 
 ### Explicit batches

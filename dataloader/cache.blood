@@ -8,14 +8,16 @@ pub struct Row<T,E> { pub key: str, pub result: Result<T,E> }
 pub enum Invalid { Missing, Duplicate }
 
 @derive(Copy)
-priv enum Entry<T,E> { Missing, Duplicate, Row(Result<T,E>) }
+priv enum Entry { Missing, Duplicate, Value(u64), Failure(u64) }
 
 /// Entries are append-only for the lifetime of a request. Their insertion
-/// indices survive growth, and only the pending suffix can be filled.
+/// indices survive growth. Keys beyond entries.len() are pending. Keep
+/// errors separate so a large error type doesn't inflate successful rows.
 pub struct Cache<T,E> {
     priv index: Map<str,()>
-    priv entries: Vec<Entry<T,E>> = []
-    priv settled: u64 = 0
+    priv entries: Vec<Entry> = []
+    priv values: Vec<T> = []
+    priv errors: Vec<E> = []
 }
 
 pub fn Cache.new<T,E>() -> Cache<T,E> { Cache { index: Map.new() } }
@@ -23,7 +25,8 @@ pub fn Cache.new<T,E>() -> Cache<T,E> { Cache { index: Map.new() } }
 /// Fetch unique misses, then return one result per caller key in input order.
 pub fn Cache.load_many<T: std.Clone,E: std.Clone>(mut c: Cache<T,E>, keys: Vec<str>,
     fetch: |Vec<str>| -> Vec<Row<T,E>>) -> Vec<Result<T,E>> fails { Invalid } {
-    let indices = [intern(mut c, key) for key in keys]
+    let indices: Vec<u64> = Vec.with_capacity(keys.len())
+    for key in keys { indices.push(intern(mut c, key)) }
     if c.has_pending() {
         let rows = fetch(c.pending())
         c.resolve(move rows)
@@ -37,38 +40,64 @@ pub fn Cache.request<T,E>(mut c: Cache<T,E>, key: str) {
     let _ = intern(mut c, key)
 }
 
-priv fn intern<T,E>(mut c: Cache<T,E>, key: str) -> u64 {
-    let i = c.index.ensure_str(key, ())
-    if i == c.entries.len() { c.entries.push(.Missing) }
-    i
-}
+priv fn intern<T,E>(mut c: Cache<T,E>, key: str) -> u64 { c.index.ensure_str(key, ()) }
 
 pub fn Cache.pending<T,E>(c: Cache<T,E>) -> Vec<str> {
     let keys = c.index.keys_view()
-    [keys[i].clone() for i in c.settled..keys.len()]
+    let pending: Vec<str> = Vec.with_capacity(keys.len() - c.entries.len())
+    for i in c.entries.len()..keys.len() { pending.push(keys[i].clone()) }
+    pending
 }
 /// Includes pending keys as well as completed rows and cached failures.
 pub fn Cache.contains<T,E>(c: Cache<T,E>, key: str) -> bool { c.index.contains_str(key) }
-pub fn Cache.has_pending<T,E>(c: Cache<T,E>) -> bool { c.settled < c.entries.len() }
+pub fn Cache.has_pending<T,E>(c: Cache<T,E>) -> bool { c.entries.len() < c.index.len() }
 
 pub fn Cache.resolve<T,E>(mut c: Cache<T,E>, move rows: Vec<Row<T,E>>) {
-    for row in move rows {
-        if c.index.index_of_str_opt(row.key) is .Some(i) && i >= c.settled {
-            if c.entries[i] is .Missing { c.entries[i] = .Row(row.result) }
-            else { c.entries[i] = .Duplicate }
-        }
-    }
-    c.settled = c.entries.len()
+    c.resolve_with(move rows, |move e: E| { e })
 }
 
 pub fn Cache.reject<T,E: std.Clone>(mut c: Cache<T,E>, error: E) {
-    for i in c.settled..c.entries.len() { c.entries[i] = .Row(.Err(error.clone())) }
-    c.settled = c.entries.len()
+    if !c.has_pending() { return }
+    let index = c.errors.len()
+    c.errors.push(error.clone())
+    c.entries.reserve(c.index.len() - c.entries.len())
+    for _ in c.entries.len()..c.index.len() { c.entries.push(.Failure(index)) }
 }
 
 pub fn Cache.get<T: std.Clone,E: std.Clone>(c: Cache<T,E>, key: str) -> Result<T,E> fails { Invalid } {
     let .Some(i) = c.index.index_of_str_opt(key) else { fail .Missing }
     internal.get_at(c, i)?
+}
+
+/// Translate only accepted failures while consuming the original rows.
+pub fn Cache.resolve_with<T,E,X>(mut c: Cache<T,E>, move rows: Vec<Row<T,X>>, convert: |move X| -> E) {
+    let first = c.entries.len()
+    let end = c.index.len()
+    c.entries.reserve(end - first)
+    c.values.reserve(std.num.min(rows.len(), end - first))
+    for _ in first..end { c.entries.push(.Missing) }
+    // Ordered sources can skip a second hash lookup. Always verify the key:
+    // repositories may reorder, omit, duplicate or add rows.
+    let keys = c.index.keys_view()
+    let expected = first
+    for row in move rows {
+        let i = if expected < end && keys[expected] == row.key {
+            expected
+        } else { c.index.index_of_str(row.key) ?? continue }
+        expected += 1
+        if i < first { continue }
+        if !(c.entries[i] is .Missing) { c.entries[i] = .Duplicate; continue }
+        match move row.result {
+            .Ok(value) => {
+                c.entries[i] = .Value(c.values.len())
+                c.values.push(value)
+            },
+            .Err(error) => {
+                c.entries[i] = .Failure(c.errors.len())
+                c.errors.push(convert(move error))
+            },
+        }
+    }
 }
 
 namespace dataloader.internal
@@ -77,16 +106,22 @@ namespace dataloader.internal
 /// left, accept hits (including pending keys) without inserting a miss.
 pub fn request<T,E>(mut c: dataloader.Cache<T,E>, key: str, allow_new: bool) -> (u64,bool) fails { NotFound } {
     if !allow_new { return (c.index.index_of_str(key)?, false) }
-    let n = c.entries.len()
+    let n = c.index.len()
     let i = dataloader.intern(mut c, key)
     (i, i == n)
 }
 
 pub fn get_at<T: std.Clone,E: std.Clone>(c: dataloader.Cache<T,E>, i: u64) -> Result<T,E> fails { dataloader.Invalid } {
     if i >= c.entries.len() { fail .Missing }
-    match move c.entries[i].clone() {
+    match c.entries[i] {
         .Missing => fail .Missing,
         .Duplicate => fail .Duplicate,
-        .Row(result) => result,
+        .Value(index) => .Ok(c.values[index].clone()),
+        .Failure(index) => .Err(c.errors[index].clone()),
     }
+}
+
+pub fn value_at<T,E>(c: dataloader.Cache<T,E>, i: u64) -> Option<view T> {
+    if i < c.entries.len() && c.entries[i] is .Value(index) { return .Some(c.values[index]) }
+    .None
 }

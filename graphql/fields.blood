@@ -247,6 +247,17 @@ priv fn pack(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: s
     helper(s, mut b, "internal.retain", [std.meta.inout_arg(store), std.meta.read_arg(value)], [ty])?
 }
 
+priv fn projected_object(s: std.meta.Schema, typed: Vec<str>, ty: std.meta.Ty) -> Option<std.meta.Ty> {
+    let object = std.meta.instance_item(s, ty, "std.Option") ?? ty
+    if std.meta.ty_node(s, object) is .Named { def, .. } {
+        let info = std.meta.def_info(s, def)
+        if info.generic_path.is_empty() && info.shape is .Struct && !typed.contains(info.name) && info.path != "std.Vec" {
+            return .Some(object)
+        }
+    }
+    .None
+}
+
 // Resolver results, batch rows and snapshots can be consumed. Properties
 // borrowed from a parent store must remain available to later aliases.
 priv fn complete_value(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: std.meta.Ty, value: std.meta.Expr, owned: bool) -> std.meta.Expr fails { std.meta.Refused } {
@@ -255,14 +266,9 @@ priv fn complete_value(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<s
         let text = if owned { value } else { helper(s, mut b, "internal.snapshot", [std.meta.read_arg(value)], [ty])? }
         return helper(s, mut b, "accept_text", [std.meta.inout_arg(frame), std.meta.CallArg { convention: .Move, value: text }])?
     }
-    let optional = std.meta.instance_item(s, ty, "std.Option")
-    let object = optional ?? ty
-    if std.meta.ty_node(s, object) is .Named { def, .. } {
-        let info = std.meta.def_info(s, def)
-        if info.generic_path.is_empty() && info.shape is .Struct && !typed.contains(info.name) && info.path != "std.Vec" {
-            let method = if optional.is_some() { "accept_optional_object" } else { "accept_object" }
-            return helper(s, mut b, method, [std.meta.inout_arg(frame), std.meta.read_arg(value)], [object])?
-        }
+    if projected_object(s, typed, ty) is .Some(object) {
+        let method = if object.id == ty.id { "accept_object" } else { "accept_optional_object" }
+        return helper(s, mut b, method, [std.meta.inout_arg(frame), std.meta.read_arg(value)], [object])?
     }
     let encoded = pack(s, mut b, typed, ty, value, owned)?
     let accept = if typed.contains(leaf_name(s, ty)) { "accept_stored" } else { "accept" }
@@ -350,13 +356,18 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     let flush = std.meta.if_expr(mut b, pending, execute, unit)
 
     let rewind = helper(s, mut b, "rewind_load", [std.meta.inout_arg(frame)])?
-    let get = helper(s, mut b, "loaded_value", [std.meta.read_arg(frame),std.meta.inout_arg(cache)], [ty])?
-    let result = propagate(mut b, get)
-    let returned = std.meta.local(mut b, "returned")
-    let completed = complete_value(s, mut b, typed, ty, returned, true)?
-    let accept = std.meta.let_expr(mut b, "returned", ty, result, completed)
-    let handle = on_error(s, mut b, accept, field_error)?
-    let finish = for_parents(s, mut b, handle)?
+    let finish = if projected_object(s, typed, ty) is .Some(object) {
+        let method = if object.id == ty.id { "loaded_object" } else { "loaded_optional_object" }
+        helper(s, mut b, method, [std.meta.inout_arg(frame),std.meta.inout_arg(cache)], [object])?
+    } else {
+        let get = helper(s, mut b, "loaded_value", [std.meta.read_arg(frame),std.meta.inout_arg(cache)], [ty])?
+        let result = propagate(mut b, get)
+        let returned = std.meta.local(mut b, "returned")
+        let completed = complete_value(s, mut b, typed, ty, returned, true)?
+        let accept = std.meta.let_expr(mut b, "returned", ty, result, completed)
+        let handle = on_error(s, mut b, accept, field_error)?
+        for_parents(s, mut b, handle)?
+    }
     let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache)], [ty])?
     let decide = std.meta.seq(mut b, steps, collect)
     let queue = std.meta.if_expr(mut b, need, decide, unit)

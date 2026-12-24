@@ -169,6 +169,25 @@ test "independent root aliases share a bulk lookup without changing response ord
     }
 }
 
+test "a deferred root lookup survives nested batches using the same source" {
+    provide { Trace.Test, Feed.Test } {
+        let r = Feed.execute(Request {query:r#"{
+            articles { author { name } by:author { alias:name } }
+            later:writer(id:"D") { name }
+        }"#,settings:Settings {budget:Budget {max_loader_keys:3}}})
+        let data = std.json.Value.parse(r.body)?.get("data")?
+        assert data.get("later")?.get("name")?.as_str() == .Some("D")
+        let items = data.get("articles")?
+        let names = ["A","B","A"]
+        for i in 0..names.len() {
+            let row = items.at(i)?
+            assert row.get("author")?.get("name")?.as_str() == .Some(names[i].clone())
+            assert row.get("by")?.get("alias")? == row.get("author")?.get("name")?
+        }
+        assert Trace.list() == ["D,A,B"]
+    }
+}
+
 test "loader failures stay on their own response paths" {
     provide { Context.Empty, Trace.Test, Feed.Test } {
         let r = Feed.execute(Request {query:r#"{x:writer(id:"denied"){name} y:writer(id:"missing"){name} z:writer(id:"B"){name}}"#})

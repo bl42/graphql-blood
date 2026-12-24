@@ -1,22 +1,20 @@
 namespace graphql
 
-@derive(Copy)
-priv enum Decision { Cached(u64), Local }
-
-@derive(Copy)
-priv struct LoadSlot { parent: u64, decision: Decision }
-
 /// Keep the common keyed path compact even when T or FieldError is large.
 priv struct LoadBatch<T> {
-    slots: Vec<LoadSlot> = []
+    // MAX denotes the next local value or error, which has no cache key.
+    slots: Vec<u64> = []
+    parents: Parents = Parents {}
     local: Vec<Result<T,FieldError>> = []
     next: u64 = 0
 }
 
-/// One per source. Only tasks gathered ahead of their turn need a map entry.
+/// Keep the first gathered task inline. The map is needed only when
+/// multiple selections for this source are waiting for completion.
 pub struct LoadCache<T> {
     priv epoch: u64 = 0
     priv cache: dataloader.Cache<T,FieldError>
+    priv first: Option<(u64,LoadBatch<T>)> = .None
     priv gathered: Map<u64,LoadBatch<T>>
     priv active: LoadBatch<T> = LoadBatch {}
 }
@@ -25,7 +23,9 @@ pub fn load_cache<T>() -> LoadCache<T> { LoadCache { cache: dataloader.Cache.new
 
 pub fn needs_keys<T>(f: Frame, c: LoadCache<T>) -> bool {
     let .Some(t) = f.current else { return true }
-    c.epoch != f.epoch || t.gather || !c.gathered.contains(t.key)
+    if c.epoch != f.epoch || t.gather { return true }
+    if c.first is .Some((key, _)) && key == t.key { return false }
+    !c.gathered.contains(t.key)
 }
 
 pub fn collecting<T>(mut f: Frame, c: LoadCache<T>) -> bool needs { Cancellation } {
@@ -35,54 +35,54 @@ pub fn collecting<T>(mut f: Frame, c: LoadCache<T>) -> bool needs { Cancellation
     c.cache.has_pending() && interrupted(mut f)
 }
 
+@inline(always)
 priv fn start_batch<T>(f: Frame, mut c: LoadCache<T>) {
+    if f.cursor != 0 { return }
     if c.epoch != f.epoch {
         c = load_cache<T>()
         c.epoch = f.epoch
     }
-    if f.cursor == 0 && f.current is .Some(t) {
+    if f.current is .Some(t) {
         c.active = LoadBatch { slots: Vec.with_capacity(t.parents.count) }
+        if t.gather { c.active.parents = t.parents.clone() }
     }
 }
 
-priv fn record_decision<T>(mut f: Frame, mut c: LoadCache<T>, decision: Decision) {
+@inline(always)
+priv fn record_decision<T>(mut f: Frame, mut c: LoadCache<T>, index: u64) {
     let .Some(t) = f.current else { return }
-    c.active.slots.push(LoadSlot { parent: parent_at(t.parents, f.cursor), decision })
+    c.active.slots.push(index)
     f.cursor += 1
     if f.cursor == t.parents.count {
         // Pop ready values and errors in parent order without cloning them.
         c.active.local.reverse()
         if t.gather {
-            c.gathered.insert(t.key, move c.active)
+            if c.first.is_none() { c.first = .Some((t.key, move c.active)) }
+            else { c.gathered.insert(t.key, move c.active) }
             c.active = LoadBatch {}
         }
     }
 }
 
-priv fn local_decision<T>(mut c: LoadCache<T>, move result: Result<T,FieldError>) -> Decision {
-    c.active.local.push(result)
-    .Local
-}
-
 pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<T>) {
     start_batch(f, mut c)
-    let decision: Decision = match move item {
-        .Ready(value) => local_decision(mut c, move .Ok(value)),
+    let index = match move item {
+        .Ready(value) => { c.active.local.push(.Ok(value)); std.u64.MAX },
         .Key(key) => {
             let (i, fresh) = dataloader.internal.request(mut c.cache, key, f.usage.left.max_loader_keys > 0) catch {
                 NotFound { .. } => { stop_frame(mut f, "loader keys"); return },
             }
             if fresh { let _ = spend(mut f.usage.left.max_loader_keys, 1) }
-            .Cached(i)
+            i
         },
     }
-    record_decision(mut f, mut c, decision)
+    record_decision(mut f, mut c, index)
 }
 
 pub fn enqueue_error<T,E: Error>(mut f: Frame, mut c: LoadCache<T>, e: E) {
     start_batch(f, mut c)
-    let decision = local_decision(mut c, move .Err(E.public_error(e)))
-    record_decision(mut f, mut c, decision)
+    c.active.local.push(.Err(E.public_error(e)))
+    record_decision(mut f, mut c, std.u64.MAX)
 }
 
 pub fn has_misses<T>(c: LoadCache<T>) -> bool { c.cache.has_pending() }
@@ -93,15 +93,7 @@ pub fn reject_load<T,E: Error>(mut c: LoadCache<T>, e: E) {
 }
 
 pub fn fill_load<T,E: Error>(mut c: LoadCache<T>, move rows: Vec<dataloader.Row<T,E>>) {
-    let mapped: Vec<dataloader.Row<T,FieldError>> = Vec.with_capacity(rows.len())
-    for row in move rows {
-        let result: Result<T,FieldError> = match move row.result {
-            .Ok(value) => .Ok(value),
-            .Err(e) => .Err(E.public_error(e)),
-        }
-        mapped.push(dataloader.Row {key:row.key,result})
-    }
-    c.cache.resolve(move mapped)
+    c.cache.resolve_with(move rows, |move e: E| { E.public_error(e) })
 }
 
 pub fn rewind_load(mut f: Frame) {
@@ -110,30 +102,72 @@ pub fn rewind_load(mut f: Frame) {
     f.end = f.cursor + 1
 }
 
-pub fn loaded_value<T: std.Clone>(f: Frame, mut c: LoadCache<T>) -> T fails { FieldError } {
+priv fn restore_batch<T>(f: Frame, mut c: LoadCache<T>) {
+    let .Some(t) = f.current else { return }
+    if c.first is .Some((key, _)) && key == t.key {
+        let first = move c.first
+        c.first = .None
+        if move first is .Some((_, batch)) { c.active = batch }
+    } else if c.gathered.remove(t.key) is .Some(batch) { c.active = batch }
+}
+
+@inline(always)
+priv fn next_slot<T>(f: Frame, mut c: LoadCache<T>) -> u64 fails { FieldError } {
     let .Some(t) = f.current else { fail FieldError {message:"Missing loader decision"} }
-    if f.cursor == 0 && c.gathered.remove(t.key) is .Some(batch) { c.active = batch }
+    // Filtering only removes parents. Equal counts guarantee the same order.
+    if c.active.slots.len() == t.parents.count { return c.active.slots[f.cursor] }
     // A sibling failure can filter parents between gather and completion.
     // The survivors keep their original order, so skip each dead slot once.
     let parent = parent_at(t.parents, f.cursor)
     while c.active.next < c.active.slots.len() {
-        let slot = c.active.slots[c.active.next]
+        let i = c.active.next
         c.active.next += 1
-        let result = match slot.decision {
-            .Cached(i) => {
-                if slot.parent != parent { continue }
-                dataloader.internal.get_at(c.cache, i) catch {
-                    dataloader.Invalid.Missing => fail FieldError {message:"Missing loader result"},
-                    dataloader.Invalid.Duplicate => fail FieldError {message:"Duplicate loader result"},
-                }
-            },
-            .Local => {
-                let .Some(value) = c.active.local.try_pop() else { fail FieldError {message:"Missing loader decision"} }
-                if slot.parent != parent { continue }
-                value
-            },
-        }
-        match move result { .Ok(v) => return v, .Err(e) => fail e }
+        if parent_at(c.active.parents, i) == parent { return c.active.slots[i] }
+        if c.active.slots[i] == std.u64.MAX { let _ = c.active.local.try_pop() }
     }
     fail FieldError {message:"Missing loader decision"}
+}
+
+priv fn take_result<T: std.Clone>(mut c: LoadCache<T>, index: u64) -> T fails { FieldError } {
+    let result = if index == std.u64.MAX {
+        c.active.local.pop() catch { NotFound { .. } => fail FieldError {message:"Missing loader decision"} }
+    } else {
+        dataloader.internal.get_at(c.cache, index) catch {
+            dataloader.Invalid.Missing => fail FieldError {message:"Missing loader result"},
+            dataloader.Invalid.Duplicate => fail FieldError {message:"Duplicate loader result"},
+        }
+    }
+    match move result { .Ok(v) => v, .Err(e) => fail e }
+}
+
+pub fn loaded_value<T: std.Clone>(f: Frame, mut c: LoadCache<T>) -> T fails { FieldError } {
+    if f.cursor == 0 { restore_batch(f, mut c) }
+    let index = next_slot(f, mut c)?
+    take_result(mut c, index)?
+}
+
+// Project cached objects by reference. Only fields selected by this alias
+// need to be materialized; the same row can serve other selections later.
+priv fn project_load<T: std.Clone>(mut f: Frame, mut c: LoadCache<T>, project: |mut Frame,T| -> ()) {
+    restore_batch(f, mut c)
+    loop {
+        try {
+            let index = next_slot(f, mut c)?
+            if dataloader.internal.value_at(c.cache, index) is .Some(value) {
+                project(mut f, value)
+            } else {
+                let local = take_result(mut c, index)?
+                project(mut f, local)
+            }
+        } catch { e => failed(mut f, e) }
+        if !next_parent(mut f) { break }
+    }
+}
+
+pub fn loaded_object<T: Output + std.Clone>(mut f: Frame, mut c: LoadCache<T>) {
+    project_load(mut f, mut c, |mut frame: Frame, value: T| { accept_object(mut frame, value) })
+}
+
+pub fn loaded_optional_object<T: Output + std.Clone>(mut f: Frame, mut c: LoadCache<Option<T>>) {
+    project_load(mut f, mut c, |mut frame: Frame, value: Option<T>| { accept_optional_object(mut frame, value) })
 }

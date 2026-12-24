@@ -26,6 +26,18 @@ read `pending()` once, then `resolve(move rows)` or `reject(error)` for the
 whole pending group. `get(key)?` reads one result. Replace the cache after a
 write or change of identity. Bound key counts and chunk large backend reads.
 
+If the repository and cache use different error types, `resolve_with` consumes
+the repository rows and converts failures as it stores them. For example,
+with a `Cache<User,str>` and `Vec<Row<User,LookupError>>`:
+
+```blood
+users.resolve_with(move rows, |move e: LookupError| { e.message })
+```
+
+Here `LookupError` has a `message: str` field. The converter should be pure:
+the cache ignores unsolicited keys and a later duplicate invalidates the first
+row. Ordered and out-of-order replies have the same semantics.
+
 `Load<T>` describes a deferred `.Key(str)` or immediate `.Ready(T)` for an
 executor that can gather decisions before fetching. `@dataloader.using`
 identifies a source when an adapter needs to distinguish multiple sources.
