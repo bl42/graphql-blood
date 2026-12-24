@@ -17,7 +17,13 @@ pub layer TypedHandler(schema: graphql.Schema): graphql.HttpHandler needs { Runn
 }
 
 /// Runtime helpers referenced by code generated in downstream packages.
-pub struct Draft { priv fields: Vec<graphql.Definition>, priv batches: Vec<str> = [], priv loaders: Vec<str> = [], priv types: Vec<graphql.TypeDefinition> = [] }
+pub struct Draft {
+    priv fields: Vec<graphql.Definition>
+    priv batches: Vec<str> = []
+    priv loaders: Vec<str> = []
+    priv asynchronous: Vec<str> = []
+    priv types: Vec<graphql.TypeDefinition> = []
+}
 
 pub fn declare(mut draft: Draft, name: str, kind: str) {
     draft.types.push(graphql.TypeDefinition { name: name.clone(), kind: kind.clone() })
@@ -89,9 +95,10 @@ pub fn absent() -> Stored { .Absent }
 
 pub fn batch(mut draft: Draft, key: str) { draft.batches.push(key.clone()) }
 pub fn lookup_field(mut draft: Draft, key: str) { draft.loaders.push(key.clone()) }
+pub fn async_field(mut draft: Draft, key: str) { draft.asynchronous.push(key.clone()) }
 
 pub fn finish_typed(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
-    graphql.typed_schema(move draft.fields, move draft.batches, move draft.types, move draft.loaders)?
+    graphql.typed_schema(move draft.fields, move draft.batches, move draft.types, move draft.loaders, move draft.asynchronous)?
 }
 
 pub fn empty() -> Draft { Draft { fields: [] } }

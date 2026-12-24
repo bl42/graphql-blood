@@ -8,6 +8,7 @@ priv struct Binding {
     owner: Option<std.meta.Ty> = .None
     batch: bool = false
     fetch: Option<Fetch> = .None
+    state: Option<std.meta.Ty> = .None
 }
 
 priv struct Fetch {
@@ -109,6 +110,21 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             if source.is_empty() { fail bad }
         }
         let .Some(item) = binding(s, op)? else { continue }
+        if !item.batch && std.meta.ty_node(s, item.result) is .Named {def,args} &&
+            std.meta.def_info(s, def).path == "graphql.Async" {
+            let name = "finish_${item.sig.name}"
+            let found = false
+            for other in ops {
+                if other.sig.name == name && other.sig.params.len() == 1 && other.sig.fails.len() == 1 &&
+                    other.sig.fails[0].id == std.meta.declared_use(s, "graphql.FieldError")?.id &&
+                    binding(s, other)?.is_none() { found = true }
+            }
+            if !found || !item.sig.fails.is_empty() {
+                fail std.meta.Refused {field:item.name.clone(),reason:"Expected infallible Async<T,S> start and hidden fn $name(state: S) -> T fails { FieldError }"}
+            }
+            item.result = args[0]
+            item.state = .Some(args[1])
+        }
         if !item.batch && std.meta.instance_item(s, item.result, "dataloader.Load") is .Some(inner) {
             let types: Vec<std.meta.Def> = []
             let output = api_type(s, inner, false, mut types, 0)?
@@ -421,6 +437,92 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     std.meta.block_tail(mut b, [queue], resume)
 }
 
+// Emit one typed dispatch for a full window. Keep the resolved value in
+// its own queue until the ordinary completion pass reaches its parent.
+priv fn async_capacity(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>,
+    mut locals: Vec<std.meta.Step>) -> std.meta.Expr fails { std.meta.Refused } {
+    let w = std.meta.local(mut b, "window")
+    let arms: Vec<std.meta.MatchArm> = []
+    let yes = std.meta.bool_lit(mut b, true)
+    for item in bindings {
+        let .Some(state) = item.state else { continue }
+        let types: Vec<std.meta.Ty> = [item.result,state]
+        let q = std.meta.local(mut b, "pending_${item.sig.name}")
+        let take = helper(s, mut b, "waiting", [std.meta.read_arg(w),std.meta.inout_arg(q)], types)?
+        let handle = std.meta.local(mut b, "ticket")
+        let finish = invoke(mut b, s.target, [std.meta.read_arg(handle)], [], "finish_${item.sig.name}")
+        let result = std.meta.local(mut b, "result")
+        let save = helper(s, mut b, "settled", [std.meta.inout_arg(w),std.meta.inout_arg(q),
+            std.meta.CallArg {convention:.Move,value:result}], types)?
+        let done = std.meta.let_expr(mut b, "result", item.result, propagate(mut b, finish), save)
+        let body = std.meta.let_expr(mut b, "ticket", state, propagate(mut b, take), done)
+        let err = std.meta.local(mut b, "err")
+        let reject = helper(s, mut b, "rejected", [std.meta.inout_arg(w),std.meta.inout_arg(q),std.meta.read_arg(err)], types)?
+        let bind = std.meta.bind_pat(mut b, "err")
+        let arm = std.meta.arm(mut b, bind, reject)
+        let flush = std.meta.push_expr(mut b, .Try {body,arms:[arm],pass_on:false})
+        let pat = std.meta.str_pat(mut b, "${item.parent}.${item.name}")
+        arms.push(std.meta.arm(mut b, pat, flush))
+    }
+    if arms.is_empty() { return yes }
+    let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.Window")?,args:[]})
+    locals.push(.Let {name:"window",ty,value:helper(s, mut b, "window", [])?})
+    let f = std.meta.local(mut b, "frame")
+    let full = helper(s, mut b, "saturated", [std.meta.read_arg(f),std.meta.inout_arg(w)])?
+    let key = helper(s, mut b, "waiting_field", [std.meta.read_arg(w)])?
+    let wild = std.meta.wild_pat(mut b)
+    let unit = std.meta.unit(mut b)
+    arms.push(std.meta.arm(mut b, wild, unit))
+    let flush = std.meta.match_expr(mut b, key, arms)
+    let check = helper(s, mut b, "after_wait", [std.meta.inout_arg(f)])?
+    let wait = std.meta.block_tail(mut b, [flush], check)
+    std.meta.if_expr(mut b, full, wait, yes)
+}
+
+// A start returns an owned value or a typed handle, never a borrowed parent.
+// Only pending handles invoke the service's finish operation.
+priv fn async_body(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, state: std.meta.Ty,
+    value: std.meta.Expr, completed: std.meta.Expr, field_error: std.meta.Ty, capacity: std.meta.Expr, mut locals: Vec<std.meta.Step>) -> std.meta.Expr fails { std.meta.Refused } {
+    let types: Vec<std.meta.Ty> = [item.result,state]
+    let name = "pending_${item.sig.name}"
+    let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.Pending")?,args:types.clone()})
+    let init = helper(s, mut b, "pending", [], types)?
+    locals.push(.Let {name:name.clone(),ty,value:init})
+    let q = std.meta.local(mut b, name)
+    let f = std.meta.local(mut b, "frame")
+    let w = std.meta.local(mut b, "window")
+    let decision = std.meta.local(mut b, "decision")
+    let store = helper(s, mut b, "launch", [std.meta.inout_arg(f),std.meta.inout_arg(w),std.meta.inout_arg(q),
+        std.meta.CallArg {convention:.Move,value:decision}], types)?
+    let start = std.meta.let_expr(mut b, "decision", item.sig.return_type, value, store)
+    let unit = std.meta.unit(mut b)
+    let limited = std.meta.if_expr(mut b, capacity, start, unit)
+    let gather = guard_resolver(s, mut b, limited)?
+
+    let def = std.meta.declared_use(s, "graphql.Async")?
+    let .Enum {variants,..} = std.meta.def_info(s, def).shape else { fail std.meta.Refused {field:item.name.clone(),reason:"Expected Async"} }
+    let ready = variant(mut b, def, "Ready", variants[0].fields[0].name, "returned", completed)
+    let handle = std.meta.local(mut b, "handle")
+    let finish = invoke(mut b, s.target, [std.meta.read_arg(handle)], [], "finish_${item.sig.name}")
+    let result = std.meta.let_expr(mut b, "returned", item.result, propagate(mut b, finish), completed)
+    let wait = variant(mut b, def, "Pending", variants[1].fields[0].name, "handle", result)
+    let err = std.meta.local(mut b, "error")
+    let reject = helper(s, mut b, "item_error", [std.meta.inout_arg(f),std.meta.read_arg(err)], [field_error])?
+    let failed = variant(mut b, def, "Failed", variants[2].fields[0].name, "error", reject)
+    let input = std.meta.push_expr(mut b, .Move {value:decision})
+    let consume = std.meta.match_expr(mut b, input, [ready,wait,failed])
+    let saved = helper(s, mut b, "resume", [std.meta.read_arg(f),std.meta.inout_arg(w),std.meta.inout_arg(q)], types)?
+    let queued = std.meta.let_expr(mut b, "decision", item.sig.return_type, saved, consume)
+    let inline = std.meta.let_expr(mut b, "decision", item.sig.return_type, value, consume)
+    let immediate = std.meta.if_expr(mut b, capacity, inline, unit)
+    let direct = guard_resolver(s, mut b, immediate)?
+    let exists = helper(s, mut b, "launched", [std.meta.read_arg(f),std.meta.read_arg(q)], types)?
+    let resolve = std.meta.if_expr(mut b, exists, queued, direct)
+    let handle_error = on_error(s, mut b, resolve, field_error)?
+    let first = helper(s, mut b, "gathering", [std.meta.read_arg(f)])?
+    std.meta.if_expr(mut b, first, gather, handle_error)
+}
+
 /// Only guard actual application calls, never stored properties or cache replays.
 priv fn guard_resolver(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
     let frame = std.meta.local(mut b, "frame")
@@ -452,6 +554,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let inputs: Vec<std.meta.Def> = []
     let frame = std.meta.local(mut b, "frame")
     let field_error = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.FieldError")?, args: [] })
+    let capacity = async_capacity(s, mut b, bindings, mut locals)?
     for fetch in fetches {
         let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.LoadCache")?,args:[fetch.ty]})
         let init = helper(s, mut b, "load_cache", [], [fetch.ty])?
@@ -511,6 +614,15 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             helper(s, mut b, "accept_list", [std.meta.inout_arg(frame), std.meta.inout_arg(store),
                 std.meta.CallArg { convention: .Move, value: returned }], [elem])?
         } else { complete_value(s, mut b, typed, item.result, returned, true)? }
+        if item.state is .Some(state) {
+            stmts.push(describe(mut b, std.meta.declared_use(s, "graphql.internal.async_field")?, [key.clone()]))
+            let body = async_body(s, mut b, item, state, value, completed, field_error, capacity, mut locals)?
+            if item.owner.is_some() { body = for_parents(s, mut b, body)? }
+            let tail = std.meta.seq(mut b, steps, body)
+            let pat = std.meta.str_pat(mut b, key)
+            arms.push(std.meta.arm(mut b, pat, tail))
+            continue
+        }
         let body = std.meta.let_expr(mut b, "returned", item.sig.return_type, value, completed)
         if !item.sig.fails.is_empty() {
             let err_ty = std.meta.push_ty(mut b, .Named { def: item.sig.fails[0], args: [] })

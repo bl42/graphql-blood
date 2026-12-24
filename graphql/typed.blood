@@ -1,10 +1,11 @@
 namespace graphql
 
-pub fn typed_schema(move fields: Vec<Definition>, move batches: Vec<str>, move types: Vec<TypeDefinition> = [], move loaders: Vec<str> = []) -> Schema fails { SchemaError } {
+pub fn typed_schema(move fields: Vec<Definition>, move batches: Vec<str>, move types: Vec<TypeDefinition> = [], move loaders: Vec<str> = [], move asynchronous: Vec<str> = []) -> Schema fails { SchemaError } {
     let schema = Schema.new(move fields, move types)?
     schema.typed = true
     schema.batches = batches
     schema.loaders = loaders
+    schema.asynchronous = asynchronous
     schema
 }
 
@@ -120,15 +121,20 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
         f.stack.push(Task { parent: parent.clone(), field, parents: group,
             key, coordinate, leaf_key, batch, scalar })
     }
-    if gather && parent != "Mutation" { gather_keys(mut f, schema, first) }
+    if gather && parent != "Mutation" { gather_fields(mut f, schema, first) }
 }
 
-// Queue key collection ahead of sibling completion. The same source can
-// serve several concrete types within a selection, never across mutations.
-priv fn gather_keys(mut f: Frame, schema: Schema, first: u64) {
-    if schema.loaders.is_empty() || f.stack.len() - first < 2 { return }
+// Start independent reads and collect loader keys ahead of sibling completion.
+// A single list field can have many independent parents.
+priv fn gather_fields(mut f: Frame, schema: Schema, first: u64) {
+    let siblings = f.stack.len() - first > 1
+    let loaders = siblings && !schema.loaders.is_empty()
+    let reads = !schema.asynchronous.is_empty() && f.settings.max_pending > 1
+    if !loaders && !reads { return }
     for i in first..f.stack.len() {
-        if !schema.loaders.contains(f.stack[i].coordinate) || f.stack[i].field.argument_error.is_some() { continue }
+        if f.stack[i].field.argument_error.is_some() { continue }
+        if !(loaders && schema.loaders.contains(f.stack[i].coordinate)) &&
+            !(reads && (siblings || f.stack[i].parents.count > 1) && schema.asynchronous.contains(f.stack[i].coordinate)) { continue }
         // Key collection needs arguments and parent positions. Leave the
         // descendant plan exclusively with the task that completes the field.
         let children = std.mem.take(mut f.stack[i].field.children)
@@ -150,7 +156,7 @@ priv fn schedule_groups(mut f: Frame, schema: Schema) {
         let fields = std.mem.take(mut done.field.branches[i].fields)
         schedule(mut f, schema, done.field.branches[i].name, move fields, move group, false)
     }
-    gather_keys(mut f, schema, first)
+    gather_fields(mut f, schema, first)
 }
 
 priv fn scalar_selection(fields: Vec<Selection>) -> bool {

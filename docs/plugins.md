@@ -72,6 +72,90 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 | `ResponsePolicy` | Modify HTTP replies, including decoding and negotiation errors. CORS preflight returns directly from the outer middleware. |
 | `Lifecycle` | `listen` calls `start` before binding and defers `stop` even on bind failure. `stopping()` requests a graceful drain on a 100 ms tick. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
 
+### Overlap pending reads
+
+With `@derive(graphql.Api)`, return `graphql.Async<T,S>` when a client can start
+a read and give back an owned handle `S`. The GraphQL schema exposes `T`. The
+generated executor starts independent query siblings, nested siblings and list
+parents before waiting. Ordinary fields and stored projections stay inline.
+
+```blood
+@derive(graphql.Api)
+priv service Directory {
+    @graphql.query
+    fn name(id: i32) -> graphql.Async<str,i32>
+    fn finish_name(ticket: i32) -> str fails { graphql.FieldError }
+}
+
+priv layer Directory.Live: Directory needs { Client } {
+    fn name(id: i32) -> graphql.Async<str,i32> {
+        if id == 0 { return .Ready("Guest") }
+        .Pending(Client.start(id))
+    }
+    fn finish_name(ticket: i32) -> str fails { graphql.FieldError } {
+        Client.wait(ticket)?
+    }
+}
+```
+
+`Client` here stands for an application service. Its `start` must initiate work
+and return promptly. Use `.Ready(value)` for immediate results or `.Failed(error)`
+for a start failure. Only `.Pending(handle)` needs `finish_name`. Leave that
+method unannotated. Use the Blood method name after `finish_`, even for a
+renamed GraphQL field. See the [working channel example](../scripts/worker-driver.txt)
+and the [timer fixture](../benchmarks/native/main.blood).
+
+- `execute`, `serve` and the configured runner use this behavior automatically.
+  No thread is created per field. The default has no practical pending cap.
+  Set `Settings {max_pending:16}` to share 16 pending handles across an
+  operation. Zero or one runs starts and waits inline. At capacity, the runner
+  waits for one handle and keeps its typed result for its original response
+  slot. A start and its finish together consume one resolver call.
+- The executor completes in selection order. An early slow result can delay
+  the next level of descendants. It does not poll a readiness reactor or
+  transform blocking functions into suspendable ones. Keep connection limits
+  in the client. Use `dataloader.Load<T>` for batching and deduplication.
+- Top-level mutations complete one subtree at a time. Use independent,
+  side-effect-free reads outside mutation roots. A null ancestor, expired
+  budget or disconnect can leave started handles unconsumed. Handles must be
+  safe to drop; the client owns cleanup, deadlines and backend cancellation.
+- Schemas containing `Async` use one execution frame even under
+  `ConcurrentApi`, keeping the pending limit and loader caches operation-wide.
+  The native worker option below remains available for synchronous schemas.
+
+### Concurrent HTTP requests
+
+The standalone `serve` listener executes a request on its I/O loop. A blocking
+`finish_…` or loader call there delays other connections. For that workload
+use a bounded HTTP worker pool. Provide a `graphql.Worker` layer and install
+the request's own resolver dependencies inside `run`:
+
+```blood
+priv layer Requests: graphql.Worker {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        provide { Blog.Live } { Blog.execute(operation) }
+    }
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    provide { std.tasks.PoolTasks, Requests } {
+        graphql.serve_workers(4000, http.WorkerConfig {
+            workers:4, offload:http.OffloadOptions {max_in_flight:32},
+        })?
+    }
+}
+```
+
+The loopback listener uses the standalone `/graphql` transport and its media,
+GET and method checks. The HTTP pool bounds queued and running requests,
+returns 503 on saturation and enforces its own response-size ceiling. Choose
+a worker count within `http.WorkerPool.max_workers()` and leave capacity for
+any other tasks. Workers occupy native runtime resources while waiting.
+This entry point has no configured-server lifecycle, APQ, CORS or socket
+disconnect watcher. Keep `listen` for those integrations. Authentication and
+request-specific policy belong in `run`.
+
 ### Concurrent query roots
 
 When independent root resolvers spend most of their time waiting on backends, the native task pool can overlap those waits. Use a `shareable service` and shareable dependencies. Blood checks that the same application layer can run on multiple threads. Give each request its own authorization context and use a connection pool or other thread-safe client.

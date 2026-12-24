@@ -1,17 +1,19 @@
 namespace graphql
 
-// Generated schemas only populate these four collections. Keep them validated
+// Generated schemas only populate these collections. Keep them validated
 // between requests without sharing Schema's function-valued scalar codecs.
 priv struct GeneratedSchema {
     fields: Vec<Definition>
     types: Vec<TypeDefinition>
     batches: Vec<str>
     loaders: Vec<str>
+    asynchronous: Vec<str>
     typed: bool
 }
 
 priv fn store_schema(move s: Schema) -> GeneratedSchema {
-    GeneratedSchema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders, typed:s.typed}
+    GeneratedSchema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders,
+                     asynchronous:move s.asynchronous, typed:s.typed}
 }
 
 priv fn schema_slot() -> std.sync.Mutex<Option<GeneratedSchema>> needs { internal.Runner } fails { SchemaError } {
@@ -25,7 +27,8 @@ priv fn drop_schema_slot(move slot: std.sync.Mutex<Option<GeneratedSchema>>) { l
 priv fn take_schema(slot: std.sync.Mutex<Option<GeneratedSchema>>) -> Schema needs { internal.Runner } fails { SchemaError } {
     let saved = slot.with(|mut item: Option<GeneratedSchema>| { item.take() })
     let .Some(s) = move saved else { return internal.Runner.schema()? }
-    Schema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders, typed:s.typed}
+    Schema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders,
+            asynchronous:move s.asynchronous, typed:s.typed}
 }
 
 priv fn put_schema(slot: std.sync.Mutex<Option<GeneratedSchema>>, move schema: Schema) {
@@ -115,6 +118,8 @@ priv fn uses_loader(loaders: Vec<str>, parent: str, field: Selection) -> bool {
 // Keep one execution frame whenever two roots could share a loader cache,
 // the caller owns a disconnect watcher, or work must spend a shared counter.
 priv fn independent(schema: Schema, op: Prepared) -> bool needs { Cancellation } {
+    // Pending handles and their shared limit belong to a single frame.
+    if !schema.asynchronous.is_empty() { return false }
     if op.plan.kind != .Query || op.plan.fields.len() < 2 || Cancellation.watches(.Query) { return false }
     let b = op.settings.budget
     let loading = false

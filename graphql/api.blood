@@ -25,6 +25,8 @@ pub trait interface {}
     uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
+        Async, Pending, pending, gathering, launch, launched, resume, internal.async_field,
+        Window, window, saturated, waiting_field, waiting, settled, rejected, after_wait,
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
@@ -44,6 +46,8 @@ pub trait Api {}
         query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
+        Async, Pending, pending, gathering, launch, launched, resume, internal.async_field,
+        Window, window, saturated, waiting_field, waiting, settled, rejected, after_wait,
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
@@ -196,6 +200,8 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
     if concurrent { return typed_plan(s, ops, true)? }
     let computed = std.meta.declared_use(s, "graphql.field")?
     for op in ops {
+        if std.meta.ty_node(s, op.sig.return_type) is .Named {def,..} &&
+            std.meta.def_info(s, def).path == "graphql.Async" { return typed_plan(s, ops)? }
         for attr in op.attrs {
             if attr.by.id == computed.id || attr.by.id == std.meta.declared_use(s, "dataloader.using")?.id ||
                 std.meta.instance_item(s, op.sig.return_type, "dataloader.Load").is_some() { return typed_plan(s, ops)? }

@@ -1,0 +1,40 @@
+namespace configured
+
+@derive(graphql.Api)
+priv service Lookup {
+    @graphql.query
+    fn read(id: i32) -> graphql.Async<str,i32>
+    fn finish_read(id: i32) -> str fails { graphql.FieldError }
+}
+
+priv layer Lookup.Test(sent: std.sync.Channel<i32>, ack: std.sync.Channel<i32>): Lookup {
+    fn read(id: i32) -> graphql.Async<str,i32> {
+        if id == 1 { let _ = sent.try_send(id) }
+        if id == 2 { let _ = ack.try_send(id) }
+        if id == 0 { return .Ready("cached") }
+        .Pending(id)
+    }
+    fn finish_read(id: i32) -> str fails { graphql.FieldError } {
+        if id == 1 && !(ack.recv_timeout(2_000_000_000) is .Ok(2)) { fail graphql.FieldError {message:"no second read"} }
+        if id == 2 && !(sent.recv_timeout(2_000_000_000) is .Ok(1)) { fail graphql.FieldError {message:"no first read"} }
+        "item $id"
+    }
+}
+
+priv layer Requests(sent: std.sync.Channel<i32>, ack: std.sync.Channel<i32>): graphql.Worker {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        provide { Lookup.Test(sent,ack) } { Lookup.execute(operation) }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let port = std.num.parse_u64(std.os.args()[0]) ?? return 1
+    let sent = std.sync.Channel.new<i32>(1)
+    let ack = std.sync.Channel.new<i32>(1)
+    defer { sent.release(); ack.release() }
+    provide { std.tasks.PoolTasks, Requests(sent,ack) } {
+        graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:2})?
+    }
+    0
+}

@@ -7,6 +7,8 @@ pub struct Settings {
     pub introspection: bool = true
     pub include_stacktrace: bool = false
     pub mask_internal_errors: bool = false
+    /// Pending resolver handles per operation; 0 and 1 both run inline.
+    pub max_pending: u32 = std.u32.MAX
     pub max_depth: u64 = 64
     pub max_complexity: u64 = 512
 }

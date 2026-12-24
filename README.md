@@ -74,7 +74,7 @@ Add `graphql.Cancellation.OnDisconnect([.Query])` to stop scheduling query work 
 
 Add `graphql.DocumentCache.Memory(128)` to [reuse validated documents](docs/plugins.md#document-cache) across requests. Variables, permission checks, resolver results and loader rows stay local to each request.
 
-For independent backend reads, [bounded query concurrency](docs/plugins.md#concurrent-query-roots) lets a `shareable service` run multiple query roots at once. Opt in with `@derive(graphql.ConcurrentApi)` and `Blog.Concurrent(3)`. Mutations stay serial. The [runnable benchmark](examples/concurrent/main.blood) measures both delayed and in-memory resolvers.
+For clients that return a handle to an in-flight read, [return `graphql.Async<T,S>`](docs/plugins.md#overlap-pending-reads) to overlap query siblings, nested fields and list items automatically. `Settings.max_pending` bounds outstanding reads. [HTTP workers](docs/plugins.md#concurrent-http-requests) keep blocking waits off the listener. For synchronous backends, [bounded query concurrency](docs/plugins.md#concurrent-query-roots) lets a `shareable service` run multiple query roots at once with `@derive(graphql.ConcurrentApi)` and `Blog.Concurrent(3)`. Top-level mutations stay serial.
 
 [Settings and plugin guide](docs/plugins.md) · [Runnable server with Redis, console and OpenTelemetry](examples/configured/main.blood) · [Request-scoped HTTP](#request-scoped-http)
 

@@ -1,0 +1,75 @@
+namespace graphql
+
+/// Pending owns a handle to work already in progress. The corresponding
+/// finish_<resolver> service method waits for that handle and returns T.
+pub enum Async<T,S> { Ready(T), Pending(S), Failed(FieldError) }
+
+/// One typed queue per resolver per execution. The key uses stable response
+/// slots, since an earlier error can remove parents between the two passes.
+pub struct Pending<T,S> { priv items: Map<(u64,u64),Async<T,S>> }
+
+pub fn pending<T,S>() -> Pending<T,S> { Pending {items:Map.new()} }
+
+priv fn pending_slot(f: Frame) -> (u64,u64) {
+    let .Some(t) = f.current else { return (0,0) }
+    (t.key, parent_at(t.parents, f.cursor))
+}
+
+pub fn gathering(f: Frame) -> bool { f.current is .Some(t) && t.gather }
+
+// Only bounded operations need an index shared across resolver types.
+// A full window resolves one handle into its original queue, where the
+// ordinary completion pass can apply errors and nullability in field order.
+pub struct Window { priv active: Map<(u64,u64),str>, priv epoch: u64 = 0 }
+pub fn window() -> Window { Window {active:Map.new()} }
+pub fn saturated(f: Frame, mut w: Window) -> bool {
+    if f.settings.max_pending == std.u32.MAX || f.settings.max_pending <= 1 { return false }
+    // Null propagation may abandon descendant handles. Never resume those
+    // reads while making room for a later top-level mutation.
+    if w.epoch != f.epoch { w.active.clear(); w.epoch = f.epoch }
+    w.active.len() >= f.settings.max_pending.to_u64()
+}
+
+pub fn waiting_field(w: Window) -> str {
+    w.active.get(w.active.keys_view()[0]) ?? ""
+}
+
+pub fn waiting<T,S>(w: Window, mut q: Pending<T,S>) -> S fails { FieldError } {
+    let key = w.active.keys_view()[0]
+    if q.items.remove(key) is .Some(item) && move item is .Pending(handle) { return handle }
+    fail FieldError {message:"Missing pending handle"}
+}
+
+priv fn settle<T,S>(mut w: Window, mut q: Pending<T,S>, move item: Async<T,S>) {
+    let key = w.active.keys_view()[0]
+    let _ = w.active.remove(key)
+    q.items.insert(key, move item)
+}
+
+pub fn settled<T,S>(mut w: Window, mut q: Pending<T,S>, move value: T) {
+    settle(mut w, mut q, move Async.Ready(value))
+}
+
+pub fn rejected<T,S>(mut w: Window, mut q: Pending<T,S>, error: FieldError) {
+    settle(mut w, mut q, move Async.Failed(error.clone()))
+}
+
+pub fn after_wait(mut f: Frame) -> bool needs { Cancellation } {
+    if !interrupted(mut f) { return true }
+    if f.current is .Some(t) { f.cursor = t.parents.count }
+    false
+}
+
+pub fn launch<T,S>(mut f: Frame, mut w: Window, mut q: Pending<T,S>, move item: Async<T,S>) {
+    if f.settings.max_pending != std.u32.MAX && item is .Pending(_) { w.active.insert(pending_slot(f),coordinate(f)) }
+    q.items.insert(pending_slot(f), move item)
+    f.cursor += 1
+}
+
+pub fn launched<T,S>(f: Frame, q: Pending<T,S>) -> bool { q.items.contains(pending_slot(f)) }
+
+pub fn resume<T,S>(f: Frame, mut w: Window, mut q: Pending<T,S>) -> Async<T,S> {
+    let .Some(item) = q.items.remove(pending_slot(f)) else { return .Failed(FieldError {message:"Missing pending result"}) }
+    if !w.active.is_empty() { let _ = w.active.remove(pending_slot(f)) }
+    item
+}

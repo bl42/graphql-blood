@@ -44,6 +44,9 @@ mkdir configured
     cp "$root/scripts/disconnect-driver.txt" main.blood
     blood build configured.main --release -o disconnect-server
     python3 -B "$root/scripts/disconnect.py" ./disconnect-server
+    cp "$root/scripts/worker-driver.txt" main.blood
+    blood build configured.main --release -o worker-server
+    python3 -B "$root/scripts/workers.py" ./worker-server
     sed 's/^namespace diagnostics$/namespace configured/' "$root/examples/diagnostics/main.blood" > main.blood
     blood build configured.main --release -o offline-diagnostics
     ./offline-diagnostics > reports.bin
@@ -125,6 +128,7 @@ reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'
 
 root_query=$'@graphql.query\n    fn row() -> Row\n    '
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>' 'Missing loader source'
+reject $'@graphql.query\n    fn author() -> graphql.Async<Row,str>' 'hidden fn finish_author'
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn rows(keys: str) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Expected a hidden source'
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn a(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>\n    fn b(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Ambiguous loader'
 bad_field() {
