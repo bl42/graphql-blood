@@ -41,6 +41,9 @@ mkdir configured
     blood pkg lock
     blood build configured.main --release -o configured-server
     python3 -B "$root/scripts/configured.py" ./configured-server
+    cp "$root/scripts/disconnect-driver.txt" main.blood
+    blood build configured.main --release -o disconnect-server
+    python3 -B "$root/scripts/disconnect.py" ./disconnect-server
 )
 rm -r configured
 manifest() {

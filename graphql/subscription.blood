@@ -46,7 +46,9 @@ pub fn Subscription.next(mut stream: Subscription) -> Option<Response> needs { E
     let .Some(value) = event else { stream.closed = true; return .None }
     let errors: Vec<str> = []
     let path: Vec<str> = [key.clone()]
-    let result = complete(stream.schema, stream.settings, field.output, value, field, mut path, mut errors)
+    let result = provide { Cancellation.Disabled } {
+        complete(stream.schema, stream.settings, field.output, value, field, mut path, mut errors)
+    }
     let data = if result == "null" && field.output.ends_with("!") { "null" } else { "{$key:$result}" }
     stream.index += 1
     .Some(response(data, errors))
@@ -81,6 +83,14 @@ pub fn ResponseStream.cancel(mut stream: ResponseStream) needs { SourceStream } 
     SourceStream.close(stream.handle)
 }
 
+pub fn ResponseStream.on_disconnect(mut stream: ResponseStream) needs { Cancellation, SourceStream } {
+    if Cancellation.watches(.Subscription) { stream.cancel() }
+}
+
+pub fn Subscription.on_disconnect(mut stream: Subscription) needs { Cancellation } {
+    if Cancellation.watches(.Subscription) { stream.closed = true }
+}
+
 pub fn ResponseStream.next(mut stream: ResponseStream) -> Option<Response> needs { SourceStream, Resolver } fails { FieldError } {
     if stream.state.closed { return .None }
     let event = SourceStream.read(stream.handle, stream.state.index) catch {
@@ -93,6 +103,8 @@ pub fn ResponseStream.next(mut stream: ResponseStream) -> Option<Response> needs
     stream.state.index += 1
     let errors: Vec<str> = []
     let path: Vec<str> = []
-    let data = resolve_object(stream.state.schema, stream.state.settings, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors)
+    let data = provide { Cancellation.Disabled } {
+        resolve_object(stream.state.schema, stream.state.settings, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors)
+    }
     .Some(response(data, errors))
 }

@@ -61,8 +61,8 @@ pub service Execution {
     fn run(request: Request) -> Response
 }
 
-pub layer Execution.Manual(schema: Schema): Execution needs { Resolver } {
-    fn run(request: Request) -> Response { execute(schema, request) }
+pub layer Execution.Manual(schema: Schema): Execution needs { Resolver, Cancellation } {
+    fn run(request: Request) -> Response { execute_configured(schema, request) }
 }
 
 priv fn runner_schema() -> Schema needs { internal.Runner } fails { SchemaError } {
@@ -97,6 +97,6 @@ pub layer Handler.Live: Handler needs { Documents, Validation, Execution, Errors
     }
 }
 
-pub bundle Plugins = { Handler.Live, Errors.Public, Documents.Direct }
+pub bundle Plugins = { Handler.Live, Errors.Public, Documents.Direct, Cancellation.Disabled }
 pub bundle Production = { Settings.Production, Plugins }
 pub bundle Development = { Settings.Development, Plugins }

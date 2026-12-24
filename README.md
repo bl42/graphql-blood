@@ -68,6 +68,8 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 
 `Production` disables `__schema` and `__type`, keeps `__typename`, masks internal field errors and limits each operation to depth 20 and 256 expanded fields. `Development` enables discovery with limits of 64 and 512. Both omit stack frames. `graphql.Plugins, graphql.Settings.Fixed(graphql.Settings { max_depth: 8 })` supplies custom settings in place of a preset.
 
+Add `graphql.Cancellation.OnDisconnect([.Query])` to stop scheduling query work after a client disconnects. This is opt-in. [Disconnect handling](docs/plugins.md#client-disconnects) explains the local socket checks, transaction implications and subscription hook.
+
 [Settings and plugin guide](docs/plugins.md) · [Runnable server with Redis, console and OpenTelemetry](examples/configured/main.blood) · [Request-scoped HTTP](#request-scoped-http)
 
 ### Fragments and merged fields

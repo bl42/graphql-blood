@@ -43,6 +43,7 @@ priv struct Task {
 }
 
 pub struct Frame {
+    priv watch: bool = false
     priv settings: Settings = Settings {}
     priv completing_load: bool = false
     priv epoch: u64 = 0
@@ -96,11 +97,11 @@ priv fn scalar_selection(fields: Vec<Selection>) -> bool {
     true
 }
 
-pub fn start(schema: Schema, request: Request) -> Frame {
+pub fn start(schema: Schema, request: Request) -> Frame needs { Cancellation } {
     let plan = validate_request(schema, request) catch {
         e => return Frame { rejected: .Some(request_error(e)) },
     }
-    let f = Frame { settings: request.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
+    let f = Frame { watch: Cancellation.watches(plan.kind), settings: request.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
     f.slots.push(Slot { parent: 0, key: 0 })
     schedule(mut f, plan.root, move plan.fields, move [0])
     f
@@ -292,7 +293,14 @@ pub fn check_count<T>(mut f: Frame, results: Vec<T>) -> bool {
 }
 
 /// Recheck liveness after a field failure can null a containing list.
-pub fn next_parent(mut f: Frame) -> bool {
+pub fn next_parent(mut f: Frame) -> bool needs { Cancellation } {
+    if f.watch {
+        if f.rejected.is_some() { return false }
+        if Cancellation.disconnected() {
+            f.rejected = .Some(disconnected_response())
+            return false
+        }
+    }
     let .Some(t) = f.current else { return false }
     // A loader already evaluated every slot. Preserve its errors even when
     // an earlier non-null failure hides the rest of the list.
@@ -304,9 +312,10 @@ pub fn next_parent(mut f: Frame) -> bool {
 
 /// Finish a selection across all its parents before scheduling descendants.
 /// The stack keeps the next root mutation behind the entire previous subtree.
-pub fn advance(mut f: Frame, schema: Schema) -> bool {
+pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
     while true {
         let ready = next_parent(mut f)
+        if f.rejected.is_some() { return false }
         if f.current is .Some(t) {
             if ready {
                 if t.field.argument_error is .Some(message) {

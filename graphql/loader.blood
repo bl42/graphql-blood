@@ -20,6 +20,9 @@ pub fn needs_keys<T>(f: Frame, c: LoadCache<T>) -> bool {
 }
 
 pub fn collecting(f: Frame) -> bool {
+    // If a disconnect interrupted key collection, skip the pending bulk read
+    // and let advance return the cancellation response.
+    if f.rejected.is_some() { return true }
     if f.current is .Some(t) { return t.gather }
     false
 }

@@ -1,0 +1,30 @@
+namespace graphql
+
+priv layer Gone: Cancellation needs { Cancellation } {
+    fn disconnected() -> bool { true }
+    ..
+}
+
+priv layer Writes: Resolver {
+    fn resolve(call: Call) -> std.json.Value {
+        assert call.name == "save"
+        .Bool(true)
+    }
+}
+
+test "disconnect applies to the selected operation even with custom root names" {
+    let s = Schema.parse("schema {query:Read mutation:Write} type Read { ok:Boolean } type Write { save:Boolean }")?
+    let text = "mutation Save {save} query Read {ok}"
+    provide { Writes, Production, Execution.Manual(s), std.sys.Poll.Test,
+              Cancellation.OnDisconnect([.Query]), Gone } {
+        let saved = Handler.run(Request { query:text.clone(), operation_name:"Save" })
+        assert saved.body == r#"{"data":{"save":true}}"#
+        assert Handler.run(Request { query:text.clone(), operation_name:"Read" }).status == 499
+        assert Handler.run(Request { query:"{ok}" }).status == 499
+        assert Handler.run(Request { query:"{unknown}" }).status == 400
+    }
+    provide { Writes, Production, Execution.Manual(s), std.sys.Poll.Test,
+              Cancellation.OnDisconnect([.Query, .Mutation]), Gone } {
+        assert Handler.run(Request {query:text, operation_name:"Save"}).status == 499
+    }
+}

@@ -1,0 +1,70 @@
+"""Disconnect after a resolver starts, then use another request as a completion barrier."""
+import http.client
+import json
+from pathlib import Path
+import select
+import socket
+import subprocess
+import sys
+
+from configured import port, ready
+
+
+def wire(query):
+    body = json.dumps({"query": query}).encode()
+    return (b"POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+
+
+def exercise(binary, mode):
+    number = port()
+    proc = subprocess.Popen([binary, str(number), mode], stderr=subprocess.PIPE, bufsize=0)
+
+    def line():
+        assert select.select([proc.stderr], [], [], 4)[0], "resolver did not run"
+        return proc.stderr.readline().strip()
+
+    try:
+        ready(proc, number)
+        for query, effect, cancel in [("{slow later}", b"later", mode in ("queries", "both")),
+                                      ("mutation {write commit}", b"commit", mode in ("mutations", "both"))]:
+            with socket.create_connection(("127.0.0.1", number), timeout=4) as client:
+                client.sendall(wire(query))
+                assert line() == b"started"
+            assert line() == b"finished"
+            conn = http.client.HTTPConnection("127.0.0.1", number, timeout=4)
+            conn.request("POST", "/graphql", '{"query":"{hello}"}', {"Content-Type": "application/json"})
+            assert json.loads(conn.getresponse().read()) == {"data": {"hello": "world"}}
+            conn.close()
+            if not cancel:
+                assert line() == effect
+            assert not select.select([proc.stderr], [], [], 0)[0], (mode, query, line())
+
+        # A queued request makes the socket readable without disconnecting.
+        with socket.create_connection(("127.0.0.1", number), timeout=4) as client:
+            client.sendall(wire("{slow later}"))
+            assert line() == b"started"
+            client.sendall(wire("{hello}"))
+            assert line() == b"finished" and line() == b"later"
+            data = b""
+            while b'"hello":"world"' not in data:
+                chunk = client.recv(8192)
+                assert chunk
+                data += chunk
+            assert b'"later":true' in data and data.count(b"HTTP/1.1 200") == 2
+
+        # Connection: close asks for a final response before closing the socket.
+        with socket.create_connection(("127.0.0.1", number), timeout=4) as client:
+            client.sendall(wire("{slow later}").replace(b"Host:", b"Connection: close\r\nHost:"))
+            assert line() == b"started" and line() == b"finished" and line() == b"later"
+            with client.makefile("rb") as response:
+                assert response.read().endswith(b'{"data":{"slow":true,"later":true}}')
+        print(f"{mode}: query, mutation, fresh connection, pipeline and Connection: close passed")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    for mode in ["queries", "mutations", "both", "off", "empty"]:
+        exercise(Path(sys.argv[1]).resolve(), mode)

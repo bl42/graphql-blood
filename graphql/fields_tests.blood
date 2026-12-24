@@ -64,6 +64,29 @@ priv layer Feed.Test: Feed needs { Trace } {
     }
 }
 
+priv layer LostAfterKeys(count: u64): Cancellation needs { Cancellation, Trace } {
+    fn disconnected() -> bool { Trace.list().len() >= count }
+    ..
+}
+
+test "a disconnect during loader key collection stops later parents and the bulk read" {
+    provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, std.sys.Poll.Test,
+              Cancellation.OnDisconnect([.Query]), LostAfterKeys(1) } {
+        let reply = Handler.run(Request {query:"{articles{author{name} reviewer{name}}}"})
+        assert reply.status == 499 && reply.body.contains("CLIENT_DISCONNECTED")
+        assert std.text.join(Trace.list(), ",") == "1"
+    }
+}
+
+test "disconnect after the final key skips the pending loader read" {
+    provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, std.sys.Poll.Test,
+              Cancellation.OnDisconnect([.Query]), LostAfterKeys(3) } {
+        let reply = Handler.run(Request {query:"{articles{reviewer{name}}}"})
+        assert reply.status == 499
+        assert std.text.join(Trace.list(), ",") == "1,2,3"
+    }
+}
+
 test "configured typed server applies limits before dispatching a loader" {
     provide { Context.Empty, Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Plugins, Settings.Fixed(Settings { max_depth: 1 }) } {
         let r = Handler.run(Request { query: "{articles{author{name}}}" })
@@ -539,7 +562,7 @@ test "manual listener refuses a computed graph before binding" {
 
 test "repeated HTTP operations isolate variables, selected names and GET mutation policy" {
     let schema = Journal.schema()?
-    provide { Context.Empty, Trace.Test, Journal.Test, Journal.Runner, internal.TypedHandler(schema), HttpHandler.App } {
+    provide { Context.Empty, Trace.Test, Journal.Test, Cancellation.Disabled, Journal.Runner, internal.TypedHandler(schema), HttpHandler.App } {
         for n in [1u64, 2, 1] {
             let req = http.TestReq.post("/graphql").body_json("{\"query\":\"query Q(\\u0024n:Int=1){strict{replies(limit:\\u0024n){text}}}\",\"variables\":{\"n\":$n}}")
             let result = std.json.Value.parse(http.call_req(req).body_text()?)?

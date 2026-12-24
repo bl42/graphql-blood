@@ -18,7 +18,7 @@ pub trait field {}
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve"],
     uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, needs_keys, collecting, internal.lookup_field,
-        Schema, Resolver, Request, Response, execute, internal.empty, internal.field,
+        Schema, Resolver, Request, Response, execute_configured, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema, serve, std.sys.Net, std.sys.Poll, std.sys.Clock,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
         internal.declare, internal.enum_value, internal.input_field,
@@ -250,7 +250,7 @@ priv fn api_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     let key = invoke(mut b, std.meta.declared_use(s, "graphql.internal.key")?, [std.meta.read_arg(call)])
     let dispatch = std.meta.match_expr(mut b, key, arms)
     let req = std.meta.param(mut b, 1)
-    let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute")?, [std.meta.read_arg(call), std.meta.read_arg(req)])
+    let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute_configured")?, [std.meta.read_arg(call), std.meta.read_arg(req)])
     let runner = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: legacy })
     api_items(s, move b, stmts, dispatch, runner, false)?
 }
@@ -277,7 +277,10 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
     let any = std.meta.wild_pat(mut b)
     let rejected = std.meta.arm(mut b, any, invalid)
     let handled = std.meta.push_expr(mut b, .Try { body: run, arms: [rejected], pass_on: false })
-    let paired = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(2)], body: handled })
+    let disabled = std.meta.declared_use(s, "graphql.Cancellation.Disabled")?
+    let cancellation = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s, "graphql.Cancellation")?,args:[]})
+    let direct = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(2)], body: handled })
+    let paired = std.meta.push_expr(mut b, .Provide { services: [disabled], body: direct })
     let needs: Vec<std.meta.Ty> = [target]
     for name in ["std.sys.Net", "std.sys.Poll", "std.sys.Clock"] {
         needs.push(std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, name)?, args: [] }))
@@ -286,13 +289,14 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
     let unit = std.meta.push_ty(mut b, .Unit)
     let listen = invoke(mut b, std.meta.declared_use(s, "graphql.serve_typed")?, [std.meta.read_arg(valid), std.meta.read_arg(call)])
     let started = propagate(mut b, listen)
-    let server = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(2)], body: started })
+    let hosted = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(2)], body: started })
+    let server = std.meta.push_expr(mut b, .Provide { services: [disabled], body: hosted })
     let items: Vec<std.meta.Item> = [
         .Fn { name: "${service_info.name}.schema", params: [], return_type: schema, needs: [], overflow: .Default, body },
         .Layer { name: "${service_info.name}.Resolver", params: [], needs: [target],
             target: .Some(std.meta.declared_use(s, "graphql.Resolver")?),
             ops: [std.meta.ImplFn { name: "resolve", overflow: .Default, body: dispatch }] },
-        .Layer { name: "${service_info.name}.Runner", params: [], needs: [target], target: .Some(service),
+        .Layer { name: "${service_info.name}.Runner", params: [], needs: [target, cancellation], target: .Some(service),
             ops: [std.meta.ImplFn { name: "schema", overflow: .Default, body: valid },
                   std.meta.ImplFn { name: "run", overflow: .Default, body: runner }] },
         .Fn { name: "${service_info.name}.execute", params: [

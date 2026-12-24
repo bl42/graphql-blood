@@ -70,6 +70,27 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 | `ResponsePolicy` | Modify HTTP replies, including decoding and negotiation errors. CORS preflight returns directly from the outer middleware. |
 | `Lifecycle` | `listen` calls `start` before binding and defers `stop` even on bind failure. `stopping()` requests a graceful drain on a 100 ms tick. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
 
+### Client disconnects
+
+```blood
+provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+          graphql.Cancellation.OnDisconnect([.Query]) } {
+    graphql.listen(4000)?
+}
+```
+
+The layer takes a list of `graphql.OperationKind` values: `.Query`, `.Mutation`, `.Subscription`. Omitting the layer or passing `[]` leaves cancellation off. A named operation uses the selected operation's kind, including after a persisted-query lookup. Both presets leave cancellation off.
+
+`graphql.listen` uses Blood's HTTP/1.1 poll reactor when a query or mutation is watched. The executor checks between fields, parents and loader work. It probes socket readiness locally at most once per millisecond per request, starting after the first millisecond. Short operations may finish before the first probe. On Linux each probe opens an epoll descriptor, registers the socket, checks readiness with a zero timeout, then closes the descriptor. This sends no heartbeats and adds no round trips to outgoing HTTP or database calls.
+
+A socket hangup or error counts as a disconnect, including a TCP write half-close. Pipelined data and the `Connection: close` header alone allow execution to continue. Detection is best effort: if a probe fails, work continues. Behind a proxy, only the proxy's connection to this server is visible.
+
+After detecting a disconnect, the handler reports status 499 and `CLIENT_DISCONNECTED` to observers. A running resolver or synchronous backend call can finish. Selecting `.Mutation` can skip later writes and leaves earlier effects intact. Only enable it when the application can handle partial completion.
+
+The built-in HTTP listener serves queries and mutations. For a subscription transport, call `stream.on_disconnect()` on `Subscription` or `ResponseStream` when the host detects a disconnect. With `.Subscription` selected, the stream stops and an owned source closes once. The host still owns cleanup when it keeps a stream alive. Explicit `stream.cancel()` on a `ResponseStream` always closes it.
+
+`Plugins`, `Production` and `Development` provide `Cancellation.Disabled` as the base. When installing `Blog.Runner`, `Execution.Manual` or `listen` outside these bundles, supply `graphql.Cancellation.Disabled` explicitly. Install the opt-in layer in the same scope as the listener and executor so both use the same connection state. Use one installation per synchronous listener. Direct `Blog.execute` and `Blog.serve` keep their original behavior.
+
 ### Per-request permissions
 
 For a custom `HttpHandler`, use `graphql.Transport` in place of `Server`. Provide shared stores outside the handler. Bind the verified principal and all dependent layers together inside `run`; a later binding cannot change an already-installed handler. This example assumes a host-provided `Sessions` service whose `authenticate` returns an optional viewer.

@@ -1,0 +1,136 @@
+namespace graphql
+
+@derive(Copy, Eq)
+pub enum OperationKind { Query, Mutation, Subscription }
+
+/// Applied to the operation selected by validation, never to the document as a whole.
+pub service Cancellation {
+    fn watches(kind: OperationKind) -> bool
+    fn disconnected() -> bool
+    priv fn attach(fd: i32) {}
+}
+
+pub layer Cancellation.Disabled: Cancellation {
+    fn watches(kind: OperationKind) -> bool { false }
+    fn disconnected() -> bool { false }
+}
+
+@derive(Copy)
+priv struct Peer {
+    fd: i32 = -1
+    last_ns: u64 = 0
+    gone: bool = false
+}
+
+/// One synchronous listener per installation. The socket belongs to the HTTP reactor.
+pub layer Cancellation.OnDisconnect(kinds: Vec<OperationKind>): Cancellation needs { Cancellation, std.sys.Poll } {
+    let peer: std.sync.Shared<std.sync.Mutex<Peer>> = std.sync.Shared.new_mutex<Peer>(Peer {})
+    fn watches(kind: OperationKind) -> bool { kinds.contains(kind) }
+    fn attach(fd: i32) {
+        std.sync.Shared.with_mutex(peer, |mut p: Peer| { p = Peer { fd, last_ns: std.perf.now_ns() } })
+    }
+    fn disconnected() -> bool {
+        std.sync.Shared.with_mutex(peer, |mut p: Peer| {
+            if p.fd < 0 || p.gone { return p.gone }
+            let now = std.perf.now_ns()
+            if now - p.last_ns < 1_000_000 { return false }
+            p.last_ns = now
+            p.gone = peer_closed(p.fd) ?? false
+            p.gone
+        })
+    }
+}
+
+/// Check local readiness without consuming a byte from a pipelined request.
+priv fn peer_closed(fd: i32) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    std.sys.Poll.register(mut poll, fd, std.sys.Token {raw:1}, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    let _ = std.sys.Poll.wait(mut poll, mut events, .Some(0))?
+    for event in events {
+        if event.hangup || event.error { return true }
+    }
+    false
+}
+
+priv fn disconnected_response() -> Response {
+    Response.error(499, "Client disconnected", "CLIENT_DISCONNECTED")
+}
+
+/// Blood 0.0.19 exposes a connection ID to StreamApp and the same ID as the
+/// reactor's poll token. Keep just the current generation for each slot.
+priv shareable service Sockets {
+    fn register(token: u64, fd: i32)
+    fn socket(id: http.ConnId) -> i32
+}
+
+priv layer Sockets.Live: Sockets {
+    let slots: std.sync.Shared<std.sync.Mutex<Map<u64,(u64,i32)>>> = std.sync.Shared.new_mutex<Map<u64,(u64,i32)>>(Map.new<u64,(u64,i32)>())
+    fn register(token: u64, fd: i32) {
+        std.sync.Shared.with_mutex(slots, |mut m: Map<u64,(u64,i32)>| {
+            m.insert(token & 0xffffffff, (token,fd))
+        })
+    }
+    fn socket(id: http.ConnId) -> i32 {
+        std.sync.Shared.with_mutex(slots, |mut m: Map<u64,(u64,i32)>| {
+            let .Some((token,fd)) = m.lookup(id.slot.to_u64()) else { return -1 }
+            if token == id.raw() { fd } else { -1 }
+        })
+    }
+}
+
+priv layer TrackSockets: std.sys.Poll needs { std.sys.Poll, Sockets } {
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        std.sys.Poll.register(mut p, fd, token, interest)?
+        // Re-registering the listener must not replace the live peer in slot zero.
+        if token.raw != 0 { Sockets.register(token.raw, fd) }
+    }
+    fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
+    ..
+}
+
+/// The reactor dispatches synchronously and retains ownership of every descriptor.
+priv layer WatchedApp: http.StreamApp needs { http.App, Sockets, Cancellation, std.sys.Net } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
+    fn check_head(req: http.Request) -> http.HeadVerdict { http.HeadVerdict.for_head(req.head) }
+    fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
+        Cancellation.attach(Sockets.socket(id))
+        defer Cancellation.attach(-1)
+        let reply = http.App.handle(mut req)
+        http.write_response(mut tx, move reply, date, close, .Full)
+        .Respond
+    }
+    fn on_stream_close(id: http.ConnId, reason: http.StreamCloseReason) {}
+    fn on_upgrade_detach(move detached: http.DetachedConn) { detached.close() }
+}
+
+priv fn listen_watched(port: u16, drain_ms: u64)
+    needs { http.App, Lifecycle, Cancellation, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let router = http.compile_app()?
+    let listener = http.listen(port)?
+    defer { std.sys.Net.close(move listener) ?? () }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let raw = listener.borrow().raw_fd()
+    let transport = http.SocketTransport {listener: raw}
+    let options = http.ServeOptions {}
+    let clock = http.DateCache.new()
+    provide { Sockets.Live, TrackSockets, WatchedApp } {
+        let reactor = http.Reactor.open(options.config, raw, options.max_conns)?
+        defer reactor.close_sockets(transport)
+        let tick = std.sys.Clock.now() / 1_000_000 + 100
+        while !reactor.is_drained() {
+            let before = std.sys.Clock.now() / 1_000_000
+            reactor.wait_until(before, .Some(if before < tick { tick - before } else { 0 }))?
+            let now = clock.now()
+            reactor.dispatch_stream_service_sockets(transport, router, now)?
+            if now.ms >= tick {
+                tick = now.ms + 100
+                if !reactor.is_draining() && Lifecycle.stopping() {
+                    reactor.begin_drain_sockets(transport, now.ms, drain_ms)
+                }
+            }
+        }
+    }
+}

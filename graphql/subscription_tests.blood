@@ -51,6 +51,23 @@ test "subscription opens once, executes the root resolver for each event, and ca
     }
 }
 
+test "host disconnect closes opted-in subscriptions once and leaves other streams active" {
+    let schema = Schema.parse("type Query{q:Int} type Subscription{message(room:String!):String!}")?
+    provide { RoomLog.Test, Rooms, RoomResolver, std.sys.Poll.Test } {
+        let stream = open_subscription(move schema, Request {query:r#"subscription{message(room:"public")}"#})?
+        provide { Cancellation.Disabled, Cancellation.OnDisconnect([.Query]) } {
+            stream.on_disconnect()
+            assert stream.next()?.is_some()
+        }
+        provide { Cancellation.Disabled, Cancellation.OnDisconnect([.Query, .Subscription]) } {
+            stream.on_disconnect()
+            stream.on_disconnect()
+            assert stream.next()?.is_none()
+        }
+        assert std.text.join(RoomLog.list(), ",") == "open:public,close:public"
+    }
+}
+
 test "source setup failures omit data and terminal source failures close the stream" {
     let s = Schema.parse("type Query{q:Int} type Subscription{message(room:String!):String!}")?
     provide { RoomLog.Test, Rooms, RoomResolver } {
@@ -86,6 +103,17 @@ test "subscription stream yields one aliased response per event and recovers fro
         let failure = stream.next() ?? empty.clone()
         assert failure.body.contains(r#""data":null"#) && failure.body.contains(r#""path":["msg"]"#)
         assert (stream.next() ?? empty).body == r#"{"data":{"msg":"last"}}"#
+        assert stream.next().is_none()
+    }
+}
+
+test "a pull subscription stops producing events after an opted-in disconnect" {
+    let schema = Schema.parse("type Query{ok:Boolean} type Subscription{message(text:String!):String!}")?
+    let stream = subscribe(move schema, Request { query:r#"subscription{message(text:"first")}"# })?
+    provide { Context.Empty, Resolver.Properties, TestEvents, Cancellation.Disabled,
+              std.sys.Poll.Test, Cancellation.OnDisconnect([.Subscription]) } {
+        assert stream.next().is_some()
+        stream.on_disconnect()
         assert stream.next().is_none()
     }
 }

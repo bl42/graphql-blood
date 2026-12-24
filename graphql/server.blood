@@ -63,10 +63,14 @@ pub bundle Server = { HttpHandler.Configured, Transport }
 pub bundle TypedServer = { Execution.Typed, Server }
 
 pub fn listen(port: u16, drain_ms: u64 = 5000)
-    needs { http.App, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    needs { http.App, Lifecycle, Cancellation, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { std.sys.IoError, http.RouteConflict } {
     Lifecycle.start()
     defer Lifecycle.stop()
+    if Cancellation.watches(.Query) || Cancellation.watches(.Mutation) {
+        listen_watched(port, drain_ms)?
+        return
+    }
     http.serve_with(port, http.ServeOptions { tick_ms: .Some(100), drain_ms }, |_ms: u64| -> http.TickAction {
         if Lifecycle.stopping() { .Stop } else { .Continue }
     })?

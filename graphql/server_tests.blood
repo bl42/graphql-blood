@@ -29,7 +29,7 @@ test "one HTTP listener shares persisted text but isolates the authenticated dis
     let s = Schema.parse("type Query { ok:Boolean }")?
     let text = "{__schema{queryType{name}}}"
     let hash = std.enc.hex_32(std.crypto.sha256(text))
-    provide { PublicApi, Execution.Manual(s), PersistedQueries.Memory(2), SessionEndpoint, Transport } {
+    provide { PublicApi, Cancellation.Disabled, Execution.Manual(s), PersistedQueries.Memory(2), SessionEndpoint, Transport } {
         assert http.call_req(persisted(hash)).status == 401
         assert http.call_req(persisted(hash, text).header("Authorization", "admin-token")).status == 200
         let denied = http.call_req(persisted(hash).header("Authorization", "user-token"))
@@ -42,7 +42,7 @@ test "one HTTP listener shares persisted text but isolates the authenticated dis
 test "disabled APQ asks the client to retry and malformed extensions never execute" {
     let s = Schema.parse("type Query { ok:Boolean }")?
     let hash = std.enc.hex_32(std.crypto.sha256("{ok}"))
-    provide { PublicApi, Execution.Manual(s) } {
+    provide { PublicApi, Cancellation.Disabled, Execution.Manual(s) } {
         provide { Production, Server } {
             let reply = http.call_req(persisted(hash))
             assert reply.status == 200 && reply.body_text()?.contains("PERSISTED_QUERY_NOT_SUPPORTED")
@@ -116,7 +116,7 @@ test "persisted documents are validated on every hit and invalid registrations s
     let schema = Schema.parse("type Query { ok:Boolean }")?
     let hash = "46e8bce118eb50db2e03c3a02d99ffce3acc94f6621880b839bbfa1c32f0b48c"
     let text = "{__schema{types{name}}}"
-    provide { PersistedQueries.Memory(2), PublicApi, Execution.Manual(schema) } {
+    provide { PersistedQueries.Memory(2), PublicApi, Cancellation.Disabled, Execution.Manual(schema) } {
         provide { Production, Server, PersistedQueries.Automatic } {
             assert http.call_req(persisted(hash, text)).status == 400
             assert http.call_req(persisted(hash)).body_text()?.contains("PERSISTED_QUERY_NOT_FOUND")

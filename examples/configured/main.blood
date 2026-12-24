@@ -40,6 +40,7 @@ priv fn serve(port: u16, milliseconds: u64)
     defer queue.release()
     let tracer = otel.Tracer.new(otel.TracerConfig {})?
     provide { Application, StopAfter(std.sys.Clock.now(), milliseconds), graphql.Cors.Allow(["https://app.example"], true),
+              graphql.Cancellation.OnDisconnect([.Query]),
               graphql_otel.Tracing.OpenTelemetry(move tracer, queue) } {
         graphql.listen(port)?
         std.sys.Stdio.write_out(graphql.Metrics.render())?
