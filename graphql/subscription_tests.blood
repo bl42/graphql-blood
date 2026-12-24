@@ -68,6 +68,18 @@ test "host disconnect closes opted-in subscriptions once and leaves other stream
     }
 }
 
+test "a subscription event exceeding its execution budget closes its source once" {
+    let schema = Schema.parse("type Query{q:Int} type Subscription{message(room:String!):String!}")?
+    provide { RoomLog.Test, Rooms, RoomResolver } {
+        let stream = open_subscription(move schema, Request {query:r#"subscription{message(room:"public")}"#,
+            settings:Settings {budget:Budget {max_resolver_calls:0}}})?
+        assert stream.next()? is .Some(r) && r.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert stream.next()?.is_none()
+        stream.cancel()
+        assert std.text.join(RoomLog.list(), ",") == "open:public,close:public"
+    }
+}
+
 test "source setup failures omit data and terminal source failures close the stream" {
     let s = Schema.parse("type Query{q:Int} type Subscription{message(room:String!):String!}")?
     provide { RoomLog.Test, Rooms, RoomResolver } {
@@ -115,6 +127,21 @@ test "a pull subscription stops producing events after an opted-in disconnect" {
         assert stream.next().is_some()
         stream.on_disconnect()
         assert stream.next().is_none()
+    }
+}
+
+test "pull subscription budgets reset per event and stop the stream when the result is too large" {
+    let schema = Schema.parse("type Query{ok:Boolean} type Subscription{message(text:String!):String!}")?
+    let query = r#"subscription{message(text:"one")}"#
+    provide { Context.Empty, Resolver.Properties, TestEvents } {
+        let stream = subscribe(move schema.clone(), Request {query:query.clone(),
+            settings:Settings {budget:Budget {max_resolver_calls:1}}})?
+        assert stream.next() is .Some(first) && first.body.contains("one")
+        assert stream.next() is .Some(error) && error.body.contains("non-nullable")
+        assert stream.next() is .Some(last) && last.body.contains("last")
+        let bounded = subscribe(move schema, Request {query,settings:Settings {budget:Budget {max_response_bytes:1}}})?
+        assert bounded.next() is .Some(reply) && reply.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert bounded.next().is_none()
     }
 }
 

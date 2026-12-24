@@ -24,7 +24,7 @@ pub trait field {}
         internal.declare, internal.enum_value, internal.input_field,
         field, internal.store, internal.retain, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
-        internal.Runner, Frame, start, advance, next_parent, next_projection, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
+        internal.Runner, Frame, start, advance, begin_resolver, next_parent, next_projection, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
         wrong_resolver, serve_typed, field_argument, projected_property, accept_stored, accept_optional_object, std.json.Value, FieldError])
 pub trait Api {}
 

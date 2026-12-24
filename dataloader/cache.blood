@@ -39,6 +39,8 @@ pub fn Cache.request<T,E>(mut c: Cache<T,E>, key: str) {
 }
 
 pub fn Cache.pending<T,E>(c: Cache<T,E>) -> Vec<str> { c.keys.clone() }
+/// Includes pending keys as well as completed rows and cached failures.
+pub fn Cache.contains<T,E>(c: Cache<T,E>, key: str) -> bool { c.index.contains(key) }
 pub fn Cache.has_pending<T,E>(c: Cache<T,E>) -> bool { !c.keys.is_empty() }
 
 pub fn Cache.resolve<T,E>(mut c: Cache<T,E>, move rows: Vec<Row<T,E>>) {

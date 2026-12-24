@@ -75,6 +75,33 @@ def exercise(binary, mode):
         proc.wait(timeout=5)
 
 
+def timeout(binary):
+    number = port()
+    proc = subprocess.Popen([binary, str(number), "timeout"], stderr=subprocess.PIPE)
+    conn = http.client.HTTPConnection("127.0.0.1", number, timeout=4)
+    try:
+        ready(proc, number)
+        for query in ["{slow later}", "{slow}", "mutation {write commit}", "{hello}"]:
+            conn.request("POST", "/graphql", json.dumps({"query": query}), {"Content-Type": "application/json"})
+            response = conn.getresponse()
+            assert response.status == 200
+            result = json.loads(response.read())
+            if query == "{hello}":
+                assert result == {"data": {"hello": "world"}}
+            else:
+                assert result["data"] is None
+                assert result["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED"
+                assert result["errors"][0]["path"] == ["write" if query.startswith("mutation") else "slow"]
+    finally:
+        conn.close()
+        proc.terminate()
+        _, log = proc.communicate(timeout=5)
+    assert log.splitlines() == [b"started", b"finished"] * 3, log
+    print("timeout: running calls finished, later work stopped and the next request succeeded")
+
+
 if __name__ == "__main__":
+    binary = Path(sys.argv[1]).resolve()
     for mode in ["queries", "mutations", "both", "off", "empty"]:
-        exercise(Path(sys.argv[1]).resolve(), mode)
+        exercise(binary, mode)
+    timeout(binary)

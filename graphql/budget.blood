@@ -1,0 +1,91 @@
+namespace graphql
+
+/// Trusted per-operation ceilings. Omitted limits are unlimited; zero permits no work.
+@derive(Copy)
+pub struct Budget {
+    pub max_resolver_calls: u64 = std.u64.MAX
+    pub max_list_items: u64 = std.u64.MAX
+    pub max_loader_keys: u64 = std.u64.MAX
+    pub max_response_bytes: u64 = std.u64.MAX
+    pub timeout_ms: u64 = std.u64.MAX
+}
+
+/// Preserve tighter limits set by a request-specific validation policy.
+pub layer Limits.Execution(limit: Budget): Validation needs { Validation } {
+    fn settings(request: Request) -> Settings fails { ValidationError } {
+        let policy = Validation.settings(request)?
+        let b = policy.budget
+        policy.budget = Budget {
+            max_resolver_calls: std.num.min(b.max_resolver_calls, limit.max_resolver_calls),
+            max_list_items: std.num.min(b.max_list_items, limit.max_list_items),
+            max_loader_keys: std.num.min(b.max_loader_keys, limit.max_loader_keys),
+            max_response_bytes: std.num.min(b.max_response_bytes, limit.max_response_bytes),
+            timeout_ms: std.num.min(b.timeout_ms, limit.timeout_ms),
+        }
+        policy
+    }
+}
+
+@derive(Copy)
+priv struct Meter {
+    left: Budget = Budget {}
+    started: u64 = 0
+    stopped: bool = false
+}
+
+priv fn meter(limit: Budget) -> Meter {
+    Meter { left: limit, started: if limit.timeout_ms == std.u64.MAX { 0 } else { std.perf.now_ns() } }
+}
+
+priv fn expired(m: Meter) -> bool {
+    m.left.timeout_ms != std.u64.MAX && (std.perf.now_ns() - m.started) / 1_000_000 >= m.left.timeout_ms
+}
+
+priv fn spend(mut remaining: u64, amount: u64) -> bool {
+    if remaining == std.u64.MAX { return true }
+    if amount > remaining { return false }
+    remaining -= amount
+    true
+}
+
+priv fn limit_error(reason: str, path: Vec<str>, at: Option<Location>) -> str {
+    problem("Execution limit exceeded: $reason.", "EXECUTION_LIMIT_EXCEEDED", path, at)
+}
+
+priv fn stop_execution(mut m: Meter, mut errors: Vec<str>, reason: str, path: Vec<str>, at: Location) {
+    if m.stopped { return }
+    m.stopped = true
+    errors.push(limit_error(reason, path, .Some(at)))
+}
+
+/// A complete error envelope is always allowed, even for a zero byte limit.
+priv fn limit_response(reason: str) -> Response {
+    response("null", [limit_error(reason, [], .None)])
+}
+
+/// Check the complete encoded size before joining errors or copying a large result.
+priv fn fits_response(max_bytes: u64, data_bytes: u64, errors: Vec<str>) -> bool {
+    if max_bytes == std.u64.MAX { return true }
+    let size = "{\"data\":}".len() + data_bytes
+    if !errors.is_empty() {
+        size += ",\"errors\":[]".len() + errors.len() - 1
+        for error in errors {
+            size += error.len()
+            if size > max_bytes { return false }
+        }
+    }
+    size <= max_bytes
+}
+
+priv fn finish_result(mut m: Meter, data: str, errors: Vec<str>) -> Response {
+    if !fits_response(m.left.max_response_bytes, if m.stopped { 4 } else { data.len() }, errors) {
+        m.stopped = true
+        return limit_response("response bytes")
+    }
+    let result = if m.stopped { response("null", errors) } else { response(data, errors) }
+    if !m.stopped && expired(m) {
+        m.stopped = true
+        return limit_response("time")
+    }
+    result
+}

@@ -20,8 +20,7 @@ pub fn needs_keys<T>(f: Frame, c: LoadCache<T>) -> bool {
 }
 
 pub fn collecting(f: Frame) -> bool {
-    // If a disconnect interrupted key collection, skip the pending bulk read
-    // and let advance return the cancellation response.
+    // An interrupted collection must never flush its partial key set.
     if f.rejected.is_some() { return true }
     if f.current is .Some(t) { return t.gather }
     false
@@ -36,7 +35,14 @@ priv fn reset_epoch<T>(f: Frame, mut c: LoadCache<T>) {
 
 pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<T>) {
     reset_epoch(f, mut c)
-    if item is .Key(key) { c.cache.request(key) }
+    if item is .Key(key) {
+        if f.usage.left.max_loader_keys != std.u64.MAX && !c.cache.contains(key) &&
+            !spend(mut f.usage.left.max_loader_keys, 1) {
+            stop_frame(mut f, "loader keys")
+            return
+        }
+        c.cache.request(key)
+    }
     c.slots.insert(load_slot(f), .Ok(item))
     f.cursor += 1
 }

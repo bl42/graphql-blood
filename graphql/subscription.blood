@@ -37,21 +37,31 @@ pub fn Subscription.next(mut stream: Subscription) -> Option<Response> needs { E
     let field = stream.fields[0]
     let key = std.json.encode(field.key)
     let call = source_call(stream)
+    let usage = meter(stream.settings.budget)
+    let timed_out = expired(usage)
+    if timed_out || !spend(mut usage.left.max_resolver_calls, 1) {
+        stream.closed = true
+        let reason = if timed_out { "time" } else { "resolver calls" }
+        usage.stopped = true
+        return .Some(finish_result(mut usage, "null", [limit_error(reason, [key.clone()], .Some(field.location))]))
+    }
     let event = EventSource.next(call, stream.index) catch {
         e => {
             stream.closed = true
-            return .Some(response("null", [field_problem(stream.settings, e, [key.clone()], .Some(field.location))]))
+            return .Some(finish_result(mut usage, "null", [field_problem(stream.settings, e, [key.clone()], .Some(field.location))]))
         },
     }
     let .Some(value) = event else { stream.closed = true; return .None }
     let errors: Vec<str> = []
     let path: Vec<str> = [key.clone()]
     let result = provide { Cancellation.Disabled } {
-        complete(stream.schema, stream.settings, field.output, value, field, mut path, mut errors)
+        complete(stream.schema, stream.settings, field.output, value, field, mut path, mut errors, mut usage)
     }
     let data = if result == "null" && field.output.ends_with("!") { "null" } else { "{$key:$result}" }
     stream.index += 1
-    .Some(response(data, errors))
+    let reply = finish_result(mut usage, data, errors)
+    if usage.stopped { stream.closed = true }
+    .Some(reply)
 }
 
 /// The host owns the event resource. The handle is opaque to GraphQL.
@@ -103,8 +113,11 @@ pub fn ResponseStream.next(mut stream: ResponseStream) -> Option<Response> needs
     stream.state.index += 1
     let errors: Vec<str> = []
     let path: Vec<str> = []
+    let usage = meter(stream.state.settings.budget)
     let data = provide { Cancellation.Disabled } {
-        resolve_object(stream.state.schema, stream.state.settings, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors)
+        resolve_object(stream.state.schema, stream.state.settings, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors, mut usage)
     }
-    .Some(response(data, errors))
+    let reply = finish_result(mut usage, data, errors)
+    if usage.stopped { stream.cancel() }
+    .Some(reply)
 }

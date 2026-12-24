@@ -58,6 +58,17 @@ test "a consumer can serve the derived API with a production bundle and opt-in m
     }
 }
 
+test "a consumer can cap execution across HTTP aliases without letting clients raise that cap" {
+    provide { Library.Live, Library.Runner, graphql.Production, graphql.TypedServer,
+              graphql.Limits.Execution(graphql.Budget {max_resolver_calls:1}) } {
+        let req = http.TestReq.post("/graphql").body_json(r#"{"query":"{lookup(options:{visibility:Public id:3}) b:lookup(options:{visibility:Private id:4})}","extensions":{"budget":{"max_resolver_calls":9}}}"#)
+        let reply = http.call_req(req)
+        assert reply.status == 200 && reply.body_text()?.contains("EXECUTION_LIMIT_EXCEEDED")
+        let ok = http.TestReq.post("/graphql").body_json(r#"{"query":"{lookup(options:{visibility:Public id:3})}"}"#)
+        assert http.call_req(ok).body_text()? == r#"{"data":{"lookup":"Public"}}"#
+    }
+}
+
 test "consumer can derive input objects, use enum literals and inspect the resulting schema" {
     provide { Library.Live } {
         let r = Library.execute(graphql.Request { query: "{lookup(options:{visibility:Public id:3})}" })

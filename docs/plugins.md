@@ -70,6 +70,38 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 | `ResponsePolicy` | Modify HTTP replies, including decoding and negotiation errors. CORS preflight returns directly from the outer middleware. |
 | `Lifecycle` | `listen` calls `start` before binding and defers `stop` even on bind failure. `stopping()` requests a graceful drain on a 100 ms tick. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
 
+### Execution budgets
+
+Depth and complexity bound the document. A small query such as `{posts{author{name}}}` can still return thousands of posts. Use `Limits.Execution` to cap the work each validated operation can perform:
+
+```blood
+let budget = graphql.Budget {
+    max_resolver_calls: 500,
+    max_list_items: 1000,
+    max_loader_keys: 100,
+    max_response_bytes: 1_000_000,
+    timeout_ms: 500,
+}
+provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+          graphql.Limits.Execution(budget) } {
+    graphql.listen(4000)?
+}
+```
+
+These are example values. Both presets leave all five limits off. Omit a field to leave it unlimited; zero permits none of that resource. The layer keeps the smaller of each configured limit and the existing policy. For direct execution or subscriptions, pass `settings: graphql.Settings { budget }` in `graphql.Request`. HTTP clients cannot raise the limits.
+
+| Limit | What counts |
+| --- | --- |
+| `max_resolver_calls` | Each `Resolver.resolve` dispatch in the manual executor. With typed computed fields, each application field call or loader key decision counts once. An explicit batch resolver costs one call. Stored field projection and replay of a loader decision are free. |
+| `max_list_items` | All result list lengths combined, including nested lists, null elements and repeated selections under different aliases. An oversized list stops execution before resolving its children. |
+| `max_loader_keys` | Unique misses across generated DataLoaders. A key in two sources costs two. Cache hits and ready values cost zero. A mutation step gets a fresh cache and keeps the remaining operation budget. An interrupted batch is never dispatched. Calls made inside application code are opaque to the executor. |
+| `max_response_bytes` | UTF-8 bytes of the executor's JSON body including `data`, errors and punctuation, before custom formatting and HTTP headers. An oversized result is replaced with a complete limit error. That error can exceed a very small cap. This check does not bound allocations inside a resolver or guarantee that earlier work is skipped. |
+| `timeout_ms` | Monotonic elapsed time after validation, checked cooperatively during execution and at completion. A synchronous call can finish after the deadline. Set separate timeouts on downstream clients. |
+
+An exhausted budget stops further dispatch and returns HTTP 200 with `data: null` and `extensions.code: "EXECUTION_LIMIT_EXCEEDED"` on the error. Field failures include the response path and source location. Earlier errors are retained when they fit. Already committed writes remain committed. Use application transactions when a mutation must be atomic.
+
+Each subscription event receives a fresh budget. `Subscription.next` counts `EventSource.next` as the root call. For `ResponseStream`, the event budget starts after `SourceStream.read` returns an event. A limit error ends the stream and closes an owned source once.
+
 ### Client disconnects
 
 ```blood

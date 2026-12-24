@@ -43,6 +43,7 @@ priv struct Task {
 }
 
 pub struct Frame {
+    priv usage: Meter = Meter {}
     priv watch: bool = false
     priv settings: Settings = Settings {}
     priv completing_load: bool = false
@@ -101,7 +102,8 @@ pub fn start(schema: Schema, request: Request) -> Frame needs { Cancellation } {
     let plan = validate_request(schema, request) catch {
         e => return Frame { rejected: .Some(request_error(e)) },
     }
-    let f = Frame { watch: Cancellation.watches(plan.kind), settings: request.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
+    let f = Frame { usage: meter(request.settings.budget), watch: Cancellation.watches(plan.kind),
+                    settings: request.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
     f.slots.push(Slot { parent: 0, key: 0 })
     schedule(mut f, plan.root, move plan.fields, move [0])
     f
@@ -116,21 +118,47 @@ priv fn live(slots: Vec<Slot>, index: u64) -> bool {
     false
 }
 
-priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
+priv fn slot_path(f: Frame, index: u64) -> Vec<str> {
     let reverse: Vec<str> = []
     let i = index
-    let bubble = true
     while i != 0 {
         let key = f.slots[i].key
         reverse.push(if f.slots[f.slots[i].parent].list { "$key" } else { f.keys[key].clone() })
-        if bubble {
-            f.slots[i].dead = true
-            bubble = f.slots[i].required
-        }
+        i = f.slots[i].parent
+    }
+    [reverse[reverse.len() - 1 - j].clone() for j in 0..reverse.len()]
+}
+
+priv fn stop_frame(mut f: Frame, reason: str, list: Option<u64> = .None) {
+    if f.rejected.is_some() { return }
+    let .Some(t) = f.current else { return }
+    let path: Vec<str> = []
+    if list is .Some(index) {
+        path = slot_path(f, index)
+    } else if !t.parents.is_empty() {
+        path = slot_path(f, t.parents[std.num.min(f.cursor, t.parents.len() - 1)])
+        path.push(f.keys[t.key].clone())
+    }
+    stop_execution(mut f.usage, mut f.errors, reason, path, t.field.location)
+    f.rejected = .Some(finish_result(mut f.usage, "null", f.errors))
+}
+
+pub fn begin_resolver(mut f: Frame) -> bool {
+    if spend(mut f.usage.left.max_resolver_calls, 1) { return true }
+    stop_frame(mut f, "resolver calls")
+    false
+}
+
+priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
+    let i = index
+    let bubble = true
+    while i != 0 && bubble {
+        f.slots[i].dead = true
+        bubble = f.slots[i].required
         i = f.slots[i].parent
     }
     if bubble { f.slots[0].dead = true }
-    let path = [reverse[reverse.len() - 1 - j].clone() for j in 0..reverse.len()]
+    let path = slot_path(f, index)
     let location: Option<Location> = .None
     if f.current is .Some(task) {
         location = .Some(task.field.location)
@@ -159,11 +187,16 @@ priv fn attach(mut f: Frame, parent: u64, key: u64, output: str, scalar: bool, m
         if output.ends_with("!") { invalidate(mut f, i, FieldError { message: "Cannot return null for a non-nullable field." }) }
     } else if output.starts_with("[") {
         let .List { items } = move value else { invalidate(mut f, i, FieldError { message: "Expected a list" }); return }
+        if !spend(mut f.usage.left.max_list_items, items.len()) {
+            stop_frame(mut f, "list items", .Some(i))
+            return
+        }
         let item = output[1..output.len() - (if output.ends_with("!") { 2 } else { 1 })].clone()
         f.slots.reserve(items.len())
         let j: u64 = 0
         let rows: Vec<std.json.Value> = Vec { items }
         for v in move rows {
+            if f.usage.stopped { break }
             attach(mut f, i, j, item, scalar, move v, .None)
             j += 1
         }
@@ -195,10 +228,15 @@ priv fn attach_stored(mut f: Frame, parent: u64, key: u64, output: str, move val
             f.children.push(i)
         },
         .List { items } => {
+            if !spend(mut f.usage.left.max_list_items, items.len()) {
+                stop_frame(mut f, "list items", .Some(i))
+                return
+            }
             let item = output[1..output.len() - (if required { 2 } else { 1 })].clone()
             f.slots.reserve(items.len())
             let j: u64 = 0
             for child in move items {
+                if f.usage.stopped { break }
                 attach_stored(mut f, i, j, item, move child)
                 j += 1
             }
@@ -253,6 +291,10 @@ pub fn accept_optional_object<T: Output>(mut f: Frame, value: Option<T>) {
 /// A resolver-owned Vec<T> of non-null typed parents can become the store
 /// directly. Subsequent selections append after earlier, still-live parents.
 pub fn accept_list<T: internal.Derived + std.Clone>(mut f: Frame, mut store: Vec<T>, move values: Vec<T>) {
+    if !spend(mut f.usage.left.max_list_items, values.len()) {
+        stop_frame(mut f, "list items")
+        return
+    }
     let .Some(t) = f.current else { return }
     let parent = t.parents[f.cursor]
     let key = t.key
@@ -294,6 +336,11 @@ pub fn check_count<T>(mut f: Frame, results: Vec<T>) -> bool {
 
 /// Resolver calls and loader key decisions always get a checkpoint.
 pub fn next_parent(mut f: Frame) -> bool needs { Cancellation } {
+    if f.usage.stopped { return false }
+    if f.current.is_some() && expired(f.usage) {
+        stop_frame(mut f, "time")
+        return false
+    }
     if f.watch && f.current.is_some() {
         if f.rejected.is_some() { return false }
         if Cancellation.disconnected() {
@@ -307,7 +354,8 @@ pub fn next_parent(mut f: Frame) -> bool needs { Cancellation } {
 /// Stored values and cached rows need no resolver dispatch. Sample the clock
 /// every 32 items here; advance checks again at the selection boundary.
 pub fn next_projection(mut f: Frame) -> bool needs { Cancellation } {
-    if f.watch && f.cursor % 32 == 0 { return next_parent(mut f) }
+    if f.usage.stopped { return false }
+    if (f.watch || f.usage.left.timeout_ms != std.u64.MAX) && f.cursor % 32 == 0 { return next_parent(mut f) }
     parent_ready(mut f)
 }
 
@@ -417,7 +465,7 @@ pub fn parents<T: std.Clone>(f: Frame, store: Vec<T>) -> Vec<T> {
     group
 }
 
-priv fn render(slots: Vec<Slot>, keys: Vec<str>, i: u64, mut out: str) {
+priv fn render(slots: Vec<Slot>, keys: Vec<str>, i: u64, mut out: str, max_bytes: u64) {
     if slots[i].dead { out.push("null"); return }
     let list = slots[i].list
     if !list && slots[i].scalar {
@@ -432,7 +480,8 @@ priv fn render(slots: Vec<Slot>, keys: Vec<str>, i: u64, mut out: str) {
     let child = slots[i].first
     while child != 0 {
         if !list { out.push(keys[slots[child].key]); out.push(":") }
-        render(slots, keys, child, mut out)
+        render(slots, keys, child, mut out, max_bytes)
+        if out.len() > max_bytes { return }
         child = slots[child].next
         if child != 0 { out.push(",") }
     }
@@ -441,14 +490,17 @@ priv fn render(slots: Vec<Slot>, keys: Vec<str>, i: u64, mut out: str) {
 
 pub fn finish_frame(f: Frame) -> Response {
     if f.rejected is .Some(res) { return res.clone() }
-    let out = std.text.with_capacity(f.slots.len() * 12)
+    let max_bytes = f.usage.left.max_response_bytes
+    let out = std.text.with_capacity(std.num.min(f.slots.len() * 12, max_bytes))
     out.push("{\"data\":")
-    render(f.slots, f.keys, 0, mut out)
+    render(f.slots, f.keys, 0, mut out, max_bytes)
+    if !fits_response(max_bytes, out.len() - "{\"data\":".len(), f.errors) { return limit_response("response bytes") }
     if !f.errors.is_empty() {
         out.push(",\"errors\":[")
         out.push(std.text.join(f.errors, ","))
         out.push("]")
     }
     out.push("}")
+    if expired(f.usage) { return limit_response("time") }
     Response { status: 200, body: out }
 }
