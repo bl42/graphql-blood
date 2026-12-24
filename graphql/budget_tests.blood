@@ -49,11 +49,11 @@ test "execution list budget accumulates across aliases and stops before child di
     }
 }
 
-test "execution budget layers preserve a caller's stricter deadline checks" {
-    provide { Settings.Fixed(Settings {check_each_resolver:true}),
-              Limits.Execution(Budget {timeout_ms:500}) } {
-        let policy = Validation.settings(Request {query:"{items{text}}"})?
-        assert policy.check_each_resolver && policy.budget.timeout_ms == 500
+test "an expired manual operation cannot start a root write" {
+    let schema = Schema.parse("type Query { text:String } type Mutation { write:String }")?
+    provide { Calls.Test, BudgetResolver } {
+        let r = execute(schema, Request {query:"mutation{write}",settings:Settings {budget:Budget {timeout_ms:0}}})
+        assert r.body.contains("EXECUTION_LIMIT_EXCEEDED") && Calls.names().is_empty()
     }
 }
 

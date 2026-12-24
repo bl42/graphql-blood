@@ -44,8 +44,6 @@ priv struct Task {
 
 pub struct Frame {
     priv usage: Meter = Meter {}
-    priv sample_deadline: bool = false
-    priv next_clock: u64 = std.u64.MAX
     priv watch: bool = false
     priv settings: Settings = Settings {}
     priv completing_load: bool = false
@@ -105,7 +103,6 @@ pub fn start(schema: Schema, request: Request) -> Frame needs { Cancellation } {
         e => return Frame { rejected: .Some(request_error(e)) },
     }
     let f = Frame { usage: meter(request.settings.budget), watch: Cancellation.watches(plan.kind),
-                    sample_deadline: plan.kind == .Query && !request.settings.check_each_resolver,
                     settings: request.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
     f.slots.push(Slot { parent: 0, key: 0 })
     schedule(mut f, plan.root, move plan.fields, move [0])
@@ -337,24 +334,8 @@ pub fn check_count<T>(mut f: Frame, results: Vec<T>) -> bool {
     false
 }
 
-/// Only amortize clock reads within a fast query selection. Always check its
-/// first call, first result and end (before a loader can flush). Once we observe
-/// 50 µs of work, check every resolver for the rest of this operation.
-priv fn deadline_reached(mut f: Frame) -> bool {
-    let .Some(t) = f.current else { return false }
-    let elapsed = std.perf.now_ns() - f.usage.started
-    if f.sample_deadline && elapsed < 50_000 && f.cursor > 0 {
-        f.next_clock = std.num.min(f.cursor + 8, t.parents.len())
-    }
-    elapsed / 1_000_000 >= f.usage.left.timeout_ms
-}
-
 pub fn next_parent(mut f: Frame) -> bool needs { Cancellation } {
     if f.usage.stopped { return false }
-    if f.cursor >= f.next_clock && deadline_reached(mut f) {
-        stop_frame(mut f, "time")
-        return false
-    }
     if f.watch && f.current.is_some() {
         if f.rejected.is_some() { return false }
         if Cancellation.disconnected() {
@@ -365,11 +346,10 @@ pub fn next_parent(mut f: Frame) -> bool needs { Cancellation } {
     parent_ready(mut f)
 }
 
-/// Stored values and cached rows need no resolver dispatch. Sample the clock
-/// every 32 items here; advance checks again at the selection boundary.
+/// Stored values and cached rows only need occasional disconnect probes.
 pub fn next_projection(mut f: Frame) -> bool needs { Cancellation } {
     if f.usage.stopped { return false }
-    if (f.watch || f.usage.left.timeout_ms != std.u64.MAX) && f.cursor % 32 == 0 { return next_parent(mut f) }
+    if f.watch && f.cursor % 32 == 0 { return next_parent(mut f) }
     parent_ready(mut f)
 }
 
@@ -391,6 +371,12 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
         let ready = next_parent(mut f)
         if f.rejected.is_some() { return false }
         if f.current is .Some(t) {
+            // One checkpoint after the whole selection, and before root
+            // fields (including writes) and explicit batch dispatch.
+            if (!ready || t.batch || t.parents[f.cursor] == 0) && expired(f.usage) {
+                stop_frame(mut f, "time")
+                return false
+            }
             if ready {
                 if t.field.argument_error is .Some(message) {
                     let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
@@ -430,7 +416,6 @@ pub fn advance(mut f: Frame, schema: Schema) -> bool needs { Cancellation } {
         if !f.errors.is_empty() { task.parents = [p for p in task.parents if live(f.slots, p)] }
         f.slots.reserve(task.parents.len())
         f.current = .Some(task)
-        if f.usage.left.timeout_ms != std.u64.MAX { f.next_clock = 0 }
         f.completing_load = false
         f.cursor = 0
     }

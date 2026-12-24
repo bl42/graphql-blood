@@ -75,25 +75,21 @@ def exercise(binary, mode):
         proc.wait(timeout=5)
 
 
-def timeout(binary, mode):
+def timeout(binary):
     number = port()
-    proc = subprocess.Popen([binary, str(number), mode], stderr=subprocess.PIPE)
+    proc = subprocess.Popen([binary, str(number), "timeout"], stderr=subprocess.PIPE)
     conn = http.client.HTTPConnection("127.0.0.1", number, timeout=4)
     cases = [
         ("{slow later}", ["slow"]),
         ("{slow}", ["slow"]),
         ("mutation {write commit}", ["write"]),
-        ("mutation {change{checked} commit}", ["change", 5, "checked"]),
-        ("{items(slowAt:0){checked} later}", ["items", 1, "checked"]),
-        ("{items(slowAt:19){loaded} later}", ["items", 19, "loaded"]),
+        ("mutation {change{checked} commit}", ["change", 19, "checked"]),
+        ("{items(slowAt:0){checked} later}", ["items", 19, "checked"]),
+        ("{items(slowAt:9){loaded} later}", ["items", 19, "loaded"]),
     ]
-    # A sudden stall partway through a fast query can leave at most seven
-    # more calls in the current group. Check the actual calls as well as the path.
-    stall = "{items(slowAt:9){checked} later}"
-    extra = 0
     try:
         ready(proc, number)
-        for query, path in [*cases, (stall, ["items", 10, "checked"]), ("{hello}", None)]:
+        for query, path in [*cases, ("{hello}", None)]:
             conn.request("POST", "/graphql", json.dumps({"query": query}), {"Content-Type": "application/json"})
             response = conn.getresponse()
             assert response.status == 200
@@ -103,22 +99,19 @@ def timeout(binary, mode):
             else:
                 assert result["data"] is None
                 assert result["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED"
-                if query == stall and mode != "strict":
-                    extra = result["errors"][0]["path"][1] - 10
-                    assert 0 <= extra <= 7, result
-                    path = ["items", 10 + extra, "checked"]
                 assert result["errors"][0]["path"] == path, result
     finally:
         conn.close()
         proc.terminate()
         _, log = proc.communicate(timeout=5)
-    assert log.splitlines() == [b"started", b"finished"] * (len(cases) + 1) + [b"extra"] * extra, log
-    print(f"{mode}: deadlines stopped later calls, writes and pending reads; next request succeeded")
+    # Each group finishes, but no follow-up field, mutation or bulk read starts.
+    call = [b"started", b"finished"]
+    assert log.splitlines() == call * 3 + (call + [b"group finished"]) * 3, log
+    print("timeout: groups shared a deadline, later fields, writes and reads stopped")
 
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
     for mode in ["queries", "mutations", "both", "off", "empty"]:
         exercise(binary, mode)
-    timeout(binary, "timeout")
-    timeout(binary, "strict")
+    timeout(binary)

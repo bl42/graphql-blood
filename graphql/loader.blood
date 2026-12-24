@@ -19,10 +19,15 @@ pub fn needs_keys<T>(f: Frame, c: LoadCache<T>) -> bool {
     c.epoch != f.epoch || !c.slots.contains(load_slot(f))
 }
 
-pub fn collecting(f: Frame) -> bool {
+pub fn collecting<T>(mut f: Frame, c: LoadCache<T>) -> bool {
     // An interrupted collection must never flush its partial key set.
     if f.rejected.is_some() { return true }
-    if f.current is .Some(t) { return t.gather }
+    if f.current is .Some(t) && t.gather { return true }
+    // The entire set of unique misses shares one deadline check.
+    if c.cache.has_pending() && expired(f.usage) {
+        stop_frame(mut f, "time")
+        return true
+    }
     false
 }
 
@@ -75,7 +80,6 @@ pub fn fill_load<T,E: Error>(mut c: LoadCache<T>, move rows: Vec<dataloader.Row<
 pub fn rewind_load(mut f: Frame) {
     f.completing_load = true
     f.cursor = 0
-    if f.usage.left.timeout_ms != std.u64.MAX { f.next_clock = 0 }
     f.end = f.cursor + 1
 }
 

@@ -349,7 +349,7 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache)], [ty])?
     let decide = std.meta.seq(mut b, steps, collect)
     let queue = std.meta.if_expr(mut b, need, decide, unit)
-    let early = helper(s, mut b, "collecting", [std.meta.read_arg(frame)])?
+    let early = helper(s, mut b, "collecting", [std.meta.inout_arg(frame), std.meta.read_arg(cache)], [ty])?
     let resolve = std.meta.block_tail(mut b, [flush,rewind], finish)
     let resume = std.meta.if_expr(mut b, early, unit, resolve)
     std.meta.block_tail(mut b, [queue], resume)

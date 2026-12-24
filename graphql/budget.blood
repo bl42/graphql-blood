@@ -26,15 +26,6 @@ pub layer Limits.Execution(limit: Budget): Validation needs { Validation } {
     }
 }
 
-/// Require a deadline check between calls even for fast, repeated query fields.
-pub layer Limits.CheckEachResolver: Validation needs { Validation } {
-    fn settings(request: Request) -> Settings fails { ValidationError } {
-        let policy = Validation.settings(request)?
-        policy.check_each_resolver = true
-        policy
-    }
-}
-
 @derive(Copy)
 priv struct Meter {
     left: Budget = Budget {}

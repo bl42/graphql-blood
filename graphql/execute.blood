@@ -4,7 +4,6 @@ namespace graphql
 @derive(Copy)
 pub struct Settings {
     pub budget: Budget = Budget {}
-    pub check_each_resolver: bool = false
     pub introspection: bool = true
     pub include_stacktrace: bool = false
     pub mask_internal_errors: bool = false
@@ -842,7 +841,9 @@ priv fn rejection(status: u16, message: str, code: str, location: Option<Locatio
 }
 
 priv fn complete(schema: Schema, settings: Settings, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, watch: bool = false) -> str needs { Resolver, Cancellation } {
-    if expired(usage) {
+    // Only the root result starts a new subtree. Its list and nested fields
+    // share the operation deadline without reading the clock per item.
+    if path.len() == 1 && expired(usage) {
         stop_execution(mut usage, mut errors, "time", path, selection.location)
         return "null"
     }
@@ -898,7 +899,7 @@ priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: 
         if watch && Cancellation.disconnected() { return "null" }
         let key = std.json.encode(field.key)
         path.push(key.clone())
-        let result = if expired(usage) {
+        let result = if path.len() == 1 && expired(usage) {
             stop_execution(mut usage, mut errors, "time", path, field.location)
             "null"
         } else if field.argument_error is .Some(message) {
