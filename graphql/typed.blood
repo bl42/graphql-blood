@@ -12,9 +12,10 @@ pub fn wrong_resolver() -> std.json.Value fails { FieldError } {
     fail FieldError { message: "Computed fields require typed execution" }
 }
 
-// Keep scalar text inline. Indices refer to a typed store or Frame.values.
+// MemberText holds a projected string and its field prefix index. Other
+// payload indices refer to a typed store or Frame.values.
 @derive(Copy)
-priv enum Payload { Empty, Stored, Text, Encoded, Json }
+priv enum Payload { Empty, Stored, Text, MemberText, Encoded, Json }
 
 priv struct Slot {
     parent: u64
@@ -79,6 +80,7 @@ pub struct Frame {
     priv slots: Vec<Slot> = []
     priv values: Vec<std.json.Value> = []
     priv keys: Vec<str> = []
+    priv extra_bytes: u64 = 0
     priv stack: Vec<Task> = []
     priv errors: Vec<str> = []
     priv rejected: Option<Response> = .None
@@ -88,9 +90,15 @@ pub struct Frame {
     priv children: Parents = Parents {}
 }
 
-// GraphQL response names are validated identifiers. Write the colon once
-// per selection; error paths only need the quoted name.
-priv fn path_key(key: str) -> str { key[0..key.len() - 1].clone() }
+// Selections are already merged and filtered. Each visible object emits
+// its fields in that order, including fields that completed to null.
+priv fn add_prefix(mut f: Frame, name: str, first: bool, count: u64) {
+    if name.len() > 8 { f.extra_bytes += (name.len() - 8) * count }
+    f.keys.push(if first { "{\"$name\":" } else { ",\"$name\":" })
+}
+
+// Paths only need the quoted name, without the delimiter and colon.
+priv fn path_key(key: str) -> str { key[1..key.len() - 1].clone() }
 
 priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents) {
     if parents.count == 0 { return }
@@ -100,11 +108,11 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
         let coordinate = "$parent.${field.name}"
         let batch = schema.batches.contains(coordinate)
         let key = f.keys.len()
-        f.keys.push("\"${field.key}\":")
+        add_prefix(mut f, field.key, fields.is_empty(), parents.count)
         let leaf_key: Option<u64> = .None
         if !field.children.is_empty() && !field.output.starts_with("[") && scalar_selection(field.children) {
             leaf_key = .Some(f.keys.len())
-            for child in field.children { f.keys.push("\"${child.key}\":") }
+            for j in 0..field.children.len() { add_prefix(mut f, field.children[j].key, j == 0, parents.count) }
         }
         let scalar = field.scalar
         let group = if fields.is_empty() { std.mem.replace(mut parents, Parents {}) } else { parents.clone() }
@@ -249,9 +257,16 @@ priv fn keep_json(mut f: Frame, i: u64, move value: std.json.Value) {
 }
 
 @inline(always)
+priv fn set_text(mut f: Frame, i: u64, move text: str, kind: Payload = .Text) {
+    if text.len() > 12 { f.extra_bytes += text.len() }
+    f.slots[i].payload = kind
+    f.slots[i].text = text
+}
+
+@inline(always)
 priv fn set_leaf(mut f: Frame, i: u64, move value: std.json.Value) {
     match move value {
-        .Str(text) => { f.slots[i].payload = .Text; f.slots[i].text = text },
+        .Str(text) => set_text(mut f, i, move text),
         .Number(n) => { f.slots[i].payload = .Encoded; f.slots[i].text = std.json.encode(n) },
         .Bool(b) => { f.slots[i].payload = .Encoded; f.slots[i].text = if b { "true" } else { "false" } },
         .Null => {
@@ -296,8 +311,7 @@ pub fn accept_text(mut f: Frame, move text: str) {
     let key = t.key
     f.cursor += 1
     let i = link(mut f, parent, key, true, false, true)
-    f.slots[i].payload = .Text
-    f.slots[i].text = text
+    set_text(mut f, i, move text)
 }
 
 priv fn attach_stored(mut f: Frame, parent: u64, key: u64, output: str, move value: internal.Stored) {
@@ -347,6 +361,19 @@ pub fn accept_object<T: Output>(mut f: Frame, value: T) {
         f.cursor += 1
         let required = t.field.output.ends_with("!")
         let object = link(mut f, parent, field, required, false, false)
+        // A single string has no pending children or null bubbling. Keep its
+        // response key and value on the object and write both together.
+        if count == 1 {
+            match move projected {
+                .Str(text) => {
+                    f.slots[object].index = key
+                    f.extra_bytes += 16
+                    set_text(mut f, object, move text, .MemberText)
+                },
+                other => attach_leaf(mut f, object, key, first_required, move other),
+            }
+            return
+        }
         attach_leaf(mut f, object, key, first_required, move projected)
         for j in 1..count {
             if f.slots[object].dead { break }
@@ -561,50 +588,97 @@ pub fn parents<T: std.Clone>(f: Frame, store: Vec<T>) -> Vec<T> {
     group
 }
 
-priv fn render(slots: Vec<Slot>, keys: Vec<str>, values: Vec<std.json.Value>, i: u64, mut out: str, max_bytes: u64) {
-    if slots[i].dead { out.push("null"); return }
-    let list = slots[i].list
-    if !list && slots[i].scalar {
-        match slots[i].payload {
-            .Text => {
-                if std.json.find_escape(slots[i].text, 0) == slots[i].text.len() {
-                    out.push("\"")
-                    out.push(slots[i].text)
-                    out.push("\"")
-                } else { out.push(std.json.encode(slots[i].text)) }
-            },
-            .Encoded => out.push(slots[i].text),
-            .Json => out.push(values[slots[i].index].encode()),
-            _ => out.push("null"),
-        }
-        return
+// Like std.json.put_str, advance even past the end of the slice so a
+// short buffer still yields the complete byte count.
+@inline(always)
+priv fn punctuation(mut out: [u8], mut at: u64, byte: u8) {
+    if at < out.len { out[at] = byte }
+    at += 1
+}
+
+@inline(always)
+priv fn put_prefix(mut out: [u8], mut at: u64, key: [u8]) {
+    let n = key.len
+    let end = at + n
+    if end <= out.len {
+        if n >= 8 && n <= 16 {
+            // Two in-bounds word copies cover common prefixes. Overlap
+            // writes the same bytes and never touches the next field.
+            std.bytes.store_u64_le_slice(mut out, at, std.bytes.load_u64_le(key, 0))
+            std.bytes.store_u64_le_slice(mut out, end - 8, std.bytes.load_u64_le(key, n - 8))
+        } else { let _ = std.slice.copy_bytes(mut out[at..end], key) }
     }
-    out.push(if list { "[" } else { "{" })
-    let child = slots[i].first
+    at = end
+}
+
+priv fn render(f: Frame, i: u64, mut out: [u8], start: u64, max_bytes: u64) -> u64 {
+    let at = start
+    let list = f.slots[i].list
+    let child = f.slots[i].first
+    if list { punctuation(mut out, mut at, '[') }
+    else if child == 0 { punctuation(mut out, mut at, '{') }
     while child != 0 {
-        if !list { out.push(keys[slots[child].key]) }
-        render(slots, keys, values, child, mut out, max_bytes)
-        if out.len() > max_bytes { return }
-        child = slots[child].next
-        if child != 0 { out.push(",") }
+        let slot: view Slot = f.slots[child]
+        if !list { put_prefix(mut out, mut at, f.keys[slot.key]) }
+        if slot.dead { std.json.put(mut out, mut at, "null") }
+        else if slot.payload is .MemberText {
+            put_prefix(mut out, mut at, f.keys[slot.index])
+            std.json.put_str(mut out, mut at, slot.text)
+            punctuation(mut out, mut at, '}')
+        } else if slot.list || !slot.scalar { at = render(f, child, mut out, at, max_bytes) }
+        else {
+            match slot.payload {
+                .Text => std.json.put_str(mut out, mut at, slot.text),
+                .Encoded => std.json.put(mut out, mut at, slot.text),
+                .Json => f.values[slot.index].to_json(mut out, mut at),
+                _ => std.json.put(mut out, mut at, "null"),
+            }
+        }
+        if at > max_bytes { return at }
+        child = slot.next
+        if list && child != 0 { punctuation(mut out, mut at, ',') }
     }
-    out.push(if list { "]" } else { "}" })
+    punctuation(mut out, mut at, if list { ']' } else { '}' })
+    at
+}
+
+priv fn render_body(f: Frame, mut out: [u8], max_bytes: u64) -> u64 {
+    let at: u64 = 0
+    std.json.put(mut out, mut at, "{\"data\":")
+    if f.slots[0].dead { std.json.put(mut out, mut at, "null") }
+    else { at = render(f, 0, mut out, at, max_bytes) }
+    if !f.errors.is_empty() {
+        std.json.put(mut out, mut at, ",\"errors\":[")
+        for i in 0..f.errors.len() {
+            if at > max_bytes { return at }
+            if i > 0 { std.json.put(mut out, mut at, ",") }
+            std.json.put(mut out, mut at, f.errors[i])
+        }
+        std.json.put(mut out, mut at, "]")
+    }
+    std.json.put(mut out, mut at, "}")
+    at
 }
 
 pub fn finish_frame(f: Frame) -> Response needs { Cancellation } {
     if f.rejected is .Some(res) { return res.clone() }
     let max_bytes = f.usage.left.max_response_bytes
-    let out = std.text.with_capacity(std.num.min(f.slots.len() * 12, max_bytes))
-    out.push("{\"data\":")
-    render(f.slots, f.keys, f.values, 0, mut out, max_bytes)
-    if !fits_response(max_bytes, out.len() - "{\"data\":".len(), f.errors) { return limit_response("response bytes") }
-    if !f.errors.is_empty() {
-        out.push(",\"errors\":[")
-        out.push(std.text.join(f.errors, ","))
-        out.push("]")
-    }
-    out.push("}")
+    // Reserve 16 bytes per slot plus room for long names, text and inline
+    // members. Bound speculation: a parent failure can hide many children.
+    let count = if f.slots[0].dead { 1u64 } else { f.slots.len() }
+    let capacity = std.num.min(count * 16 + std.num.min(f.extra_bytes, count * 64), max_bytes)
+    let out = std.bytes.Bytes.zeroed(capacity)
+    let size = render_body(f, mut out.slice_mut(0, capacity), max_bytes)
+    if size > max_bytes { return limit_response("response bytes") }
+    if size > capacity {
+        // Escaping and error details can exceed the estimate. Only replay
+        // serialization of the completed frame, never resolver execution.
+        out = std.bytes.Bytes.zeroed(size)
+        let written = render_body(f, mut out.slice_mut(0, size), max_bytes)
+        assert written == size
+    } else { out.truncate(size) }
+    let body = out.into_str_lossy()
     if f.watch && Cancellation.disconnected() { return disconnected_response() }
     if expired(f.usage) { return limit_response("time") }
-    Response { status: 200, body: out }
+    Response { status: 200, body }
 }

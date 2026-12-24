@@ -834,3 +834,63 @@ test "revisiting recursive children preserves long labels and response byte limi
         assert Tree.execute(Request {query,settings:short}).body.contains("EXECUTION_LIMIT_EXCEEDED")
     }
 }
+
+test "typed responses preserve control escapes, long aliases and empty selections at the byte boundary" {
+    let viewer = "🎱\u{0}\u{1}\u{8}\t\n\u{c}\r\u{1f}\"\\/\u{7f}é"
+    let ctx = std.json.Value.parse("{\"viewer\":${std.json.encode(viewer)}}")?
+    provide { Context.Fixed(ctx), Trace.Test, Journal.Test } {
+        let query = "{skip:strict @skip(if:true){title} strict{empty:related{title @skip(if:true)} longAliasThatExceedsInlineStorage:author{name copy:name} replies(limit:0){text}}}"
+        let text = std.json.encode("$viewer:B")
+        let expected = "{\"data\":{\"strict\":[{\"empty\":{},\"longAliasThatExceedsInlineStorage\":{\"name\":$text,\"copy\":$text},\"replies\":[]}]}}"
+        let exact = Settings {budget:Budget {max_response_bytes:expected.len()}}
+        assert Journal.execute(Request {query:query.clone(),settings:exact}).body == expected
+        let short = Settings {budget:Budget {max_response_bytes:expected.len() - 1}}
+        let denied = Journal.execute(Request {query,settings:short})
+        assert denied.body.contains("EXECUTION_LIMIT_EXCEEDED") && std.json.Value.parse(denied.body)?.get("data")?.is_null()
+    }
+}
+
+test "typed response limits include all errors and preserve aliases on null siblings" {
+    provide { Trace.Test, Feed.Test } {
+        let query = r#"{first:writer(id:"missing"){name} ok:writer(id:"A"){name} last:writer(id:"duplicate"){name}}"#
+        let full = Feed.execute(Request {query:query.clone()})
+        assert full.body.starts_with(r#"{"data":{"first":null,"ok":{"name":"A"},"last":null},"errors":["#)
+        let errors = std.json.Value.parse(full.body)?.get("errors")?
+        assert errors.len() == 2
+        assert errors.at(0)?.get("path")?.encode() == r#"["first"]"#
+        assert errors.at(1)?.get("path")?.encode() == r#"["last"]"#
+        let exact = Settings {budget:Budget {max_response_bytes:full.body.len()}}
+        assert Feed.execute(Request {query:query.clone(),settings:exact}).body == full.body
+        let short = Settings {budget:Budget {max_response_bytes:full.body.len() - 1}}
+        assert Feed.execute(Request {query,settings:short}).body.contains("EXECUTION_LIMIT_EXCEEDED")
+    }
+}
+
+test "single projected fields retain their object wrapper across nulls, aliases and mixed selections" {
+    provide { Context.Empty, Journal.Test, Trace.Test } {
+        let res = Journal.execute(Request {query:"{page{posts{w:author{n:name} title by:author{name again:name} summary{rating}}}}"})
+        assert res.body.starts_with(r#"{"data":{"page":{"posts":[{"w":{"n":"reader:A"},"title":"One","by":{"name":"reader:A","again":"reader:A"},"summary":null},null,{"w":{"n":"reader:B"},"title":"Two","by":{"name":"reader:B","again":"reader:B"},"summary":null}]}},"errors":["#)
+        let errors = std.json.Value.parse(res.body)?.get("errors")?
+        assert errors.len() == 2
+        assert errors.at(0)?.get("path")?.encode() == r#"["page","posts",0,"summary","rating"]"#
+        assert errors.at(1)?.get("path")?.encode() == r#"["page","posts",2,"summary","rating"]"#
+    }
+}
+
+test "large escaped projections use the encoded UTF-8 size and run resolvers once" {
+    let viewer = std.text.join(["🎱\\\"\n\u{0} $i" for i in 0..128], "")
+    let ctx = std.json.Value.parse("{\"viewer\":${std.json.encode(viewer)}}")?
+    provide { Context.Fixed(ctx), Journal.Test, Trace.Test } {
+        let query = "{strict{author{label:name} title}}"
+        let label = std.json.encode("$viewer:B")
+        let expected = "{\"data\":{\"strict\":[{\"author\":{\"label\":$label},\"title\":\"Two\"}]}}"
+        let exact = Settings {budget:Budget {max_response_bytes:expected.len()}}
+        assert Journal.execute(Request {query:query.clone(),settings:exact}).body == expected
+        assert Trace.list() == ["author:B"]
+        for limit in [0u64, 8, 12, expected.len() - 1] {
+            let settings = Settings {budget:Budget {max_response_bytes:limit}}
+            let body = Journal.execute(Request {query:query.clone(),settings}).body
+            assert body.contains("EXECUTION_LIMIT_EXCEEDED") && std.json.Value.parse(body)?.get("data")?.is_null()
+        }
+    }
+}
