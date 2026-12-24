@@ -1,0 +1,73 @@
+namespace graphql
+
+pub service Documents {
+    fn prepare(mut request: Request) -> Option<str> fails { ValidationError }
+    fn remember(hash: str, query: str)
+}
+
+pub layer Documents.Direct: Documents {
+    fn prepare(mut request: Request) -> Option<str> fails { ValidationError } {
+        if request.extensions.get_view("persistedQuery").is_some() {
+            fail ValidationError { response: Response.error(200, "PersistedQueryNotSupported", "PERSISTED_QUERY_NOT_SUPPORTED") }
+        }
+        .None
+    }
+    fn remember(hash: str, query: str) {}
+}
+
+/// Backends store query text only. An unavailable cache behaves like a miss.
+pub service QueryStore {
+    fn lookup(hash: str) -> Option<str>
+    fn save(hash: str, query: str)
+}
+
+priv struct DocumentsCache {
+    entries: Map<str,str> = Map.new()
+    order: std.VecDeque<str> = std.VecDeque.new<str>()
+}
+
+pub layer PersistedQueries.Memory(capacity: u64): QueryStore {
+    let cache: std.sync.Shared<std.sync.Mutex<DocumentsCache>> = std.sync.Shared.new_mutex<DocumentsCache>(DocumentsCache {})
+    fn lookup(hash: str) -> Option<str> {
+        std.sync.Shared.with_mutex(cache, |mut c: DocumentsCache| { c.entries.lookup(hash) })
+    }
+    fn save(hash: str, query: str) {
+        if capacity == 0 { return }
+        std.sync.Shared.with_mutex(cache, |mut c: DocumentsCache| {
+            if !c.entries.contains(hash) {
+                if c.entries.len() >= capacity && c.order.pop_front() is .Some(old) { let _ = c.entries.remove(old) }
+                c.order.push_back(hash.clone())
+                c.entries.insert(hash.clone(), query.clone())
+            }
+        })
+    }
+}
+
+priv fn invalid_persisted() -> ValidationError {
+    ValidationError { response: Response.error(400, "Invalid persisted query", "BAD_REQUEST") }
+}
+
+pub layer PersistedQueries.Automatic: Documents needs { Documents, QueryStore } {
+    fn prepare(mut request: Request) -> Option<str> fails { ValidationError } {
+        let .Some(ext) = request.extensions.get_view("persistedQuery") else {
+            return Documents.prepare(mut request)?
+        }
+        let version = ext.get("version") ?? fail invalid_persisted()
+        if version.as_i64() != .Some(1) { fail invalid_persisted() }
+        let value = ext.get("sha256Hash") ?? fail invalid_persisted()
+        let hash = value.as_str() ?? fail invalid_persisted()
+        if hash.len() != 64 || !std.enc.is_lower_hex(hash) { fail invalid_persisted() }
+        let register = !request.query.is_empty()
+        if !register {
+            let .Some(text) = QueryStore.lookup(hash) else {
+                fail ValidationError { response: Response.error(200, "PersistedQueryNotFound", "PERSISTED_QUERY_NOT_FOUND") }
+            }
+            request.query = text
+        }
+        if request.query.len() > 65536 || std.enc.hex_32(std.crypto.sha256(request.query)) != hash {
+            fail invalid_persisted()
+        }
+        if register { .Some(hash) } else { .None }
+    }
+    fn remember(hash: str, query: str) { QueryStore.save(hash, query) }
+}

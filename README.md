@@ -51,7 +51,24 @@ curl http://127.0.0.1:4000/graphql \
 
 GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` or `X-Apollo-Operation-Name` header, or `Content-Type: application/json`. A supplied GET content type must be JSON. Send mutations by POST. See [the greetings package](examples/greetings/main.blood) for the complete app.
 
-The endpoint returns `application/json` by default and supports `Accept: application/graphql-response+json`. If neither representation is acceptable, it returns 406 before calling the application. GraphQL responses use `Cache-Control: no-store`. Cross-origin browser clients still need a host or proxy that handles CORS. See [the Apollo Server comparison](docs/apollo-server.md) for remaining gaps.
+The endpoint returns `application/json` by default and supports `Accept: application/graphql-response+json`. If neither representation is acceptable, it returns 406 before calling the application. GraphQL responses use `Cache-Control: no-store`. See [the Apollo Server comparison](docs/apollo-server.md) for remaining gaps.
+
+### Settings and plugins
+
+`Blog.serve(4000)?` and `Blog.execute(request)` keep their defaults. To configure a derived API, install its generated `Runner` alongside a settings bundle and `TypedServer`:
+
+```blood
+provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+          graphql.Cors.Allow(["https://app.example"], true),
+          graphql.PersistedQueries.Memory(128), graphql.PersistedQueries.Automatic,
+          graphql.Metrics.Prometheus } {
+    graphql.listen(4000)?
+}
+```
+
+`Production` disables `__schema` and `__type`, keeps `__typename`, masks internal field errors and limits each operation to depth 20 and 256 expanded fields. `Development` enables discovery with limits of 64 and 512. Both omit stack frames. `graphql.Plugins, graphql.Settings.Fixed(graphql.Settings { max_depth: 8 })` supplies custom settings in place of a preset.
+
+[Settings and plugin guide](docs/plugins.md) · [Runnable server with Redis, console and OpenTelemetry](examples/configured/main.blood) · [Request-scoped HTTP](#request-scoped-http)
 
 ### Fragments and merged fields
 

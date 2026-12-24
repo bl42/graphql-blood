@@ -1,0 +1,8 @@
+namespace graphql_redis
+
+test "persisted queries require an explicit Redis namespace, valid URL and expiry" {
+    assert (try options("redis://127.0.0.1:6379", "", 30)) is .Err(_)
+    assert (try options("redis://127.0.0.1:6379", "blog", 0)) is .Err(_)
+    assert (try options("https://invalid", "blog", 30)) is .Err(_)
+    let _ = options("redis://127.0.0.1:6379", "blog", 30)?
+}

@@ -7,11 +7,11 @@ Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). 
 | Schema | Code-first objects, typed IDs, input objects, enums, unions, SDL parsing and printing, schema and type extensions, interface inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives | Typed interface derivation, computed union payloads, federation |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
 | Validation | Standalone document validation, schema coordinates, field merging across unreachable fragments, variable compatibility, finite input construction, directive cycles, multiple diagnostics with source locations | Exhaustive diagnostic parity with GraphQL.js |
-| Execution | Synchronous field resolution, scalar conversion, partial data, error paths, non-null propagation, request context, automatic `Load<T>` batching and request caching, explicit parent batches, subscription cancellation and cleanup | Parallel query scheduling, incremental delivery, plugin lifecycle and error formatting hooks |
-| Transport | JSON POST, preflight-protected GET, operationName and variables, method restrictions, two JSON response media types, loopback HTTP | CORS, configurable preflight headers, batch mode, persisted queries, streaming, landing page and server lifecycle hooks |
-| Operations | In-process execution, injectable Blood services, `Cache-Control: no-store` | Field cache hints, response/document caches, GraphOS reporting, usage metrics, JS plugin compatibility |
+| Execution | Synchronous field resolution, scalar conversion, partial data, error paths, non-null propagation, request context, automatic `Load<T>` batching and request caching, explicit parent batches, subscription cancellation and cleanup, field error masking | Parallel query scheduling, incremental delivery, per-field plugin hooks |
+| Transport | JSON POST, preflight-protected GET, operationName and variables, method restrictions, two JSON response media types, loopback HTTP, optional CORS, automatic persisted queries, response policy and graceful shutdown | Configurable preflight headers, batch mode, streaming, landing page |
+| Operations | In-process execution, [settings and plugin layers](docs/plugins.md), `Cache-Control: no-store`, Prometheus counters, console logging, OpenTelemetry spans, memory and Redis query stores | Field cache hints, response and parsed-document caches, GraphOS reporting, JS plugin compatibility |
 
-`extensions` is checked for object shape and ignored. Inputs larger than 64 KiB of query text or 1 MiB of expanded argument values are refused. Documents allow 512 field selections, 64 selection levels and 16 nested list wrappers in input syntax. These bounds do not account for resolver work, list fan-out, response size or wall time. A resolver can still exhaust resources. Authentication, authorization and request throttling belong to the host application.
+HTTP validates `extensions` and passes it to the application. Only configured handlers support hash-only requests. Inputs larger than 64 KiB of query text or 1 MiB of expanded argument values are refused. Documents allow 512 field selections, 64 selection levels and 16 nested list wrappers in input syntax. Applications can lower the field-depth and complexity limits. These bounds do not account for resolver work, list fan-out, response size or wall time. A resolver can still exhaust resources. Authentication, authorization and request throttling belong to the host application.
 
 ## Design notes
 
@@ -59,8 +59,10 @@ blood test --engine native --release
 blood test --engine native --guard
 blood test --seeds 64
 blood check
-blood lint graphql/*.blood dataloader/*.blood examples/greetings/main.blood
+blood lint graphql/*.blood dataloader/*.blood examples/*/main.blood plugins/*/*.blood
 blood build greetings.main -o .blood/greetings
+blood build configured.main --release -o .blood/configured
+python3 -B scripts/configured.py .blood/configured
 bash scripts/consumer.sh
 ```
 

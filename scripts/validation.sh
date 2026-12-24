@@ -5,7 +5,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/examples/greetings"
 cp "$root"/*.blood "$root"/package.lock "$work/"
-cp -R "$root/dataloader" "$root/graphql" "$work/"
+cp -R "$root/dataloader" "$root/graphql" "$root/plugins" "$work/"
+cp -R "$root/examples/configured" "$work/examples/"
 cp "$root/examples/greetings/package.blood" "$work/examples/greetings/"
 cp "$root/scripts/validation-driver.txt" "$work/examples/greetings/main.blood"
 cp "$root/scripts/validation.mjs" "$work/"
@@ -20,6 +21,7 @@ if [[ $# -lt 2 ]]; then
     git clone --quiet --depth 1 --branch September2026 https://github.com/graphql/graphql-spec.git "$spec"
 fi
 test "$(git -C "$spec" rev-parse HEAD)" = ef3debf9f734bc3e3363877dd7c95e3d2e4340bb
+blood pkg fetch
 blood build greetings.main -o "$work/validate"
 npm install --prefix "$work" --no-save --ignore-scripts --no-audit graphql@17.1.0
 node validation.mjs "$work/validate" "$upstream" "$spec"

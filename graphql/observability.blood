@@ -1,0 +1,35 @@
+namespace graphql
+
+pub service Metrics {
+    fn render() -> str
+}
+
+@derive(Copy)
+priv struct Counters {
+    requests: u64 = 0
+    rejected: u64 = 0
+    duration_ns: u64 = 0
+}
+
+/// Exposition is separate so the application can protect its scrape endpoint.
+pub layer Metrics.Prometheus: Metrics, Handler needs { Handler } {
+    let totals: std.sync.Shared<std.sync.Mutex<Counters>> = std.sync.Shared.new_mutex<Counters>(Counters {})
+    fn run(request: Request) -> Response {
+        let start = std.perf.now_ns()
+        let reply = Handler.run(request)
+        let elapsed = std.perf.now_ns() - start
+        std.sync.Shared.with_mutex(totals, |mut c: Counters| {
+            c.requests += 1
+            if reply.status >= 400 { c.rejected += 1 }
+            c.duration_ns += elapsed
+        })
+        reply
+    }
+    fn render() -> str {
+        let c = std.sync.Shared.with_mutex(totals, |mut c: Counters| { c })
+        let text = "# TYPE graphql_requests_total counter\ngraphql_requests_total ${c.requests}\n"
+        text.push("# TYPE graphql_request_errors_total counter\ngraphql_request_errors_total ${c.rejected}\n")
+        text.push("# TYPE graphql_request_duration_seconds_total counter\ngraphql_request_duration_seconds_total ${c.duration_ns.to_f64() / 1000000000.0}\n")
+        text
+    }
+}

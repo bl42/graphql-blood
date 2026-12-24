@@ -1,0 +1,7 @@
+Package {
+    name: "graphql_redis"
+    deps: [
+        Dep { name: "graphql", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "redis", source: .Blood, caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

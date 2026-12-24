@@ -1,0 +1,37 @@
+namespace graphql_redis
+
+@derive(Copy)
+pub struct InvalidStore {}
+pub struct Store {
+    priv config: redis.Config
+    priv prefix: str
+    priv ttl: u64
+}
+
+/// Scope query text by application. Never include the connection URL in errors.
+pub fn options(url: str, prefix: str, ttl_seconds: u64) -> Store fails { InvalidStore } {
+    if prefix.trim().is_empty() || ttl_seconds == 0 { fail InvalidStore {} }
+    let config = redis.Config.from_url(url) ?? fail InvalidStore {}
+    config.limits.max_bulk_len = 65536
+    config.limits.max_frame_bytes = 131072
+    if config.connect_timeout_ms == 0 || config.connect_timeout_ms > 1000 { config.connect_timeout_ms = 1000 }
+    if config.read_timeout_ms == 0 { config.read_timeout_ms = 1000 }
+    if config.write_timeout_ms == 0 { config.write_timeout_ms = 1000 }
+    Store { config, prefix: "$prefix:apq:", ttl: ttl_seconds }
+}
+
+/// One bounded, synchronous connection per cache operation. Failed reads are misses;
+/// a failed cache write must never cause the caller to retry a completed mutation.
+pub layer PersistedQueries.Redis(store: Store): graphql.QueryStore
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    fn lookup(hash: str) -> Option<str> {
+        let client = redis.Client.connect(store.config) ?? return .None
+        defer client.close()
+        client.get_str("${store.prefix}$hash") ?? .None
+    }
+    fn save(hash: str, query: str) {
+        let client = redis.Client.connect(store.config) ?? return
+        defer client.close()
+        client.set_ex("${store.prefix}$hash", query, store.ttl) ?? return
+    }
+}

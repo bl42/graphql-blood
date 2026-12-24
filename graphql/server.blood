@@ -1,0 +1,73 @@
+namespace graphql
+
+pub service ResponsePolicy {
+    fn apply(req: http.Request, move reply: http.Response) -> http.Response
+}
+
+pub layer ResponsePolicy.Default: ResponsePolicy {
+    fn apply(req: http.Request, move reply: http.Response) -> http.Response { reply }
+}
+
+pub layer HttpHandler.Configured: HttpHandler needs { Handler } {
+    fn run(req: http.Request, operation: Request) -> Response { Handler.run(operation) }
+}
+
+pub layer Server.App: http.App needs { HttpHandler, ResponsePolicy } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        graphql_routes(mut b)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        ResponsePolicy.apply(req, move handle_graphql(req, true))
+    }
+}
+
+priv fn cors_config(origins: Vec<str>, credentials: bool) -> http.CorsConfig {
+    http.CorsConfig {
+        allow_origins: origins.clone(), allow_credentials: credentials,
+        allow_methods: "GET, POST, OPTIONS",
+        allow_headers: "Content-Type, Authorization, Apollo-Require-Preflight, X-Apollo-Operation-Name",
+    }
+}
+
+/// Use Blood's HTTP middleware for preflight and ordinary replies, including errors.
+pub layer Cors.Allow(origins: Vec<str>, credentials: bool): http.App needs { http.App } {
+    let config: http.CorsConfig = cors_config(origins, credentials)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        b.add(.Options, "/graphql", 2)?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        if !std.bytes.eq(req.path(), "/graphql") { return http.App.handle(mut req) }
+        if req.cors_preflight(config) is .Some(preflight) { return preflight }
+        let reply = http.App.handle(mut req)
+        req.apply_cors(mut reply, config)
+        reply
+    }
+}
+
+pub service Lifecycle {
+    fn start()
+    fn stopping() -> bool
+    fn stop()
+}
+
+pub layer Lifecycle.Default: Lifecycle {
+    fn start() {}
+    fn stopping() -> bool { false }
+    fn stop() {}
+}
+
+/// Supply a custom HttpHandler to bind authenticated services per request.
+pub bundle Transport = { Server.App, ResponsePolicy.Default, Lifecycle.Default }
+pub bundle Server = { HttpHandler.Configured, Transport }
+pub bundle TypedServer = { Execution.Typed, Server }
+
+pub fn listen(port: u16, drain_ms: u64 = 5000)
+    needs { http.App, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    Lifecycle.start()
+    defer Lifecycle.stop()
+    http.serve_with(port, http.ServeOptions { tick_ms: .Some(100), drain_ms }, |_ms: u64| -> http.TickAction {
+        if Lifecycle.stopping() { .Stop } else { .Continue }
+    })?
+}

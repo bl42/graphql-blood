@@ -1,0 +1,102 @@
+namespace graphql
+
+/// Wrap this service for operation-scoped authentication and instrumentation.
+pub service Handler {
+    fn run(request: Request) -> Response
+}
+
+/// Choose policy once, after document lookup and before validation or resolver effects.
+pub service Validation {
+    fn settings(request: Request) -> Settings fails { ValidationError }
+}
+
+pub layer Settings.Fixed(value: Settings): Validation {
+    fn settings(request: Request) -> Settings { value }
+}
+
+pub layer Settings.Development: Validation {
+    fn settings(request: Request) -> Settings { Settings {} }
+}
+
+pub layer Settings.Production: Validation {
+    fn settings(request: Request) -> Settings {
+        Settings { introspection: false, mask_internal_errors: true, max_depth: 20, max_complexity: 256 }
+    }
+}
+
+pub layer Limits.Strict: Validation needs { Validation } {
+    fn settings(request: Request) -> Settings fails { ValidationError } {
+        let policy = Validation.settings(request)?
+        policy.max_depth = std.num.min(policy.max_depth, 10u64)
+        policy.max_complexity = std.num.min(policy.max_complexity, 100u64)
+        policy
+    }
+}
+
+pub service Introspection {
+    fn allowed() -> bool
+}
+
+pub layer Introspection.Allow: Introspection {
+    fn allowed() -> bool { true }
+}
+
+pub layer Introspection.Deny: Introspection {
+    fn allowed() -> bool { false }
+}
+
+pub bundle graphql.Introspection.Enabled = { Introspection.Allow, Introspection.Policy }
+pub bundle graphql.Introspection.Disabled = { Introspection.Deny, Introspection.Policy }
+
+/// Explicitly delegate the discovery decision to the installed principal policy.
+pub layer Introspection.Policy: Validation needs { Validation, Introspection } {
+    fn settings(request: Request) -> Settings fails { ValidationError } {
+        let policy = Validation.settings(request)?
+        policy.introspection = Introspection.allowed()
+        policy
+    }
+}
+
+pub service Execution {
+    fn run(request: Request) -> Response
+}
+
+pub layer Execution.Manual(schema: Schema): Execution needs { Resolver } {
+    fn run(request: Request) -> Response { execute(schema, request) }
+}
+
+priv fn runner_schema() -> Schema needs { internal.Runner } fails { SchemaError } {
+    internal.Runner.schema()?
+}
+
+pub layer Execution.Typed: Execution needs { internal.Runner } fails { SchemaError } {
+    let schema: Schema = runner_schema()?
+    fn run(request: Request) -> Response { internal.Runner.run(schema, request) }
+}
+
+pub service Errors {
+    fn format(move reply: Response) -> Response
+}
+
+pub layer Errors.Public: Errors {
+    fn format(move reply: Response) -> Response { reply }
+}
+
+pub layer Handler.Live: Handler needs { Documents, Validation, Execution, Errors } {
+    fn run(request: Request) -> Response {
+        let operation = request.clone()
+        let registration = Documents.prepare(mut operation) catch {
+            ValidationError { response } => return Errors.format(move response),
+        }
+        operation.settings = Validation.settings(operation) catch {
+            ValidationError { response } => return Errors.format(move response),
+        }
+        let reply = Execution.run(operation)
+        if reply.status == 200 && registration is .Some(hash) { Documents.remember(hash, operation.query) }
+        Errors.format(move reply)
+    }
+}
+
+pub bundle Plugins = { Handler.Live, Errors.Public, Documents.Direct }
+pub bundle Production = { Settings.Production, Plugins }
+pub bundle Development = { Settings.Development, Plugins }

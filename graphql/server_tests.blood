@@ -1,0 +1,179 @@
+namespace graphql
+
+priv layer PublicApi: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        if call.name == "echo" { return call.args.get("text") ?? .Null }
+        assert call.name == "ok"
+        .Bool(true)
+    }
+}
+
+priv layer Discovery(admin: bool): Introspection {
+    fn allowed() -> bool { admin }
+}
+
+priv layer SessionEndpoint: HttpHandler needs { Execution, QueryStore } {
+    fn run(req: http.Request, operation: Request) -> Response {
+        // Test fixture for two known sessions.
+        let token = req.header("authorization") ?? ""
+        if token != "admin-token" && token != "user-token" {
+            return Response.error(401, "Sign in", "UNAUTHENTICATED")
+        }
+        provide { Production, Discovery(token == "admin-token"), Introspection.Policy, PersistedQueries.Automatic } {
+            Handler.run(operation)
+        }
+    }
+}
+
+test "one HTTP listener shares persisted text but isolates the authenticated discovery policy" {
+    let s = Schema.parse("type Query { ok:Boolean }")?
+    let text = "{__schema{queryType{name}}}"
+    let hash = std.enc.hex_32(std.crypto.sha256(text))
+    provide { PublicApi, Execution.Manual(s), PersistedQueries.Memory(2), SessionEndpoint, Transport } {
+        assert http.call_req(persisted(hash)).status == 401
+        assert http.call_req(persisted(hash, text).header("Authorization", "admin-token")).status == 200
+        let denied = http.call_req(persisted(hash).header("Authorization", "user-token"))
+        assert denied.status == 400 && denied.body_text()?.contains("Introspection is disabled")
+        assert http.call_req(persisted(hash).header("Authorization", "admin-token")).body_text()?.contains("Query")
+        assert http.call_req(persisted(hash)).status == 401
+    }
+}
+
+test "disabled APQ asks the client to retry and malformed extensions never execute" {
+    let s = Schema.parse("type Query { ok:Boolean }")?
+    let hash = std.enc.hex_32(std.crypto.sha256("{ok}"))
+    provide { PublicApi, Execution.Manual(s) } {
+        provide { Production, Server } {
+            let reply = http.call_req(persisted(hash))
+            assert reply.status == 200 && reply.body_text()?.contains("PERSISTED_QUERY_NOT_SUPPORTED")
+        }
+        provide { Production, Server, PersistedQueries.Automatic, PersistedQueries.Memory(1) } {
+            assert http.call_req(persisted("short", "{ok}")).status == 400
+            let body = r#"{"query":"{ok}","extensions":{"persistedQuery":{"version":2}}}"#
+            assert http.call_req(http.TestReq.post("/graphql").body_json(body)).status == 400
+        }
+    }
+}
+
+test "persisted operations cannot outlive a removed field" {
+    let first = Schema.parse("type Query { ok:Boolean }")?
+    let next = Schema.parse("type Query { other:Boolean }")?
+    let hash = std.enc.hex_32(std.crypto.sha256("{ok}"))
+    provide { PublicApi, PersistedQueries.Memory(2) } {
+        provide { Production, Execution.Manual(first), Server, PersistedQueries.Automatic } {
+            assert http.call_req(persisted(hash, "{ok}")).body_text()? == r#"{"data":{"ok":true}}"#
+        }
+        provide { Production, Execution.Manual(next), Server, PersistedQueries.Automatic } {
+            assert http.call_req(persisted(hash)).status == 400
+        }
+    }
+}
+
+test "Prometheus exposes outcomes without client-selected labels or credentials" {
+    let s = Schema.parse("type Query { ok: Boolean }")?
+    provide { Production, PublicApi, Execution.Manual(s), Metrics.Prometheus } {
+        assert Handler.run(Request { query: "query Secret {ok}", operation_name: "Secret" }).status == 200
+        assert Handler.run(Request { query: "{unknown}", variables: std.json.Value.parse(r#"{"password":"hunter"}"#)? }).status == 400
+        let metrics = Metrics.render()
+        assert metrics.contains("graphql_requests_total 2\n") && metrics.contains("graphql_request_errors_total 1\n")
+        assert !metrics.contains("Secret") && !metrics.contains("hunter")
+    }
+}
+
+test "configured discovery overrides retain strict validation" {
+    let s = Schema.parse("type Query { ok: Boolean }")?
+    provide { Production, PublicApi, Execution.Manual(s), Introspection.Enabled, Limits.Strict } {
+        assert Handler.run(Request { query: "{__schema{queryType{name}}}" }).status == 200
+    }
+    provide { Development, PublicApi, Execution.Manual(s), Introspection.Disabled } {
+        assert Handler.run(Request { query: "{__schema{queryType{name}}}" }).status == 400
+    }
+}
+
+priv fn persisted(hash: str, query: str = "", value: str = "") -> http.TestReq {
+    let source = if query.is_empty() { "" } else { "\"query\":${std.json.encode(query)}," }
+    http.TestReq.post("/graphql").body_json("{$source\"variables\":{\"text\":\"$value\"},\"extensions\":{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}}}")
+}
+
+test "automatic persisted queries support miss, registration, new variables, mismatch and bounded eviction" {
+    let schema = Schema.parse("type Query { echo(text:String!): String ok: Boolean }")?
+    let hash = "8f917ec2bf0d575df36efc6881355da1d18b1a16d6a8654f574dec57c90f35e6"
+    let ok = "5666df476b4113d86d8ec65f517c8624ffb160c4e8b8a310a4b631de982d898c"
+    provide { Production, PublicApi, Execution.Manual(schema), Server, PersistedQueries.Memory(1), PersistedQueries.Automatic } {
+        let miss = http.call_req(persisted(hash))
+        assert miss.status == 200 && miss.body_text()?.contains("PERSISTED_QUERY_NOT_FOUND")
+        let mismatch = http.call_req(persisted(hash, "{ok}"))
+        assert mismatch.status == 400 && mismatch.body_text()?.contains("BAD_REQUEST")
+        let registered = http.call_req(persisted(hash, r"query Q($text:String!){echo(text:$text)}", "one"))
+        assert registered.body_text()? == r#"{"data":{"echo":"one"}}"#
+        assert http.call_req(persisted(hash, "", "two")).body_text()? == r#"{"data":{"echo":"two"}}"#
+        assert http.call_req(persisted(ok, "{ok}")).body_text()? == r#"{"data":{"ok":true}}"#
+        assert http.call_req(persisted(hash)).body_text()?.contains("PERSISTED_QUERY_NOT_FOUND")
+    }
+}
+
+test "persisted documents are validated on every hit and invalid registrations stay absent" {
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    let hash = "46e8bce118eb50db2e03c3a02d99ffce3acc94f6621880b839bbfa1c32f0b48c"
+    let text = "{__schema{types{name}}}"
+    provide { PersistedQueries.Memory(2), PublicApi, Execution.Manual(schema) } {
+        provide { Production, Server, PersistedQueries.Automatic } {
+            assert http.call_req(persisted(hash, text)).status == 400
+            assert http.call_req(persisted(hash)).body_text()?.contains("PERSISTED_QUERY_NOT_FOUND")
+        }
+        provide { Development, Server, PersistedQueries.Automatic } {
+            assert http.call_req(persisted(hash, text)).status == 200
+        }
+        provide { Production, Server, PersistedQueries.Automatic } {
+            assert http.call_req(persisted(hash)).body_text()?.contains("Introspection is disabled")
+        }
+    }
+}
+
+test "a persisted mutation stays read-only on GET" {
+    let schema = Schema.parse("type Query { ok:Boolean } type Mutation { ok:Boolean }")?
+    let hash = std.enc.hex_32(std.crypto.sha256("mutation{ok}"))
+    provide { Development, PublicApi, Execution.Manual(schema), Server, PersistedQueries.Memory(2), PersistedQueries.Automatic } {
+        assert http.call_req(persisted(hash, "mutation{ok}")).body_text()? == r#"{"data":{"ok":true}}"#
+        let target = "/graphql?extensions=%7B%22persistedQuery%22%3A%7B%22version%22%3A1%2C%22sha256Hash%22%3A%22$hash%22%7D%7D"
+        let r = http.call_req(http.TestReq.get(target).header("Apollo-Require-Preflight","true"))
+        assert r.status == 405 && r.header("Allow") == .Some("POST")
+    }
+}
+
+priv layer AddHeader: ResponsePolicy needs { ResponsePolicy } {
+    fn apply(req: http.Request, move reply: http.Response) -> http.Response {
+        ResponsePolicy.apply(req, move reply).with_header("X-API", "public")
+    }
+}
+
+test "configured HTTP rejects client policy overrides and adds headers even to early errors" {
+    let s = Schema.parse("type Query { ok:Boolean }")?
+    provide { Production, PublicApi, Execution.Manual(s), Server, AddHeader } {
+        let req = http.TestReq.post("/graphql").body_json(r#"{"query":"{__schema{types{name}}}","settings":{"introspection":true}}"#)
+        let denied = http.call_req(req)
+        assert denied.status == 400 && denied.body_text()?.contains("Introspection")
+        assert denied.header("X-API") == .Some("public")
+        let bad = http.call_req(http.TestReq.post("/graphql").body_text("not json"))
+        assert bad.status == 415 && bad.header("X-API") == .Some("public")
+        assert http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{ok}"}"#)).status == 200
+    }
+}
+
+test "CORS permits credentialed preflight only for listed origins and preserves negotiation" {
+    let s = Schema.parse("type Query { ok:Boolean }")?
+    let origin = "https://app.example"
+    provide { Development, PublicApi, Execution.Manual(s), Server, Cors.Allow([origin.clone()], true) } {
+        let req = http.TestReq.options("/graphql").header("Origin", origin).header("Access-Control-Request-Method", "POST")
+        let pre = http.call_req(req)
+        assert pre.status == 204 && pre.header("Access-Control-Allow-Origin") == .Some(origin)
+        assert pre.header("Access-Control-Allow-Credentials") == .Some("true")
+        assert (pre.header("Access-Control-Allow-Headers") ?? "").contains("Apollo-Require-Preflight")
+        let denied = http.call_req(http.TestReq.options("/graphql").header("Origin", "https://other.example"))
+        assert denied.header("Access-Control-Allow-Origin").is_none()
+        assert http.call_req(http.TestReq.options("/other").header("Origin", origin)).status == 404
+        let reply = http.call_req(http.TestReq.post("/graphql").header("Origin", origin).body_json(r#"{"query":"{bad}"}"#))
+        assert reply.status == 400 && reply.header("Access-Control-Allow-Origin") == .Some(origin)
+        assert reply.headers.contains(("Vary", "Accept")) && reply.headers.contains(("Vary", "Origin"))
+    }
+}

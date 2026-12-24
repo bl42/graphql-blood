@@ -1,9 +1,21 @@
 namespace graphql
 
+/// Trusted application settings. The transport never decodes these from JSON.
+@derive(Copy)
+pub struct Settings {
+    pub introspection: bool = true
+    pub include_stacktrace: bool = false
+    pub mask_internal_errors: bool = false
+    pub max_depth: u64 = 64
+    pub max_complexity: u64 = 512
+}
+
 pub struct Request {
     pub query: str
+    pub settings: Settings = Settings {}
     pub operation_name: str = ""
     pub variables: std.json.Value = .Null
+    pub extensions: std.json.Value = .Null
     pub read_only: bool = false
 }
 
@@ -40,10 +52,11 @@ pub layer Context.Fixed(values: std.json.Value): Context {
     }
 }
 
-/// Both fields are sent to the caller. Map private failures before returning.
+/// Map private failures before returning. Only explicit debug settings expose frames.
 pub struct FieldError {
     pub message: str
     pub code: str = "INTERNAL_SERVER_ERROR"
+    pub stacktrace: Vec<str> = []
 }
 
 /// Translate a domain error to the information a GraphQL client may receive.
@@ -117,7 +130,7 @@ priv fn select_operation(ops: Vec<Operation>, name: str) -> u64 fails { Rejectio
     op
 }
 
-priv fn validate_variables(schema: Schema, op: Operation, mut state: Validation) fails { Rejection } {
+priv fn validate_variables(schema: Schema, op: Operation, mut state: ValidationState) fails { Rejection } {
     if op.variables.is_empty() { return }
     // Ordinary argument compatibility implies the type is referenced. A
     // variable embedded in a custom scalar has no typed argument position.
@@ -409,7 +422,9 @@ priv fn same_input(a: Input, b: Input) -> bool {
     }
 }
 
-priv struct Validation {
+priv struct ValidationState {
+    settings: Settings
+    field_depth: u64 = 0
     errors: Vec<str> = []
     discarded: bool = false
     introspection_lists: u64 = 0
@@ -424,7 +439,7 @@ priv struct Validation {
     variables: Vec<str> = []
 }
 
-priv fn validate_annotations(schema: Schema, directives: Vec<Directive>, location: str, vars: Vec<Variable>, values: std.json.Value, mut state: Validation) fails { Rejection } {
+priv fn validate_annotations(schema: Schema, directives: Vec<Directive>, location: str, vars: Vec<Variable>, values: std.json.Value, mut state: ValidationState) fails { Rejection } {
     if directives.is_empty() { return }
     for d in directives {
         for arg in d.arguments { mark_variables(arg.value, values, mut state.remaining, mut state.variables)? }
@@ -486,13 +501,14 @@ priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, dec
 /// across fields; visited only deduplicates spreads in this selection set.
 priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, fragments: Vec<Fragment>,
     vars: Vec<Variable>, values: std.json.Value, enabled: bool, depth: u64,
-    mut state: Validation, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
+    mut state: ValidationState, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
     if depth > 64 { fail Rejection { message: "Expanded selection depth exceeds 64." } }
     for field in fields {
         state.visits += 1
         state.location = .Some(field.location)
         let root = state.subscription
         let lists = state.introspection_lists
+        let field_depth = state.field_depth
         let path_length = state.path.len()
         if state.visits > 4096 { fail Rejection { message: "Fragment expansion exceeds 4096 selections.", status: 413 } }
         collect_selection(schema, parent, runtime, field, fragments, vars, values, enabled, depth,
@@ -504,6 +520,7 @@ priv fn collect(schema: Schema, parent: str, runtime: str, fields: Vec<Field>, f
         }
         state.subscription = root
         state.introspection_lists = lists
+        state.field_depth = field_depth
     }
 }
 
@@ -517,7 +534,7 @@ priv fn field_definition(schema: Schema, parent: str, field: Field) -> Definitio
 
 priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Field, fragments: Vec<Fragment>,
     vars: Vec<Variable>, values: std.json.Value, enabled: bool, depth: u64,
-    mut state: Validation, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
+    mut state: ValidationState, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
     if state.subscription {
         for d in field.directives {
             if d.name == "include" || d.name == "skip" {
@@ -570,8 +587,17 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
             },
         }
     } else {
+        if !state.settings.introspection && (field.name == "__schema" || field.name == "__type") {
+            fail Rejection { message: "Introspection is disabled." }
+        }
+        state.field_depth += 1
+        if state.field_depth > state.settings.max_depth {
+            fail Rejection { message: "Field depth exceeds ${state.settings.max_depth}." }
+        }
         state.fields += 1
-        if state.fields > 512 { fail Rejection { message: "Expanded operation exceeds 512 fields.", status: 413 } }
+        if state.fields > state.settings.max_complexity {
+            fail Rejection { message: "Expanded operation exceeds ${state.settings.max_complexity} fields.", status: 413 }
+        }
         let def = field_definition(schema, parent, field)?
         let child = base_type(def.type_name)
         if leaf(schema, child) == field.selected {
@@ -653,7 +679,7 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
 /// concrete object. Check its contents without adding fields to the response.
 priv fn collect_spread(schema: Schema, scope: str, runtime: str, fields: Vec<Field>, fragments: Vec<Fragment>,
     vars: Vec<Variable>, values: std.json.Value, enabled: bool, depth: u64,
-    mut state: Validation, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
+    mut state: ValidationState, mut visited: Vec<u64>, mut plan: Vec<Selection>) fails { Rejection } {
     if implements_type(schema, runtime, scope) {
         collect(schema, scope, runtime, fields, fragments, vars, values, enabled, depth, mut state, mut visited, mut plan)?
     } else {
@@ -773,7 +799,17 @@ priv fn prune(mut plan: Vec<Selection>) {
     }
 }
 
-priv fn problem(message: str, code: str, path: Vec<str>, at: Option<Location> = .None, related: Option<Location> = .None) -> str {
+priv fn field_problem(settings: Settings, error: FieldError, path: Vec<str>, at: Option<Location>) -> str {
+    if settings.mask_internal_errors && error.code == "INTERNAL_SERVER_ERROR" {
+        return problem("Internal server error", error.code, path, at)
+    }
+    if settings.include_stacktrace && !error.stacktrace.is_empty() {
+        return problem(error.message, error.code, path, at, .None, error.stacktrace)
+    }
+    problem(error.message, error.code, path, at)
+}
+
+priv fn problem(message: str, code: str, path: Vec<str>, at: Option<Location> = .None, related: Option<Location> = .None, frames: Vec<str> = []) -> str {
     let location = ""
     if at is .Some(p) {
         location.push(",\"locations\":[{\"line\":${p.line},\"column\":${p.column}}")
@@ -781,10 +817,11 @@ priv fn problem(message: str, code: str, path: Vec<str>, at: Option<Location> = 
         location.push("]")
     }
     if !path.is_empty() { location.push(",\"path\":[${std.text.join(path, ",")}]") }
-    "{\"message\":${std.json.encode(message)}$location,\"extensions\":{\"code\":${std.json.encode(code)}}}"
+    let trace = if frames.is_empty() { "" } else { ",\"stacktrace\":${std.json.encode(frames)}" }
+    "{\"message\":${std.json.encode(message)}$location,\"extensions\":{\"code\":${std.json.encode(code)}$trace}}"
 }
 
-priv fn report(mut state: Validation, error: Rejection, fallback: Location) fails { Rejection } {
+priv fn report(mut state: ValidationState, error: Rejection, fallback: Location) fails { Rejection } {
     if !error.errors.is_empty() || error.status != 400 || error.code != "GRAPHQL_VALIDATION_FAILED" { fail error.clone() }
     let entry = problem(error.message,error.code,[],.Some(error.location ?? fallback),error.related)
     if !state.errors.contains(entry) { state.errors.push(entry) }
@@ -802,10 +839,10 @@ priv fn rejection(status: u16, message: str, code: str, location: Option<Locatio
     Response { status, body: "{\"errors\":[${problem(message, code, [], location)}]}" }
 }
 
-priv fn complete(schema: Schema, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+priv fn complete(schema: Schema, settings: Settings, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
     if value.is_null() {
         if output.ends_with("!") {
-            errors.push(problem("Cannot return null for a non-nullable field.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
+            errors.push(field_problem(settings, FieldError {message:"Cannot return null for a non-nullable field."}, path, .Some(selection.location)))
         }
         return "null"
     }
@@ -815,7 +852,7 @@ priv fn complete(schema: Schema, output: str, value: std.json.Value, selection: 
         let items: Vec<str> = []
         for i in 0..value.len() {
             path.push("$i")
-            let result = complete(schema, item, value.at(i) ?? .Null, selection, mut path, mut errors)
+            let result = complete(schema, settings, item, value.at(i) ?? .Null, selection, mut path, mut errors)
             let _ = path.pop() ?? ""
             if result == "null" && item.ends_with("!") { return "null" }
             items.push(result)
@@ -828,22 +865,22 @@ priv fn complete(schema: Schema, output: str, value: std.json.Value, selection: 
             let actual = if abstract_type(schema, concrete) { (value.get("__typename") ?? .Null).as_str() ?? "" } else { concrete.clone() }
             for branch in selection.branches {
                 if branch.name == actual && implements_type(schema, actual, concrete) {
-                    return resolve_object(schema, actual, value, branch.fields, mut path, mut errors)
+                    return resolve_object(schema, settings, actual, value, branch.fields, mut path, mut errors)
                 }
             }
-            errors.push(problem("Invalid runtime type for $output.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
+            errors.push(field_problem(settings, FieldError {message:"Invalid runtime type for $output."}, path, .Some(selection.location)))
             return "null"
         }
         if !selection.scalar {
-            return resolve_object(schema, base_type(output), value, selection.children, mut path, mut errors)
+            return resolve_object(schema, settings, base_type(output), value, selection.children, mut path, mut errors)
         }
         if serialize_scalar(schema, output, value) is .Some(scalar) { return scalar.encode() }
     }
-    errors.push(problem("Invalid result for $output.", "INTERNAL_SERVER_ERROR", path, .Some(selection.location)))
+    errors.push(field_problem(settings, FieldError {message:"Invalid result for $output."}, path, .Some(selection.location)))
     "null"
 }
 
-priv fn resolve_object(schema: Schema, parent: str, source: std.json.Value, plan: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
+priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: std.json.Value, plan: Vec<Selection>, mut path: Vec<str>, mut errors: Vec<str>) -> str needs { Resolver } {
     let entries: Vec<str> = []
     for field in plan {
         let key = std.json.encode(field.key)
@@ -855,13 +892,13 @@ priv fn resolve_object(schema: Schema, parent: str, source: std.json.Value, plan
             std.json.encode(parent)
         } else if parent.starts_with("__") || field.name.starts_with("__") {
             let value = introspect(schema, parent, source, field)
-            complete(schema, field.output, value, field, mut path, mut errors)
+            complete(schema, settings, field.output, value, field, mut path, mut errors)
         } else {
             let call = Call { parent: parent.clone(), name: field.name.clone(), source: source.clone(), args: field.args.clone(), directives: field.directives.clone() }
             match (try Resolver.resolve(call)) {
-                .Ok(value) => complete(schema, field.output, value, field, mut path, mut errors),
+                .Ok(value) => complete(schema, settings, field.output, value, field, mut path, mut errors),
                 .Err(e) => {
-                    errors.push(problem(e.message, e.code, path, .Some(field.location)))
+                    errors.push(field_problem(settings, e, path, .Some(field.location)))
                     "null"
                 },
             }
@@ -878,8 +915,8 @@ priv struct Plan { root: str, fields: Vec<Selection> }
 pub struct ValidationError { pub response: Response }
 
 /// Check every operation and fragment without executing resolvers or supplying variables.
-pub fn Schema.validate(schema: Schema, source: str) fails { ValidationError } {
-    let _ = validate_request(schema, Request { query: source.clone() }, false, true) catch {
+pub fn Schema.validate(schema: Schema, source: str, settings: Settings = Settings {}) fails { ValidationError } {
+    let _ = validate_request(schema, Request { query: source.clone(), settings }, false, true) catch {
         e => fail ValidationError { response: request_error(e) },
     }
 }
@@ -914,7 +951,8 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false,
             }
         }
     }
-    let state = Validation {}
+    let state = ValidationState { settings: request.settings }
+    state.settings.max_complexity = std.num.min(state.settings.max_complexity, 512u64)
     let shape_visits: u64 = 0
     let plan: Vec<Selection> = []
     let fields: Vec<Selection> = []
@@ -998,6 +1036,6 @@ pub fn execute(schema: Schema, request: Request) -> Response needs { Resolver } 
     }
     let errors: Vec<str> = []
     let path: Vec<str> = []
-    let data = resolve_object(schema, plan.root, .Null, plan.fields, mut path, mut errors)
+    let data = resolve_object(schema, request.settings, plan.root, .Null, plan.fields, mut path, mut errors)
     response(data, errors)
 }

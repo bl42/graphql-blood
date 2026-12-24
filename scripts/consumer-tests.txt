@@ -47,6 +47,17 @@ pub layer Library.Live: Library {
     fn lookup(options: Options) -> Visibility { options.visibility }
 }
 
+test "a consumer can serve the derived API with a production bundle and opt-in middleware" {
+    provide { Library.Live, Library.Runner, graphql.Production, graphql.TypedServer,
+              graphql.Cors.Allow(["https://app.example"], false), graphql.Metrics.Prometheus } {
+        let req = http.TestReq.post("/graphql").body_json(r#"{"query":"{__schema{queryType{name}}}"}"#)
+        assert http.call_req(req).status == 400
+        let ok = http.TestReq.post("/graphql").body_json(r#"{"query":"{lookup(options:{visibility:Public id:3})}"}"#)
+        assert http.call_req(ok).body_text()? == r#"{"data":{"lookup":"Public"}}"#
+        assert graphql.Metrics.render().contains("graphql_requests_total 2\n")
+    }
+}
+
 test "consumer can derive input objects, use enum literals and inspect the resulting schema" {
     provide { Library.Live } {
         let r = Library.execute(graphql.Request { query: "{lookup(options:{visibility:Public id:3})}" })

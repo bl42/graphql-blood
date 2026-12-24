@@ -1,0 +1,74 @@
+namespace configured
+
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn hello(name: Option<str>) -> str
+}
+
+pub layer Blog.Live: Blog {
+    fn hello(name: Option<str>) -> str {
+        let who = name ?? "world"
+        "Hello, $who!"
+    }
+}
+
+priv layer StopAfter(started: u64, milliseconds: u64): graphql.Lifecycle needs { graphql.Lifecycle, std.sys.Clock, std.sys.Stdio } {
+    fn start() {
+        graphql.Lifecycle.start()
+        std.sys.Stdio.eprintln("graphql starting")
+    }
+    fn stopping() -> bool {
+        graphql.Lifecycle.stopping() || (milliseconds > 0 && (std.sys.Clock.now() - started) / 1000000 >= milliseconds)
+    }
+    fn stop() {
+        graphql.Lifecycle.stop()
+        std.sys.Stdio.eprintln("graphql stopped")
+    }
+}
+
+priv bundle Application = {
+    Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+    graphql.PersistedQueries.Automatic, graphql.Metrics.Prometheus, graphql_console.Logging.Console,
+}
+
+priv fn serve(port: u16, milliseconds: u64)
+    needs { graphql.QueryStore, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, std.os.Errno } {
+    let resource = otel.Resource.with_service_name("configured")
+    let queue = otel.SharedBatchProcessor.new(resource.clone())
+    defer queue.release()
+    let tracer = otel.Tracer.new(otel.TracerConfig {})?
+    provide { Application, StopAfter(std.sys.Clock.now(), milliseconds), graphql.Cors.Allow(["https://app.example"], true),
+              graphql_otel.Tracing.OpenTelemetry(move tracer, queue) } {
+        graphql.listen(port)?
+        std.sys.Stdio.write_out(graphql.Metrics.render())?
+    }
+    let spans = queue.drain_all()
+    std.sys.Stdio.write_out(otel.encode_spans_json(resource, spans.view_of()))?
+}
+
+pub fn main() -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Dns, std.sys.TlsRoots }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, std.os.Errno, graphql_redis.InvalidStore } {
+    let port = std.num.parse_u64(std.sys.Env.arg(0) ?? "4001") ?? return 1
+    let duration = std.num.parse_u64(std.sys.Env.arg(1) ?? "0") ?? return 1
+    if port > 65535 { return 1 }
+    if std.sys.Env.var("GRAPHQL_REDIS_URL") is .Some(url) {
+        let store = graphql_redis.options(url, "demo", 300)?
+        provide { graphql_redis.PersistedQueries.Redis(store) } { serve(port.to_u16(), duration)? }
+    } else {
+        provide { graphql.PersistedQueries.Memory(128) } { serve(port.to_u16(), duration)? }
+    }
+    0
+}
+
+test "the demo enables APQ and keeps schema discovery private" {
+    provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+              graphql.PersistedQueries.Memory(100), graphql.PersistedQueries.Automatic } {
+        let req = http.TestReq.post("/graphql").body_json(r#"{"query":"{__schema{types{name}}}"}"#)
+        assert http.call_req(req).status == 400
+        let query = http.TestReq.post("/graphql").body_json(r#"{"query":"{hello}"}"#)
+        assert http.call_req(query).body_text()? == r#"{"data":{"hello":"Hello, world!"}}"#
+    }
+}

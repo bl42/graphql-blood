@@ -6,6 +6,7 @@ pub service EventSource {
 }
 
 pub struct Subscription {
+    priv settings: Settings
     priv schema: Schema
     priv fields: Vec<Selection>
     priv index: u64 = 0
@@ -23,7 +24,7 @@ pub fn subscribe(move schema: Schema, request: Request) -> Subscription fails { 
     if field.argument_error is .Some(message) {
         fail SubscriptionError { response: rejection(400, message, "BAD_USER_INPUT", .Some(field.location)) }
     }
-    Subscription { schema, fields: plan.fields }
+    Subscription { schema, fields: plan.fields, settings: request.settings }
 }
 
 priv fn source_call(stream: Subscription) -> Call {
@@ -37,15 +38,15 @@ pub fn Subscription.next(mut stream: Subscription) -> Option<Response> needs { E
     let key = std.json.encode(field.key)
     let call = source_call(stream)
     let event = EventSource.next(call, stream.index) catch {
-        FieldError { message, code } => {
+        e => {
             stream.closed = true
-            return .Some(response("null", [problem(message, code, [key.clone()], .Some(field.location))]))
+            return .Some(response("null", [field_problem(stream.settings, e, [key.clone()], .Some(field.location))]))
         },
     }
     let .Some(value) = event else { stream.closed = true; return .None }
     let errors: Vec<str> = []
     let path: Vec<str> = [key.clone()]
-    let result = complete(stream.schema, field.output, value, field, mut path, mut errors)
+    let result = complete(stream.schema, stream.settings, field.output, value, field, mut path, mut errors)
     let data = if result == "null" && field.output.ends_with("!") { "null" } else { "{$key:$result}" }
     stream.index += 1
     .Some(response(data, errors))
@@ -66,7 +67,10 @@ pub struct ResponseStream {
 pub fn open_subscription(move schema: Schema, request: Request) -> ResponseStream needs { SourceStream } fails { SubscriptionError } {
     let state = subscribe(move schema, request)?
     let handle = SourceStream.open(source_call(state)) catch {
-        FieldError { message, code } => fail SubscriptionError { response: rejection(400, message, code, .Some(state.fields[0].location)) },
+        e => {
+            let error = field_problem(state.settings, e, [], .Some(state.fields[0].location))
+            fail SubscriptionError { response: Response {status:400, body:"{\"errors\":[$error]}"} }
+        },
     }
     ResponseStream { state, handle }
 }
@@ -80,15 +84,15 @@ pub fn ResponseStream.cancel(mut stream: ResponseStream) needs { SourceStream } 
 pub fn ResponseStream.next(mut stream: ResponseStream) -> Option<Response> needs { SourceStream, Resolver } fails { FieldError } {
     if stream.state.closed { return .None }
     let event = SourceStream.read(stream.handle, stream.state.index) catch {
-        FieldError { message, code } => {
+        e => {
             stream.cancel()
-            fail FieldError { message, code }
+            fail e
         },
     }
     let .Some(value) = event else { stream.cancel(); return .None }
     stream.state.index += 1
     let errors: Vec<str> = []
     let path: Vec<str> = []
-    let data = resolve_object(stream.state.schema, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors)
+    let data = resolve_object(stream.state.schema, stream.state.settings, stream.state.schema.subscription_root, value, stream.state.fields, mut path, mut errors)
     .Some(response(data, errors))
 }

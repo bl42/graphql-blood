@@ -23,7 +23,11 @@ jobs:
       - run: blood test --engine native --guard
       - run: blood test --seeds 64
       - run: blood check
-      - run: blood lint graphql/*.blood dataloader/*.blood examples/greetings/main.blood
+      - run: blood lint graphql/*.blood dataloader/*.blood examples/*/main.blood plugins/*/*.blood
+      - name: Exercise configured server and plugin lifecycle
+        run: |
+          blood build configured.main --release -o "$RUNNER_TEMP/configured"
+          python3 -B scripts/configured.py "$RUNNER_TEMP/configured"
       - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:

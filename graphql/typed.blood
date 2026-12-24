@@ -43,6 +43,7 @@ priv struct Task {
 }
 
 pub struct Frame {
+    priv settings: Settings = Settings {}
     priv completing_load: bool = false
     priv epoch: u64 = 0
     priv loaders: Vec<str> = []
@@ -99,7 +100,7 @@ pub fn start(schema: Schema, request: Request) -> Frame {
     let plan = validate_request(schema, request) catch {
         e => return Frame { rejected: .Some(request_error(e)) },
     }
-    let f = Frame { batches: schema.batches.clone(), loaders: schema.loaders.clone() }
+    let f = Frame { settings: request.settings, batches: schema.batches.clone(), loaders: schema.loaders.clone() }
     f.slots.push(Slot { parent: 0, key: 0 })
     schedule(mut f, plan.root, move plan.fields, move [0])
     f
@@ -137,7 +138,7 @@ priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
             location = .Some(task.field.children[key - first].location)
         }
     }
-    f.errors.push(problem(e.message, e.code, path, location))
+    f.errors.push(field_problem(f.settings, e, path, location))
 }
 
 priv fn link(mut f: Frame, parent: u64, key: u64, required: bool, list: bool, scalar: bool) -> u64 {

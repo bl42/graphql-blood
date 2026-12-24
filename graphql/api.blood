@@ -293,7 +293,8 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
             target: .Some(std.meta.declared_use(s, "graphql.Resolver")?),
             ops: [std.meta.ImplFn { name: "resolve", overflow: .Default, body: dispatch }] },
         .Layer { name: "${service_info.name}.Runner", params: [], needs: [target], target: .Some(service),
-            ops: [std.meta.ImplFn { name: "run", overflow: .Default, body: runner }] },
+            ops: [std.meta.ImplFn { name: "schema", overflow: .Default, body: valid },
+                  std.meta.ImplFn { name: "run", overflow: .Default, body: runner }] },
         .Fn { name: "${service_info.name}.execute", params: [
             std.meta.ParamSig { name: "request", ty: request, convention: .Read, attrs: [], refined: .None },
         ], return_type: response, needs: [target], overflow: .Default, body: paired },

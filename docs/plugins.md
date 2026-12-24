@@ -1,0 +1,144 @@
+# Settings and plugins
+
+The [configured example](../examples/configured/main.blood) runs a typed API on loopback. This command stops it after 30 seconds, then prints Prometheus counters and an OTLP JSON batch:
+
+```sh
+blood pkg fetch
+blood run configured.main -- 4001 30000
+```
+
+The first argument is the port. Omit the duration to keep serving. The example accepts the browser origin `https://app.example` and uses a 128-entry in-memory store unless `GRAPHQL_REDIS_URL` is set. It logs status and duration to stderr. Blood 0.0.19 is experimental; its TLS and crypto libraries are unaudited. Keep these examples local.
+
+## Choose a policy
+
+| Setting | `Development` and ordinary requests | `Production` |
+| --- | --- | --- |
+| `introspection` | `true` | `false` |
+| `max_depth` | 64 | 20 |
+| `max_complexity` | 512 | 256 |
+| `mask_internal_errors` | `false` | `true` |
+| `include_stacktrace` | `false` | `false` |
+
+`Production` is a policy preset. The application still owns authentication, authorization, rate limits and deployment security. HTTP never reads settings from a client. `Blog.execute(request)` uses `request.settings` directly. The configured `Handler.run` replaces that value with the installed `Validation` service's decision for this request.
+
+```blood
+let policy = graphql.Settings { introspection: false, max_depth: 8,
+                                max_complexity: 80, mask_internal_errors: true }
+provide { Blog.Live, Blog.Runner, graphql.Execution.Typed,
+          graphql.Plugins, graphql.Settings.Fixed(policy) } {
+    let reply = graphql.Handler.run(graphql.Request { query: "{hello}" })
+    assert reply.status == 200
+}
+```
+
+`Execution.Typed` builds the generated schema once per `provide` and can fail with `graphql.SchemaError`. For a manual schema, supply a `graphql.Resolver` and `graphql.Execution.Manual(schema)` instead of the generated service, runner and typed execution layer. The direct APIs `schema.validate(document, policy)` and `graphql.subscribe(move schema, request)` use the same validation rules.
+
+- `graphql.Limits.Strict` lowers depth to at most 10 and complexity to at most 100. Depth starts at 1 for root fields; fragment wrappers add no field depth. Complexity counts expanded field visits per operation before merging, including aliases and skipped fields. Existing [hard limits](../COMPATIBILITY.md#design-notes) still apply. Neither setting bounds list sizes or time spent in resolvers.
+- `graphql.Introspection.Enabled` and `graphql.Introspection.Disabled` override just discovery. Disabling it rejects `__schema` and `__type` during validation across the document, including aliases, fragments and unselected operations. `__typename` remains available.
+- Masking replaces `INTERNAL_SERVER_ERROR` field messages with `Internal server error` and hides their frames. Locations, paths, partial data and public domain errors survive. Debug mode can include application-supplied `FieldError.stacktrace` strings in `extensions.stacktrace`; there is no native stack capture. Treat other error codes, custom responses and plugin output as public.
+
+## Assemble a server
+
+```blood
+priv bundle Application = {
+    Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+    graphql.PersistedQueries.Automatic, graphql.Metrics.Prometheus,
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { graphql.SchemaError, http.RouteConflict, std.sys.IoError } {
+    provide { Application, graphql.PersistedQueries.Memory(128),
+              graphql.Cors.Allow(["https://app.example"], true) } {
+        graphql.listen(4000)?
+    }
+}
+```
+
+`TypedServer` combines `Execution.Typed` with `Server`. Manual applications use `Server` alongside `Execution.Manual(schema)`. The preset provides `Handler.Live` and defaults for `Documents` and `Errors`. A custom application can install its own `Validation` alongside `Plugins` instead of using a preset.
+
+`provide` resolves service dependencies. A layer that provides and needs the same service wraps the previous implementation. With `Around("inner"), Around("outer")`, the outer layer receives the request first and the reply last. Blood orders bare wrappers independently of their spelling order. Use parameterized wrappers when order matters. Bundles group bare layers; pass parameters in `provide`.
+
+| Service | Where it runs |
+| --- | --- |
+| `http.App` | Routing, CORS and preflight. `Cors.Allow(origins, credentials)` accepts explicit origins; a wildcard is ignored with credentials. CORS governs browser access. Authenticate at the application boundary. |
+| `HttpHandler` | After media negotiation and envelope decoding. Bind the caller and request-specific services here. |
+| `Handler` | Around a decoded operation, including APQ misses and validation failures. |
+| `Documents` | Resolve source text before policy evaluation. Remember a verified registration after execution returns 200. |
+| `Validation` | Choose settings once or reject with `ValidationError { response }`. |
+| `Execution` | Parse, validate, coerce and resolve. |
+| `Errors` | Format the GraphQL response, including early document and policy errors. |
+| `ResponsePolicy` | Modify HTTP replies, including decoding and negotiation errors. CORS preflight returns directly from the outer middleware. |
+| `Lifecycle` | `listen` calls `start` before binding and defers `stop` even on bind failure. `stopping()` requests a graceful drain on a 100 ms tick. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
+
+### Per-request permissions
+
+For a custom `HttpHandler`, use `graphql.Transport` in place of `Server`. Provide shared stores outside the handler. Bind the verified principal and all dependent layers together inside `run`; a later binding cannot change an already-installed handler. This example assumes a host-provided `Sessions` service whose `authenticate` returns an optional viewer.
+
+```blood
+priv layer Discovery(admin: bool): graphql.Introspection {
+    fn allowed() -> bool { admin }
+}
+
+priv layer Endpoint: graphql.HttpHandler needs { Sessions, graphql.Execution, graphql.QueryStore } {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        let .Some(viewer) = Sessions.authenticate(req) else {
+            return graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")
+        }
+        provide { graphql.Production, Discovery(viewer.admin), graphql.Introspection.Policy,
+                  graphql.PersistedQueries.Automatic } {
+            graphql.Handler.run(operation)
+        }
+    }
+}
+```
+
+Share `Execution` only when the resolver implementation is independent of the viewer. If it needs request-local context, install the resolver, runner and execution layer in the same request scope as that context. See [the HTTP isolation test](../graphql/server_tests.blood) and [the request context example](../README.md#request-scoped-http).
+
+## Automatic persisted queries
+
+Send `extensions.persistedQuery` with `version: 1` and `sha256Hash` equal to the lowercase SHA-256 hex digest of the exact UTF-8 query text. Omit `query` on lookup. A miss returns HTTP 200 with `PERSISTED_QUERY_NOT_FOUND`. Retry with the same extension and the full query. A mismatch returns 400. A configured server without the APQ layer returns `PERSISTED_QUERY_NOT_SUPPORTED`. The original `Blog.serve` listener still requires query text.
+
+The store holds only query text. Every hit verifies the digest and runs the current policy, schema, variable coercion and GET restrictions. APQ allows new registrations; use separate authorization for a trusted operation allowlist. Query text can contain sensitive literals. Protect the store and use variables for private values.
+
+- `graphql.PersistedQueries.Memory(capacity)` evicts the oldest registration first. Zero disables storage. Each document is limited to 64 KiB.
+- `graphql_redis.options(url, "blog", 300)?` builds a namespaced store with a 300-second expiry. Provide `graphql_redis.PersistedQueries.Redis(store)` in place of memory. The adapter opens a synchronous connection per operation on the cache. A failed read acts as a miss; a failed write leaves the completed GraphQL response intact.
+
+## Diagnostics
+
+`graphql.Metrics.Prometheus` exposes `graphql.Metrics.render()` for a host-protected scrape endpoint. It counts decoded operations, responses with status ≥400 and total elapsed seconds. `graphql_console.Logging.Console` writes status and duration to stderr. `graphql_otel.Tracing.OpenTelemetry(move tracer, queue)` ends a server span and submits sampled spans to the caller's bounded `otel.SharedBatchProcessor`. Drain and export it in the host. The example flushes on graceful shutdown; a long-running service should export regularly.
+
+The counters and span error flag use response status. HTTP 200 with partial data or an APQ miss does not count as a rejected request. No plugin records query text, variables, headers or field values.
+
+## Install optional packages
+
+For an external project using all three adapters, the following manifest builds the [configured example](../examples/configured/main.blood). Remove unused adapters and their grants. Core users can keep the [smaller manifest](../README.md#request-scoped-http). Run `blood pkg lock` and commit the lockfile.
+
+```blood
+Package {
+    name: "configured"
+    entry: "configured.main"
+    deps: [
+        Dep { name: "dataloader", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "dataloader" } }
+        Dep { name: "graphql", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "graphql" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "graphql_console", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "plugins/console" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "graphql_redis", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "plugins/redis" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "graphql_otel", source: .Git { url: "https://github.com/bl42/graphql-blood.git", branch: "main", path: "plugins/otel" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "otel", source: .Blood, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["graphql_redis", "redis"], caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}
+```
+
+From this repository, exercise the listener over real sockets. The second run starts a disposable local `redis-server` and verifies a hash lookup after restarting the GraphQL process.
+
+```sh
+blood build configured.main --release -o .blood/configured
+python3 -B scripts/configured.py .blood/configured
+python3 -B scripts/configured.py .blood/configured --redis
+```

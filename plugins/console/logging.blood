@@ -1,0 +1,12 @@
+namespace graphql_console
+
+/// Isolate the Stdio capability from ordinary GraphQL consumers.
+pub layer Logging.Console: graphql.Handler needs { graphql.Handler, std.sys.Stdio } {
+    fn run(request: graphql.Request) -> graphql.Response {
+        let start = std.perf.now_ns()
+        let reply = graphql.Handler.run(request)
+        let elapsed = std.perf.now_ns() - start
+        std.sys.Stdio.eprintln("graphql status=${reply.status} duration_ns=$elapsed")
+        reply
+    }
+}

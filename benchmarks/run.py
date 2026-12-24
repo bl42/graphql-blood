@@ -30,7 +30,7 @@ FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
 
 
 def build(work):
-    for package in ["graphql", "dataloader"]:
+    for package in ["graphql", "dataloader", "plugins", "examples/configured"]:
         shutil.copytree(ROOT / package, work / package)
     shutil.copytree(HERE / "native", work / "bench")
     shutil.copyfile(ROOT / "package.lock", work / "package.lock")
@@ -39,6 +39,7 @@ def build(work):
     for name in ("package.json", "package-lock.json", "apollo.mjs", "client.go"):
         shutil.copyfile(HERE / name, work / name)
     for command in [
+        ["blood", "pkg", "fetch"],
         ["blood", "build", "bench.main", "--release", "-o", "server"],
         ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
         ["go", "build", "-o", "client", "client.go"],

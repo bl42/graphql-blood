@@ -31,6 +31,18 @@ EOF
     blood test
 )
 rm -r standalone
+# Install the optional adapters as external packages, with the documented grants.
+mkdir configured
+(
+    cd configured
+    sed -n '/^Package {$/,/^}$/p' "$root/docs/plugins.md" |
+        sed "s|https://github.com/bl42/graphql-blood.git\", branch: \"main|file://$root\", rev: \"$rev|" > package.blood
+    cp "$root/examples/configured/main.blood" .
+    blood pkg lock
+    blood build configured.main --release -o configured-server
+    python3 -B "$root/scripts/configured.py" ./configured-server
+)
+rm -r configured
 manifest() {
     {
         echo 'Package { name: "consumer"'

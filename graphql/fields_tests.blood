@@ -64,6 +64,15 @@ priv layer Feed.Test: Feed needs { Trace } {
     }
 }
 
+test "configured typed server applies limits before dispatching a loader" {
+    provide { Context.Empty, Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Plugins, Settings.Fixed(Settings { max_depth: 1 }) } {
+        let r = Handler.run(Request { query: "{articles{author{name}}}" })
+        assert r.status == 400 && r.body.contains("depth") && Trace.list().is_empty()
+        assert Handler.run(Request { query: "{articles{title}}" }).status == 400
+        assert Handler.run(Request { query: "{__typename}" }).status == 200
+    }
+}
+
 test "different loaders returning the same type isolate identical keys" {
     provide { Context.Empty, Trace.Test, Feed.Test } {
         let r = Feed.execute(Request {query:r#"{writer(id:"A"){name} email(id:"A"){name}}"#})
@@ -153,7 +162,16 @@ priv struct Summary { pub secret: Redacted, pub scores: Vec<Option<f64>>, pub ra
 priv enum LookupError { Denied, Offline }
 impl Error for LookupError {
     fn public_error(e: Self) -> FieldError {
-        FieldError { message: "Unavailable", code: "FORBIDDEN" }
+        FieldError { message: "Unavailable", code: "FORBIDDEN", stacktrace: ["lookup"] }
+    }
+}
+
+test "typed loader stack frames require explicit debug settings" {
+    provide { Context.Empty, Trace.Test, Feed.Test } {
+        let query = r#"{writer(id:"denied"){name}}"#
+        assert !Feed.execute(Request {query:query.clone()}).body.contains("stacktrace")
+        let debug = Feed.execute(Request {query, settings:Settings {include_stacktrace:true}})
+        assert debug.body.contains(r#""stacktrace":["lookup"]"#)
     }
 }
 

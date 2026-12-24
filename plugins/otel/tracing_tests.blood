@@ -1,0 +1,21 @@
+namespace graphql_otel
+
+priv layer Example: graphql.Handler {
+    fn run(request: graphql.Request) -> graphql.Response {
+        graphql.Response.error(400, "Private diagnostic", "BAD_REQUEST")
+    }
+}
+
+test "OpenTelemetry ends one failed span without collecting client text" {
+    let queue = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
+    defer queue.release()
+    let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 7)
+    provide { std.sys.Clock.Fixed, Example, Tracing.OpenTelemetry(move tracer, queue) } {
+        let reply = graphql.Handler.run(graphql.Request { query: "{secret}" })
+        assert reply.status == 400
+    }
+    let spans = queue.drain_all()
+    assert spans.len() == 1 && spans[0].name == "graphql.request"
+    assert spans[0].status.code == .Error && spans[0].context.is_valid()
+    assert spans[0].attributes.len() == 1 && spans[0].attributes[0].key == "graphql.response.status"
+}

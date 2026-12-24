@@ -1,0 +1,113 @@
+namespace graphql
+
+test "disabled discovery rejects aliases, fragments, skipped fields and unselected operations before writes" {
+    let schema = Schema.parse("type Query { ok: Boolean } type Mutation { save: Boolean }")?
+    provide { NeverResolve } {
+        for query in [
+            "{ s:__schema { queryType { name } } }",
+            "query { ...Info } fragment Info on Query { t:__type(name:\"Query\") @skip(if:true) { name } }",
+            "mutation Save { save } query Other { __schema { types { name } } }",
+        ] {
+            let selected = if query.starts_with("mutation") { "Save" } else { "" }
+            let r = execute(schema, Request { query: query.clone(), operation_name: selected, settings: Settings { introspection: false } })
+            assert r.status == 400 && r.body.contains("GRAPHQL_VALIDATION_FAILED") && r.body.contains("Introspection")
+        }
+        let r = execute(schema, Request { query: "{__schema:__typename}", settings: Settings { introspection: false } })
+        assert r.body == r#"{"data":{"__schema":"Query"}}"#
+    }
+}
+
+priv layer NeverResolve: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        assert false
+        .Null
+    }
+}
+
+test "field depth ignores fragment wrappers and complexity counts aliases before merging" {
+    let schema = Schema.parse("type Query { user: User } type User { name: String }")?
+    let settings = Settings { max_depth: 2, max_complexity: 2 }
+    schema.validate("query { ...F } fragment F on Query { user { ... on User { name } } }", settings)?
+    assert (try schema.validate("{user{name}}", Settings { max_depth: 1 })) is .Err(e) && e.response.body.contains("depth")
+    assert (try schema.validate("{user{name b:name}}", settings)) is .Err(e) && e.response.status == 413
+    assert (try schema.validate("{user{name name}}", settings)) is .Err(_)
+    assert (try schema.validate("{__typename}", Settings { max_complexity: 0 })) is .Err(_)
+}
+
+test "subscriptions enforce depth before opening a source" {
+    let settings = Settings { max_depth: 1 }
+    let schema = Schema.parse("type Query { ok: Boolean } type Subscription { user: User } type User { name: String }")?
+    assert (try subscribe(move schema, Request {query:"subscription{user{name}}", settings})) is .Err(e) && e.response.body.contains("depth")
+}
+
+priv layer Around(label: str): Handler needs { Handler } {
+    fn run(request: Request) -> Response {
+        let r = Handler.run(request)
+        r.body = "$label(${r.body})"
+        r
+    }
+}
+
+test "configured handlers compose around failures in explicit order" {
+    let s = Schema.parse("type Query { ok: Boolean }")?
+    provide { NeverResolve, Execution.Manual(s), Production, Around("inner"), Around("outer") } {
+        let r = Handler.run(Request { query: "{__schema{types{name}}}" })
+        assert r.status == 400 && r.body.starts_with("outer(inner(") && r.body.contains("Introspection")
+    }
+}
+
+priv layer ViewerPolicy(admin: bool): Introspection {
+    fn allowed() -> bool { admin }
+}
+
+test "request policy can grant discovery for one caller without changing the next" {
+    let s = Schema.parse("type Query { ok: Boolean }")?
+    for admin in [false, true, false] {
+        provide { NeverResolve, Execution.Manual(s), Production, ViewerPolicy(admin), Introspection.Policy } {
+            let r = Handler.run(Request { query: "{__schema{queryType{name}}}" })
+            assert r.status == (if admin {200} else {400})
+        }
+    }
+}
+
+test "strict limits never relax a smaller configured limit" {
+    let s = Schema.parse("type Query { ok: Boolean }")?
+    provide { NeverResolve, Execution.Manual(s), Plugins, Settings.Fixed(Settings { max_complexity: 1 }), Limits.Strict } {
+        assert Handler.run(Request { query: "{__typename}" }).status == 200
+        assert Handler.run(Request { query: "{__typename b:__typename}" }).status == 413
+    }
+}
+
+priv layer Fault: Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        if call.name == "bad" { fail FieldError { message: "private diagnostic", stacktrace: ["private frame", "quoted \"frame\""] } }
+        if call.name == "no" { fail FieldError { message: "Denied", code: "FORBIDDEN" } }
+        .Str("private diagnostic")
+    }
+}
+
+test "production masks internal messages while retaining public errors, field paths and data" {
+    let schema = Schema.parse("type Query { good:String bad:String no:String }")?
+    provide { Production, Fault, Execution.Manual(schema) } {
+        let r = Handler.run(Request { query: "{good alias:bad no}" })
+        assert !r.body.contains("private frame")
+        let json = std.json.Value.parse(r.body)?
+        assert json.get("data")?.get("good")?.as_str() == .Some("private diagnostic")
+        let errors = json.get("errors")?
+        assert errors.at(0)?.get("message")?.as_str() == .Some("Internal server error")
+        assert errors.at(0)?.get("path")?.at(0)?.as_str() == .Some("alias")
+        assert errors.at(1)?.get("message")?.as_str() == .Some("Denied")
+    }
+}
+
+test "only trusted debug settings expose application supplied stack frames" {
+    let schema = Schema.parse("type Query { bad:String }")?
+    provide { Fault, Execution.Manual(schema), Plugins, Settings.Fixed(Settings { include_stacktrace: true }) } {
+        let debug = Handler.run(Request {query:"{bad}"})
+        let error = std.json.Value.parse(debug.body)?.get("errors")?.at(0)?
+        let frames = error.get("extensions")?.get("stacktrace")?
+        assert frames.len() == 2 && frames.at(1)?.as_str() == .Some("quoted \"frame\"")
+        let ordinary = execute(schema, Request {query:"{bad}"})
+        assert !ordinary.body.contains("stacktrace") && !ordinary.body.contains("private frame")
+    }
+}
