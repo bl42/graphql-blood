@@ -75,6 +75,7 @@ pub fn fill_load<T,E: Error>(mut c: LoadCache<T>, move rows: Vec<dataloader.Row<
 pub fn rewind_load(mut f: Frame) {
     f.completing_load = true
     f.cursor = 0
+    if f.usage.left.timeout_ms != std.u64.MAX { f.next_clock = 0 }
     f.end = f.cursor + 1
 }
 

@@ -1,5 +1,8 @@
 namespace configured
 
+@derive(graphql.Output)
+pub struct Item { pub index: i32, priv slow_at: i32 }
+
 @derive(graphql.Api)
 pub service Fixture {
     @graphql.query
@@ -8,8 +11,17 @@ pub service Fixture {
     fn slow() -> bool
     @graphql.query
     fn later() -> bool
+    @graphql.query
+    fn items(slowAt: i32) -> Vec<Item>
+    @graphql.field
+    fn checked(parent: Item) -> bool
+    @graphql.field
+    fn loaded(parent: Item) -> dataloader.Load<bool>
+    fn values(keys: Vec<str>) -> Vec<dataloader.Row<bool, graphql.FieldError>>
     @graphql.mutation
     fn write() -> bool
+    @graphql.mutation
+    fn change() -> Vec<Item>
     @graphql.mutation
     fn commit() -> bool
 }
@@ -25,7 +37,24 @@ priv layer Live: Fixture needs { std.sys.Clock, std.sys.Stdio } {
     fn hello() -> str { "world" }
     fn slow() -> bool { started() }
     fn later() -> bool { std.sys.Stdio.eprintln("later"); true }
+    fn items(slowAt: i32) -> Vec<Item> {
+        [Item {index:i.to_i32(),slow_at:slowAt} for i in 0..20]
+    }
+    fn checked(parent: Item) -> bool {
+        if parent.index == parent.slow_at { return started() }
+        if parent.index > parent.slow_at { std.sys.Stdio.eprintln("extra") }
+        true
+    }
+    fn loaded(parent: Item) -> dataloader.Load<bool> {
+        if parent.index == parent.slow_at { let _ = started() }
+        .Key("${parent.index}")
+    }
+    fn values(keys: Vec<str>) -> Vec<dataloader.Row<bool, graphql.FieldError>> {
+        std.sys.Stdio.eprintln("flush")
+        []
+    }
     fn write() -> bool { started() }
+    fn change() -> Vec<Item> { [Item {index:i.to_i32(),slow_at:4} for i in 0..20] }
     fn commit() -> bool { std.sys.Stdio.eprintln("commit"); true }
 }
 
@@ -37,6 +66,11 @@ pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std
     let mode = std.sys.Env.arg(1) ?? "off"
     if mode == "off" {
         provide { App } { graphql.listen(port.to_u16())? }
+    } else if mode == "strict" {
+        provide { App, graphql.Limits.Execution(graphql.Budget {timeout_ms:50}),
+                  graphql.Limits.CheckEachResolver } {
+            graphql.listen(port.to_u16())?
+        }
     } else if mode == "timeout" {
         provide { App, graphql.Cancellation.OnDisconnect([.Query]),
                   graphql.Limits.Execution(graphql.Budget {timeout_ms:50}) } {

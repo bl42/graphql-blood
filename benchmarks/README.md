@@ -118,3 +118,12 @@ python3 -B benchmarks/report.py disconnect.csv
 ```
 
 The comparison measures throughput while clients remain connected. It includes the listener choice: the default can use io_uring on Linux, while disconnect detection uses Blood's poll reactor. `hello` generally finishes before the first socket probe. `repeated` exercises many field checks, and `work` normally lasts long enough for multiple probes. The [socket tests](../scripts/disconnect.py) separately exercise clients leaving during execution.
+
+## Execution budgets
+
+`--budget` compares the same direct resolvers, listener and production preset with [execution budgets](../docs/plugins.md#execution-budgets) off and on. The [fixture](native/main.blood) enables all five limits: 500 resolver calls, 1,000 list items, 100 loader keys, 1,000,000 response bytes and 500 ms. Direct resolvers use no loader keys. `repeated` measures 100 cheap author calls; `work` adds 25 µs to each call.
+
+```sh
+python3 -B benchmarks/run.py --budget --cases hello repeated work --out budget.csv
+python3 -B benchmarks/report.py budget.csv
+```

@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from statistics import median
 
-from run import CASES, DISCONNECT_MODES, FIELDS, MODES
+from run import BUDGET_MODES, CASES, DISCONNECT_MODES, FIELDS, MODES
 
 LABELS = {
     "hello": "Greeting",
@@ -13,6 +13,12 @@ LABELS = {
     "unique": "100 posts, 100 authors",
     "work": "100 posts, 10 authors, 25 µs/call",
     "serial": "100 posts, 10 authors, 1 client",
+}
+
+COMPARISONS = {
+    frozenset(MODES): "Apollo and Blood",
+    frozenset(DISCONNECT_MODES): "query disconnect detection",
+    frozenset(BUDGET_MODES): "execution budgets",
 }
 
 
@@ -27,7 +33,7 @@ def load(path):
             mode = row.pop("server")
             values = {k: int(v) for k, v in row.items()}
             size, distinct, cost, clients = (values[k] for k in ("posts", "authors", "work_us", "clients"))
-            if mode not in MODES + DISCONNECT_MODES or (case, size, distinct, cost, clients) not in CASES:
+            if (case, size, distinct, cost, clients) not in CASES:
                 raise ValueError(f"unknown configuration on line {reader.line_num}")
             expected = (int(size > 0), distinct) if mode.endswith("-loader") else (size, size)
             if (values["fetches"], values["keys"]) != expected:
@@ -39,10 +45,12 @@ def load(path):
             samples.setdefault(case, {}).setdefault(mode, []).append(values)
     if not samples:
         raise ValueError("empty CSV")
-    expected_modes = DISCONNECT_MODES if "configured" in next(iter(samples.values())) else MODES
+    expected_modes = frozenset(next(iter(samples.values())))
+    if expected_modes not in COMPARISONS:
+        raise ValueError("unknown or incomplete server comparison")
     rounds = len(next(iter(next(iter(samples.values())).values())))
     for name, modes in samples.items():
-        if set(modes) != set(expected_modes):
+        if set(modes) != expected_modes:
             raise ValueError(f"missing server for {name}")
         for runs in modes.values():
             if [r["round"] for r in runs] != list(range(1, rounds + 1)):
@@ -85,10 +93,13 @@ def main():
     all_rows = [r for modes in samples.values() for runs in modes.values() for r in runs]
     print(f"{len(all_rows)} measurements, {sum(r['requests'] for r in all_rows):,} checked requests, "
           f"{sum(r['new_connections'] for r in all_rows)} new connections during measurement.")
-    if "configured" in next(iter(samples.values())):
-        print("\nMedian requests per second with query disconnect detection off and on:")
+    comparison = frozenset(next(iter(samples.values())))
+    if "configured" in comparison:
+        feature = COMPARISONS[comparison]
+        enabled, = comparison - {"configured"}
+        print(f"\nMedian requests per second with {feature} off and on:")
         for name, modes in samples.items():
-            off, on = [median(r["rps"] for r in modes[mode]) for mode in DISCONNECT_MODES]
+            off, on = [median(r["rps"] for r in modes[mode]) for mode in ("configured", enabled)]
             print(f"{name}: {off:,.0f} off, {on:,.0f} on ({on/off-1:+.1%})")
         return
     for title, text in tables(samples):

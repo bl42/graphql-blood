@@ -49,6 +49,14 @@ test "execution list budget accumulates across aliases and stops before child di
     }
 }
 
+test "execution budget layers preserve a caller's stricter deadline checks" {
+    provide { Settings.Fixed(Settings {check_each_resolver:true}),
+              Limits.Execution(Budget {timeout_ms:500}) } {
+        let policy = Validation.settings(Request {query:"{items{text}}"})?
+        assert policy.check_each_resolver && policy.budget.timeout_ms == 500
+    }
+}
+
 test "a short query returning a thousand items cannot start child resolvers over budget" {
     let schema = Schema.parse("type Query { many:[Item!]! } type Item { text:String }")?
     provide { Calls.Test, BudgetResolver } {

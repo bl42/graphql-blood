@@ -4,6 +4,7 @@ namespace graphql
 @derive(Copy)
 pub struct Settings {
     pub budget: Budget = Budget {}
+    pub check_each_resolver: bool = false
     pub introspection: bool = true
     pub include_stacktrace: bool = false
     pub mask_internal_errors: bool = false

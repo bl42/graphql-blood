@@ -1,4 +1,4 @@
-"""Compare Apollo and Blood servers or measure disconnect detection on Linux."""
+"""Compare Apollo and Blood servers or measure optional execution controls on Linux."""
 import argparse
 import csv
 import http.client
@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 MODES = ["apollo", "blood", "apollo-loader", "blood-loader"]
 DISCONNECT_MODES = ["configured", "disconnect"]
+BUDGET_MODES = ["configured", "budget"]
 # workload, posts, distinct authors, simulated microseconds per call, clients
 CASES = [
     ("hello", 0, 0, 0, 16),
@@ -162,10 +163,14 @@ def main():
     parser.add_argument("--seconds", type=int, default=3)
     parser.add_argument("--out", type=Path, default=Path("local.csv"))
     parser.add_argument("--check", action="store_true", help="verify responses and reads only")
-    parser.add_argument("--disconnect", action="store_true", help="compare configured Blood with query cancellation off and on")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--disconnect", dest="modes", action="store_const", const=DISCONNECT_MODES,
+                            help="compare configured Blood with query cancellation off and on")
+    comparison.add_argument("--budget", dest="modes", action="store_const", const=BUDGET_MODES,
+                            help="compare configured Blood with all five execution limits off and on")
+    parser.set_defaults(modes=MODES)
     parser.add_argument("--cases", nargs="+", choices=[c[0] for c in CASES])
     args = parser.parse_args()
-    args.modes = DISCONNECT_MODES if args.disconnect else MODES
     if args.rounds < 1 or args.seconds < 1 or args.cpu not in os.sched_getaffinity(0):
         parser.error("choose positive rounds and seconds, and an available server CPU")
     load_cpus = sp.check_output(["taskset", "-c", args.load_cpus, "python3", "-c",

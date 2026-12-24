@@ -98,7 +98,11 @@ These are example values. Both presets leave all five limits off. Omit a field t
 | `max_response_bytes` | UTF-8 bytes of the executor's JSON body including `data`, errors and punctuation, before custom formatting and HTTP headers. An oversized result is replaced with a complete limit error. That error can exceed a very small cap. This check does not bound allocations inside a resolver or guarantee that earlier work is skipped. |
 | `timeout_ms` | Monotonic elapsed time after validation, checked cooperatively during execution and at completion. A synchronous call can finish after the deadline. Set separate timeouts on downstream clients. |
 
-An exhausted budget stops further dispatch and returns HTTP 200 with `data: null` and `extensions.code: "EXECUTION_LIMIT_EXCEEDED"` on the error. Field failures include the response path and source location. Earlier errors are retained when they fit. Already committed writes remain committed. Use application transactions when a mutation must be atomic.
+With a timeout enabled, typed queries check the clock at selection boundaries, after the first parent and before dispatching a collected loader batch. While the operation is fast, repeated calls to the same field share a clock check every eight parents. A sudden stall can therefore allow up to seven more calls before the executor notices the deadline. Once a check observes at least 50 µs of elapsed execution, every subsequent resolver gets a check.
+
+Add `graphql.Limits.CheckEachResolver` alongside `graphql.Limits.Execution(budget)` for queries that need a deadline check between every pair of resolver calls. For direct execution, use `graphql.Settings { budget, check_each_resolver: true }`. Mutations already check between calls, including nested fields. The four counting limits and disconnect checks are independent of deadline sampling.
+
+When the executor detects an exhausted budget, it stops further dispatch and returns HTTP 200 with `data: null` and `extensions.code: "EXECUTION_LIMIT_EXCEEDED"` on the error. Field failures include the response path and source location. Earlier errors are retained when they fit. Already committed writes remain committed. Use application transactions when a mutation must be atomic.
 
 Each subscription event receives a fresh budget. `Subscription.next` counts `EventSource.next` as the root call. For `ResponseStream`, the event budget starts after `SourceStream.read` returns an event. A limit error ends the stream and closes an owned source once.
 
