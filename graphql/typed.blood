@@ -534,6 +534,7 @@ pub fn advance(mut f: Frame, schema: Schema, mut r: Recording) -> bool needs { C
                     r.before = f.errors.len()
                 }
                 if t.field.argument_error is .Some(message) {
+                    if schema.incremental { return true }
                     let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
                     failed(mut f, error)
                     continue

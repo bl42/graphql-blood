@@ -163,7 +163,7 @@ priv fn live_reactor(port: u16, router: http.Router, config: RealtimeConfig, job
     let transport = http.SocketTransport {listener:raw}
     let options = http.ServeOptions {}
     let clock = http.DateCache.new()
-    let gate = http.OffloadGate.new(http.OffloadOptions {max_in_flight:std.num.min(config.workers,256u64)})
+    let gate = http.OffloadGate.new(http.OffloadOptions {max_in_flight:config.workers})
     defer gate.release()
     let opened = std.sync.Channel.new<http.DetachedConn>(std.num.clamp(config.max_connections,1u64,options.max_conns))
     let peers = Vec.new_linear<Peer>()
@@ -215,10 +215,12 @@ pub fn listen_realtime(port: u16, config: RealtimeConfig = RealtimeConfig {}, dr
     Lifecycle.start()
     defer Lifecycle.stop()
     let router = http.compile_app()?
-    let width = std.num.clamp(config.workers,1u64,256u64)
+    let effective = config.clone()
+    effective.workers = std.num.min(config.workers,http.WorkerPool.max_workers())
+    let width = std.num.max(effective.workers,1u64)
     let jobs = std.sync.Channel.new<LiveJob>(width)
     defer jobs.close_drain(|move job: LiveJob| { release_job(move job) })
-    serve_live(port,router,config,drain_ms,width,jobs)?
+    serve_live(port,router,effective,drain_ms,width,jobs)?
 }
 
 priv fn serve_live(port: u16, router: http.Router, config: RealtimeConfig, drain_ms: u64, width: u64,

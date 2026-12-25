@@ -9,6 +9,7 @@ pub service Incremental {
 priv struct Patch {
     parent: u64
     label: str
+    discarded: bool = false
     start: Option<u64> = .None
     tasks: Vec<Task> = []
 }
@@ -21,6 +22,7 @@ pub struct Patches {
     priv announced: u64 = 0
     priv first: u64 = 0
     priv scan: u64 = 0
+    priv boundary_live: bool = false
     priv remaining: u64 = 16777216
 }
 
@@ -116,8 +118,10 @@ priv fn discover_lists(mut f: Frame, mut p: Patches) {
             let s = f.slots[i]
             if !s.list || s.dead || s.key != t.key || f.slots[s.parent].list || s.last == 0 || f.slots[s.last].key < start { continue }
             if p.queue.len() >= 4096 { f.rejected = .Some(limit_response("pending patches")); return }
+            let label = patch_label(d.args)
+            if !spend(mut p.remaining,label.len()) { f.rejected = .Some(limit_response("patch plan")); return }
             p.streams.insert(i,p.queue.len())
-            p.queue.push(Patch {parent:i,label:patch_label(d.args),start:.Some(start)})
+            p.queue.push(Patch {parent:i,label,start:.Some(start)})
         }
     }
 }
@@ -134,13 +138,15 @@ priv fn waiting_list(f: Frame, p: Patches, child: u64) -> Option<u64> {
     .None
 }
 
-priv fn defer_task(mut p: Patches, parent: u64, d: AppliedDirective) -> u64 {
+priv fn defer_task(mut p: Patches, parent: u64, d: AppliedDirective) -> Option<u64> {
     let key = "$parent:${d.name}"
-    if p.groups.lookup(key) is .Some(index) { return index }
+    if p.groups.lookup(key) is .Some(index) { return .Some(index) }
     let index = p.queue.len()
+    let label = patch_label(d.args)
+    if index >= 4096 || !spend(mut p.remaining,label.len()) { return .None }
     p.groups.insert(key,index)
-    p.queue.push(Patch {parent,label:patch_label(d.args)})
-    index
+    p.queue.push(Patch {parent,label})
+    .Some(index)
 }
 
 priv fn patch_cost(field: Selection) -> u64 {
@@ -161,9 +167,15 @@ priv fn split_task(mut f: Frame, mut p: Patches) -> bool {
         if !live(f.slots,parent) { continue }
         let target = waiting_list(f,p,parent)
         if target.is_none() {
-            for d in t.field.directives {
+            // Collection appends the innermost fragment's marker first.
+            let n = t.field.directives.len()
+            for k in 0..n {
+                let d = t.field.directives[n - k - 1]
                 if !d.name.starts_with("defer:") { continue }
-                let index = defer_task(mut p,parent,d)
+                let .Some(index) = defer_task(mut p,parent,d) else {
+                    f.rejected = .Some(limit_response("pending patches"))
+                    return false
+                }
                 if index >= p.active { target = .Some(index); break }
             }
         }
@@ -172,9 +184,8 @@ priv fn split_task(mut f: Frame, mut p: Patches) -> bool {
             append_parent(mut group,parent)
             later.insert(index,group)
         } else { append_parent(mut ready,parent) }
-        if p.queue.len() > 4096 { f.rejected = .Some(limit_response("pending patches")); return false }
     }
-    t.parents = ready
+    t.parents = Parents {}
     if !later.is_empty() && !spend(mut p.remaining,patch_cost(t.field) * later.len()) {
         f.rejected = .Some(limit_response("patch plan"))
         return false
@@ -184,7 +195,8 @@ priv fn split_task(mut f: Frame, mut p: Patches) -> bool {
         copy.parents = later.get(index) ?? Parents {}
         p.queue[index].tasks.push(move copy)
     }
-    if t.parents.count == 0 { return false }
+    if ready.count == 0 { return false }
+    t.parents = ready
     f.current = .Some(t)
     next_parent(mut f)
 }
@@ -226,13 +238,18 @@ priv fn patch_errors(errors: Vec<str>) -> str {
     if errors.is_empty() { "" } else { ",\"errors\":[${std.text.join(errors,",")}]" }
 }
 
-priv fn pending_json(f: Frame, p: Patches) -> str {
+priv fn pending_json(f: Frame, mut p: Patches) -> Option<str> {
     let items: Vec<str> = []
     for i in p.announced..p.queue.len() {
+        if !live(f.slots,p.queue[i].parent) {
+            p.queue[i].discarded = true
+            continue
+        }
         let path = std.text.join(slot_path(f,p.queue[i].parent),",")
+        if !spend(mut p.remaining,path.len()) { return .None }
         items.push("{\"id\":\"$i\",\"path\":[$path]${p.queue[i].label}}")
     }
-    if items.is_empty() { "" } else { ",\"pending\":[${std.text.join(items,",")}]" }
+    if items.is_empty() { .Some("") } else { .Some(",\"pending\":[${std.text.join(items,",")}]") }
 }
 
 priv fn abort_patches(p: Patches, res: Response) needs { Subscriber } {
@@ -241,6 +258,7 @@ priv fn abort_patches(p: Patches, res: Response) needs { Subscriber } {
     let errors = (std.json.Value.parse(res.body) ?? .Null).get("errors") ?? .Null
     let ids: Vec<str> = []
     for i in p.active - 1..p.announced {
+        if p.queue[i].discarded { continue }
         let reason = if i == p.active - 1 { ",\"errors\":${errors.encode()}" } else { "" }
         ids.push("{\"id\":\"$i\"$reason}")
     }
@@ -250,8 +268,13 @@ priv fn abort_patches(p: Patches, res: Response) needs { Subscriber } {
 priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Cancellation } {
     if f.rejected is .Some(res) { abort_patches(p,res); return false }
     if f.watch && Cancellation.disconnected() { return false }
-    let more = p.active < p.queue.len()
-    let pending = pending_json(f,p)
+    let .Some(pending) = pending_json(f,mut p) else {
+        abort_patches(p,limit_response("patch plan"))
+        return false
+    }
+    let next = p.active
+    while next < p.queue.len() && p.queue[next].discarded { next += 1 }
+    let more = next < p.queue.len()
     let errors = patch_errors(f.errors)
     let body = ""
     if p.active == 0 {
@@ -272,15 +295,22 @@ priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Ca
             done = ""
         }
         body.push("\"completed\":[{\"id\":\"$id\"$done}]$pending,\"hasNext\":$more")
+        if p.boundary_live { f.slots[patch.parent].dead = false }
     }
     body.push("}")
     if !spend(mut f.usage.left.max_response_bytes,body.len()) { abort_patches(p,limit_response("response bytes")); return false }
     if expired(f.usage) { abort_patches(p,limit_response("time")); return false }
     if !Subscriber.send(Response {status:200,body}) || !more { return false }
     p.announced = p.queue.len()
+    p.active = next
     p.first = f.slots.len()
     f.errors.clear()
     f.current = .None
+    // A late non-null error terminates its patch at the already delivered
+    // parent. It cannot invalidate earlier data or independent patches.
+    let boundary = p.queue[p.active].parent
+    p.boundary_live = live(f.slots,boundary)
+    f.slots[boundary].required = false
     f.stack = std.mem.take(mut p.queue[p.active].tasks)
     f.stack.reverse()
     p.active += 1
@@ -297,6 +327,10 @@ pub fn advance_patch(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patc
         }
         if f.cursor == 0 && !split_task(mut f,mut p) { continue }
         let .Some(t) = f.current else { return false }
+        if t.field.argument_error is .Some(message) {
+            failed(mut f,FieldError {message:message.clone(),code:"BAD_USER_INPUT"})
+            continue
+        }
         if !t.parent.starts_with("__") && !t.field.name.starts_with("__") { return true }
         let slot = f.slots[parent_at(t.parents,f.cursor)]
         let value = if t.field.name == "__typename" { std.json.Value.Str(t.parent.clone()) }

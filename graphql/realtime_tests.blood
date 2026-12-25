@@ -1,0 +1,26 @@
+namespace graphql
+
+@derive(Api)
+priv service LiveWrites {
+    @query
+    fn online() -> bool
+    @mutation
+    fn save() -> bool
+}
+
+priv layer LiveWrites.Test: LiveWrites {
+    fn online() -> bool { true }
+    fn save() -> bool { true }
+}
+
+test "a realtime disconnect cancels only the selected operation kinds" {
+    let schema = LiveWrites.schema()?
+    let output = Delivery {queue:std.sync.Shared.new_mutex<Mailbox>(Mailbox {limit:1024,stopped:true})}
+    defer output.queue.release_mutex()
+    for kind in [OperationKind.Query,OperationKind.Mutation,OperationKind.Subscription] {
+        provide { LiveWrites.Test, Delivery.Watch(output,[kind]), LiveWrites.Runner } {
+            assert run_direct(schema,Request {query:"{online}"}).status == if kind == .Query { 499 } else { 200 }
+            assert run_direct(schema,Request {query:"mutation{save}"}).status == if kind == .Mutation { 499 } else { 200 }
+        }
+    }
+}

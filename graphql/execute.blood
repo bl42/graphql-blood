@@ -488,6 +488,13 @@ priv fn merge_field(mut plan: Vec<Selection>, field: Field, def: Definition, dec
             fail Rejection { message: "Conflicting fields for response key ${field.alias}.",location:.Some(plan[i].location),related:.Some(field.location) }
         }
         if abstract_parent { plan[i].abstract_parent = true }
+        // A repeated response key must be available to an eager occurrence.
+        // The colon distinguishes internal markers from user directives.
+        if keep && !plan[i].directives.is_empty() {
+            let retained = std.mem.take(mut plan[i].directives)
+            retained.retain { d => !d.name.starts_with("defer:") }
+            plan[i].directives = retained
+        }
         if keep && !plan[i].included {
             plan[i].included = true
             plan[i].location = field.location
@@ -633,11 +640,6 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
             state.remaining -= size
         }
         let index = merge_field(mut plan, field, def, declared, parent != runtime, move args, keep)?
-        if schema.incremental && keep && !plan[index].directives.is_empty() {
-            let retained = std.mem.take(mut plan[index].directives)
-            retained.retain { d => !d.name.starts_with("defer:") }
-            plan[index].directives = retained
-        }
         if keep && argument_error.is_some() { plan[index].argument_error = argument_error }
         if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
         if field.selected {

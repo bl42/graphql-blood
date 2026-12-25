@@ -32,6 +32,16 @@ async function closeCode(messages, expected) {
   for (const message of messages) ws.send(JSON.stringify(message))
   assert.equal((await closed)[0],expected)
 }
+async function connect() {
+  const peer = new WebSocket(url,'graphql-transport-ws')
+  await once(peer,'open')
+  const ack = once(peer,'message')
+  const text = JSON.stringify(init)
+  peer.send(text.slice(0,8), {fin:false})
+  peer.send(text.slice(8), {fin:true})
+  assert.deepEqual(JSON.parse((await ack)[0]),{type:'connection_ack'})
+  return peer
+}
 const init = {type:'connection_init',payload:options.connectionParams}
 const idle = {type:'subscribe',id:'a',payload:{query:'subscription{idle}'}}
 async function collect(source,query) {
@@ -47,6 +57,15 @@ try {
   await closeCode([init,init],4429)
   await closeCode([init,idle,idle],4409)
   await closeCode([init,{type:'unknown'}],4400)
+  await closeCode([init,{type:'ping',payload:{value:'x'.repeat(9000)}}],1009)
+  await closeCode([init,{type:'subscribe',id:'large',payload:{query:`{${'x'.repeat(5000)}:online}`}}],1013)
+  const many = await Promise.all(Array.from({length:32},connect))
+  const pong = many.map(peer => once(peer,'message'))
+  const pingStart = performance.now()
+  for(const peer of many)peer.send('{"type":"ping"}')
+  for(const [message] of await Promise.all(pong))assert.deepEqual(JSON.parse(message),{type:'pong'})
+  console.log('32 concurrent connections, ping round ms', (performance.now()-pingStart).toFixed(2))
+  for(const peer of many)peer.close()
   const ws = new WebSocket(url,'graphql-transport-ws')
   const received = []
   ws.on('message',bytes=>received.push(JSON.parse(bytes)))
@@ -74,6 +93,7 @@ try {
   const pair = await Promise.all([collect(client,query),collect(client,'{online}')])
   assert.deepEqual(pair,[expected,[{data:{online:true}}]])
   await assert.rejects(collect(client,'subscription{missing}'))
+  await assert.rejects(collect(client,'{missing}'),e=>e[0].extensions.code==='GRAPHQL_VALIDATION_FAILED')
   const trials=Number(process.env.TRIALS || 100)
   const start=performance.now()
   for(let i=0;i<trials;i+=4) {
@@ -112,7 +132,12 @@ try {
   console.log('SSE checked events/s',Math.round(2*trials*1000/(performance.now()-sseStart)))
   console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
   sse.dispose()
+  const draining = await connect()
+  draining.send(JSON.stringify(idle))
+  await until(async()=> (await http('{active}')).data.active===1)
+  const closed=once(draining,'close')
   await http('mutation{stop}')
+  assert.equal((await closed)[0],1001)
   assert.equal((await exited)[0],0)
 } finally {
   clearTimeout(timer)

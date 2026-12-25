@@ -49,10 +49,16 @@ priv fn Delivery.stop(d: Delivery) { d.queue.with_mutex(|mut q: Mailbox| { q.sto
 pub fn Delivery.cancelled(d: Delivery) -> bool { d.queue.with_mutex(|mut q: Mailbox| { q.stopped }) }
 pub fn Delivery.send(d: Delivery, response: Response) -> bool {
     d.queue.with_mutex(|mut q: Mailbox| {
-        if q.stopped { false }
+        if q.stopped || q.done { false }
         else if response.body.len() + 64 > q.limit - q.bytes {
             q.overflow = true
             q.stopped = true
+            false
+        } else if response.status >= 400 {
+            // Protocol-level validation errors terminate the operation. Field
+            // errors inside an executed response still travel as ordinary data.
+            q.failure = .Some(response.clone())
+            q.done = true
             false
         } else {
             q.bytes += response.body.len() + 64
@@ -67,8 +73,8 @@ pub layer Delivery.Output(d: Delivery): Subscriber needs { std.sys.Clock } {
     fn idle() -> bool { std.sys.Clock.sleep(std.time.millis(2)); true }
 }
 
-pub layer Delivery.Watch(d: Delivery): Cancellation {
-    fn watches(kind: OperationKind) -> bool { kind != .Mutation }
+pub layer Delivery.Watch(d: Delivery, kinds: Vec<OperationKind>): Cancellation {
+    fn watches(kind: OperationKind) -> bool { kinds.contains(kind) }
     fn disconnected() -> bool { d.cancelled() }
 }
 
@@ -79,7 +85,10 @@ priv fn operate(job: LiveJob) needs { Realtime } {
     if job.output.cancelled() { return }
     let result = try Realtime.run(job.request, job.session, job.output)
     job.output.queue.with_mutex(|mut q: Mailbox| {
-        if result is .Err(err) { q.failure = .Some(err.response.clone()) }
+        if result is .Err(err) {
+            if err.response.body.len() + 64 > q.limit - q.bytes { q.overflow = true }
+            else { q.failure = .Some(err.response.clone()) }
+        }
         q.done = true
     })
 }

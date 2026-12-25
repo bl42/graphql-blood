@@ -9,6 +9,18 @@ priv service PatchNews {
     fn stories() -> Vec<PatchStory>
     @field
     fn rating(parent: PatchStory) -> i32
+    @field
+    fn detail(parent: PatchStory) -> Option<str> fails { FieldError }
+    @field
+    fn scaled(parent: PatchStory, scale: i32) -> Option<i32>
+    @field
+    fn requiredName(parent: PatchStory) -> str fails { FieldError }
+    @field
+    fn tag(parent: PatchStory) -> dataloader.Load<str>
+    fn tags(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
+    @field
+    fn rank(parent: PatchStory) -> Async<str,str>
+    fn finish_rank(key: str) -> str fails { FieldError }
     @query
     fn nums() -> Vec<i32>
 }
@@ -16,6 +28,22 @@ priv service PatchNews {
 priv layer Stories(calls: Atomic<i32>): PatchNews {
     fn stories() -> Vec<PatchStory> { [PatchStory {title:"A"},PatchStory {title:"B"}] }
     fn rating(parent: PatchStory) -> i32 { let _ = calls.fetch_add(1,.Relaxed); 7 }
+    fn detail(parent: PatchStory) -> Option<str> fails { FieldError } {
+        if parent.title == "B" { fail FieldError {message:"Missing"} }
+        .Some(parent.title.clone())
+    }
+    fn tag(parent: PatchStory) -> dataloader.Load<str> { .Key("common") }
+    fn scaled(parent: PatchStory, scale: i32) -> Option<i32> { .Some(scale) }
+    fn requiredName(parent: PatchStory) -> str fails { FieldError } {
+        if parent.title == "A" { fail FieldError {message:"Missing name"} }
+        parent.title.clone()
+    }
+    fn tags(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> {
+        let _ = calls.fetch_add(1,.Relaxed)
+        [dataloader.Row<str,FieldError> {key:k.clone(),result:.Ok(k.clone())} for k in keys]
+    }
+    fn rank(parent: PatchStory) -> Async<str,str> { .Pending(parent.title.clone()) }
+    fn finish_rank(key: str) -> str fails { FieldError } { key.clone() }
     fn nums() -> Vec<i32> { [1,2,3] }
 }
 
@@ -60,11 +88,35 @@ test "stream holds tail resolvers until after initialCount and shares execution 
     assert limited[1].contains("EXECUTION_LIMIT_EXCEEDED")
 }
 
+test "stream keeps cached keys across phases and reports late errors at the aliased list index" {
+    let result = chunks("{s:stories @stream(initialCount:1){tag rank d:detail}}",false,Budget {max_loader_keys:1})
+    assert result.len() == 2
+    assert result[0].starts_with(r#"1:{"data":{"s":[{"tag":"common","rank":"A","d":"A"}]}"#)
+    assert result[1].starts_with("1:")
+    assert result[1].contains(r#""items":[{"tag":"common","rank":"B","d":null}]"#)
+    assert result[1].contains(r#""path":["s",1,"d"]"#)
+}
+
 test "inactive directives yield one response and invalid directives reject before execution" {
     assert chunks("{nums @stream(if:false)}") == [r#"0:{"data":{"nums":[1,2,3]}}"#]
     for source in ["{stories{rating @stream}}","{nums @stream(initialCount:-1)}",
                    r#"{nums @stream(label:"a") ... @defer(label:"a"){stories{rating}}}"#] {
         assert chunks(source)[0].contains("GRAPHQL_VALIDATION_FAILED")
+    }
+}
+
+test "argument errors inside deferred fields appear only in the matching patch" {
+    let vars = std.json.Value.parse(r#"{"n":null}"#)?
+    let calls = Atomic.new<i32>(0)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    parts(Request {query:r#"query($n:Int=2){stories{title ... @defer {v:scaled(scale:$n)}}}"#,
+        variables:vars},calls,log,false)
+    let entries = log.into_inner()
+    assert entries.len() == 3
+    assert !entries[0].contains("errors") && !entries[0].contains("\"v\"")
+    for i in 0..2 {
+        assert entries[i+1].contains("\"path\":[\"stories\",$i,\"v\"]")
+        assert entries[i+1].contains("\"data\":{\"v\":null}")
     }
 }
 
@@ -79,6 +131,28 @@ test "named defer, nested stream, merged keys and late byte limits" {
     assert meta[1].contains(r#""__typename":"Query""#)
     let bytes = chunks("{nums @stream}",false,Budget {max_response_bytes:100})
     assert bytes.len() == 2 && bytes[1].contains("EXECUTION_LIMIT_EXCEEDED")
+}
+
+test "nested defer on one parent announces the outer label first" {
+    let result = chunks(r#"{ ... @defer(label:"a"){ ... @defer(label:"b"){ y:nums } x:nums } }"#)
+    assert result.len() == 3
+    assert result[0].contains("\"label\":\"a\"") && !result[0].contains("\"label\":\"b\"")
+    assert result[1].contains("\"label\":\"b\"") && result[1].contains("\"x\":[1,2,3]")
+    assert result[2].contains("\"y\":[1,2,3]") && result[2].contains("\"hasNext\":false")
+}
+
+test "a late non-null error completes its own patch and leaves sibling items live" {
+    let result = chunks("{stories{... @defer {requiredName}}}")
+    assert result.len() == 3
+    assert result[1].contains(r#""completed":[{"id":"0","errors":"#)
+    assert result[1].contains(r#""path":["stories",0,"requiredName"]"#)
+    assert result[2].contains(r#""data":{"requiredName":"B"}"#)
+}
+
+test "initial null propagation removes undeliverable pending fragments" {
+    let result = chunks("{stories{... @defer {rating} requiredName}}")
+    assert result.len() == 1
+    assert result[0].contains("\"data\":null") && !result[0].contains("\"pending\"")
 }
 
 @derive(Api)
