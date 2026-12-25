@@ -1,0 +1,64 @@
+namespace workers
+
+@derive(graphql.Api)
+priv service Api {
+    @graphql.query
+    fn hello(name: str) -> str
+    @graphql.query
+    fn wait() -> bool
+    @graphql.query
+    fn mark() -> bool
+    @graphql.query
+    fn started() -> bool
+    @graphql.query
+    fn marked() -> bool
+    @graphql.mutation
+    fn stop() -> bool
+}
+
+priv layer Live(waiting: Atomic<bool>, ran: Atomic<bool>, stopped: Atomic<bool>): Api needs { std.sys.Clock } {
+    fn hello(name: str) -> str { name.clone() }
+    fn wait() -> bool {
+        waiting.store(true,.Relaxed)
+        std.sys.Clock.sleep(std.time.millis(150))
+        true
+    }
+    fn mark() -> bool { ran.store(true,.Relaxed); true }
+    fn started() -> bool { waiting.load(.Relaxed) }
+    fn marked() -> bool { ran.load(.Relaxed) }
+    fn stop() -> bool { stopped.store(true,.Relaxed); true }
+}
+
+priv layer App(stopped: Atomic<bool>): graphql.WorkerApp needs { graphql.QueryStore, std.sys.Poll, std.sys.Clock } {
+    let waiting: Atomic<bool> = Atomic.new<bool>(false)
+    let ran: Atomic<bool> = Atomic.new<bool>(false)
+    fn handle(mut req: http.Request, peer: graphql.WorkerPeer) -> http.Response {
+        provide { Live(waiting,ran,stopped), Api.Runner, graphql.Production, graphql.TypedServer,
+                  graphql.PersistedQueries.Automatic, graphql.WorkerPeer.OnDisconnect(peer,[.Query]),
+                  graphql.Cors.Allow(["https://app.example"],true) } {
+            http.App.handle(mut req)
+        } catch { graphql.SchemaError {..} => http.Response.status(500) }
+    }
+}
+
+priv layer Shutdown(stopped: Atomic<bool>): graphql.Lifecycle needs { std.sys.Stdio } {
+    fn start() { std.sys.Stdio.eprintln("started") }
+    fn stopping() -> bool { stopped.load(.Relaxed) }
+    fn stop() { std.sys.Stdio.eprintln("stopped") }
+}
+
+priv fn serve(port: u16, stopped: Atomic<bool>) needs { std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    provide { graphql.PersistedQueries.Memory(128), App(stopped), Shutdown(stopped) } {
+        graphql.listen_workers(port,http.WorkerConfig {workers:4})?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let port = std.num.parse_u64(std.sys.Env.arg(0) ?? "4000") ?? return 1
+    if port > 65535 { return 1 }
+    let stopped = Atomic.new<bool>(false)
+    provide { std.tasks.PoolTasks } { serve(port.to_u16(),stopped)? }
+    0
+}

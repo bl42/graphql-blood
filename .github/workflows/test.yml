@@ -35,6 +35,8 @@ jobs:
         run: |
           blood build configured.main --release -o "$RUNNER_TEMP/configured"
           python3 -B scripts/configured.py "$RUNNER_TEMP/configured"
+          blood build workers.main --release -o "$RUNNER_TEMP/workers"
+          BLOOD_THREADS=8 python3 -B scripts/configured_workers.py "$RUNNER_TEMP/workers"
       - run: blood build greetings.main -o "$RUNNER_TEMP/greetings"
       - run: blood build concurrent.main --release -o "$RUNNER_TEMP/concurrent"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0

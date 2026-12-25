@@ -16,7 +16,7 @@ pub layer Documents.Direct: Documents {
 }
 
 /// Backends store query text only. An unavailable cache behaves like a miss.
-pub service QueryStore {
+pub shareable service QueryStore {
     fn lookup(hash: str) -> Option<str>
     fn save(hash: str, query: str)
 }

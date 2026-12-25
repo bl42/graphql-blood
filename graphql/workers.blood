@@ -28,6 +28,90 @@ priv layer Worker.Routes: http.Exchange {
     }
 }
 
+/// Bind configured layers per request; shared dependencies live outside the pool.
+pub shareable service WorkerApp {
+    fn handle(mut req: http.Request, peer: WorkerPeer) -> http.Response
+}
+
+pub struct WorkerPeer {
+    priv active: std.sync.Shared<Vec<Atomic<u64>>>
+    priv slot: u64
+    priv request: u64
+}
+
+pub layer WorkerPeer.OnDisconnect(peer: WorkerPeer, kinds: Vec<OperationKind>): Cancellation needs { Cancellation } {
+    fn watches(kind: OperationKind) -> bool { kinds.contains(kind) }
+    fn disconnected() -> bool {
+        peer.active.with(|slots: Vec<Atomic<u64>>| {
+            let entries: [Atomic<u64>] = slots.view_of()
+            entries[peer.slot].load(.Acquire) != peer.request
+        })
+    }
+}
+
+priv layer ConfiguredDispatch(active: std.sync.Shared<Vec<Atomic<u64>>>): http.WorkerHandler needs { WorkerApp } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        let peer = WorkerPeer {active:active.share(),slot:meta.conn_id.slot.to_u64(),request:meta.request_id}
+        defer peer.active.release()
+        .Reply(WorkerApp.handle(mut req,peer))
+    }
+}
+
+priv layer ConfiguredRoutes(active: std.sync.Shared<Vec<Atomic<u64>>>): http.Exchange, http.Ticker needs { Lifecycle } {
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        active.with(|slots: Vec<Atomic<u64>>| {
+            let entries: [Atomic<u64>] = slots.view_of()
+            entries[meta.conn_id.slot.to_u64()].store(meta.request_id,.Release)
+        })
+        .Proceed
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        active.with(|slots: Vec<Atomic<u64>>| {
+            let entries: [Atomic<u64>] = slots.view_of()
+            let slot = meta.conn_id.slot.to_u64()
+            if entries[slot].load(.Relaxed) == meta.request_id { entries[slot].store(0,.Release) }
+        })
+    }
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/graphql", 0, .Worker {})?
+        b.add_with_plan(.Post, "/graphql", 1, .Worker {})?
+        b.add_with_plan(.Options, "/graphql", 2, .Worker {})?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        .Reply(http.unmatched_response(req) ?? http.Response.status(503))
+    }
+    fn on_tick(now_ms: u64) -> http.TickAction {
+        if Lifecycle.stopping() { .Stop } else { .Continue }
+    }
+}
+
+pub fn listen_workers(port: u16, config: http.WorkerConfig = http.WorkerConfig {}, drain_ms: u64 = 5000)
+    needs { WorkerApp, Lifecycle, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    Lifecycle.start()
+    defer Lifecycle.stop()
+    let options = http.ServeOptions {tick_ms:.Some(50),drain_ms}
+    let active = std.sync.Shared.new<Vec<Atomic<u64>>>(Vec.zeroed_atomic_u64(options.max_conns))
+    defer active.release()
+    run_workers(port,config,options,active)?
+}
+
+priv fn run_workers(port: u16, config: http.WorkerConfig, options: http.ServeOptions, active: std.sync.Shared<Vec<Atomic<u64>>>)
+    needs { WorkerApp, Lifecycle, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let pool = http.WorkerPool.new(config)?
+    defer pool.release()
+    provide { ConfiguredDispatch(active), http.SseHub.None } {
+        scope {
+            let workers = fork { pool.run() }
+            defer { pool.close(); workers.join_ok() }
+            provide { http.WorkerLane.FromPool(pool), ConfiguredRoutes(active), http.PipeLane.None } {
+                http.serve_exchange(port,options)?
+            }
+        }
+    }
+}
+
 /// Standalone loopback transport for blocking handlers. Bound admission
 /// independently of each operation's pending reads. Close before joining,
 /// including when route compilation or binding the socket fails.

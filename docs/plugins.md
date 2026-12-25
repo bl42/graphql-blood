@@ -152,9 +152,31 @@ GET and method checks. The HTTP pool bounds queued and running requests,
 returns 503 on saturation and enforces its own response-size ceiling. Choose
 a worker count within `http.WorkerPool.max_workers()` and leave capacity for
 any other tasks. Workers occupy native runtime resources while waiting.
-This entry point has no configured-server lifecycle, APQ, CORS or socket
-disconnect watcher. Keep `listen` for those integrations. Authentication and
-request-specific policy belong in `run`.
+Authentication and request-specific policy belong in `run`.
+
+### Configured HTTP workers
+
+Use [`graphql.listen_workers`](../examples/workers/main.blood) for configured
+GET, POST and OPTIONS. Provide `std.tasks.PoolTasks`, `Lifecycle` and a shareable
+`WorkerApp`. Inside `handle`, install the same `Production`, `TypedServer`,
+CORS and plugin layers as the synchronous listener and call `http.App.handle`.
+Bind the principal here. Keep shared state outside `handle`: `QueryStore` now
+requires shareable implementations; the memory and Redis layers support this.
+The example installs a fresh typed schema per request. For large schemas,
+measure setup time separately. The example's stop mutation is for tests only.
+
+`WorkerPeer.OnDisconnect(peer,[.Query])` opts into cancellation at the usual
+execution boundaries. The reactor tracks the current request ID per connection
+slot; a late close cannot cancel another request on a reused slot. Mutations
+continue unless explicitly selected. `Lifecycle` starts and stops once around
+the entire pool. Shutdown drains the reactor then joins outstanding handlers.
+Blocking backend calls still need timeouts. Pool-level 503s precede app middleware.
+
+`TRIALS=1000 python3 -B scripts/configured_workers.py /path/to/workers` checked
+8,000 APQ responses at 9,856 requests/s locally with four workers and eight
+Python clients, including JSON checks and CORS. This client-inclusive result
+is a smoke benchmark. The script also closes a socket during a resolver and
+verifies that the next root does not run.
 
 ### Concurrent query roots
 
