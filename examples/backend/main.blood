@@ -1,0 +1,53 @@
+namespace backend
+
+priv fn interrupt(flag: Atomic<bool>, by_peer: bool) needs { std.sys.Clock } {
+    if by_peer {
+        std.sys.Clock.sleep(std.time.millis(75))
+        flag.store(true,.Release)
+    }
+}
+
+priv fn exercise(config: pg.Config, url: str, flag: Atomic<bool>, by_peer: bool) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks } {
+    let conn = pg.connect(config) ?? return 2
+    defer conn.close()
+    let budget = graphql.Budget {timeout_ms:if by_peer { 2000 } else { 75 }}
+    let code = if by_peer { "CLIENT_DISCONNECTED" } else { "EXECUTION_LIMIT_EXCEEDED" }
+    provide { graphql.Disconnect.Flag(flag), http.TlsNone, http.LiteralLookup } {
+        let request = http.ClientRequest.get(url)
+        let http_work = graphql.InFlight.begin(.Query,budget,[.Query])
+        let response = scope {
+            let trigger = fork { interrupt(flag,by_peer) }
+            let res = try http_work.fetch(request,http.StreamConfig {allow_http:true,allow_private_ips:true})
+            trigger.join_ok()
+            res
+        }
+        if !(response is .Err(err) && err.code == code) { return 3 }
+        flag.store(false,.Release)
+        let work = graphql.InFlight.begin(.Query,budget,[.Query])
+        let start = std.perf.now_ns()
+        let result = scope {
+            let trigger = fork { interrupt(flag,by_peer) }
+            let rows = try graphql_pg.query(mut conn,config,work,"SELECT pg_sleep(3)",[])
+            trigger.join_ok()
+            rows
+        }
+        let elapsed = (std.perf.now_ns()-start)/1000
+        if !(result is .Err(err) && err.code == code) || elapsed > 1000000 { return 4 }
+        let check = conn.query("SELECT 1",[],0,.None) ?? return 5
+        if check.rows.len() != 1 { return 6 }
+        std.sys.Stdio.write_out("PostgreSQL cancelled in $elapsed us; connection reusable\n") ?? return 7
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio } {
+    let port = std.num.parse_u64(std.sys.Env.var("BENCH_PORT") ?? return 1) ?? return 1
+    if port > 65535 { return 1 }
+    let config = pg.Config {host:"127.0.0.1",port:port.to_u16(),user:"reader",database:"postgres",
+        password:std.sys.Env.var("BENCH_SECRET") ?? return 1,sslmode:.Disable,connect_timeout_ms:500}
+    let upstream = std.sys.Env.var("UPSTREAM") ?? return 1
+    provide { std.tasks.PoolTasks } {
+        exercise(config,"http://127.0.0.1:$upstream/wait",Atomic.new<bool>(false),std.sys.Env.arg(0) == .Some("disconnect"))
+    }
+}

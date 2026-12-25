@@ -1,0 +1,18 @@
+namespace graphql
+
+test "in-flight work respects operation kinds and independent deadlines" {
+    check_disconnect(Atomic.new<bool>(false))
+}
+
+priv fn check_disconnect(gone: Atomic<bool>) {
+    provide { Disconnect.Flag(gone) } {
+        let read = InFlight.begin(.Query,Budget {},[.Query])
+        let write = InFlight.begin(.Mutation,Budget {},[.Query])
+        assert read.reason().is_none()
+        gone.store(true,.Release)
+        assert read.reason() == .Some(.Disconnected)
+        assert write.reason().is_none()
+        assert InFlight.begin(.Mutation,Budget {},[.Mutation]).reason() == .Some(.Disconnected)
+        assert InFlight.begin(.Subscription,Budget {timeout_ms:0},[]).reason() == .Some(.Deadline)
+    }
+}

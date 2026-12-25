@@ -1,0 +1,74 @@
+namespace graphql
+
+/// A worker may check this signal from a scoped sibling. Never borrow a raw
+/// client descriptor from another thread.
+pub shareable service Disconnect { fn gone() -> bool }
+pub layer Disconnect.Flag(flag: Atomic<bool>): Disconnect {
+    fn gone() -> bool { flag.load(.Acquire) }
+}
+pub layer Disconnect.Never: Disconnect { fn gone() -> bool { false } }
+pub layer WorkerPeer.Signal(peer: WorkerPeer): Disconnect {
+    fn gone() -> bool { worker_gone(peer) }
+}
+pub layer Delivery.Signal(output: Delivery): Disconnect {
+    fn gone() -> bool { output.cancelled() }
+}
+
+@derive(Copy,Eq)
+pub enum StopReason { Deadline, Disconnected }
+
+/// Create once per selected operation and pass the same value to every read.
+@derive(Copy)
+pub struct InFlight {
+    priv started: u64
+    priv timeout_ms: u64
+    priv watch: bool
+}
+
+pub fn InFlight.begin(kind: OperationKind, budget: Budget, kinds: Vec<OperationKind> = []) -> InFlight {
+    InFlight {started:std.perf.now_ns(),timeout_ms:budget.timeout_ms,watch:kinds.contains(kind)}
+}
+
+pub fn InFlight.reason(work: InFlight) -> Option<StopReason> needs { Disconnect } {
+    if work.watch && Disconnect.gone() { return .Some(.Disconnected) }
+    if work.timeout_ms != std.u64.MAX && (std.perf.now_ns() - work.started) / 1_000_000 >= work.timeout_ms {
+        return .Some(.Deadline)
+    }
+    .None
+}
+
+pub fn InFlight.monitored(work: InFlight) -> bool { work.watch || work.timeout_ms != std.u64.MAX }
+
+pub fn InFlight.interrupted(work: InFlight, done: std.sync.WaitFlag) -> bool needs { Disconnect } {
+    while !done.is_set() {
+        if work.reason().is_some() { return !done.is_set() }
+        if done.wait_timeout(2_000_000) { break }
+    }
+    false
+}
+
+pub fn StopReason.error(reason: StopReason) -> FieldError {
+    if reason == .Disconnected { FieldError {message:"Client disconnected",code:"CLIENT_DISCONNECTED"} }
+    else { FieldError {message:"Execution time exceeded",code:"EXECUTION_LIMIT_EXCEEDED"} }
+}
+
+/// Uses the native streaming client's cancellation token for headers and body.
+pub fn InFlight.fetch(work: InFlight, req: http.ClientRequest, config: http.StreamConfig = http.StreamConfig {}) -> str
+    needs { Disconnect, http.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks }
+    fails { FieldError } {
+    if work.reason() is .Some(reason) { fail reason.error() }
+    let error = FieldError {message:"Upstream request failed"}
+    if !work.monitored() { return http.get_text(req,config) ?? fail error }
+    let source = std.tasks.CancelSource.new()
+    defer source.close()
+    let done = std.sync.WaitFlag.new()
+    let result = scope {
+        let watcher = fork { if work.interrupted(done) { source.cancel() } }
+        let response = try http.get_text_with_cancel(req,config,source.token())
+        done.notify_all()
+        watcher.join_ok()
+        response
+    }
+    if work.reason() is .Some(reason) { fail reason.error() }
+    result.ok() ?? fail error
+}

@@ -41,12 +41,14 @@ pub struct WorkerPeer {
 
 pub layer WorkerPeer.OnDisconnect(peer: WorkerPeer, kinds: Vec<OperationKind>): Cancellation needs { Cancellation } {
     fn watches(kind: OperationKind) -> bool { kinds.contains(kind) }
-    fn disconnected() -> bool {
-        peer.active.with(|slots: Vec<Atomic<u64>>| {
-            let entries: [Atomic<u64>] = slots.view_of()
-            entries[peer.slot].load(.Acquire) != peer.request
-        })
-    }
+    fn disconnected() -> bool { worker_gone(peer) }
+}
+
+priv fn worker_gone(peer: WorkerPeer) -> bool {
+    peer.active.with(|slots: Vec<Atomic<u64>>| {
+        let entries: [Atomic<u64>] = slots.view_of()
+        entries[peer.slot].load(.Acquire) != peer.request
+    })
 }
 
 priv layer ConfiguredDispatch(active: std.sync.Shared<Vec<Atomic<u64>>>): http.WorkerHandler needs { WorkerApp } {

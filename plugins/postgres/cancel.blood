@@ -1,0 +1,37 @@
+namespace graphql_pg
+
+// Keep the data connection exclusively borrowed until the controller has
+// finished. Never send a delayed cancel after a connection returns to a pool.
+priv fn monitor(config: pg.Config, pid: u32, work: graphql.InFlight, done: std.sync.WaitFlag)
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Random, std.sys.TlsRoots, std.sys.Clock } {
+    if !work.interrupted(done) { return }
+    let control = pg.connect(config) ?? return
+    defer control.close()
+    if done.is_set() { return }
+    // Only cancel our own session on the same database. Connection loss or a
+    // denied signal falls back to the configured PostgreSQL statement timeout.
+    let _ = control.query("SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid=$1::int AND usename=current_user AND datname=current_database() AND state='active'",
+        [pg.Param.text("$pid")],0,.None) ?? return
+}
+
+/// Use a direct, exclusively leased PostgreSQL connection and the same
+/// server and role for control. Configure a server-side statement_timeout.
+pub fn query(mut conn: pg.Conn, config: pg.Config, work: graphql.InFlight, sql: str, params: [pg.Param],
+             statement: u64 = 0) -> pg.QueryResult
+    needs { graphql.Disconnect, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Random, std.sys.TlsRoots, std.sys.Clock }
+    fails { graphql.FieldError } {
+    if work.reason() is .Some(reason) { fail reason.error() }
+    let error = graphql.FieldError {message:"Database request failed"}
+    if !work.monitored() { return conn.query(sql,params,statement,.Auto) ?? fail error }
+    let done = std.sync.WaitFlag.new()
+    let pid = conn.backend_pid()
+    let result = scope {
+        let watcher = fork { monitor(config,pid,work,done) }
+        let response = try conn.query(sql,params,statement,.Auto)
+        done.notify_all()
+        watcher.join_ok()
+        response
+    }
+    if work.reason() is .Some(reason) { fail reason.error() }
+    result.ok() ?? fail error
+}
