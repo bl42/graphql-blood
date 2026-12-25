@@ -23,6 +23,9 @@ priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>): Updat
 }
 
 priv layer Sessions(active_count: Atomic<i32>, stopped: Atomic<bool>): graphql.Realtime needs { std.sys.Clock } {
+    fn authenticate_http(req: http.Request) -> Option<std.json.Value> {
+        if req.header("authorization") == .Some("Bearer test") { .Some(.Str("reader")) } else { .None }
+    }
     fn authenticate(params: std.json.Value) -> Option<std.json.Value> {
         if (params.get("token") ?? .Null).as_str() == .Some("test") { .Some(.Str("reader")) } else { .None }
     }

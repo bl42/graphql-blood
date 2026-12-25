@@ -5,6 +5,7 @@ import {setTimeout as wait} from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {createClient} from 'graphql-ws'
+import {createClient as createSSE} from 'graphql-sse'
 import WebSocket from 'ws'
 
 const port = Number(process.env.PORT || 4317)
@@ -82,6 +83,24 @@ try {
   console.log('WS checked events/s',Math.round(2*trials*1000/(performance.now()-start)))
   console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
   await client.dispose()
+  const endpoint=url.replace('ws:','http:')
+  const sse=createSSE({url:endpoint,headers:{authorization:'Bearer test'},retryAttempts:0})
+  const denied=await fetch(endpoint,{method:'POST',headers:{accept:'text/event-stream','content-type':'application/json'},body:JSON.stringify({query})})
+  assert.equal(denied.status,403)
+  assert.deepEqual(await collect(sse,query),expected)
+  assert((await collect(sse,'subscription{missing}'))[0].errors.length>0)
+  const cancel=sse.subscribe(idle.payload,{next(){assert.fail()},error(e){throw e},complete(){}})
+  await until(async()=> (await http('{active}')).data.active===1)
+  cancel()
+  await until(async()=> (await http('{active}')).data.active===0)
+  const sseStart=performance.now()
+  for(let i=0;i<trials;i+=4) {
+    const results=await Promise.all(Array.from({length:4},()=>collect(sse,query)))
+    for(const r of results) assert.deepEqual(r,expected)
+  }
+  console.log('SSE checked events/s',Math.round(2*trials*1000/(performance.now()-sseStart)))
+  console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
+  sse.dispose()
   await http('mutation{stop}')
   assert.equal((await exited)[0],0)
 } finally {

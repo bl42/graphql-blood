@@ -15,6 +15,7 @@ pub struct RealtimeConfig {
 pub shareable service Realtime {
     /// Return application-owned session data or None to refuse the connection.
     fn authenticate(params: std.json.Value) -> Option<std.json.Value>
+    fn authenticate_http(req: http.Request) -> Option<std.json.Value> { .None }
     fn run(request: Request, session: std.json.Value, output: Delivery) fails { SubscriptionError }
 }
 

@@ -10,6 +10,12 @@ The listener checks idle sources at 2 ms intervals. `complete`, lost connections
 
 Defaults: 16 workers (one slot per operation, capped at 256), 256 WebSocket connections, eight operations per socket, 1 MiB per inbound message and per output queue, 3 seconds for initialization and a 60 second idle timeout. Control pings are sent halfway through the idle interval. Load beyond the worker limit gets `OVERLOADED`. The nonblocking reactor scans active sockets every 2 ms; measure CPU at the intended connection count.
 
+## Server-Sent Events
+
+The same listener accepts GraphQL over SSE in **distinct connection mode**. Send a JSON POST to `/graphql` with `Accept: text/event-stream` and `Content-Type: application/json`. Implement `Realtime.authenticate_http(req)` to return the session; the default denies access. For cross-origin requests, configure preflight with `Cors.Allow` and list the same origins in `RealtimeConfig.origins`. The listener emits `next` and `complete` events and a heartbeat every 15 seconds. Closing the HTTP stream cancels its operation. The optional single-connection token protocol is outside this implementation.
+
 ## Verification
 
 Run the client step in [CI](../.github/workflows/test.yml) with `TRIALS=2000`. [The driver](../scripts/realtime.mjs) checks authentication, timeouts, duplicate initialization and operation IDs, ping/pong, multiplexing, cancellation, overload, recovery and exact responses. On one local loopback run, four concurrent two-event subscriptions delivered 4,000 checked events at **883 events/s** with a process high-water mark of **4,844 KiB**. This includes client startup per operation and the reactor interval. It measures short-lived subscriptions rather than sustained fan-out.
+
+With `graphql-sse` 2.6.4, a separate run checked 4,000 events at **5,924 events/s** and a cumulative peak of **4,904 KiB** after the WebSocket checks. SSE requests wake the HTTP reactor directly. Detached WebSockets use the scan interval above. The test checks cancellation of an idle stream, denied access and validation errors.
