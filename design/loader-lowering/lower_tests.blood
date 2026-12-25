@@ -1,0 +1,26 @@
+namespace blood.drive
+
+test "only terminal calls to generated readers can be grouped" {
+    let prelude = "namespace bench\npriv service Users { fn dispatch(mut batch: dataloader.Batch<str,User,graphql.FieldError,Directory>) }\npriv fn posts() -> Vec<Post> { [] }\npriv fn author(parent: Post) -> User needs { Users } fails { graphql.FieldError } "
+    for body in ["{ Users.by_id(parent.id)? }","{ Users.by_id(Policy.author_id(parent)?)? }"] {
+        let _ = lower_reads("$prelude$body")?
+    }
+    for body in ["{ Other.by_id(parent.id)? }","{ Users.by_id(parent.id) }","{ Users.by_id(parent.id)?.owner }",
+        "{ let a = Users.by_id(parent.id)?; Users.by_id(a.id)? }","{ Users.by_id(Users.by_id(parent.id)?.id)? }",
+        "{ defer log(); Users.by_id(parent.id)? }","{ Users.by_id(parent.id) ?? fallback() }"] {
+        assert (try lower_reads("$prelude$body")).is_err()
+    }
+}
+
+test "a domain error belongs to the reader and must match the resolver" {
+    let prelude = "namespace bench\npriv service Users { fn dispatch(mut batch: dataloader.Batch<str,User,UserError,Directory>) }\npriv fn author(parent: Post) -> User needs { Users } "
+    let _ = lower_reads("${prelude}fails { UserError } { Users.by_id(parent.id)? }")?
+    assert (try lower_reads("${prelude}fails { OtherError } { Users.by_id(parent.id)? }")).is_err()
+}
+
+test "mutation roots remain serial roots and a hand-written singleton is never replaced" {
+    let input = "namespace bench\npriv service Users { fn dispatch(mut batch: dataloader.Batch<str,User,graphql.FieldError,Directory>) }\npriv fn posts() -> Vec<Post> { [] }\n"
+    let _ = lower_reads("${input}@graphql.mutation\npriv fn edit() -> Post needs { Data } { Data.edit() }")?
+    assert (try lower_reads("${input}priv fn Users.by_id(key: str) -> User { audited(key) }")).is_err()
+    assert (try lower_reads("${input}@graphql.mutation\npriv fn author(parent: Post) -> User needs { Users } fails { graphql.FieldError } { Users.by_id(parent.id)? }")).is_err()
+}

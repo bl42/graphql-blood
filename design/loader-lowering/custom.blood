@@ -1,0 +1,40 @@
+namespace bench
+
+priv layer Refuse: Users needs { Users, Data } {
+    fn dispatch(mut batch: dataloader.Batch<str,User,UserError,Directory>) {
+        Data.record("refused")
+    }
+}
+
+priv struct Directory {
+    keys: Map<str,()>
+    rows: Vec<User> = []
+    missing: UserError = .Unavailable
+}
+impl std.Default for Directory {
+    fn default() -> Self { Directory { keys: Map.new() } }
+}
+impl dataloader.Loader<str,User,UserError> for Directory {
+    fn admit(mut state: Self, key: str, allow_new: bool) -> (u64,bool) fails { NotFound } {
+        if !allow_new { return (state.keys.index_of_str(key)?,false) }
+        let n = state.keys.len()
+        let i = state.keys.ensure_str(key,())
+        (i,i==n)
+    }
+    fn pending_count(state: Self) -> u64 { state.keys.len()-state.rows.len() }
+    fn read(state: Self, slot: u64) -> Result<view User,view UserError> fails { dataloader.Invalid } {
+        if slot >= state.rows.len() { fail .Missing }
+        if state.keys.keys_view()[slot] == "1" { return .Err(state.missing) }
+        .Ok(state.rows[slot])
+    }
+}
+priv layer Lookup: Users needs { Data } {
+    fn dispatch(mut batch: dataloader.Batch<str,User,UserError,Directory>) {
+        Data.record("dispatch")
+        let keys = batch.loader.keys.keys_view()
+        for i in batch.loader.rows.len()..keys.len() {
+            Data.record(keys[i])
+            batch.loader.rows.push(User {name:"User ${keys[i]}"})
+        }
+    }
+}

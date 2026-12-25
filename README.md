@@ -341,6 +341,10 @@ pub layer Blog.Live: Blog needs { Posts, Authors } {
 
 ### Automatic loader batching
 
+**Experimental branch:** [compile ordinary terminal reads](design/loader-lowering/README.md)
+with a custom loader or the built-in cache. This source frontend is isolated
+from the published library.
+
 To [bring your own DataLoader](docs/custom-loaders.md), let a field return a typed key
 and point `@dataloader.using` at a hidden `dataloader.Batch<K,T,E,L>` operation.
 GraphQL exposes `T` and groups the selected keys. Your implementation `L` controls

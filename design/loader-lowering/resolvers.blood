@@ -1,0 +1,21 @@
+namespace bench
+
+priv service Users {
+    fn dispatch(mut batch: dataloader.Batch<str,User,UserError,Directory>)
+}
+
+priv fn posts() -> Vec<Option<Post>> needs { Data } { Data.posts() }
+
+@graphql.mutation
+priv fn edit() -> Post needs { Data } {
+    Data.record("edit")
+    Post {title:"updated",author_id:"0"}
+}
+
+priv fn author(parent: Post) -> User needs { Users, Policy } fails { UserError } {
+    Users.by_id(Policy.author_id(parent)?)?
+}
+
+priv fn reviewer(parent: Post) -> User needs { Users } fails { UserError } {
+    Users.by_id(parent.author_id)?
+}

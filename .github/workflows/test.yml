@@ -24,6 +24,11 @@ jobs:
       - run: blood test --seeds 64
       - run: blood check
       - run: blood lint graphql/*.blood dataloader/*.blood examples/*/*.blood plugins/*/*.blood
+      - name: Exercise the isolated reader frontend with both providers
+        run: |
+          git clone --quiet --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git "$RUNNER_TEMP/blood-src"
+          python3 -B design/loader-lowering/run.py "$RUNNER_TEMP/blood-src"
+          python3 -B design/loader-lowering/verify.py
       - name: Verify benchmark round completeness and expected backend reads
         run: |
           python3 -B benchmarks/engines.py --report benchmarks/engines.csv

@@ -1,0 +1,24 @@
+namespace bench
+
+priv layer Refuse: Users needs { Users, Data } {
+    fn dispatch(mut batch: dataloader.Batch<str,User,UserError,dataloader.Cache<User,UserError>>) {
+        Data.record("refused")
+    }
+}
+
+priv layer Lookup: Users needs { Data } {
+    fn dispatch(mut batch: dataloader.Batch<str,User,UserError,dataloader.Cache<User,UserError>>) {
+        Data.record("dispatch")
+        let rows: Vec<dataloader.Row<User,UserError>> = []
+        for key in batch.loader.pending() {
+            Data.record(key)
+            if key == "1" {
+                rows.push(dataloader.Row {key:key.clone(),result:.Err(.Unavailable)})
+            } else {
+                rows.push(dataloader.Row {key:key.clone(),result:.Ok(User {name:"User $key"})})
+            }
+        }
+        rows.reverse()
+        batch.loader.resolve(move rows)
+    }
+}

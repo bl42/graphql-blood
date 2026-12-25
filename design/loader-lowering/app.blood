@@ -1,0 +1,171 @@
+namespace bench
+
+@derive(graphql.Output)
+priv struct Post { pub title: str, priv author_id: str }
+@derive(graphql.Output)
+priv struct User { pub name: str }
+
+priv enum UserError { Denied, Unavailable, Invalid(str) }
+priv fn UserError.invalid(reason: str) -> UserError { .Invalid(reason.clone()) }
+impl graphql.Error for UserError {
+    fn public_error(e: Self) -> graphql.FieldError {
+        match e {
+            .Denied => graphql.FieldError {message:"denied",code:"FORBIDDEN"},
+            .Unavailable => graphql.FieldError {message:"unavailable",code:"NOT_FOUND"},
+            .Invalid(reason) => graphql.FieldError {message:reason.clone()},
+        }
+    }
+}
+
+priv service Data {
+    fn posts() -> Vec<Option<Post>>
+    fn record(event: str)
+    fn events() -> Vec<str>
+}
+
+priv layer Fixture(count: u64, distinct: u64, trace: bool, prefix: str): Data {
+    let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn posts() -> Vec<Option<Post>> {
+        [.Some(Post {title:"$i",author_id:"$prefix${i%distinct}"}) for i in 0..count]
+    }
+    fn record(event: str) {
+        if trace { std.sync.Shared.with_mutex(log, |mut xs: Vec<str>| { xs.push(event.clone()) }) }
+    }
+    fn events() -> Vec<str> { std.sync.Shared.with_mutex(log, |mut xs: Vec<str>| { xs.clone() }) }
+}
+
+priv service Policy {
+    fn author_id(parent: Post) -> str fails { UserError }
+}
+priv layer Authorize: Policy needs { Data } {
+    fn author_id(parent: Post) -> str fails { UserError } {
+        Data.record(parent.title)
+        if parent.title == "2" { fail .Denied }
+        parent.author_id.clone()
+    }
+}
+
+priv layer StopAfterPolicy: graphql.Cancellation needs { graphql.Cancellation, Data } {
+    fn disconnected() -> bool { !Data.events().is_empty() }
+    ..
+}
+
+test "cancelling after key selection drops the pending batch" {
+    provide { Fixture(1,1,true,""), Authorize, Lookup, Blog.Live, Blog.Runner, graphql.Execution.Typed,
+              graphql.Production, std.sys.Poll.Test, graphql.Cancellation.OnDisconnect([.Query]), StopAfterPolicy } {
+        let r = graphql.Handler.run(graphql.Request {query:"{posts{author{name}}}"})
+        assert r.status == 499 && r.body.contains("CLIENT_DISCONNECTED")
+        assert Data.events() == ["0"]
+    }
+}
+
+test "writes complete before the next mutation and each request starts empty" {
+    provide { Fixture(1,1,true,""), Authorize, Lookup, Blog.Live } {
+        let write = graphql.Request {query:"mutation{a:edit{reviewer{name}} b:edit{reviewer{name}}}"}
+        assert !Blog.execute(write).body.contains("errors")
+        let read = graphql.Request {query:"{posts{reviewer{name}}}"}
+        for _ in 0..2 { assert !Blog.execute(read).body.contains("errors") }
+        assert Data.events() == ["edit","dispatch","0","edit","dispatch","0","dispatch","0","dispatch","0"]
+    }
+}
+
+test "an installed provider can refuse a read without reaching the underlying source" {
+    let req = graphql.Request {query:"{posts{reviewer{name}}}"}
+    provide { Fixture(1,1,true,""), Authorize, Lookup, Refuse, Direct.Live, Blog.Live } {
+        let direct = Direct.execute(req)
+        let grouped = Blog.execute(req)
+        assert direct.body == grouped.body && grouped.body.contains("Missing loader result")
+        assert Data.events() == ["refused","refused"]
+    }
+}
+
+test "single and grouped reads preserve decisions, failures and paths" {
+    let req = graphql.Request {query:"{posts{a:author{name}}}"}
+    let direct = provide { Fixture(6,3,true,""), Authorize, Lookup, Direct.Live } {
+        let r = Direct.execute(req)
+        assert Data.events() == ["0","dispatch","0","1","dispatch","1","2","3","dispatch","0","4","dispatch","1","5","dispatch","2"]
+        r
+    }
+    provide { Fixture(6,3,true,""), Authorize, Lookup, Blog.Live } {
+        let r = Blog.execute(req)
+        assert r.status == direct.status && r.body == direct.body
+        assert r.body.contains(r#""path":["posts",2,"a"]"#) && r.body.contains("FORBIDDEN")
+        assert r.body.contains(r#""path":["posts",4,"a"]"#) && r.body.contains("NOT_FOUND")
+        assert Data.events() == ["0","1","2","3","4","5","dispatch","0","1","2"]
+    }
+}
+
+test "one key credit admits repeated aliases and stops a real miss before dispatch" {
+    let req = graphql.Request {query:"{posts{a:reviewer{name} b:reviewer{name}}}"}
+    req.settings.budget.max_loader_keys = 1
+    provide { Fixture(10,1,true,""), Authorize, Lookup, Blog.Live } {
+        assert !Blog.execute(req).body.contains("errors")
+        assert Data.events() == ["dispatch","0"]
+    }
+    provide { Fixture(10,2,true,""), Authorize, Lookup, Blog.Live } {
+        assert Blog.execute(req).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert Data.events().is_empty()
+    }
+}
+
+test "one hundred reads dispatch once per operation with exactly the distinct keys" {
+    let req = graphql.Request {query:"{posts{reviewer{name}}}"}
+    for distinct in [10u64,100u64] {
+        let direct = provide { Fixture(100,distinct,true,"key-"), Authorize, Lookup, Direct.Live } {
+            let r = Direct.execute(req)
+            let events = Data.events()
+            assert events.len() == 200
+            for i in 0..100 {
+                assert events[i*2] == "dispatch" && events[i*2+1] == "key-${i%distinct}"
+            }
+            r
+        }
+        provide { Fixture(100,distinct,true,"key-"), Authorize, Lookup, Blog.Live } {
+            let r = Blog.execute(req)
+            assert direct.body == r.body && !r.body.contains("errors")
+            let events = Data.events()
+            assert events.len() == distinct+1 && events[0] == "dispatch"
+            for i in 0..distinct { assert events[i+1] == "key-$i" }
+        }
+    }
+}
+
+priv fn time_reads(rounds: u64) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
+    let req = graphql.Request {query:"{posts{reviewer{name}}}"}
+    let first = graphql.Execution.run(req)
+    if first.status != 200 || first.body.contains("errors") { return 3 }
+    for _ in 0..100 { assert graphql.Execution.run(req).body == first.body }
+    let n = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    for _ in 0..rounds {
+        let r = graphql.Execution.run(req)
+        if r.status != 200 || r.body != first.body { return 4 }
+    }
+    let elapsed = std.perf.now_ns()-start
+    let allocs = (std.perf.heap_allocs()-n)/rounds
+    std.sys.Stdio.write_out("$elapsed\n$allocs\n${first.body}\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, graphql.SchemaError } {
+    let args = std.os.args()
+    if args.len() != 4 { return 1 }
+    let count = std.num.parse_u64(args[1]) ?? return 2
+    let distinct = std.num.parse_u64(args[2]) ?? return 2
+    let rounds = std.num.parse_u64(args[3]) ?? return 2
+    if rounds == 0 || distinct == 0 { return 2 }
+    provide { Fixture(count,distinct,false,"key-"), Authorize, Lookup, graphql.Cancellation.Disabled } {
+        if args[0] == "direct" {
+            return provide { Direct.Live, Direct.Runner, graphql.Execution.Typed } { time_reads(rounds)? }
+        }
+        provide { Blog.Live, Blog.Runner, graphql.Execution.Typed } { time_reads(rounds)? }
+    }
+}
+
+test "authorized aliases share one dispatch and skipped siblings perform no reads" {
+    provide { Fixture(2,1,true,""), Authorize, Lookup, Blog.Live } {
+        let r = Blog.execute(graphql.Request {query:"{posts{a:author{name} b:reviewer{name} c:author @skip(if:true){name}}}"})
+        assert r.body == r#"{"data":{"posts":[{"a":{"name":"User 0"},"b":{"name":"User 0"}},{"a":{"name":"User 0"},"b":{"name":"User 0"}}]}}"#
+        assert Data.events() == ["0","1","dispatch","0"]
+    }
+}
