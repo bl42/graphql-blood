@@ -98,6 +98,7 @@ priv fn record_decision<T,L>(mut f: Frame, mut c: LoadCache<T,L>, index: u64) {
     }
 }
 
+@inline(always)
 pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<T>) {
     start_batch(f, mut c)
     let index = match move item {
@@ -162,6 +163,7 @@ priv fn next_slot<T,L>(f: Frame, mut c: LoadCache<T,L>) -> u64 fails { FieldErro
     fail FieldError {message:"Missing loader decision"}
 }
 
+@inline(always)
 pub fn enqueue_key<K,T,E,L: dataloader.Loader<K,T,E> + std.Default>(mut f: Frame,
     mut c: LoadCache<T,dataloader.Batch<K,T,E,L>>, key: K) {
     start_batch(f,mut c)
