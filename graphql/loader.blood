@@ -36,12 +36,21 @@ pub fn load_cache<T,L: std.Default>() -> LoadCache<T,L> {
     LoadCache { cache, gathered: Map.new() }
 }
 
-pub fn needs_keys<T,L: LoadState>(f: Frame, c: LoadCache<T,L>, mut r: Recording) -> bool {
-    if !r.active.is_empty() { r.pending = if c.epoch == f.epoch { L.outstanding(c.cache) } else { 0 } }
+pub fn needs_keys<T,L: LoadState + std.Default>(f: Frame, mut c: LoadCache<T,L>, mut r: Recording) -> bool {
     let .Some(t) = f.current else { return true }
-    if c.epoch != f.epoch || t.gather { return true }
-    if c.first is .Some((key, _)) && key == t.key { return false }
-    !c.gathered.contains(t.key)
+    if c.epoch != f.epoch {
+        c = load_cache<T,L>()
+        c.epoch = f.epoch
+    }
+    if !r.active.is_empty() { r.pending = LoadState.outstanding(c.cache) }
+    if !t.gather {
+        if c.first is .Some((key, _)) && key == t.key { return false }
+        if c.gathered.contains(t.key) { return false }
+    }
+    // Allocate one slot vector per selection, before entering the parent loop.
+    c.active = LoadBatch { slots: Vec.with_capacity(t.parents.count) }
+    if t.gather { c.active.parents = t.parents.clone() }
+    true
 }
 
 priv fn observe_keys<T,L: LoadState>(f: Frame, c: LoadCache<T,L>, mut r: Recording) {
@@ -55,7 +64,7 @@ priv fn observe_keys<T,L: LoadState>(f: Frame, c: LoadCache<T,L>, mut r: Recordi
         else if c.gathered.get_view(t.key) is .Some(batch) { local = batch.local.len() }
     }
     r.active[0].fields[i].keys = t.parents.count - local
-    r.active[0].fields[i].unique_keys = L.outstanding(c.cache).saturating_sub(r.pending)
+    r.active[0].fields[i].unique_keys = LoadState.outstanding(c.cache).saturating_sub(r.pending)
 }
 
 pub fn collecting<T,L: LoadState>(mut f: Frame, c: LoadCache<T,L>, mut r: Recording) -> bool needs { Cancellation } {
@@ -63,23 +72,10 @@ pub fn collecting<T,L: LoadState>(mut f: Frame, c: LoadCache<T,L>, mut r: Record
     if f.rejected.is_some() { return true }
     if !r.active.is_empty() { observe_keys(f, c, mut r) }
     if f.current is .Some(t) && t.gather { return true }
-    if L.outstanding(c.cache) == 0 { return false }
+    if LoadState.outstanding(c.cache) == 0 { return false }
     if interrupted(mut f) { return true }
     if !r.active.is_empty() && f.current is .Some(t) { r.active[0].fields[t.field.trace_index.to_u64()].batches += 1 }
     false
-}
-
-@inline(always)
-priv fn start_batch<T,L: std.Default>(f: Frame, mut c: LoadCache<T,L>) {
-    if f.cursor != 0 { return }
-    if c.epoch != f.epoch {
-        c = load_cache<T,L>()
-        c.epoch = f.epoch
-    }
-    if f.current is .Some(t) {
-        c.active = LoadBatch { slots: Vec.with_capacity(t.parents.count) }
-        if t.gather { c.active.parents = t.parents.clone() }
-    }
 }
 
 @inline(always)
@@ -100,7 +96,6 @@ priv fn record_decision<T,L>(mut f: Frame, mut c: LoadCache<T,L>, index: u64) {
 
 @inline(always)
 pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<T>) {
-    start_batch(f, mut c)
     let index = match move item {
         .Ready(value) => { c.active.local.push(.Ok(value)); std.u64.MAX },
         .Key(key) => {
@@ -114,13 +109,12 @@ pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<
     record_decision(mut f, mut c, index)
 }
 
-pub fn enqueue_error<T,L: std.Default,E: Error>(mut f: Frame, mut c: LoadCache<T,L>, e: E) {
-    start_batch(f, mut c)
+pub fn enqueue_error<T,L,E: Error>(mut f: Frame, mut c: LoadCache<T,L>, e: E) {
     c.active.local.push(.Err(E.public_error(e)))
     record_decision(mut f, mut c, std.u64.MAX)
 }
 
-pub fn has_misses<T,L: LoadState>(c: LoadCache<T,L>) -> bool { L.outstanding(c.cache) > 0 }
+pub fn has_misses<T,L: LoadState>(c: LoadCache<T,L>) -> bool { LoadState.outstanding(c.cache) > 0 }
 pub fn misses<T>(c: LoadCache<T>) -> Vec<str> { c.cache.pending() }
 
 pub fn reject_load<T,E: Error>(mut c: LoadCache<T>, e: E) {
@@ -164,9 +158,8 @@ priv fn next_slot<T,L>(f: Frame, mut c: LoadCache<T,L>) -> u64 fails { FieldErro
 }
 
 @inline(always)
-pub fn enqueue_key<K,T,E,L: dataloader.Loader<K,T,E> + std.Default>(mut f: Frame,
+pub fn enqueue_key<K,T,E,L: dataloader.Loader<K,T,E>>(mut f: Frame,
     mut c: LoadCache<T,dataloader.Batch<K,T,E,L>>, key: K) {
-    start_batch(f,mut c)
     let (slot,fresh) = c.cache.admit(key,f.usage.left.max_loader_keys > 0) catch {
         NotFound { .. } => { stop_frame(mut f,"loader keys"); return },
     }

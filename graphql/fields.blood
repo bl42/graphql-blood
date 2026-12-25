@@ -487,7 +487,7 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     }
     // Both the runner parameter and the per-event local have this name.
     let recording = std.meta.inout_arg(std.meta.local(mut b, "recording"))
-    let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache),recording], types)?
+    let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.inout_arg(cache),recording], types)?
     let decide = std.meta.seq(mut b, steps, collect)
     let queue = std.meta.if_expr(mut b, need, decide, unit)
     let early = helper(s, mut b, "collecting", [std.meta.inout_arg(frame), std.meta.read_arg(cache),recording], types)?
