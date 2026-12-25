@@ -50,13 +50,13 @@ def plans(path):
     print(f"320,000 checked variable bindings: {before:.1f} → {after:.1f} ns/op ({after/before-1:+.2%})")
 
 
-def native(path, candidate, cpu):
+def native(path, candidate, cpu, base=BASE):
     with path.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     if len(rows) != 64 * len(compare_native.CASES):
         raise ValueError("incomplete ordinary execution comparison")
-    revisions = [BASE, candidate]
-    print(f"{BASE[:7]} → {candidate[:7]}, CPU {cpu}")
+    revisions = [base, candidate]
+    print(f"{base[:7]} → {candidate[:7]}, CPU {cpu}")
     total = 0
     for group, (case, mode, count) in enumerate(compare_native.CASES):
         samples = [[], []]

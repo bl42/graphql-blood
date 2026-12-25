@@ -341,6 +341,11 @@ pub layer Blog.Live: Blog needs { Posts, Authors } {
 
 ### Automatic loader batching
 
+To [bring your own DataLoader](docs/custom-loaders.md), let a field return a typed key
+and point `@dataloader.using` at a hidden `dataloader.Batch<K,T,E,L>` operation.
+GraphQL exposes `T` and groups the selected keys. Your implementation `L` controls
+identity, caching and dispatch. This also works with the built-in `dataloader.Cache`.
+
 For a bulk repository, keep the single-parent resolver and return `dataloader.Load<T>`.
 The executor collects keys from sibling fields and list items. An unmarked service
 method forwards those keys to a separately provided source. Clients see only

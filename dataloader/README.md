@@ -42,3 +42,28 @@ row. Ordered and out-of-order replies have the same semantics.
 executor that can gather decisions before fetching. `@dataloader.using`
 identifies a source when an adapter needs to distinguish multiple sources.
 See the [GraphQL adapter](../README.md#automatic-loader-batching).
+
+## Bring your own loader
+
+`Loader<K,T,E>` defines key admission, pending work and borrowed results.
+`Batch<K,T,E,L>` carries one implementation `L`. For example:
+
+```blood
+let batch = dataloader.Batch.new<str,User,LookupError,dataloader.Cache<User,LookupError>>()
+let slots = batch.gather(["A","B","A"]) { mut cache =>
+    let rows = UserRepo.by_id(cache.pending())
+    cache.resolve(move rows)
+}?
+for slot in slots {
+    match batch.read(slot)? {
+        .Ok(user) => show_user(user),
+        .Err(error) => show_error(error),
+    }
+}
+```
+
+`gather` returns one stable slot per input in order, including duplicates.
+The callback runs only when there are pending keys. `read` borrows its
+result; finish using it before the next mutation of the batch. Implement
+`std.Default` and [the three loader operations](loader.blood) to replace the
+store. The [adapter guide](../docs/custom-loaders.md) specifies their laws.

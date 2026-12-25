@@ -131,3 +131,38 @@ priv layer StopBeforeDispatch: Cancellation needs { Cancellation, Trace } {
     fn disconnected() -> bool { !Trace.list().is_empty() }
     ..
 }
+
+@derive(Api)
+priv service NestedFeed {
+    @query
+    @dataloader.using(source:"by_id")
+    fn article(id: str) -> str
+    fn by_id(mut batch: dataloader.Batch<str,Option<Article>,LookupError,dataloader.Cache<Option<Article>,LookupError>>)
+    @field
+    @dataloader.using(source:"writers")
+    fn author(parent: Article) -> AccountKey
+    fn writers(mut batch: dataloader.Batch<AccountKey,Option<Writer>,LookupError,Accounts>)
+}
+
+priv layer NestedFeed.Test: NestedFeed needs { CustomFeed } {
+    fn article(id: str) -> str { id.clone() }
+    fn by_id(mut batch: dataloader.Batch<str,Option<Article>,LookupError,dataloader.Cache<Option<Article>,LookupError>>) {
+        let keys = batch.loader.pending()
+        if keys.contains("offline") { batch.loader.reject(.Offline); return }
+        batch.loader.resolve(move [dataloader.Row {key:k.clone(),result:.Ok(.Some(Article {title:k.clone(),writer:"1"}))} for k in keys])
+    }
+    fn author(parent: Article) -> AccountKey { AccountKey {tenant:"staff",id:parent.writer.clone()} }
+    fn writers(mut batch: dataloader.Batch<AccountKey,Option<Writer>,LookupError,Accounts>) {
+        CustomFeed.accounts(mut batch)
+    }
+}
+
+test "a built-in batch feeds a custom child source and rejects an outage at every affected alias" {
+    provide { AccountTrace, CustomFeed.Test, NestedFeed.Test } {
+        let read = NestedFeed.execute(Request {query:r#"{a:article(id:"1"){title author{name}} b:article(id:"1"){author{name}}}"#})
+        assert read.body == r#"{"data":{"a":{"title":"1","author":{"name":"staff:1"}},"b":{"author":{"name":"staff:1"}}}}"#
+        let failure = NestedFeed.execute(Request {query:r#"{a:article(id:"offline"){author{name}} b:article(id:"2"){title}}"#})
+        assert failure.body.contains(r#""path":["a"]"#) && failure.body.contains(r#""path":["b"]"#)
+        assert Trace.list() == ["staff:1"]
+    }
+}
