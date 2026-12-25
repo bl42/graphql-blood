@@ -1,0 +1,111 @@
+namespace graphql
+
+/// Install one trusted operation and policy at startup. Callers supply only
+/// variables; resolver state, error formatting and budgets are per execution.
+pub service Compiled {
+    fn run(variables: std.json.Value) -> Response
+}
+
+priv enum Program {
+    Fixed(Plan),
+    Bind {plan:Plan, operation:Operation, params:Vec<Vec<Parameter>>},
+    Conditional(Document),
+}
+
+// A spread, runtime type, repeated response key or conditional may change
+// the merged output. Keep the original document for those dynamic operations.
+priv fn shape(schema: Schema, parent: str, fields: Vec<Field>, mut params: Vec<Vec<Parameter>>) -> bool {
+    let seen: Set<str> = Set.new()
+    for field in fields {
+        if field.spread.is_some() || !field.directives.is_empty() || !seen.insert(field.alias.clone()) { return false }
+        let def = field_definition(schema,parent,field) ?? return false
+        params.push(def.arguments.clone())
+        if !field.children.is_empty() {
+            let child = base_type(def.type_name)
+            if abstract_type(schema,child) || !shape(schema,child,field.children,mut params) { return false }
+        }
+    }
+    true
+}
+
+priv fn compile_plan(schema: Schema, template: Request) -> Program fails { Rejection } {
+    if !template.variables.is_null() || !template.extensions.is_null() {
+        fail Rejection {message:"Keep variables and extensions out of the operation template."}
+    }
+    let doc = parse_request(template)?
+    if doc.operations.len() != 1 { fail Rejection {message:"Compile exactly one operation."} }
+    let _ = select_operation(doc.operations,template.operation_name)?
+    let op = doc.operations[0]
+    if op.kind == "Subscription" { fail Rejection {message:"Use subscribe for subscriptions."} }
+    if template.read_only && op.kind != "Query" { fail Rejection {message:"GET only supports queries.",code:"BAD_REQUEST",status:405} }
+    let plan = validate_document(schema,template,doc,false,true)?
+    if op.variables.is_empty() { return .Fixed(plan) }
+    let params: Vec<Vec<Parameter>> = []
+    if !op.directives.is_empty() || !shape(schema,plan.root,op.fields,mut params) { return .Conditional(doc) }
+    let operation = doc.operations.pop() ?? fail Rejection {message:"Missing operation."}
+    operation.fields.clear()
+    .Bind {plan,operation,params}
+}
+
+priv fn compile_program(schema: Schema, template: Request) -> Program fails { ValidationError } {
+    compile_plan(schema,template) catch { e => fail ValidationError {response:request_error(e)} }
+}
+
+priv fn rebind(schema: Schema, mut fields: Vec<Selection>, params: Vec<Vec<Parameter>>, vars: Vec<Variable>,
+               values: std.json.Value, mut index: u64, mut remaining: u64) fails { Rejection } {
+    for field in mut fields {
+        if !params[index].is_empty() {
+            let available = remaining
+            let names: Vec<str> = []
+            for i in 0..field.inputs.len() { mark_variables(field.inputs[i].value,values,mut available,mut names)? }
+            field.args = coerce_fields(schema,field.inputs,params[index],vars,values) catch {
+                e => { field.argument_error = .Some(e.message); std.json.Value.Null },
+            }
+            if !spend(mut remaining,field.args.encode().len()) {
+                fail Rejection {message:"Expanded arguments exceed 1 MiB.",status:413,location:.Some(field.location)}
+            }
+        }
+        index += 1
+        rebind(schema,mut field.children,params,vars,values,mut index,mut remaining)?
+    }
+}
+
+priv fn instantiate(schema: Schema, program: Program, settings: Settings, variables: std.json.Value) -> Plan fails { Rejection } {
+    if !variables.is_null() && !variables.is_object() { fail Rejection {message:"Variables must be an object.",code:"BAD_USER_INPUT"} }
+    match program {
+        .Fixed(plan) => plan.clone(),
+        .Conditional(doc) => validate_document(schema,Request {query:"",settings,variables:variables.clone()},doc,false,false,true)?,
+        .Bind {plan,operation,params} => {
+            let values = bind_variables(schema,operation,variables)?
+            let ready = plan.clone()
+            let index = 0u64
+            let remaining = 1048576u64
+            rebind(schema,mut ready.fields,params,operation.variables,values,mut index,mut remaining)?
+            ready
+        },
+    }
+}
+
+priv fn compile_schema() -> Schema needs { internal.Runner } fails { ValidationError } {
+    runner_schema() ?? fail ValidationError {response:internal.invalid_schema()}
+}
+
+pub layer Compiled.Typed(template: Request): Compiled needs { internal.Runner } fails { ValidationError } {
+    let schema: Schema = compile_schema()?
+    let program: Program = compile_program(schema,template)?
+    fn run(variables: std.json.Value) -> Response {
+        let plan = instantiate(schema,program,template.settings,variables) catch { e => return request_error(e) }
+        let r = Recording {}
+        internal.Runner.run(schema,move Prepared {settings:template.settings,plan},mut r)
+    }
+}
+
+pub layer Compiled.Manual(schema: Schema, template: Request): Compiled needs { Resolver, Cancellation } fails { ValidationError } {
+    let program: Program = compile_program(schema,template)?
+    fn run(variables: std.json.Value) -> Response {
+        if schema.typed { return internal.invalid_schema() }
+        let plan = instantiate(schema,program,template.settings,variables) catch { e => return request_error(e) }
+        let r = Recording {}
+        execute_prepared(schema,move Prepared {settings:template.settings,plan},mut r)
+    }
+}

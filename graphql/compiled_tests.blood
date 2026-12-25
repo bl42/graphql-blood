@@ -1,0 +1,33 @@
+namespace graphql
+
+test "compiled operations bind fresh variables, defaults and field failures" {
+    let schema = Schema.parse(r#"type Query{ echo(text:String! = "default"):String }"#)?
+    let request = Request {query:r#"query Echo($s:String){x:echo(text:$s)}"#}
+    provide { EchoDoc, Cancellation.Disabled, Compiled.Manual(schema,request) } {
+        assert Compiled.run(.Null).body == r#"{"data":{"x":"default"}}"#
+        assert Compiled.run(std.json.Value.parse(r#"{"s":null}"#)?).body.contains(r#""path":["x"]"#)
+        assert Compiled.run(std.json.Value.parse(r#"{"s":1}"#)?).status == 400
+        assert Compiled.run(std.json.Value.parse(r#"{"s":"new"}"#)?).body == r#"{"data":{"x":"new"}}"#
+    }
+}
+
+test "compilation rejects read-only writes and respects dynamic directives and budgets" {
+    let schema = Schema.parse("type Query{ok:Boolean} type Mutation{save:Boolean}")?
+    provide { EchoDoc, Cancellation.Disabled } {
+        assert (try compile_program(schema,Request {query:"{ok}",variables:.Bool(true)})).is_err()
+        assert (try compile_program(schema,Request {query:"{__schema{types{name}}}",settings:Settings {introspection:false}})).is_err()
+        let blocked = try read_only_program(schema)
+        assert blocked is .Err(e) && e.response.status == 405
+        provide { Compiled.Manual(schema,Request {query:r#"query($hide:Boolean!){ok @skip(if:$hide)}"#}) } {
+            assert Compiled.run(std.json.Value.parse(r#"{"hide":true}"#)?).body == r#"{"data":{}}"#
+            assert Compiled.run(std.json.Value.parse(r#"{"hide":false}"#)?).body == r#"{"data":{"ok":true}}"#
+        }
+        provide { Compiled.Manual(schema,Request {query:"{ok}",settings:Settings {budget:Budget {max_resolver_calls:0}}}) } {
+            assert Compiled.run(.Null).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        }
+    }
+}
+
+priv fn read_only_program(schema: Schema) -> Response needs { Resolver, Cancellation } fails { ValidationError } {
+    provide { Compiled.Manual(schema,Request {query:"mutation{save}",read_only:true}) } { Compiled.run(.Null) }
+}

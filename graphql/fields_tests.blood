@@ -119,6 +119,18 @@ test "diagnostics count shared sources once per query and separately across muta
     }
 }
 
+test "compiled typed loaders keep results isolated and preserve aliases" {
+    let request = Request {query:r#"query Read($id:String!){a:writer(id:$id){name} b:writer(id:$id){name}}"#}
+    provide { Trace.Test, Feed.Test, Feed.Runner, Cancellation.Disabled, Compiled.Typed(request) } {
+        assert Compiled.run(.Null).status == 400
+        for id in ["first","next"] {
+            let res = Compiled.run(std.json.Value.parse("{\"id\":\"$id\"}")?)
+            assert res.body == "{\"data\":{\"a\":{\"name\":\"$id\"},\"b\":{\"name\":\"$id\"}}}"
+        }
+        assert Trace.list() == ["first","next"]
+    }
+}
+
 test "cached typed operations reuse validation but never loader rows or mutation results" {
     provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, DocumentCache.Memory(4) } {
         for i in 1..3 {
