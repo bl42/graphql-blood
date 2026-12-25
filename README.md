@@ -215,7 +215,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 `str`, `bool`, `i32`, `f64` and `graphql.ID` map to `String!`, `Boolean!`, `Int!`, `Float!` and `ID!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Results may include `@derive(graphql.Output)` structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood output field names and empty values independently of `std.Json` policies.
 
-Mark roots with `@graphql.query` or `@graphql.mutation`. Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](graphql/api_tests.blood).
+Mark roots with `@graphql.query`, `@graphql.mutation` or [`@graphql.subscription`](#subscription-streams). Include at least one query. Unmarked helpers stay hidden. `schema`, `execute`, `subscribe` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](graphql/api_tests.blood).
 
 ### Input objects, enums and unions
 
@@ -465,6 +465,44 @@ If the schema itself uses a custom scalar in defaults or annotations, register t
 To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives.
 
 ### Subscription streams
+
+Declare the event type on the service. `Stream<Post>` exposes `postCreated: Post!` on the GraphQL `Subscription` type. Both `Api` and `ConcurrentApi` generate `Blog.subscribe(request)`.
+
+```blood
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn online() -> bool
+    @graphql.mutation
+    fn createPost(title: str) -> Post
+    @graphql.subscription
+    fn postCreated() -> graphql.Stream<Post>
+}
+```
+
+The resolver opens once, after validation and argument coercion. Its implementation can simply return `PostEvents.subscribe()` from an application service. For a filtered source, use `fn postCreated(authorId: graphql.ID) -> graphql.Stream<Post> fails { graphql.FieldError }` and authorize access before registering the subscriber.
+
+The host provides `graphql.Subscriber`. Its `send(response: graphql.Response) -> bool` method receives one complete JSON response per event. Return `false` to stop. `Blog.subscribe` blocks until completion, cancellation or failure, so run long-lived subscriptions off the HTTP reactor.
+
+```blood
+provide { PostEvents.Memory(listeners,ready), Blog.Live, Print, graphql.Cancellation.Disabled } {
+    Blog.subscribe(graphql.Request {query:"subscription{postCreated{title author}}"})?
+}
+```
+
+Run `blood run subscriptions.main` from this checkout. The [complete example](examples/subscriptions/main.blood) registers a listener, runs two mutations on another task and prints:
+
+```jsonl
+{"data":{"postCreated":{"title":"First","author":"Ada"}}}
+{"data":{"postCreated":{"title":"Second","author":"Ada"}}}
+```
+
+- For a finite source, return `graphql.Stream.from_values<Post>([first, second])`. For live events, create `graphql.Stream.new<Post>(64)` per subscriber and retain `stream.sink()` in the producer before returning the stream. Payloads must be portable across threads. Capacity defaults to 64 and is at least one.
+- Send `move Result.Ok(post)` through the sink. `try_send` reports full and closed queues; the example removes slow readers. Release each sink when finished. Releasing the last sink closes the source after queued events. Sending `Result.Err` terminates the subscription with `graphql.SubscriptionError`, as does a resolver setup failure.
+- Each event gets fresh typed stores, DataLoaders and [execution budgets](docs/plugins.md#execution-budgets). Nested field errors affect that response alone. `Stream<Option<Post>>` can emit a null event. The executor closes the receiver on every exit, including a limit error or `send` returning `false`.
+- The host owns network delivery. [Disconnect checks](docs/plugins.md#client-disconnects) are opt-in. To wake a blocked reader, close its producer sink. The built-in HTTP listener serves queries and mutations; WebSocket and SSE adapters are still separate work.
+
+#### Manual subscriptions
 
 For a source that owns resources, provide `graphql.SourceStream` and call `graphql.open_subscription(move schema, request)?`. Its `open` method receives the unaliased field and coerced arguments and returns a handle. Each `stream.next()?` reads one root value and executes the selection with your `graphql.Resolver` layer. The stream closes on exhaustion or source failure. Call `stream.cancel()` when a client disconnects early. Keep the same source provider active throughout the stream.
 

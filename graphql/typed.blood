@@ -719,12 +719,13 @@ pub fn finish_frame(f: Frame, mut r: Recording) -> Response needs { Cancellation
         end_group(f, mut r)
         begin_serialization(mut r, f.errors.len())
     }
-    let result = serialize_frame(f, mut r)
-    end_serialization(mut r, f.usage.stopped)
+    let limited = f.usage.stopped
+    let result = serialize_frame(f, mut limited)
+    end_serialization(mut r, limited)
     result
 }
 
-priv fn serialize_frame(f: Frame, mut r: Recording) -> Response needs { Cancellation } {
+priv fn serialize_frame(f: Frame, mut limited: bool) -> Response needs { Cancellation } {
     if f.rejected is .Some(res) { return res.clone() }
     let max_bytes = f.usage.left.max_response_bytes
     // Reserve 16 bytes per slot plus room for long names, text and inline
@@ -734,7 +735,7 @@ priv fn serialize_frame(f: Frame, mut r: Recording) -> Response needs { Cancella
     let out = std.bytes.Bytes.zeroed(capacity)
     let size = render_body(f, mut out.slice_mut(0, capacity), max_bytes)
     if size > max_bytes {
-        if !r.active.is_empty() { r.active[0].outcome = .Limited }
+        limited = true
         return limit_response("response bytes")
     }
     if size > capacity {
@@ -747,7 +748,7 @@ priv fn serialize_frame(f: Frame, mut r: Recording) -> Response needs { Cancella
     let body = out.into_str_lossy()
     if f.watch && Cancellation.disconnected() { return disconnected_response() }
     if expired(f.usage) {
-        if !r.active.is_empty() { r.active[0].outcome = .Limited }
+        limited = true
         return limit_response("time")
     }
     Response { status: 200, body }

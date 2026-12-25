@@ -226,7 +226,7 @@ A group already in progress can finish all its calls after the deadline. Manual 
 
 When the executor detects an exhausted budget, it stops further dispatch and returns HTTP 200 with `data: null` and `extensions.code: "EXECUTION_LIMIT_EXCEEDED"` on the error. Field failures include the response path and source location. Earlier errors are retained when they fit. Already committed writes remain committed. Use application transactions when a mutation must be atomic.
 
-Each subscription event receives a fresh budget. `Subscription.next` counts `EventSource.next` as the root call. For `ResponseStream`, the event budget starts after `SourceStream.read` returns an event. A limit error ends the stream and closes an owned source once.
+Each subscription event receives a fresh budget. For [typed subscriptions](../README.md#subscription-streams), the budget starts after the channel yields a value and counts its root completion as one resolver call. Source setup, idle time and `Subscriber.send` are outside this budget. `Subscription.next` counts `EventSource.next` as the root call. For `ResponseStream`, the event budget starts after `SourceStream.read` returns an event. A limit error ends the stream and closes an owned source once.
 
 ### Client disconnects
 
@@ -247,7 +247,9 @@ A socket hangup or error counts as a disconnect, including a TCP write half-clos
 
 After detecting a disconnect, the handler reports status 499 and `CLIENT_DISCONNECTED` to observers. A running resolver or synchronous backend call can finish. Selecting `.Mutation` can skip later writes and leaves earlier effects intact. Only enable it when the application can handle partial completion.
 
-The built-in HTTP listener serves queries and mutations. For a subscription transport, call `stream.on_disconnect()` on `Subscription` or `ResponseStream` when the host detects a disconnect. With `.Subscription` selected, the stream stops and an owned source closes once. The host still owns cleanup when it keeps a stream alive. Explicit `stream.cancel()` on a `ResponseStream` always closes it.
+The built-in HTTP listener serves queries and mutations. For `Blog.subscribe`, provide `Cancellation.Disabled` or a host cancellation layer that watches `.Subscription`. The executor checks before waiting for an event and at execution boundaries. A disconnect cannot interrupt a blocked channel read. Have the producer call `sink.close()` to wake the reader, then release its sink. Returning `false` from `Subscriber.send` stops delivery independently of the disconnect policy.
+
+For manual subscriptions, call `stream.on_disconnect()` on `Subscription` or `ResponseStream` when the host detects a disconnect. With `.Subscription` selected, the stream stops and an owned source closes once. The host still owns cleanup when it keeps a stream alive. Explicit `stream.cancel()` on a `ResponseStream` always closes it.
 
 `Plugins`, `Production` and `Development` provide `Cancellation.Disabled` as the base. When installing `Blog.Runner`, `Execution.Manual` or `listen` outside these bundles, supply `graphql.Cancellation.Disabled` explicitly. Install the opt-in layer in the same scope as the listener and executor so both use the same connection state. Use one installation per synchronous listener. Direct `Blog.execute` and `Blog.serve` keep their original behavior.
 

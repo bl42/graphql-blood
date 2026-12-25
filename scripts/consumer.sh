@@ -51,6 +51,11 @@ mkdir configured
     blood build configured.main --release -o offline-diagnostics
     ./offline-diagnostics > reports.bin
     test -s reports.bin
+    sed 's/^namespace subscriptions$/namespace configured/' "$root/examples/subscriptions/main.blood" > main.blood
+    blood build configured.main --release -o subscriptions
+    result=$(timeout 10 ./subscriptions)
+    test "$result" = '{"data":{"postCreated":{"title":"First","author":"Ada"}}}
+{"data":{"postCreated":{"title":"Second","author":"Ada"}}}'
     sed 's/^namespace concurrent$/namespace configured/' "$root/examples/concurrent/main.blood" > main.blood
     blood test --engine native
     sed -i 's/shareable service Dashboard/service Dashboard/' main.blood
@@ -121,7 +126,10 @@ reject $'@graphql.query\n    fn x(id: Option<Option<str>>) -> str' 'x.id: Nested
 reject $'@graphql.query\n    fn data() -> str fails { PrivateError }' 'no impl of `graphql.Error`'
 reject $'@graphql.mutation(typo: true)\n    fn save() -> bool' 'Mutation takes no arguments'
 reject $'@graphql.query\n    @graphql.mutation\n    fn save() -> bool' 'Choose either query or mutation'
-for name in schema execute serve; do
+reject $'@graphql.subscription\n    fn created() -> Row' 'Expected @graphql.subscription to return graphql.Stream<T>'
+reject $'@graphql.subscription\n    @graphql.query\n    fn created() -> graphql.Stream<Row>' 'Choose one GraphQL field or operation marker'
+reject $'@graphql.subscription(typo: true)\n    fn created() -> graphql.Stream<Row>' 'Subscription takes no arguments'
+for name in schema execute serve subscribe; do
     reject "priv fn $name() -> bool" "$name: Reserved"
 done
 reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'

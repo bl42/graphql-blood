@@ -1,0 +1,70 @@
+namespace graphql
+
+/// One receiver per subscription. The last producer releasing its sink ends
+/// the stream after queued events; an Err terminates it immediately.
+pub struct Stream<T> {
+    priv events: std.sync.Channel<Result<T,FieldError>>
+}
+
+pub fn Stream.new<T: std.Portable>(capacity: u64 = 64) -> Stream<T> {
+    Stream {events:std.sync.Channel.new<Result<T,FieldError>>(std.num.max(capacity, 1u64))}
+}
+
+pub fn Stream.sink<T: std.Portable>(stream: Stream<T>) -> std.sync.Sink<Result<T,FieldError>> {
+    stream.events.sink()
+}
+
+pub fn Stream.from_values<T: std.Portable>(move values: Vec<T>) -> Stream<T> {
+    let stream = Stream.new<T>(values.len())
+    for value in move values { let _ = stream.events.try_send(move Result.Ok(value)) }
+    stream.events.close()
+    stream
+}
+
+pub fn Stream.close<T: std.Portable>(move stream: Stream<T>) { stream.events.release() }
+
+/// Return false to unsubscribe after this response.
+pub service Subscriber {
+    fn send(response: Response) -> bool
+}
+
+/// Support for generated subscription methods.
+pub fn prepare_stream(schema: Schema, request: Request) -> Prepared fails { SubscriptionError } {
+    Prepared {settings:request.settings,plan:subscription_plan(schema,request)?}
+}
+
+pub fn stream_name(op: Prepared) -> str { op.plan.fields[0].name.clone() }
+
+pub fn stream_argument<T: std.Json>(op: Prepared, name: str) -> T fails { SubscriptionError } {
+    internal.decode_value<T>(op.plan.fields[0].args, name) catch {
+        e => fail stream_error(op, e),
+    }
+}
+
+pub fn stream_error<E: Error>(op: Prepared, error: E) -> SubscriptionError {
+    let problem = field_problem(op.settings, E.public_error(error), [], .Some(op.plan.fields[0].location))
+    SubscriptionError {response:Response {status:400,body:"{\"errors\":[$problem]}"}}
+}
+
+pub fn invalid_stream() -> SubscriptionError { SubscriptionError {response:internal.invalid_schema()} }
+
+pub fn next_event<T: std.Portable>(stream: Stream<T>, op: Prepared) -> Option<T> needs { Cancellation } fails { SubscriptionError } {
+    if Cancellation.watches(.Subscription) && Cancellation.disconnected() { return .None }
+    let event = stream.events.recv() ?? return .None
+    match move event {
+        .Ok(data) => .Some(data),
+        .Err(error) => fail stream_error(op, error),
+    }
+}
+
+pub fn event_recording() -> Recording { Recording {} }
+
+pub fn start_event(schema: Schema, op: Prepared, mut r: Recording) -> Frame needs { Cancellation } {
+    start(schema, move op.clone(), mut r)
+}
+
+pub fn send_event(frame: Frame) -> bool needs { Subscriber, Cancellation } {
+    let limited = frame.usage.stopped
+    let reply = serialize_frame(frame, mut limited)
+    reply.status != 499 && Subscriber.send(reply) && !limited
+}

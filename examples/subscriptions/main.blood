@@ -1,0 +1,112 @@
+namespace subscriptions
+
+@derive(graphql.Output)
+priv struct Post { pub title: str, priv author_id: i32 }
+
+priv service PostEvents {
+    fn publish(post: Post)
+    fn subscribe() -> graphql.Stream<Post>
+}
+
+@derive(graphql.Api)
+priv service Blog {
+    @graphql.query
+    fn online() -> bool
+    @graphql.mutation
+    fn createPost(title: str) -> Post
+    @graphql.subscription
+    fn postCreated() -> graphql.Stream<Post>
+    @graphql.field
+    fn author(parent: Post) -> str
+}
+
+priv layer Blog.Live: Blog needs { PostEvents } {
+    fn online() -> bool { true }
+    fn createPost(title: str) -> Post {
+        let post = Post {title:title.clone(),author_id:1}
+        PostEvents.publish(post)
+        post
+    }
+    fn postCreated() -> graphql.Stream<Post> { PostEvents.subscribe() }
+    fn author(parent: Post) -> str { if parent.author_id == 1 { "Ada" } else { "Lin" } }
+}
+
+priv struct Listener { priv sink: std.sync.Sink<Result<Post,graphql.FieldError>> }
+priv fn Listener.close(move listener: Listener) { listener.sink.release() }
+
+// Give each subscriber its own bounded queue. A slow subscriber drains
+// already accepted posts and then finishes without blocking other readers.
+priv layer PostEvents.Memory(listeners: std.sync.Mutex<Vec<Listener>>, ready: std.sync.Channel<bool>): PostEvents {
+    fn subscribe() -> graphql.Stream<Post> {
+        let stream = graphql.Stream.new<Post>(8)
+        listeners.with(|mut active: Vec<Listener>| {
+            active.push_linear(move Listener {sink:stream.sink()})
+        })
+        let _ = ready.try_send(true)
+        stream
+    }
+    fn publish(post: Post) {
+        listeners.with(|mut active: Vec<Listener>| {
+            let i: u64 = 0
+            while i < active.len() {
+                if active[i].sink.try_send(move Result.Ok(post.clone())).is_ok() {
+                    i += 1
+                } else {
+                    let stale = active.swap_remove(i) ?? break
+                    stale.close()
+                }
+            }
+        })
+    }
+}
+
+priv layer Print: graphql.Subscriber needs { std.sys.Stdio } {
+    fn send(response: graphql.Response) -> bool {
+        std.sys.Stdio.write_out("${response.body}\n") ?? return false
+        true
+    }
+}
+
+priv fn finish(listeners: std.sync.Mutex<Vec<Listener>>) {
+    listeners.with(|mut active: Vec<Listener>| {
+        while !active.is_empty() {
+            let listener = active.pop_linear() ?? break
+            listener.close()
+        }
+    })
+}
+
+// The readiness signal keeps the demonstration deterministic: the two
+// mutations run on a separate task only after the source is registered.
+priv fn publish(listeners: std.sync.Mutex<Vec<Listener>>, ready: std.sync.Channel<bool>) -> bool {
+    defer finish(listeners)
+    if !(ready.recv() ?? false) { return false }
+    provide { PostEvents.Memory(listeners,ready), Blog.Live } {
+        let reply = Blog.execute(graphql.Request {
+            query:r#"mutation{a:createPost(title:"First"){title} b:createPost(title:"Second"){title}}"#})
+        reply.body == r#"{"data":{"a":{"title":"First"},"b":{"title":"Second"}}}"#
+    }
+}
+
+priv fn listen(listeners: std.sync.Mutex<Vec<Listener>>, ready: std.sync.Channel<bool>) -> bool needs { std.sys.Stdio } {
+    provide { PostEvents.Memory(listeners,ready), Blog.Live, Print, graphql.Cancellation.Disabled } {
+        (try Blog.subscribe(graphql.Request {query:"subscription{postCreated{title author}}"})).is_ok()
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let ready = std.sync.Channel.new<bool>(1)
+    let listeners = std.sync.Mutex.new<Vec<Listener>>(Vec.new_linear<Listener>())
+    defer {
+        ready.release()
+        listeners.into_inner().drain_with(|move listener: Listener| { listener.close() })
+    }
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let writer = fork { publish(listeners,ready) }
+            let ok = listen(listeners,ready)
+            ready.close()
+            if writer.join_ok() && ok { 0u8 } else { 1u8 }
+        }
+    }
+}

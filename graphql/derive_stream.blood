@@ -1,0 +1,87 @@
+namespace graphql
+
+priv fn subscription_body(s: std.meta.Schema, mut b: std.meta.Builder, schema_ty: std.meta.Ty,
+    build: std.meta.Expr, arms: Vec<std.meta.MatchArm>) -> std.meta.Expr fails { std.meta.Refused } {
+    let error = helper(s, mut b, "invalid_stream", [])?
+    let failure = std.meta.push_expr(mut b, .Fail {value:error})
+    let wild = std.meta.wild_pat(mut b)
+    let invalid = std.meta.arm(mut b, wild, failure)
+    let checked = std.meta.push_expr(mut b, .Try {body:build,arms:[invalid],pass_on:false})
+    let schema = std.meta.local(mut b, "event_schema")
+    let request = std.meta.param(mut b, 0)
+    let validate = helper(s, mut b, "prepare_stream", [std.meta.read_arg(schema),std.meta.read_arg(request)])?
+    let prepared = propagate(mut b, validate)
+    let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.Prepared")?,args:[]})
+    let op = std.meta.local(mut b, "operation")
+    let name = helper(s, mut b, "stream_name", [std.meta.read_arg(op)])?
+    let choices = arms.clone()
+    choices.push(invalid)
+    let dispatch = std.meta.match_expr(mut b, name, choices)
+    let body = std.meta.let_expr(mut b, "operation", ty, prepared, dispatch)
+    std.meta.let_expr(mut b, "event_schema", schema_ty, checked, body)
+}
+
+priv fn subscription_arm(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, typed: Vec<str>,
+    locals: Vec<std.meta.Step>, frame_ty: std.meta.Ty, next: std.meta.Expr) -> std.meta.MatchArm fails { std.meta.Refused } {
+    let op = std.meta.local(mut b, "operation")
+    let schema = std.meta.local(mut b, "event_schema")
+    let steps: Vec<std.meta.Step> = []
+    let args: Vec<std.meta.CallArg> = []
+    for p in item.sig.params {
+        let name = std.meta.str_lit(mut b, p.name)
+        let decoded = helper(s, mut b, "stream_argument", [std.meta.read_arg(op),std.meta.read_arg(name)], [p.ty])?
+        let local = "arg_${p.name}"
+        steps.push(.Let {name:local.clone(),ty:p.ty,value:propagate(mut b, decoded)})
+        args.push(std.meta.read_arg(std.meta.local(mut b, local)))
+    }
+    let open = invoke(mut b, s.target, args, [], item.sig.name)
+    if !item.sig.fails.is_empty() {
+        let ty = std.meta.push_ty(mut b, .Named {def:item.sig.fails[0],args:[]})
+        let err = std.meta.local(mut b, "err")
+        let mapped = helper(s, mut b, "stream_error", [std.meta.read_arg(op),std.meta.read_arg(err)], [ty])?
+        let fail_open = std.meta.push_expr(mut b, .Fail {value:mapped})
+        let pat = std.meta.bind_pat(mut b, "err")
+        let arm = std.meta.arm(mut b, pat, fail_open)
+        let body = propagate(mut b, open)
+        open = std.meta.push_expr(mut b, .Try {body,arms:[arm],pass_on:false})
+    }
+
+    // Only the source lives across events. Reuse the runner's typed stores,
+    // pending queues and selection dispatch in a fresh scope for each payload.
+    let frame = std.meta.local(mut b, "frame")
+    let event = std.meta.local(mut b, "event")
+    let recording = std.meta.local(mut b, "recording")
+    let completed = complete_value(s, mut b, typed, item.result, event, true)?
+    let accept = guard_resolver(s, mut b, completed)?
+    let more = helper(s, mut b, "advance", [std.meta.inout_arg(frame),std.meta.read_arg(schema),std.meta.inout_arg(recording)])?
+    let unit = std.meta.unit(mut b)
+    let stop = std.meta.push_expr(mut b, .Break {value:unit})
+    let branch = std.meta.if_expr(mut b, more, next, stop)
+    let nested = std.meta.push_expr(mut b, .TailLoop {inits:[],body:branch})
+    let root = std.meta.if_expr(mut b, more, accept, unit)
+    let send = helper(s, mut b, "send_event", [std.meta.read_arg(frame)])?
+    let again = std.meta.push_expr(mut b, .Recur {args:[]})
+    let repeat = std.meta.if_expr(mut b, send, again, stop)
+    let execute = std.meta.block_tail(mut b, [root,nested], repeat)
+    let body = std.meta.seq(mut b, locals, execute)
+    let record_ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.Recording")?,args:[]})
+    let init = helper(s, mut b, "start_event", [std.meta.read_arg(schema),std.meta.read_arg(op),std.meta.inout_arg(recording)])?
+    let scope = std.meta.let_expr(mut b, "frame", frame_ty, init, body)
+    let empty = helper(s, mut b, "event_recording", [])?
+    let process = std.meta.let_expr(mut b, "recording", record_ty, empty, scope)
+    let some = variant(mut b, std.meta.declared_use(s,"std.Option")?, "Some", "value", "event", process)
+    let wild = std.meta.wild_pat(mut b)
+    let none = std.meta.arm(mut b, wild, stop)
+    let stream = std.meta.local(mut b, "stream")
+    let read = helper(s, mut b, "next_event", [std.meta.read_arg(stream),std.meta.read_arg(op)], [item.result])?
+    let checked = propagate(mut b, read)
+    let input = std.meta.push_expr(mut b, .Move {value:checked})
+    let receive = std.meta.match_expr(mut b, input, [some,none])
+    let run = std.meta.push_expr(mut b, .TailLoop {inits:[],body:receive})
+    let close = helper(s, mut b, "Stream.close", [std.meta.CallArg {convention:.Move,value:stream}], [item.result])?
+    let owned = std.meta.push_expr(mut b, .Defer {action:close,body:run})
+    let opened = std.meta.let_expr(mut b, "stream", item.sig.return_type, open, owned)
+    let tail = std.meta.seq(mut b, steps, opened)
+    let pattern = std.meta.str_pat(mut b, item.name)
+    std.meta.arm(mut b, pattern, tail)
+}

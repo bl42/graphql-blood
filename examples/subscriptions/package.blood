@@ -1,0 +1,7 @@
+Package {
+    name: "subscriptions"
+    entry: "subscriptions.main"
+    deps: [
+        Dep { name: "graphql", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

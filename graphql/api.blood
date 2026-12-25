@@ -11,6 +11,7 @@ impl Output for ID {
 /// Only explicitly marked operations are exposed.
 pub trait query {}
 pub trait mutation {}
+pub trait subscription {}
 pub trait field {}
 
 pub struct InterfaceOptions { pub fields: str }
@@ -21,8 +22,10 @@ pub trait interface {}
 
 /// Derive a schema and a resolver layer from a typed service.
 @deriver(derive_api, attr_owner: interface,
-    outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve"],
+    outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve", "fn {T}.subscribe"],
     uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
+        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        next_event, event_recording, start_event, send_event, Stream.close,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
         Async, Pending, pending, gathering, launch, launched, resume, internal.async_field,
@@ -41,8 +44,10 @@ pub trait Api {}
 /// shareable service; ordinary Api derivations keep their original effects.
 @deriver(derive_concurrent_api, attr_owner: interface,
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve",
-              "layer {T}.QueryWorker", "layer {T}.Concurrent"],
+              "layer {T}.QueryWorker", "layer {T}.Concurrent", "fn {T}.subscribe"],
     uses: [internal.QueryWorker, run_concurrent, start_worker, std.tasks.Tasks,
+        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        next_event, event_recording, start_event, send_event, Stream.close,
         query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
@@ -87,7 +92,7 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
             if !std.meta.def_attrs(s, def).is_empty() && !(info.shape is .Enum) {
                 fail std.meta.Refused {field:info.name,reason:"Apply @graphql.interface to a payload enum"}
             }
-            if !info.generic_path.is_empty() || !schema_name(info.name) || is_scalar(info.name) || info.name == "Query" || info.name == "Mutation" {
+            if !info.generic_path.is_empty() || !schema_name(info.name) || is_scalar(info.name) || info.name == "Query" || info.name == "Mutation" || info.name == "Subscription" {
                 fail std.meta.Refused { field: info.name, reason: "Expected a named GraphQL output object" }
             }
             for other in objects {
@@ -203,7 +208,8 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
         if std.meta.ty_node(s, op.sig.return_type) is .Named {def,..} &&
             std.meta.def_info(s, def).path == "graphql.Async" { return typed_plan(s, ops)? }
         for attr in op.attrs {
-            if attr.by.id == computed.id || attr.by.id == std.meta.declared_use(s, "dataloader.using")?.id ||
+            if attr.by.id == computed.id || attr.by.id == std.meta.declared_use(s, "graphql.subscription")?.id ||
+                attr.by.id == std.meta.declared_use(s, "dataloader.using")?.id ||
                 std.meta.instance_item(s, op.sig.return_type, "dataloader.Load").is_some() { return typed_plan(s, ops)? }
         }
     }
@@ -222,7 +228,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
     let has_query = false
     for op in ops {
         let sig = op.sig
-        if sig.name == "schema" || sig.name == "execute" || sig.name == "serve" {
+        if sig.name == "schema" || sig.name == "execute" || sig.name == "serve" || sig.name == "subscribe" {
             fail std.meta.Refused { field: sig.name.clone(), reason: "Reserved for generated GraphQL methods" }
         }
         let parent = ""
@@ -312,7 +318,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
     api_items(s, move b, stmts, dispatch, runner, false)?
 }
 
-priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None, streams: Vec<std.meta.MatchArm> = []) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let service_info = std.meta.def_info(s, s.target)
     let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
     let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
@@ -382,6 +388,11 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
             ops:[std.meta.ImplFn {name:"schema", overflow:.Default, body:valid},
                  std.meta.ImplFn {name:"run", overflow:.Default, body:scoped}]})
     }
+    let subscriber = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s, "graphql.Subscriber")?,args:[]})
+    let subscribe_body = subscription_body(s, mut b, schema, valid, streams)?
+    items.push(.Fn {name:"${service_info.name}.subscribe", params:[
+        std.meta.ParamSig {name:"request",ty:request,convention:.Read,attrs:[],refined:.None}
+    ], return_type:unit, needs:[target,subscriber,cancellation], overflow:.Default, body:subscribe_body})
     std.meta.items(b, items)
 }
 

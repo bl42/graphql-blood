@@ -40,19 +40,28 @@ priv fn loaders(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> Vec<Fetch> fail
 priv fn binding(s: std.meta.Schema, op: std.meta.OpSig) -> Option<Binding> fails { std.meta.Refused } {
     let sig = op.sig
     let bad = std.meta.Refused { field: sig.name.clone(), reason: "Invalid @graphql.field declaration" }
-    if sig.name == "schema" || sig.name == "execute" || sig.name == "serve" {
+    if sig.name == "schema" || sig.name == "execute" || sig.name == "serve" || sig.name == "subscribe" {
         fail std.meta.Refused { field: sig.name.clone(), reason: "Reserved for generated GraphQL methods" }
     }
     let query_id = std.meta.declared_use(s, "graphql.query")?.id
     let mutation_id = std.meta.declared_use(s, "graphql.mutation")?.id
+    let subscription_id = std.meta.declared_use(s, "graphql.subscription")?.id
     let field_id = std.meta.declared_use(s, "graphql.field")?.id
     let item = Binding { sig: sig.clone(), parent: "", name: sig.name.clone(), result: sig.return_type }
     for a in op.attrs {
-        if a.by.id != query_id && a.by.id != mutation_id && a.by.id != field_id { continue }
-        if !item.parent.is_empty() { fail bad }
+        if a.by.id != query_id && a.by.id != mutation_id && a.by.id != field_id && a.by.id != subscription_id { continue }
+        if !item.parent.is_empty() {
+            fail std.meta.Refused {field:sig.name.clone(),reason:"Choose one GraphQL field or operation marker"}
+        }
         if a.by.id != field_id {
-            if !a.args.is_empty() { fail bad }
-            item.parent = if a.by.id == query_id { "Query" } else { "Mutation" }
+            if a.by.id == subscription_id {
+                let .Some(event) = std.meta.instance_item(s, sig.return_type, "graphql.Stream") else {
+                    fail std.meta.Refused {field:sig.name.clone(),reason:"Expected @graphql.subscription to return graphql.Stream<T>"}
+                }
+                item.parent = "Subscription"
+                item.result = event
+            } else { item.parent = if a.by.id == query_id { "Query" } else { "Mutation" } }
+            if !a.args.is_empty() { fail std.meta.Refused {field:sig.name.clone(),reason:"${item.parent} takes no arguments"} }
             continue
         }
         let seen: Vec<str> = []
@@ -110,7 +119,7 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             if source.is_empty() { fail bad }
         }
         let .Some(item) = binding(s, op)? else { continue }
-        if !item.batch && std.meta.ty_node(s, item.result) is .Named {def,args} &&
+        if item.parent != "Subscription" && !item.batch && std.meta.ty_node(s, item.result) is .Named {def,args} &&
             std.meta.def_info(s, def).path == "graphql.Async" {
             let name = "finish_${item.sig.name}"
             let found = false
@@ -125,7 +134,7 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             item.result = args[0]
             item.state = .Some(args[1])
         }
-        if !item.batch && std.meta.instance_item(s, item.result, "dataloader.Load") is .Some(inner) {
+        if item.parent != "Subscription" && !item.batch && std.meta.instance_item(s, item.result, "dataloader.Load") is .Some(inner) {
             let types: Vec<std.meta.Def> = []
             let output = api_type(s, inner, false, mut types, 0)?
             for fetch in fetches {
@@ -427,7 +436,8 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
         let handle = on_error(s, mut b, accept, field_error)?
         for_parents(s, mut b, handle)?
     }
-    let recording = std.meta.inout_arg(std.meta.param(mut b, 2))
+    // Both the runner parameter and the per-event local have this name.
+    let recording = std.meta.inout_arg(std.meta.local(mut b, "recording"))
     let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache),recording], [ty])?
     let decide = std.meta.seq(mut b, steps, collect)
     let queue = std.meta.if_expr(mut b, need, decide, unit)
@@ -582,11 +592,13 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             if !std.meta.is_read(p.convention) || !schema_name(p.name) { fail std.meta.Refused { field: p.name.clone(), reason: "Expected a named borrowed argument" } }
             let t = api_type(s, p.ty, true, mut inputs, 0)?
             stmts.push(describe(mut b, arg_fn, [p.name.clone(), t]))
+            if item.parent == "Subscription" { continue }
             let name = std.meta.str_lit(mut b, p.name)
             let decoded = helper(s, mut b, "field_argument", [std.meta.read_arg(frame), std.meta.read_arg(name)], [p.ty])?
             steps.push(.Let { name: "arg_$i", ty: p.ty, value: propagate(mut b, decoded) })
             args.push(std.meta.read_arg(std.meta.local(mut b, "arg_$i")))
         }
+        if item.parent == "Subscription" { continue }
         let raw = invoke(mut b, s.target, args, [], item.sig.name)
         let value = if item.sig.fails.is_empty() { raw } else { propagate(mut b, raw) }
         if item.fetch is .Some(fetch) {
@@ -689,10 +701,16 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
         let result = std.meta.push_expr(mut b, .Move { value:frame })
         worker = .Some(execution_loop(mut b, locals.clone(), frame_ty, start, more, next, result))
     }
+    let streams: Vec<std.meta.MatchArm> = []
+    for item in bindings {
+        if item.parent == "Subscription" {
+            streams.push(subscription_arm(s, mut b, item, typed, locals, frame_ty, next)?)
+        }
+    }
     let runner = execution_loop(mut b, move locals, frame_ty, init, more, next, finish)
     let unsupported = helper(s, mut b, "wrong_resolver", [])?
     let refuse = propagate(mut b, unsupported)
-    api_items(s, move b, stmts, refuse, runner, true, worker)?
+    api_items(s, move b, stmts, refuse, runner, true, worker, streams)?
 }
 
 priv fn execution_loop(mut b: std.meta.Builder, move locals: Vec<std.meta.Step>, frame_ty: std.meta.Ty,

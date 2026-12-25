@@ -1,0 +1,220 @@
+namespace graphql
+
+priv service NoticeLog {
+    fn add(event: str)
+    fn list() -> Vec<str>
+}
+
+priv layer NoticeLog.Test: NoticeLog {
+    let events: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn add(event: str) { events.with_mutex(|mut v: Vec<str>| { v.push(event.clone()) }) }
+    fn list() -> Vec<str> { events.with_mutex(|mut v: Vec<str>| { v.clone() }) }
+}
+
+@derive(Output)
+priv struct Notice { pub id: i32, priv owner: str }
+
+@derive(Api)
+priv service Notices {
+    @query
+    fn active() -> bool
+    @subscription
+    fn created(owner: ID) -> Stream<Notice> fails { FieldError }
+    @subscription
+    fn count() -> Stream<Option<i32>>
+    @subscription
+    fn digest() -> Stream<Vec<Notice>>
+    @field
+    fn rank(parent: Notice) -> Async<i32,i32>
+    fn finish_rank(id: i32) -> i32 fails { FieldError }
+    @field
+    fn author(parent: Notice) -> dataloader.Load<str>
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
+    @field
+    fn title(parent: Notice) -> str fails { FieldError }
+}
+
+priv layer Notices.Test: Notices needs { NoticeLog } {
+    fn active() -> bool { true }
+    fn created(owner: ID) -> Stream<Notice> fails { FieldError } {
+        NoticeLog.add("open:${owner.value}")
+        if owner.value == "private" { fail FieldError {message:"Denied",code:"FORBIDDEN"} }
+        Stream.from_values<Notice>([Notice {id:1,owner:owner.value.clone()},Notice {id:2,owner:owner.value.clone()}])
+    }
+    fn count() -> Stream<Option<i32>> { Stream.from_values<Option<i32>>([.None,.Some(2)]) }
+    fn digest() -> Stream<Vec<Notice>> {
+        Stream.from_values<Vec<Notice>>([[Notice {id:1,owner:"Ada"},Notice {id:2,owner:"Ada"}],[]])
+    }
+    fn rank(parent: Notice) -> Async<i32,i32> { .Pending(parent.id) }
+    fn finish_rank(id: i32) -> i32 fails { FieldError } { 3 - id }
+    fn author(parent: Notice) -> dataloader.Load<str> { .Key(parent.owner.clone()) }
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> {
+        NoticeLog.add("load:${std.text.join(keys,",")}")
+        [dataloader.Row<str,FieldError> {key:k.clone(),result:.Ok(k.clone())} for k in keys]
+    }
+    fn title(parent: Notice) -> str fails { FieldError } {
+        if parent.id == 1 { fail FieldError {message:"Missing title"} }
+        "Second"
+    }
+}
+
+priv layer CollectEvents: Subscriber needs { NoticeLog } {
+    fn send(response: Response) -> bool { NoticeLog.add(response.body); true }
+}
+
+test "typed subscription opens once and isolates loader caches and budgets per event" {
+    provide { NoticeLog.Test, Notices.Test, CollectEvents, Cancellation.Disabled } {
+        let query = r#"subscription S($id:ID! = "Ada"){p:created(owner:$id){id a:author b:author}}"#
+        Notices.subscribe(Request {query,settings:Settings {budget:Budget {max_loader_keys:1}}})?
+        let log = NoticeLog.list()
+        assert log.len() == 5 && log[0] == "open:Ada"
+        assert log[1] == "load:Ada" && log[3] == "load:Ada"
+        assert log[2] == r#"{"data":{"p":{"id":1,"a":"Ada","b":"Ada"}}}"#
+        assert log[4] == r#"{"data":{"p":{"id":2,"a":"Ada","b":"Ada"}}}"#
+    }
+}
+
+test "closing an unused typed source stops producers" {
+    let stream = Stream.new<i32>(1)
+    let sender = stream.sink()
+    stream.close()
+    assert sender.try_send(move Result.Ok(1)) is .Err(.Closed {..})
+    sender.release()
+}
+
+test "typed subscriptions expose the event type and arguments through SDL and introspection" {
+    let sdl = Notices.schema()?.sdl()
+    assert sdl.contains("type Subscription") && sdl.contains("created(owner: ID!): Notice!")
+    assert sdl.contains("count: Int") && !sdl.contains("Stream")
+    provide { NoticeLog.Test, Notices.Test } {
+        let result = Notices.execute(Request {query:"{__schema{subscriptionType{name}} active}"})
+        assert result.body == r#"{"data":{"__schema":{"subscriptionType":{"name":"Subscription"}},"active":true}}"#
+    }
+}
+
+test "list events preserve async order and batch shared keys within a single event" {
+    provide { NoticeLog.Test, Notices.Test, CollectEvents, Cancellation.Disabled } {
+        Notices.subscribe(Request {query:"subscription{digest{author rank}}",
+            settings:Settings {max_pending:2,budget:Budget {max_list_items:2,max_loader_keys:1}}})?
+        let log = NoticeLog.list()
+        assert log.len() == 3 && log[0] == "load:Ada"
+        assert log[1] == r#"{"data":{"digest":[{"author":"Ada","rank":2},{"author":"Ada","rank":1}]}}"#
+        assert log[2] == r#"{"data":{"digest":[]}}"#
+    }
+}
+
+test "typed subscription null events and field errors allow subsequent data" {
+    provide { NoticeLog.Test, Notices.Test, CollectEvents, Cancellation.Disabled } {
+        Notices.subscribe(Request {query:"subscription{count}"})?
+        Notices.subscribe(Request {query:"subscription{p:created(owner:42){t:title}}"})?
+        let log = NoticeLog.list()
+        assert log[0] == r#"{"data":{"count":null}}"# && log[1] == r#"{"data":{"count":2}}"#
+        assert log[2] == "open:42"
+        assert log[3].contains(r#""data":null"#) && log[3].contains(r#""path":["p","t"]"#)
+        assert log[4] == r#"{"data":{"p":{"t":"Second"}}}"#
+    }
+}
+
+test "typed subscription validates before opening and reports source setup errors without data" {
+    provide { NoticeLog.Test, Notices.Test, CollectEvents, Cancellation.Disabled } {
+        for query in ["{active}", "subscription{created{id}}", "subscription{created(owner:1){owner}}",
+                      "subscription{count created(owner:1){id}}"] {
+            assert (try Notices.subscribe(Request {query:query.clone()})).is_err()
+        }
+        assert Notices.execute(Request {query:"subscription{count}"}).status == 400
+        assert NoticeLog.list().is_empty()
+        let result = try Notices.subscribe(Request {query:r#"subscription{created(owner:"private"){id}}"#})
+        assert result is .Err(e) && e.response.body.contains("FORBIDDEN") && !e.response.body.contains("\"data\"")
+        assert NoticeLog.list().len() == 1
+    }
+}
+
+priv struct Producer { priv sink: std.sync.Sink<Result<i32,FieldError>> }
+priv fn Producer.close(move p: Producer) { p.sink.release() }
+
+@derive(ConcurrentApi)
+priv shareable service Signals {
+    @query
+    fn ready() -> bool
+    @subscription
+    fn signal(broken: bool) -> Stream<i32>
+}
+
+priv layer Signals.Test(handles: std.sync.Channel<Producer>): Signals {
+    fn ready() -> bool { true }
+    fn signal(broken: bool) -> Stream<i32> {
+        let stream = Stream.new<i32>(3)
+        let sink = stream.sink()
+        let _ = sink.try_send(move Result.Ok(1))
+        if broken {
+            let _ = sink.try_send(move Result.Err(FieldError {message:"private failure"}))
+        }
+        let _ = sink.try_send(move Result.Ok(2))
+        let producer = Producer {sink}
+        match handles.try_send(move producer) {
+            .Ok(_) => {},
+            .Err(.Full {item}) => item.close(),
+            .Err(.Closed {item}) => item.close(),
+        }
+        stream
+    }
+}
+
+priv layer FirstEvent: Subscriber needs { NoticeLog } {
+    fn send(response: Response) -> bool { NoticeLog.add(response.body); false }
+}
+
+priv layer SubscriberGone(watch: bool): Cancellation {
+    fn watches(kind: OperationKind) -> bool { watch && kind == .Subscription }
+    fn disconnected() -> bool { true }
+}
+
+priv fn producer_closed(handles: std.sync.Channel<Producer>) -> bool {
+    if handles.len() != 1 { return false }
+    let producer = handles.recv() ?? return false
+    defer producer.close()
+    producer.sink.try_send(move Result.Ok(3)) is .Err(.Closed {..})
+}
+
+test "subscriber stop and opted-in disconnect close the producer before returning" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), FirstEvent } {
+        for watch in [true,false] {
+            provide { SubscriberGone(watch) } {
+                Signals.subscribe(Request {query:"subscription{signal(broken:false)}"})?
+            }
+            assert producer_closed(handles)
+            if watch { assert NoticeLog.list().is_empty() }
+        }
+        let log = NoticeLog.list()
+        assert log.len() == 1 && log[0] == r#"{"data":{"signal":1}}"#
+    }
+}
+
+test "typed subscription execution and serialization limits send one error then close" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled } {
+        for budget in [Budget {max_resolver_calls:0},Budget {max_response_bytes:1},Budget {timeout_ms:0}] {
+            Signals.subscribe(Request {query:"subscription{signal(broken:false)}",settings:Settings {budget}})?
+            assert producer_closed(handles)
+        }
+        let log = NoticeLog.list()
+        assert log.len() == 3
+        for reply in log { assert reply.contains("EXECUTION_LIMIT_EXCEEDED") }
+    }
+}
+
+test "terminal producer error is masked and closes the stream before the queued next event" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled } {
+        let result = try Signals.subscribe(Request {query:"subscription{signal(broken:true)}",
+            settings:Settings {mask_internal_errors:true}})
+        assert result is .Err(e) && e.response.body.contains("INTERNAL_SERVER_ERROR") && !e.response.body.contains("private")
+        assert producer_closed(handles)
+        let log = NoticeLog.list()
+        assert log.len() == 1 && log[0] == r#"{"data":{"signal":1}}"#
+    }
+}
