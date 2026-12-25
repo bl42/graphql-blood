@@ -64,7 +64,7 @@ priv fn media_range(range: str, at: u64, mut json: Preference, mut graphql_json:
     if specificity < 3 || media == "application/graphql-response+json" { consider(mut graphql_json, candidate) }
 }
 
-priv fn accept_line(value: str, offset: u64, mut json: Preference, mut gql: Preference) {
+priv fn accept_line(value: str, offset: u64, mut json: Preference, mut gql: Preference, mut mime: Preference, streaming: bool) {
     // A comma in a quoted parameter belongs to that range.
     let start: u64 = 0
     let quoted = false
@@ -76,18 +76,23 @@ priv fn accept_line(value: str, offset: u64, mut json: Preference, mut gql: Pref
         else if c == '"' { quoted = !quoted }
         else if !quoted && c == ',' {
             media_range(value[start..i], offset + start, mut json, mut gql)
+            if streaming { multipart_range(value[start..i],offset+start,mut mime) }
             start = i + 1
         }
     }
-    if !quoted { media_range(value[start..], offset + start, mut json, mut gql) }
+    if !quoted {
+        media_range(value[start..], offset + start, mut json, mut gql)
+        if streaming { multipart_range(value[start..],offset+start,mut mime) }
+    }
 }
 
-priv fn response_media(req: http.Request) -> Option<str> {
+priv fn response_media(req: http.Request, streaming: bool = false) -> Option<str> {
     let headers = req.head().headers
     let end = headers.off.to_u64() + headers.len.to_u64()
     let bytes = req.rx.view_of()
     let json = Preference {}
     let gql = Preference {}
+    let mime = Preference {}
     let supplied = false
     // Request.header returns only the first line. Accept is a list, so
     // process subsequent lines too, preserving the client's preference order.
@@ -97,7 +102,7 @@ priv fn response_media(req: http.Request) -> Option<str> {
         let value = std.bytes.to_str(bytes[offset..limit]) ?? return .None
         if !value.is_empty() {
             supplied = true
-            accept_line(value, offset, mut json, mut gql)
+            accept_line(value, offset, mut json, mut gql,mut mime,streaming)
         }
         let next = limit
         while next < end && bytes[next] != '\n' { next += 1 }
@@ -105,10 +110,13 @@ priv fn response_media(req: http.Request) -> Option<str> {
         headers = std.bytes.Span { off: (next + 1).to_u32(), len: (end - next - 1).to_u32() }
     }
     if !supplied { return .Some("application/json") }
+    if mime.weight > 0 && preferred(mime,json) && preferred(mime,gql) { return .Some("multipart/mixed") }
     if json.weight == 0 && gql.weight == 0 { return .None }
-    if gql.weight > json.weight || (gql.weight == json.weight &&
-        (gql.specificity > json.specificity || (gql.specificity == json.specificity && gql.position < json.position))) {
-        return .Some("application/graphql-response+json")
-    }
+    if preferred(gql,json) { return .Some("application/graphql-response+json") }
     .Some("application/json")
+}
+
+priv fn preferred(left: Preference, right: Preference) -> bool {
+    left.weight > right.weight || (left.weight == right.weight &&
+        (left.specificity > right.specificity || (left.specificity == right.specificity && left.position < right.position)))
 }

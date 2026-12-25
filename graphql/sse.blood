@@ -3,28 +3,25 @@ namespace graphql
 priv struct OpenStream { id: http.ConnId, session: std.json.Value, request: Request, mime: bool }
 priv struct StreamClient { id: http.ConnId, op: LiveOperation, mime: bool, finishing: bool = false }
 
-priv fn multipart(accept: str) -> Option<bool> {
-    let offered = false
-    for item in accept.split(",") {
-        let params = item.split(";")
-        if params.is_empty() || !params[0].trim().eq_ignore_ascii_case("multipart/mixed") { continue }
-        offered = true
-        let valid = true
-        for i in 1..params.len() {
-            let pair = params[i].split("=")
-            if pair.len() != 2 { valid = false; break }
-            let key = pair[0].trim()
-            let value = pair[1].trim()
-            if key.eq_ignore_ascii_case("q") {
-                let quality = std.num.parse_f64(value) ?? 0.0
-                if !(quality > 0.0 && quality <= 1.0) { valid = false }
-            } else if !key.eq_ignore_ascii_case("incrementalSpec") || (value != "v0.2" && value != "\"v0.2\"") {
-                valid = false
-            }
-        }
-        if valid { return .Some(true) }
+priv fn multipart_range(item: str, at: u64, mut mime: Preference) {
+    let params = item.split(";")
+    if params.is_empty() || !params[0].trim().eq_ignore_ascii_case("multipart/mixed") { return }
+    let weight = 1000u64
+    let weighted = false
+    let versioned = false
+    for i in 1..params.len() {
+        let pair = params[i].split("=")
+        if pair.len() != 2 { return }
+        let key = pair[0].trim()
+        let value = pair[1].trim()
+        if !weighted && key.eq_ignore_ascii_case("q") {
+            weight = quality(value)
+            weighted = true
+        } else if !versioned && key.eq_ignore_ascii_case("incrementalSpec") && (value == "v0.2" || value == "\"v0.2\"") {
+            versioned = true
+        } else { return }
     }
-    if offered { .Some(false) } else { .None }
+    consider(mut mime,Preference {specificity:if versioned { 4 } else { 3 },weight,position:at})
 }
 
 priv fn stream_reject(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> http.StreamAction {

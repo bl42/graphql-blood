@@ -259,8 +259,7 @@ priv layer RealtimeApp(config: RealtimeConfig, opened: std.sync.Channel<http.Det
                 if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
                 return begin_stream(req,id,pending,config,date,mut tx,false)
             }
-            if multipart(accept) is .Some(allowed) {
-                if !allowed { return stream_reject(mut tx,406,date) }
+            if response_media(req,true) == .Some("multipart/mixed") {
                 if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
                 return begin_stream(req,id,pending,config,date,mut tx,true)
             }
