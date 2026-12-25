@@ -1,0 +1,64 @@
+namespace pubsub
+
+@derive(graphql.Api)
+priv service Updates {
+    @graphql.query
+    fn online() -> bool
+    @graphql.subscription
+    fn sequence() -> graphql.Stream<i32>
+}
+
+priv layer Source(queue: std.sync.Channel<graphql.Stream<i32>>): Updates {
+    fn online() -> bool { true }
+    fn sequence() -> graphql.Stream<i32> { queue.recv() ?? graphql.Stream.from_values<i32>([]) }
+}
+
+priv layer Print: graphql.Subscriber needs { std.sys.Stdio } {
+    fn send(reply: graphql.Response) -> bool {
+        std.sys.Stdio.write_out("${reply.body}\n") ?? return false
+        true
+    }
+}
+
+priv fn consume(queue: std.sync.Channel<graphql.Stream<i32>>) -> bool needs { std.sys.Stdio } {
+    provide { Source(queue), Print, graphql.Cancellation.Disabled } {
+        (try Updates.subscribe(graphql.Request {query:"subscription{sequence}"})).is_ok()
+    }
+}
+
+pub fn main() -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Dns, std.sys.TlsRoots }
+    fails { graphql_redis.EventError, std.sys.IoError } {
+    let topic = graphql_redis.topic(std.sys.Env.var("GRAPHQL_REDIS_URL") ?? "redis://127.0.0.1:6379","blog","sequence")?
+    let count = std.num.parse_u64(std.sys.Env.arg(1) ?? "10") ?? return 1
+    if count > 1000000 { return 1 }
+    if std.sys.Env.arg(0) == .Some("publish") {
+        let writer = topic.publisher()?
+        defer writer.close()
+        for i in 0..count { if writer.publish(i.to_i32())? == 0 { return 2 } }
+        return 0
+    }
+    let reader = topic.subscribe()?
+    defer reader.close()
+    let queue = std.sync.Channel.new<graphql.Stream<i32>>(1)
+    defer queue.close_drain(|move stream: graphql.Stream<i32>| { stream.close() })
+    let stream = graphql.Stream.new<i32>(4096)
+    let sink = stream.sink()
+    defer sink.release()
+    match queue.try_send(move stream) {
+        .Ok(_) => {},
+        .Err(.Full {item}) => { item.close(); return 3 },
+        .Err(.Closed {item}) => { item.close(); return 3 },
+    }
+    std.sys.Stdio.write_out("ready\n")?
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let task = fork { consume(queue) }
+            let ok = for _ in 0..count {
+                if (try reader.forward<i32>(sink)).is_err() { break false }
+            } else { true }
+            sink.close()
+            if task.join_ok() && ok { 0u8 } else { 4u8 }
+        }
+    }
+}

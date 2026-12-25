@@ -1,0 +1,8 @@
+Package {
+    name: "pubsub"
+    entry: "pubsub.main"
+    deps: [
+        Dep { name: "graphql", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "graphql_redis", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

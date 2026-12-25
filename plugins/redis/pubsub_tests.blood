@@ -1,0 +1,10 @@
+namespace graphql_redis
+
+test "channels reject ambiguous namespaces and malformed or misrouted events" {
+    assert (try topic("redis://localhost","", "posts")).is_err()
+    assert (try topic("redis://localhost","a:b", "posts")).is_err()
+    let posts = topic("redis://localhost","blog","posts")?
+    assert (try decode_event<i32>(posts,[.SimpleString("message"),.SimpleString("other"),.SimpleString("1")])).is_err()
+    assert (try decode_event<i32>(posts,[.SimpleString("message"),.SimpleString("blog:events:posts"),.SimpleString("bad")])).is_err()
+    assert decode_event<i32>(posts,[.SimpleString("message"),.SimpleString("blog:events:posts"),.Bulk(std.bytes.of_str("42"))])? == 42
+}

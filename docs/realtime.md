@@ -14,6 +14,14 @@ Defaults: 16 workers (one slot per operation, capped at 256), 256 WebSocket conn
 
 The same listener accepts GraphQL over SSE in **distinct connection mode**. Send a JSON POST to `/graphql` with `Accept: text/event-stream` and `Content-Type: application/json`. Implement `Realtime.authenticate_http(req)` to return the session; the default denies access. For cross-origin requests, configure preflight with `Cors.Allow` and list the same origins in `RealtimeConfig.origins`. The listener emits `next` and `complete` events and a heartbeat every 15 seconds. Closing the HTTP stream cancels its operation. The optional single-connection token protocol is outside this implementation.
 
+## Redis PubSub
+
+Use `graphql_redis.topic(url, scope, channel)?` with a trusted namespace and an authorized channel. Open a reusable `.publisher()?` on the writer and a separate `.subscribe()?` on each receiving process. `publish(event)?` sends JSON once; `next<T>()?` returns a decoded value for local fan-out, or `forward<T>(sink)?` feeds one bounded `graphql.Stream<T>`. See the [native example](../examples/pubsub/main.blood). Defer `close()` on both connections and release each sink. Stop forwarding on any error including a full queue. Values must implement `std.Json`; design a wire type that excludes secrets.
+
+Subscriptions are acknowledged before returning. Redis PubSub is at-most-once: reconnect explicitly after failure; there is no replay or transparent retry. Payloads are capped at 1 MiB. The dedicated reader blocks until an event or a socket failure (default read timeout 60 seconds, adjustable via `read_timeout_ms`). Set that timeout to bound idle shutdown and resubscribe after a timeout. A transport cancellation releases the local receiver independently of that read. Use a trusted private connection; the runtime TLS implementation is pre-alpha.
+
+`blood build pubsub.main --release -o /tmp/pubsub` then `python3 scripts/pubsub.py /tmp/pubsub` (requires `redis-server`) checks every event through two independent GraphQL subscribers. A local Redis 8.12.2 loopback run delivered 4,000 ordered responses at 126,238 deliveries/s, including publisher startup and subscriber exit, excluding JSON verification.
+
 ## Verification
 
 Run the client step in [CI](../.github/workflows/test.yml) with `TRIALS=2000`. [The driver](../scripts/realtime.mjs) checks authentication, timeouts, duplicate initialization and operation IDs, ping/pong, multiplexing, cancellation, overload, recovery and exact responses. On one local loopback run, four concurrent two-event subscriptions delivered 4,000 checked events at **883 events/s** with a process high-water mark of **4,844 KiB**. This includes client startup per operation and the reactor interval. It measures short-lived subscriptions rather than sustained fan-out.

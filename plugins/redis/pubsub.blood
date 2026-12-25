@@ -1,0 +1,82 @@
+namespace graphql_redis
+
+@derive(Copy)
+pub enum EventError { InvalidTopic, Unavailable, InvalidEvent, SlowConsumer, Closed }
+
+pub struct Topic { priv config: redis.Config, priv name: str }
+pub struct Publisher { priv client: redis.Client, priv name: str }
+pub struct Reader { priv client: redis.Client, priv topic: Topic }
+
+pub fn topic(url: str, scope: str, channel: str) -> Topic fails { EventError } {
+    if scope.trim().is_empty() || scope.contains(":") || channel.trim().is_empty() ||
+       scope.len() > 128 || channel.len() > 256 { fail .InvalidTopic }
+    let config = redis.Config.from_url(url) ?? fail .InvalidTopic
+    config.limits.max_bulk_len = 1048576
+    config.limits.max_frame_bytes = 1052672
+    if config.read_timeout_ms == 0 { config.read_timeout_ms = 60000 }
+    if config.write_timeout_ms == 0 { config.write_timeout_ms = 2000 }
+    Topic {config,name:"$scope:events:$channel"}
+}
+
+pub fn Topic.publisher(t: Topic) -> Publisher
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { EventError } {
+    let client = redis.Client.connect(t.config) ?? fail .Unavailable
+    Publisher {client,name:t.name.clone()}
+}
+
+pub fn Publisher.close(move p: Publisher) needs { std.sys.Net, std.sys.Poll } { p.client.close() }
+
+/// Never retry an ambiguous publish. The result counts subscribed Redis connections.
+pub fn Publisher.publish<T: std.Json>(mut p: Publisher, event: T) -> i64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { EventError } {
+    let data = std.json.encode(event)
+    if data.len() > 1048576 { fail .InvalidEvent }
+    p.client.publish(p.name,data) ?? fail .Unavailable
+}
+
+pub fn Topic.subscribe(t: Topic) -> Reader
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { EventError } {
+    let client = redis.Client.connect(t.config) ?? fail .Unavailable
+    errdefer client.close()
+    let _ = client.subscribe([t.name.clone()]) ?? fail .Unavailable
+    Reader {client,topic:t.clone()}
+}
+
+pub fn Reader.close(move reader: Reader) needs { std.sys.Net, std.sys.Poll } { reader.client.close() }
+
+priv fn text(value: redis.Value) -> str fails { EventError } {
+    match value {
+        .Bulk(bytes) => bytes.to_str() ?? fail .InvalidEvent,
+        .SimpleString(s) => s.clone(),
+        _ => fail .InvalidEvent,
+    }
+}
+
+priv fn decode_event<T: std.Json>(t: Topic, parts: Vec<redis.Value>) -> T fails { EventError } {
+    if parts.len() != 3 || text(parts[0])? != "message" || text(parts[1])? != t.name { fail .InvalidEvent }
+    std.json.decode<T>(text(parts[2])?) ?? fail .InvalidEvent
+}
+
+pub fn Reader.next<T: std.Json>(mut reader: Reader) -> T
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { EventError } {
+    let parts = reader.client.next_push() ?? fail .Unavailable
+    decode_event<T>(reader.topic,parts)?
+}
+
+/// Pump one event into a bounded typed source. Stop on any failure.
+pub fn Reader.forward<T: std.Json + std.Portable>(mut reader: Reader, sink: std.sync.Sink<Result<T,graphql.FieldError>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { EventError } {
+    let event = reader.next<T>() catch {
+        e => {
+            let _ = sink.try_send(move Result.Err(graphql.FieldError {message:"Event source unavailable"}))
+            fail e
+        },
+    }
+    match sink.try_send(move Result.Ok(event)) {
+        .Ok(_) => {},
+        .Err(.Full {..}) => fail .SlowConsumer,
+        .Err(.Closed {..}) => fail .Closed,
+    }
+}

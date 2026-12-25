@@ -52,6 +52,12 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/clients" --no-save --ignore-scripts --no-audit graphql@16.15.0 graphql-ws@6.5.0 ws@8.23.4 graphql-sse@2.6.4
           blood build realtime.main --release -o "$RUNNER_TEMP/realtime"
           node "$RUNNER_TEMP/clients/realtime.mjs" "$RUNNER_TEMP/realtime"
+      - name: Verify Redis fan-out across native processes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y redis-server
+          blood build pubsub.main --release -o "$RUNNER_TEMP/pubsub"
+          python3 -B scripts/pubsub.py "$RUNNER_TEMP/pubsub"
       - name: Decode offline Studio reports with Apollo
         run: |
           blood build diagnostics.main --release -o "$RUNNER_TEMP/diagnostics"
