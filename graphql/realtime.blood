@@ -20,11 +20,16 @@ pub shareable service Realtime {
 }
 
 pub fn Request.is_subscription(request: Request) -> bool fails { SubscriptionError } {
+    request.operation_kind()? == .Subscription
+}
+
+pub fn Request.operation_kind(request: Request) -> OperationKind fails { SubscriptionError } {
     let doc = parse_request(request) catch { e => fail SubscriptionError {response:request_error(e)} }
     let index = select_operation(doc.operations, request.operation_name) catch {
         e => fail SubscriptionError {response:request_error(e)},
     }
-    doc.operations[index].kind == "Subscription"
+    let kind = doc.operations[index].kind
+    if kind == "Subscription" { .Subscription } else if kind == "Mutation" { .Mutation } else { .Query }
 }
 
 priv struct Mailbox {
@@ -63,7 +68,7 @@ pub layer Delivery.Output(d: Delivery): Subscriber needs { std.sys.Clock } {
 }
 
 pub layer Delivery.Watch(d: Delivery): Cancellation {
-    fn watches(kind: OperationKind) -> bool { kind == .Subscription }
+    fn watches(kind: OperationKind) -> bool { kind != .Mutation }
     fn disconnected() -> bool { d.cancelled() }
 }
 

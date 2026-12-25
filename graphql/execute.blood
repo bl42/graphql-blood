@@ -568,6 +568,7 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
     let keep = enabled && allowed
     if !keep { state.skipped = true }
     if field.spread is .Some(spread) {
+        let first = plan.len()
         match spread {
             .Inline(condition) => {
                 let scope = if condition.is_empty() { parent } else { condition }
@@ -589,6 +590,9 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
                 collect_spread(schema, fragment.condition, runtime, fragment.fields, fragments, vars, values, keep, depth + 1, mut state, mut visited, mut plan)?
                 let _ = state.path.pop() ?? 0
             },
+        }
+        if keep && !applied.is_empty() && schema.incremental {
+            mark_deferred(mut plan,first,applied,field.location)
         }
     } else {
         if !state.settings.introspection && (field.name == "__schema" || field.name == "__type") {
@@ -629,6 +633,11 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
             state.remaining -= size
         }
         let index = merge_field(mut plan, field, def, declared, parent != runtime, move args, keep)?
+        if schema.incremental && keep && !plan[index].directives.is_empty() {
+            let retained = std.mem.take(mut plan[index].directives)
+            retained.retain { d => !d.name.starts_with("defer:") }
+            plan[index].directives = retained
+        }
         if keep && argument_error.is_some() { plan[index].argument_error = argument_error }
         if keep && !applied.is_empty() { plan[index].directives.append_move(move applied) }
         if field.selected {

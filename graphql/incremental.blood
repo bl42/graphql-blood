@@ -1,0 +1,322 @@
+namespace graphql
+
+/// Generated separately so ordinary execution has no delivery state or output effect.
+pub service Incremental {
+    fn schema() -> Schema fails { SchemaError }
+    fn run(schema: Schema, move operation: Prepared, mut recording: Recording, mut delivery: Patches)
+}
+
+priv struct Patch {
+    parent: u64
+    label: str
+    start: Option<u64> = .None
+    tasks: Vec<Task> = []
+}
+
+pub struct Patches {
+    priv queue: Vec<Patch> = []
+    priv groups: Map<str,u64> = Map.new()
+    priv streams: Map<u64,u64> = Map.new()
+    priv active: u64 = 0
+    priv announced: u64 = 0
+    priv first: u64 = 0
+    priv scan: u64 = 0
+    priv remaining: u64 = 16777216
+}
+
+priv fn enable_patches(mut schema: Schema) {
+    schema.incremental = true
+    let args: Vec<Parameter> = [Parameter {name:"if",type_name:"Boolean!",default_value:.Some(.Bool(true))},
+                Parameter {name:"label",type_name:"String"}]
+    schema.directives.push(DirectiveDefinition {name:"defer",arguments:args.clone(),locations:["INLINE_FRAGMENT","FRAGMENT_SPREAD"]})
+    args.push(Parameter {name:"initialCount",type_name:"Int!",default_value:.Some(.Number(std.json.Number {text:"0"}))})
+    schema.directives.push(DirectiveDefinition {name:"stream",arguments:args,locations:["FIELD"]})
+}
+
+priv fn enabled(args: std.json.Value) -> bool { (args.get("if") ?? .Null).as_bool() != .Some(false) }
+
+priv fn mark_deferred(mut plan: Vec<Selection>, first: u64, applied: Vec<AppliedDirective>, at: Location) {
+    for d in applied {
+        if d.name != "defer" || !enabled(d.args) { continue }
+        for i in first..plan.len() {
+            plan[i].directives.push(AppliedDirective {name:"defer:${at.line}:${at.column}",args:d.args.clone()})
+        }
+    }
+}
+
+priv fn check_labels(fields: Vec<Field>, mut labels: Set<str>) fails { Rejection } {
+    for field in fields {
+        for d in field.directives {
+            if d.name != "stream" && d.name != "defer" { continue }
+            for arg in d.arguments {
+                if arg.name != "label" { continue }
+                if arg.value is .Literal(.Str(label)) {
+                    if labels.insert(label.clone()) { continue }
+                }
+                fail Rejection {message:"Expected a unique string literal label.",location:.Some(arg.location)}
+            }
+        }
+        check_labels(field.children,mut labels)?
+    }
+}
+
+priv fn check_streams(fields: Vec<Selection>) fails { Rejection } {
+    for field in fields {
+        let seen = false
+        for d in field.directives {
+            if d.name != "stream" { continue }
+            let count = (d.args.get("initialCount") ?? .Null).as_i64() ?? 0
+            if seen || !field.output.starts_with("[") || count < 0 {
+                fail Rejection {message:"@stream requires one list field and a nonnegative initialCount.",location:.Some(field.location)}
+            }
+            seen = true
+        }
+        check_streams(field.children)?
+        for branch in field.branches { check_streams(branch.fields)? }
+    }
+}
+
+priv fn patch_plan(schema: Schema, request: Request) -> Plan fails { Rejection } {
+    let doc = parse_request(request)?
+    let plan = validate_document(schema,request,doc,false,false)?
+    if plan.kind != .Query { fail Rejection {message:"Incremental delivery requires a query."} }
+    let labels: Set<str> = Set.new()
+    for op in doc.operations { check_labels(op.fields,mut labels)? }
+    for fragment in doc.fragments { check_labels(fragment.fields,mut labels)? }
+    check_streams(plan.fields)?
+    plan
+}
+
+pub fn incremental(request: Request) needs { Incremental, Subscriber } {
+    let schema = Incremental.schema() catch {
+        SchemaError {..} => { let _ = Subscriber.send(internal.invalid_schema()); return },
+    }
+    enable_patches(mut schema)
+    let plan = patch_plan(schema,request) catch {
+        e => { let _ = Subscriber.send(request_error(e)); return },
+    }
+    let r = Recording {}
+    let delivery = Patches {}
+    Incremental.run(schema,move Prepared {settings:request.settings,plan},mut r,mut delivery)
+}
+
+priv fn patch_label(args: std.json.Value) -> str {
+    let .Some(label) = (args.get("label") ?? .Null).as_str() else { return "" }
+    ",\"label\":${std.json.encode(label)}"
+}
+
+// A list resolver returns a Vec once. Hold back only the tail's descendant work.
+priv fn discover_lists(mut f: Frame, mut p: Patches) {
+    let .Some(t) = f.current else { return }
+    if t.gather { return }
+    for d in t.field.directives {
+        if d.name != "stream" || !enabled(d.args) { continue }
+        let start = ((d.args.get("initialCount") ?? .Null).as_i64() ?? 0).to_u64()
+        for i in p.scan..f.slots.len() {
+            let s = f.slots[i]
+            if !s.list || s.dead || s.key != t.key || f.slots[s.parent].list || s.last == 0 || f.slots[s.last].key < start { continue }
+            if p.queue.len() >= 4096 { f.rejected = .Some(limit_response("pending patches")); return }
+            p.streams.insert(i,p.queue.len())
+            p.queue.push(Patch {parent:i,label:patch_label(d.args),start:.Some(start)})
+        }
+    }
+}
+
+priv fn waiting_list(f: Frame, p: Patches, child: u64) -> Option<u64> {
+    let i = child
+    while i != 0 && f.slots[f.slots[i].parent].list {
+        let parent = f.slots[i].parent
+        if p.streams.lookup(parent) is .Some(index) {
+            if index >= p.active && f.slots[i].key >= (p.queue[index].start ?? 0) { return .Some(index) }
+        }
+        i = parent
+    }
+    .None
+}
+
+priv fn defer_task(mut p: Patches, parent: u64, d: AppliedDirective) -> u64 {
+    let key = "$parent:${d.name}"
+    if p.groups.lookup(key) is .Some(index) { return index }
+    let index = p.queue.len()
+    p.groups.insert(key,index)
+    p.queue.push(Patch {parent,label:patch_label(d.args)})
+    index
+}
+
+priv fn patch_cost(field: Selection) -> u64 {
+    let size = 512 + field.args.encode().len() + field.name.len() + field.key.len()
+    for d in field.directives { size += d.args.encode().len() }
+    for child in field.children { size += patch_cost(child) }
+    for branch in field.branches { for child in branch.fields { size += patch_cost(child) } }
+    size
+}
+
+priv fn split_task(mut f: Frame, mut p: Patches) -> bool {
+    let .Some(t) = f.current.take() else { return false }
+    t.leaf_key = .None
+    let ready = Parents {}
+    let later: Map<u64,Parents> = Map.new()
+    for j in 0..t.parents.count {
+        let parent = parent_at(t.parents,j)
+        if !live(f.slots,parent) { continue }
+        let target = waiting_list(f,p,parent)
+        if target.is_none() {
+            for d in t.field.directives {
+                if !d.name.starts_with("defer:") { continue }
+                let index = defer_task(mut p,parent,d)
+                if index >= p.active { target = .Some(index); break }
+            }
+        }
+        if target is .Some(index) {
+            let group = later.remove(index) ?? Parents {}
+            append_parent(mut group,parent)
+            later.insert(index,group)
+        } else { append_parent(mut ready,parent) }
+        if p.queue.len() > 4096 { f.rejected = .Some(limit_response("pending patches")); return false }
+    }
+    t.parents = ready
+    if !later.is_empty() && !spend(mut p.remaining,patch_cost(t.field) * later.len()) {
+        f.rejected = .Some(limit_response("patch plan"))
+        return false
+    }
+    for index in later.keys_view() {
+        let copy = t.clone()
+        copy.parents = later.get(index) ?? Parents {}
+        p.queue[index].tasks.push(move copy)
+    }
+    if t.parents.count == 0 { return false }
+    f.current = .Some(t)
+    next_parent(mut f)
+}
+
+priv fn write_patch(f: Frame, p: Patches, i: u64, mut out: str, root: bool = false) {
+    let s: view Slot = f.slots[i]
+    if s.dead { out.push("null"); return }
+    if s.scalar && !s.list {
+        match s.payload {
+            .Text => out.push(std.json.encode(s.text)),
+            .Encoded => out.push(s.text),
+            .Json => out.push(f.values[s.index].encode()),
+            _ => out.push("null"),
+        }
+        return
+    }
+    out.push(if s.list { "[" } else { "{" })
+    let child = s.first
+    let comma = false
+    while child != 0 {
+        let item: view Slot = f.slots[child]
+        if s.list {
+            if p.streams.lookup(i) is .Some(index) {
+                let tail = item.key >= (p.queue[index].start ?? 0)
+                if tail != (root && p.active == index + 1) { child = item.next; continue }
+            }
+        } else if root && child < p.first { child = item.next; continue }
+        if comma { out.push(",") }
+        comma = true
+        if !s.list { out.push(path_key(f.keys[item.key])); out.push(":") }
+        write_patch(f,p,child,mut out)
+        if out.len() > f.usage.left.max_response_bytes { return }
+        child = item.next
+    }
+    out.push(if s.list { "]" } else { "}" })
+}
+
+priv fn patch_errors(errors: Vec<str>) -> str {
+    if errors.is_empty() { "" } else { ",\"errors\":[${std.text.join(errors,",")}]" }
+}
+
+priv fn pending_json(f: Frame, p: Patches) -> str {
+    let items: Vec<str> = []
+    for i in p.announced..p.queue.len() {
+        let path = std.text.join(slot_path(f,p.queue[i].parent),",")
+        items.push("{\"id\":\"$i\",\"path\":[$path]${p.queue[i].label}}")
+    }
+    if items.is_empty() { "" } else { ",\"pending\":[${std.text.join(items,",")}]" }
+}
+
+priv fn abort_patches(p: Patches, res: Response) needs { Subscriber } {
+    if res.status == 499 { return }
+    if p.active == 0 { let _ = Subscriber.send(res); return }
+    let errors = (std.json.Value.parse(res.body) ?? .Null).get("errors") ?? .Null
+    let ids: Vec<str> = []
+    for i in p.active - 1..p.announced {
+        let reason = if i == p.active - 1 { ",\"errors\":${errors.encode()}" } else { "" }
+        ids.push("{\"id\":\"$i\"$reason}")
+    }
+    let _ = Subscriber.send(Response {status:200,body:"{\"completed\":[${std.text.join(ids,",")}],\"hasNext\":false}"})
+}
+
+priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Cancellation } {
+    if f.rejected is .Some(res) { abort_patches(p,res); return false }
+    if f.watch && Cancellation.disconnected() { return false }
+    let more = p.active < p.queue.len()
+    let pending = pending_json(f,p)
+    let errors = patch_errors(f.errors)
+    let body = ""
+    if p.active == 0 {
+        body.push("{\"data\":")
+        write_patch(f,p,0,mut body,true)
+        body.push(errors)
+        if more { body.push("$pending,\"hasNext\":true") }
+    } else {
+        let id = p.active - 1
+        let patch = p.queue[id]
+        let done = errors
+        body.push("{")
+        if live(f.slots,patch.parent) {
+            let key = if patch.start.is_some() { "items" } else { "data" }
+            body.push("\"incremental\":[{\"id\":\"$id\",\"$key\":")
+            write_patch(f,p,patch.parent,mut body,true)
+            body.push("$errors}],")
+            done = ""
+        }
+        body.push("\"completed\":[{\"id\":\"$id\"$done}]$pending,\"hasNext\":$more")
+    }
+    body.push("}")
+    if !spend(mut f.usage.left.max_response_bytes,body.len()) { abort_patches(p,limit_response("response bytes")); return false }
+    if expired(f.usage) { abort_patches(p,limit_response("time")); return false }
+    if !Subscriber.send(Response {status:200,body}) || !more { return false }
+    p.announced = p.queue.len()
+    p.first = f.slots.len()
+    f.errors.clear()
+    f.current = .None
+    f.stack = std.mem.take(mut p.queue[p.active].tasks)
+    f.stack.reverse()
+    p.active += 1
+    true
+}
+
+pub fn advance_patch(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patches) -> bool needs { Cancellation, Subscriber } {
+    loop {
+        discover_lists(mut f,mut p)
+        p.scan = f.slots.len()
+        if !advance(mut f,schema,mut r) {
+            if !flush_patch(mut f,mut p) { return false }
+            continue
+        }
+        if f.cursor == 0 && !split_task(mut f,mut p) { continue }
+        let .Some(t) = f.current else { return false }
+        if !t.parent.starts_with("__") && !t.field.name.starts_with("__") { return true }
+        let slot = f.slots[parent_at(t.parents,f.cursor)]
+        let value = if t.field.name == "__typename" { std.json.Value.Str(t.parent.clone()) }
+            else if slot.payload is .Json { introspect(schema,t.parent,f.values[slot.index],t.field) }
+            else { introspect(schema,t.parent,.Null,t.field) }
+        accept(mut f,move value)
+    }
+}
+
+pub fn run_patches(schema: Schema, move op: Prepared, mut r: Recording, mut p: Patches) needs { Resolver, Cancellation, Subscriber } {
+    let f = start(schema,move op,mut r)
+    while advance_patch(mut f,schema,mut r,mut p) {
+        if !begin_resolver(mut f) { continue }
+        let .Some(t) = f.current else { return }
+        let s = f.slots[parent_at(t.parents,f.cursor)]
+        let source = if s.payload is .Json { f.values[s.index].clone() } else { std.json.Value.Null }
+        let call = Call {parent:t.parent.clone(),name:t.field.name.clone(),args:t.field.args.clone(),source,directives:t.field.directives.clone()}
+        match (try Resolver.resolve(call)) {
+            .Ok(value) => accept(mut f,move value),
+            .Err(e) => failed(mut f,e),
+        }
+    }
+}

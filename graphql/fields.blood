@@ -707,10 +707,14 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             streams.push(subscription_arm(s, mut b, item, typed, locals, frame_ty, next)?)
         }
     }
+    let state = std.meta.inout_arg(std.meta.param(mut b,3))
+    let patch_more = helper(s,mut b,"advance_patch",[std.meta.inout_arg(frame),std.meta.read_arg(schema),recording,state])?
+    let unit = std.meta.unit(mut b)
+    let patches = execution_loop(mut b,locals.clone(),frame_ty,init,patch_more,next,unit)
     let runner = execution_loop(mut b, move locals, frame_ty, init, more, next, finish)
     let unsupported = helper(s, mut b, "wrong_resolver", [])?
     let refuse = propagate(mut b, unsupported)
-    api_items(s, move b, stmts, refuse, runner, true, worker, streams)?
+    api_items(s, move b, stmts, refuse, runner, true, worker, streams, .Some(patches))?
 }
 
 priv fn execution_loop(mut b: std.meta.Builder, move locals: Vec<std.meta.Step>, frame_ty: std.meta.Ty,

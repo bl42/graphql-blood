@@ -88,6 +88,17 @@ try {
   const denied=await fetch(endpoint,{method:'POST',headers:{accept:'text/event-stream','content-type':'application/json'},body:JSON.stringify({query})})
   assert.equal(denied.status,403)
   assert.deepEqual(await collect(sse,query),expected)
+  const streamed=[{data:{nums:[1]},pending:[{id:'0',path:['nums']}],hasNext:true},
+    {hasNext:false,incremental:[{id:'0',items:[2,3]}],completed:[{id:'0'}]}]
+  const deferred=[{data:{},pending:[{id:'0',path:[],label:'a'}],hasNext:true},
+    {hasNext:false,incremental:[{id:'0',data:{online:true}}],completed:[{id:'0'}]}]
+  assert.deepEqual(await collect(sse,'{... @defer(label:"a"){online}}'),deferred)
+  const patchStart=performance.now()
+  for(let i=0;i<trials;i+=4) {
+    const results=await Promise.all(Array.from({length:4},()=>collect(sse,'{nums @stream(initialCount:1)}')))
+    for(const r of results) assert.deepEqual(r,streamed)
+  }
+  console.log('Incremental checked payloads/s',Math.round(2*trials*1000/(performance.now()-patchStart)))
   assert((await collect(sse,'subscription{missing}'))[0].errors.length>0)
   const cancel=sse.subscribe(idle.payload,{next(){assert.fail()},error(e){throw e},complete(){}})
   await until(async()=> (await http('{active}')).data.active===1)

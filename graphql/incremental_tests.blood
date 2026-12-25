@@ -1,0 +1,105 @@
+namespace graphql
+
+@derive(Output)
+priv struct PatchStory { pub title: str }
+
+@derive(Api)
+priv service PatchNews {
+    @query
+    fn stories() -> Vec<PatchStory>
+    @field
+    fn rating(parent: PatchStory) -> i32
+    @query
+    fn nums() -> Vec<i32>
+}
+
+priv layer Stories(calls: Atomic<i32>): PatchNews {
+    fn stories() -> Vec<PatchStory> { [PatchStory {title:"A"},PatchStory {title:"B"}] }
+    fn rating(parent: PatchStory) -> i32 { let _ = calls.fetch_add(1,.Relaxed); 7 }
+    fn nums() -> Vec<i32> { [1,2,3] }
+}
+
+priv layer Parts(log: std.sync.Mutex<Vec<str>>, calls: Atomic<i32>, stop: bool): Subscriber {
+    fn send(res: Response) -> bool {
+        log.with(|mut entries: Vec<str>| { entries.push("${calls.load(.Relaxed)}:${res.body}") })
+        !stop
+    }
+}
+
+priv fn parts(request: Request, calls: Atomic<i32>, log: std.sync.Mutex<Vec<str>>, stop: bool) {
+    provide { Stories(calls), Parts(log,calls,stop), Cancellation.Disabled, PatchNews.Incremental } {
+        incremental(request)
+    }
+}
+
+priv fn chunks(source: str, stop: bool = false, budget: Budget = Budget {}) -> Vec<str> {
+    let calls = Atomic.new<i32>(0)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    parts(Request {query:source.clone(),settings:Settings {budget}},calls,log,stop)
+    log.into_inner()
+}
+
+test "defer sends initial data before computed fields and honours cancellation" {
+    let source = r#"{s:stories{title ... @defer(label:"later"){rating}}}"#
+    let result = chunks(source)
+    assert result.len() == 3
+    assert result[0].starts_with(r#"0:{"data":{"s":[{"title":"A"},{"title":"B"}]}"#)
+    assert result[0].contains(r#""path":["s",1],"label":"later""#)
+    assert result[1].contains(r#""data":{"rating":7}"#)
+    assert result[2].starts_with("2:") && result[2].contains(r#""hasNext":false"#)
+    assert chunks(source,true) == [result[0].clone()]
+}
+
+test "stream holds tail resolvers until after initialCount and shares execution limits" {
+    let result = chunks("{stories @stream(initialCount:1){rating}}")
+    assert result.len() == 2
+    assert result[0].starts_with(r#"1:{"data":{"stories":[{"rating":7}]}"#)
+    assert result[1].starts_with("2:") && result[1].contains(r#""items":[{"rating":7}]"#)
+    assert chunks("{nums @stream}")[1].contains(r#""items":[1,2,3]"#)
+    let limited = chunks("{stories @stream(initialCount:1){rating}}",false,Budget {max_resolver_calls:2})
+    assert limited[1].contains("EXECUTION_LIMIT_EXCEEDED")
+}
+
+test "inactive directives yield one response and invalid directives reject before execution" {
+    assert chunks("{nums @stream(if:false)}") == [r#"0:{"data":{"nums":[1,2,3]}}"#]
+    for source in ["{stories{rating @stream}}","{nums @stream(initialCount:-1)}",
+                   r#"{nums @stream(label:"a") ... @defer(label:"a"){stories{rating}}}"#] {
+        assert chunks(source)[0].contains("GRAPHQL_VALIDATION_FAILED")
+    }
+}
+
+test "named defer, nested stream, merged keys and late byte limits" {
+    let mixed = chunks("query { ...Later } fragment Later on Query { ... @defer { nums @stream(initialCount:2) } }")
+    assert mixed.len() == 3
+    assert mixed[1].contains(r#""data":{"nums":[1,2]}"#) && mixed[1].contains(r#""path":["nums"]"#)
+    assert mixed[2].contains(r#""items":[3]"#)
+    assert chunks("{ ... @defer { nums } nums }") == [r#"0:{"data":{"nums":[1,2,3]}}"#]
+    let meta = chunks("query { ...Later @defer } fragment Later on Query { __typename }")
+    assert meta[0].starts_with(r#"0:{"data":{}"#)
+    assert meta[1].contains(r#""__typename":"Query""#)
+    let bytes = chunks("{nums @stream}",false,Budget {max_response_bytes:100})
+    assert bytes.len() == 2 && bytes[1].contains("EXECUTION_LIMIT_EXCEEDED")
+}
+
+@derive(Api)
+priv service PlainPatches {
+    @query
+    fn simple() -> Vec<i32>
+}
+priv layer PlainPatches.Live: PlainPatches { fn simple() -> Vec<i32> { [1,2,3] } }
+
+priv fn plain_parts(log: std.sync.Mutex<Vec<str>>, calls: Atomic<i32>) fails { std.json.Bad } {
+    provide { PlainPatches.Live, Parts(log,calls,false), Cancellation.Disabled, PlainPatches.Incremental } {
+        incremental(Request {query:r#"query($n:Int!){simple @stream(initialCount:$n)}"#,
+            variables:std.json.Value.parse(r#"{"n":1}"#)?})
+    }
+}
+
+test "simple generated APIs stream list values with variables" {
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    let calls = Atomic.new<i32>(0)
+    let result = try plain_parts(log,calls)
+    let entries = log.into_inner()
+    result?
+    assert entries.len() == 2 && entries[1].contains(r#""items":[2,3]"#)
+}

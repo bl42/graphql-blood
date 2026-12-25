@@ -6,6 +6,8 @@ priv service Updates {
     fn online() -> bool
     @graphql.query
     fn active() -> i32
+    @graphql.query
+    fn nums() -> Vec<i32>
     @graphql.mutation
     fn stop() -> bool
     @graphql.subscription
@@ -17,6 +19,7 @@ priv service Updates {
 priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>): Updates {
     fn online() -> bool { true }
     fn active() -> i32 { active_count.load(.Relaxed) }
+    fn nums() -> Vec<i32> { [1,2,3] }
     fn stop() -> bool { stopped.store(true,.Relaxed); true }
     fn count() -> graphql.Stream<i32> { graphql.Stream.from_values<i32>([1,2]) }
     fn idle() -> graphql.Stream<str> { graphql.Stream.new<str>() }
@@ -33,7 +36,9 @@ priv layer Sessions(active_count: Atomic<i32>, stopped: Atomic<bool>): graphql.R
         let _ = active_count.fetch_add(1,.Relaxed)
         defer { let _ = active_count.fetch_add(-1,.Relaxed) }
         provide { Updates.Live(active_count,stopped), graphql.Delivery.Output(output), graphql.Delivery.Watch(output) } {
-            if request.is_subscription()? { Updates.subscribe(request)? }
+            let kind = request.operation_kind()?
+            if kind == .Subscription { Updates.subscribe(request)? }
+            else if kind == .Query { provide { Updates.Incremental } { graphql.incremental(request) } }
             else {
                 let reply = Updates.execute(request)
                 if reply.status != 200 { fail graphql.SubscriptionError {response:reply} }

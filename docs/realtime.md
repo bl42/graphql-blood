@@ -14,6 +14,23 @@ Defaults: 16 workers (one slot per operation, capped at 256), 256 WebSocket conn
 
 The same listener accepts GraphQL over SSE in **distinct connection mode**. Send a JSON POST to `/graphql` with `Accept: text/event-stream` and `Content-Type: application/json`. Implement `Realtime.authenticate_http(req)` to return the session; the default denies access. For cross-origin requests, configure preflight with `Cors.Allow` and list the same origins in `RealtimeConfig.origins`. The listener emits `next` and `complete` events and a heartbeat every 15 seconds. Closing the HTTP stream cancels its operation. The optional single-connection token protocol is outside this implementation.
 
+## Incremental query delivery
+
+Provide `Blog.Incremental` with `Blog`, `graphql.Cancellation` and `graphql.Subscriber`, then call `graphql.incremental(request)`. Both API derives generate this layer. The [listener example](../examples/realtime/main.blood) sends each result over SSE or WebSocket, followed by transport completion. Install a trusted settings policy first. The synchronous JSON endpoint retains its single-result contract.
+
+```graphql
+query Feed($count: Int!) {
+  stories @stream(initialCount: $count, label: "feed") {
+    title
+    ... @defer(label: "details") { rating }
+  }
+}
+```
+
+Initial data announces pending IDs and paths. Subsequent results contain `incremental`, `completed` and `hasNext`, following the GraphQL.js 17 experimental format. Inactive directives can yield one ordinary result. Each list resolver returns its entire `Vec` once. The scheduler delays tail child resolution until after initial delivery and batches that tail into one `items` patch. Deferred fragments resolve per parent. All phases reuse one execution frame, loader cache and operation budget. Returning `false` from `Subscriber.send` cancels remaining phases. The scheduler limits groups to 4,096 and accounts for duplicated selections with a 16 MiB estimate.
+
+Scope: queries only, no multipart HTTP adapter or lazy database cursor. Merged fields share one resolution; overlapping fragment selections may be delivered early. Labels must be unique literals. The client test checks the same `nums` and `online` payloads as GraphQL.js 17.1.0. `TRIALS=1000` delivered 2,000 checked incremental SSE payloads at 5,165 payloads/s on loopback.
+
 ## Redis PubSub
 
 Use `graphql_redis.topic(url, scope, channel)?` with a trusted namespace and an authorized channel. Open a reusable `.publisher()?` on the writer and a separate `.subscribe()?` on each receiving process. `publish(event)?` sends JSON once; `next<T>()?` returns a decoded value for local fan-out, or `forward<T>(sink)?` feeds one bounded `graphql.Stream<T>`. See the [native example](../examples/pubsub/main.blood). Defer `close()` on both connections and release each sink. Stop forwarding on any error including a full queue. Values must implement `std.Json`; design a wire type that excludes secrets.

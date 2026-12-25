@@ -500,7 +500,7 @@ Run `blood run subscriptions.main` from this checkout. The [complete example](ex
 - For a finite source, return `graphql.Stream.from_values<Post>([first, second])`. For live events, create `graphql.Stream.new<Post>(64)` per subscriber and retain `stream.sink()` in the producer before returning the stream. Payloads must be portable across threads. Capacity defaults to 64 and is at least one.
 - Send `move Result.Ok(post)` through the sink. `try_send` reports full and closed queues; the example removes slow readers. Release each sink when finished. Releasing the last sink closes the source after queued events. Sending `Result.Err` terminates the subscription with `graphql.SubscriptionError`, as does a resolver setup failure.
 - Each event gets fresh typed stores, DataLoaders and [execution budgets](docs/plugins.md#execution-budgets). Nested field errors affect that response alone. `Stream<Option<Post>>` can emit a null event. The executor closes the receiver on every exit, including a limit error or `send` returning `false`.
-- For a custom host, [disconnect checks](docs/plugins.md#client-disconnects) are opt-in. To wake a blocked reader, close its producer sink. For network delivery, see [realtime transport](docs/realtime.md).
+- For a custom host, [disconnect checks](docs/plugins.md#client-disconnects) are opt-in. To wake a blocked reader, close its producer sink. See [WebSockets, SSE, Redis PubSub and incremental query delivery](docs/realtime.md) and [configured HTTP workers](docs/plugins.md#configured-http-workers).
 
 #### Manual subscriptions
 

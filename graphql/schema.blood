@@ -1,6 +1,7 @@
 namespace graphql
 
 pub struct Schema {
+    priv incremental: bool = false
     priv annotations: Vec<Annotation> = []
     priv description: str = ""
     priv codecs: Vec<ScalarCodec> = []

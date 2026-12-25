@@ -22,10 +22,10 @@ pub trait interface {}
 
 /// Derive a schema and a resolver layer from a typed service.
 @deriver(derive_api, attr_owner: interface,
-    outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve", "fn {T}.subscribe"],
+    outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve", "fn {T}.subscribe", "layer {T}.Incremental"],
     uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, stream_name, stream_argument, stream_error, invalid_stream,
-        next_event, event_recording, start_event, send_event, Stream.close,
+        next_event, event_recording, start_event, send_event, Stream.close, Incremental, advance_patch, run_patches,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
         Async, Pending, pending, gathering, launch, launched, resume, internal.async_field,
@@ -44,10 +44,10 @@ pub trait Api {}
 /// shareable service; ordinary Api derivations keep their original effects.
 @deriver(derive_concurrent_api, attr_owner: interface,
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.serve",
-              "layer {T}.QueryWorker", "layer {T}.Concurrent", "fn {T}.subscribe"],
+              "layer {T}.QueryWorker", "layer {T}.Concurrent", "fn {T}.subscribe", "layer {T}.Incremental"],
     uses: [internal.QueryWorker, run_concurrent, start_worker, std.tasks.Tasks,
         subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, stream_name, stream_argument, stream_error, invalid_stream,
-        next_event, event_recording, start_event, send_event, Stream.close,
+        next_event, event_recording, start_event, send_event, Stream.close, Incremental, advance_patch, run_patches,
         query, mutation, dataloader.using, dataloader.Load, dataloader.Row, LoadCache, load_cache, enqueue, enqueue_error,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
@@ -318,7 +318,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
     api_items(s, move b, stmts, dispatch, runner, false)?
 }
 
-priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None, streams: Vec<std.meta.MatchArm> = []) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None, streams: Vec<std.meta.MatchArm> = [], patches: Option<std.meta.Expr> = .None) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let service_info = std.meta.def_info(s, s.target)
     let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
     let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
@@ -393,6 +393,20 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
     items.push(.Fn {name:"${service_info.name}.subscribe", params:[
         std.meta.ParamSig {name:"request",ty:request,convention:.Read,attrs:[],refined:.None}
     ], return_type:unit, needs:[target,subscriber,cancellation], overflow:.Default, body:subscribe_body})
+    let patch_body = match patches {
+        .Some(expr) => expr,
+        .None => {
+            let params: Vec<std.meta.CallArg> = [std.meta.read_arg(call),
+                std.meta.CallArg {convention:.Move,value:std.meta.param(mut b,1)},
+                std.meta.inout_arg(std.meta.param(mut b,2)),std.meta.inout_arg(std.meta.param(mut b,3))]
+            let exec = helper(s,mut b,"run_patches",params)?
+            std.meta.push_expr(mut b,.Provide {services:[std.meta.emitted_def(1)],body:exec})
+        },
+    }
+    items.push(.Layer {name:"${service_info.name}.Incremental",params:[],needs:[target,subscriber,cancellation],
+        target:.Some(std.meta.declared_use(s,"graphql.Incremental")?),
+        ops:[std.meta.ImplFn {name:"schema",overflow:.Default,body:valid},
+             std.meta.ImplFn {name:"run",overflow:.Default,body:patch_body}]})
     std.meta.items(b, items)
 }
 
