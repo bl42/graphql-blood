@@ -329,6 +329,7 @@ pub fn accept(mut f: Frame, move value: std.json.Value) {
 }
 
 /// A native str is already a non-null leaf. Move it straight to its slot.
+@inline(always)
 pub fn accept_text(mut f: Frame, move text: str) {
     let .Some(t) = f.current else { return }
     let parent = parent_at(t.parents, f.cursor)
