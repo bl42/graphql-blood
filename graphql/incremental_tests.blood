@@ -78,6 +78,13 @@ test "defer sends initial data before computed fields and honours cancellation" 
     assert chunks(source,true) == [result[0].clone()]
 }
 
+test "streamed parents retain a sole stored text field in both payloads" {
+    let messages = chunks("{stories @stream(initialCount:1){label:title}}")
+    assert messages.len() == 2
+    assert messages[0].contains(r#""stories":[{"label":"A"}]"#)
+    assert messages[1].contains(r#""items":[{"label":"B"}]"#)
+}
+
 test "stream holds tail resolvers until after initialCount and shares execution limits" {
     let result = chunks("{stories @stream(initialCount:1){rating}}")
     assert result.len() == 2

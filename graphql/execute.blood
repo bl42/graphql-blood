@@ -566,7 +566,7 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
         .Some(.Named(_)) => "FRAGMENT_SPREAD",
         .None => "FIELD",
     }
-    let allowed = included(schema, field.directives, location, vars, values, mut applied)?
+    let allowed = field.directives.is_empty() || included(schema, field.directives, location, vars, values, mut applied)?
     for directive in applied {
         let bytes = directive.args.encode().len()
         if bytes > state.remaining { fail Rejection { message: "Expanded arguments exceed 1 MiB.", status: 413 } }
@@ -624,15 +624,17 @@ priv fn collect_selection(schema: Schema, parent: str, runtime: str, field: Fiel
             def = actual.clone()
         }
         let argument_error: Option<str> = .None
-        let args = coerce_fields(schema, field.arguments, def.arguments, vars, values) catch {
-            e => {
-                if values.is_null() || vars.is_empty() { fail e }
-                // A runtime conversion failure must not hide a static validation
-                // error later in this argument list. Recheck without bindings.
-                let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null)?
-                argument_error = .Some(e.message)
-                std.json.Value.Null
-            },
+        let args = if field.arguments.is_empty() && def.arguments.is_empty() { std.json.object().finish() } else {
+            coerce_fields(schema, field.arguments, def.arguments, vars, values) catch {
+                e => {
+                    if values.is_null() || vars.is_empty() { fail e }
+                    // A runtime conversion failure must not hide a static validation
+                    // error later in this argument list. Recheck without bindings.
+                    let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null)?
+                    argument_error = .Some(e.message)
+                    std.json.Value.Null
+                },
+            }
         }
         if !def.arguments.is_empty() {
             let size = args.encode().len()

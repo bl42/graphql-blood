@@ -119,6 +119,18 @@ test "diagnostics count shared sources once per query and separately across muta
     }
 }
 
+test "sole stored text keeps every list wrapper and exact response byte limit" {
+    provide { Trace.Test, Feed.Test } {
+        let request = Request {query:"{articles{renamed:title author @skip(if:true){name}}}"}
+        let body = r#"{"data":{"articles":[{"renamed":"1"},{"renamed":"2"},{"renamed":"3"}]}}"#
+        request.settings.budget.max_response_bytes = body.len()
+        assert Feed.execute(request).body == body
+        request.settings.budget.max_response_bytes -= 1
+        assert Feed.execute(request).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert Trace.list().is_empty()
+    }
+}
+
 test "compiled typed loaders keep results isolated and preserve aliases" {
     let request = Request {query:r#"query Read($id:String!){a:writer(id:$id){name} b:writer(id:$id){name}}"#}
     provide { Trace.Test, Feed.Test, Feed.Runner, Cancellation.Disabled, Compiled.Typed(request) } {

@@ -64,6 +64,7 @@ priv fn append_parent(mut p: Parents, i: u64) { p.append(i) }
 
 priv struct Task {
     gather: bool = false
+    single_member: bool = false
     parent: str
     field: Selection
     parents: Parents
@@ -107,6 +108,7 @@ priv fn path_key(key: str) -> str { key[1..key.len() - 1].clone() }
 priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents, gather: bool = true) {
     if parents.count == 0 { return }
     let first = f.stack.len()
+    let single_member = fields.len() == 1 && parents.first != 0 && !schema.incremental
     while !fields.is_empty() {
         let field = fields.pop() catch { NotFound { .. } => return }
         let coordinate = "$parent.${field.name}"
@@ -121,7 +123,7 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
         let scalar = field.scalar
         let group = if fields.is_empty() { std.mem.replace(mut parents, Parents {}) } else { parents.clone() }
         f.stack.push(Task { parent: parent.clone(), field, parents: group,
-            key, coordinate, leaf_key, batch, scalar })
+            key, coordinate, leaf_key, batch, scalar, single_member })
     }
     if gather && parent != "Mutation" { gather_fields(mut f, schema, first) }
 }
@@ -337,6 +339,14 @@ pub fn accept_text(mut f: Frame, move text: str) {
     let parent = parent_at(t.parents, f.cursor)
     let key = t.key
     f.cursor += 1
+    // A sole string completes its parent. Reuse the object slot now that
+    // no sibling or later patch can need its original store index.
+    if t.single_member {
+        f.slots[parent].index = key
+        f.extra_bytes += 16
+        set_text(mut f,parent,move text,.MemberText)
+        return
+    }
     let i = link(mut f, parent, key, true, false, true)
     set_text(mut f, i, move text)
 }
