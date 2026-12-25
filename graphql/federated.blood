@@ -98,7 +98,7 @@ priv fn references(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, mut objects: Ve
         let entry = Reference {name:name.clone(),sig:sig.clone(),ty}
         if load.is_some() {
             for fetch in sources {
-                if fetch.sig.name != source || fetch.output != output { continue }
+                if !fetch.custom.is_empty() || fetch.sig.name != source || fetch.output != output { continue }
                 if !fetch.sig.fails.is_empty() && fetch.sig.fails[0].id != std.meta.declared_use(s,"graphql.FieldError")?.id { fail bad }
                 entry.fetch = .Some(fetch.clone())
             }

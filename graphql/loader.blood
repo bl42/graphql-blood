@@ -11,25 +11,40 @@ priv struct LoadBatch<T> {
 
 /// Keep the first gathered task inline. The map is needed only when
 /// multiple selections for this source are waiting for completion.
-pub struct LoadCache<T> {
+pub struct LoadCache<T,L = dataloader.Cache<T,FieldError>> {
     priv epoch: u64 = 0
-    priv cache: dataloader.Cache<T,FieldError>
+    pub cache: L
     priv first: Option<(u64,LoadBatch<T>)> = .None
     priv gathered: Map<u64,LoadBatch<T>>
     priv active: LoadBatch<T> = LoadBatch {}
 }
 
-pub fn load_cache<T>() -> LoadCache<T> { LoadCache { cache: dataloader.Cache.new<T,FieldError>(), gathered: Map.new() } }
+pub trait LoadState {
+    fn outstanding(state: Self) -> u64
+}
 
-pub fn needs_keys<T>(f: Frame, c: LoadCache<T>, mut r: Recording) -> bool {
-    if !r.active.is_empty() { r.pending = if c.epoch == f.epoch { c.cache.pending_count() } else { 0 } }
+impl<T> LoadState for dataloader.Cache<T,FieldError> {
+    fn outstanding(state: Self) -> u64 { state.pending_count() }
+}
+
+impl<K,T,E,L: dataloader.Loader<K,T,E>> LoadState for dataloader.Batch<K,T,E,L> {
+    fn outstanding(state: Self) -> u64 { state.pending_count() }
+}
+
+pub fn load_cache<T,L: std.Default>() -> LoadCache<T,L> {
+    let cache: L = std.Default.default()
+    LoadCache { cache, gathered: Map.new() }
+}
+
+pub fn needs_keys<T,L: LoadState>(f: Frame, c: LoadCache<T,L>, mut r: Recording) -> bool {
+    if !r.active.is_empty() { r.pending = if c.epoch == f.epoch { L.outstanding(c.cache) } else { 0 } }
     let .Some(t) = f.current else { return true }
     if c.epoch != f.epoch || t.gather { return true }
     if c.first is .Some((key, _)) && key == t.key { return false }
     !c.gathered.contains(t.key)
 }
 
-priv fn observe_keys<T>(f: Frame, c: LoadCache<T>, mut r: Recording) {
+priv fn observe_keys<T,L: LoadState>(f: Frame, c: LoadCache<T,L>, mut r: Recording) {
     let .Some(t) = f.current else { return }
     let i = t.field.trace_index.to_u64()
     // A separate gather pass has already counted the decisions.
@@ -40,25 +55,25 @@ priv fn observe_keys<T>(f: Frame, c: LoadCache<T>, mut r: Recording) {
         else if c.gathered.get_view(t.key) is .Some(batch) { local = batch.local.len() }
     }
     r.active[0].fields[i].keys = t.parents.count - local
-    r.active[0].fields[i].unique_keys = c.cache.pending_count() - r.pending
+    r.active[0].fields[i].unique_keys = L.outstanding(c.cache).saturating_sub(r.pending)
 }
 
-pub fn collecting<T>(mut f: Frame, c: LoadCache<T>, mut r: Recording) -> bool needs { Cancellation } {
+pub fn collecting<T,L: LoadState>(mut f: Frame, c: LoadCache<T,L>, mut r: Recording) -> bool needs { Cancellation } {
     // An interrupted collection must never flush its partial key set.
     if f.rejected.is_some() { return true }
     if !r.active.is_empty() { observe_keys(f, c, mut r) }
     if f.current is .Some(t) && t.gather { return true }
-    if !c.cache.has_pending() { return false }
+    if L.outstanding(c.cache) == 0 { return false }
     if interrupted(mut f) { return true }
     if !r.active.is_empty() && f.current is .Some(t) { r.active[0].fields[t.field.trace_index.to_u64()].batches += 1 }
     false
 }
 
 @inline(always)
-priv fn start_batch<T>(f: Frame, mut c: LoadCache<T>) {
+priv fn start_batch<T,L: std.Default>(f: Frame, mut c: LoadCache<T,L>) {
     if f.cursor != 0 { return }
     if c.epoch != f.epoch {
-        c = load_cache<T>()
+        c = load_cache<T,L>()
         c.epoch = f.epoch
     }
     if f.current is .Some(t) {
@@ -68,7 +83,7 @@ priv fn start_batch<T>(f: Frame, mut c: LoadCache<T>) {
 }
 
 @inline(always)
-priv fn record_decision<T>(mut f: Frame, mut c: LoadCache<T>, index: u64) {
+priv fn record_decision<T,L>(mut f: Frame, mut c: LoadCache<T,L>, index: u64) {
     let .Some(t) = f.current else { return }
     c.active.slots.push(index)
     f.cursor += 1
@@ -98,13 +113,13 @@ pub fn enqueue<T>(mut f: Frame, mut c: LoadCache<T>, move item: dataloader.Load<
     record_decision(mut f, mut c, index)
 }
 
-pub fn enqueue_error<T,E: Error>(mut f: Frame, mut c: LoadCache<T>, e: E) {
+pub fn enqueue_error<T,L: std.Default,E: Error>(mut f: Frame, mut c: LoadCache<T,L>, e: E) {
     start_batch(f, mut c)
     c.active.local.push(.Err(E.public_error(e)))
     record_decision(mut f, mut c, std.u64.MAX)
 }
 
-pub fn has_misses<T>(c: LoadCache<T>) -> bool { c.cache.has_pending() }
+pub fn has_misses<T,L: LoadState>(c: LoadCache<T,L>) -> bool { L.outstanding(c.cache) > 0 }
 pub fn misses<T>(c: LoadCache<T>) -> Vec<str> { c.cache.pending() }
 
 pub fn reject_load<T,E: Error>(mut c: LoadCache<T>, e: E) {
@@ -121,7 +136,7 @@ pub fn rewind_load(mut f: Frame) {
     f.end = f.cursor + 1
 }
 
-priv fn restore_batch<T>(f: Frame, mut c: LoadCache<T>) {
+priv fn restore_batch<T,L>(f: Frame, mut c: LoadCache<T,L>) {
     let .Some(t) = f.current else { return }
     if c.first is .Some((key, _)) && key == t.key {
         let first = move c.first
@@ -131,7 +146,7 @@ priv fn restore_batch<T>(f: Frame, mut c: LoadCache<T>) {
 }
 
 @inline(always)
-priv fn next_slot<T>(f: Frame, mut c: LoadCache<T>) -> u64 fails { FieldError } {
+priv fn next_slot<T,L>(f: Frame, mut c: LoadCache<T,L>) -> u64 fails { FieldError } {
     let .Some(t) = f.current else { fail FieldError {message:"Missing loader decision"} }
     // Filtering only removes parents. Equal counts guarantee the same order.
     if c.active.slots.len() == t.parents.count { return c.active.slots[f.cursor] }
@@ -145,6 +160,34 @@ priv fn next_slot<T>(f: Frame, mut c: LoadCache<T>) -> u64 fails { FieldError } 
         if c.active.slots[i] == std.u64.MAX { let _ = c.active.local.try_pop() }
     }
     fail FieldError {message:"Missing loader decision"}
+}
+
+pub fn enqueue_key<K,T,E,L: dataloader.Loader<K,T,E> + std.Default>(mut f: Frame,
+    mut c: LoadCache<T,dataloader.Batch<K,T,E,L>>, key: K) {
+    start_batch(f,mut c)
+    let (slot,fresh) = c.cache.admit(key,f.usage.left.max_loader_keys > 0) catch {
+        NotFound { .. } => { stop_frame(mut f,"loader keys"); return },
+    }
+    if slot == std.u64.MAX || (fresh && !spend(mut f.usage.left.max_loader_keys,1)) {
+        stop_frame(mut f,"loader keys")
+        return
+    }
+    record_decision(mut f,mut c,slot)
+}
+
+pub fn custom_value<K,T,E: Error,L: dataloader.Loader<K,T,E>>(f: Frame,
+    mut c: LoadCache<T,dataloader.Batch<K,T,E,L>>) -> view T from { c } fails { FieldError } {
+    if f.cursor == 0 { restore_batch(f,mut c) }
+    let slot = next_slot(f,mut c)?
+    if slot == std.u64.MAX {
+        if c.active.local.try_pop() is .Some(.Err(error)) { fail error }
+        fail FieldError {message:"Missing loader decision"}
+    }
+    let result = c.cache.read(slot) catch {
+        dataloader.Invalid.Missing => fail FieldError {message:"Missing loader result"},
+        dataloader.Invalid.Duplicate => fail FieldError {message:"Duplicate loader result"},
+    }
+    match result { .Ok(value) => value, .Err(error) => fail E.public_error(error) }
 }
 
 priv fn take_result<T: std.Clone>(mut c: LoadCache<T>, index: u64) -> T fails { FieldError } {

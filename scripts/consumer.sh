@@ -140,6 +140,8 @@ reject $'@graphql.key(fields:"title")\n    @graphql.reference(source:"missing")\
 
 root_query=$'@graphql.query\n    fn row() -> Row\n    '
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>' 'Missing loader source'
+reject $'@graphql.query\n    @dataloader.using(source:"absent")\n    fn author() -> str' 'Expected a matching dataloader.Batch source'
+reject $'@graphql.query\n    @dataloader.using(source:"source")\n    fn author() -> str\n    fn source(batch: dataloader.Batch<str,Row,graphql.FieldError,dataloader.Cache<Row,graphql.FieldError>>)' 'Expected a hidden fn source'
 reject $'@graphql.query\n    fn author() -> graphql.Async<Row,str>' 'hidden fn finish_author'
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn rows(keys: str) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Expected a hidden source'
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn a(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>\n    fn b(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Ambiguous loader'

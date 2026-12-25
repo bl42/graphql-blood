@@ -1,0 +1,65 @@
+namespace dataloader
+
+/// One fresh installation per source and read phase. Slots remain valid
+/// across dispatches. Only a new key consumes credit. Reserve u64.MAX.
+pub trait Loader<K,T,E> {
+    fn admit(mut state: Self, key: K, allow_new: bool) -> (u64,bool) fails { NotFound }
+    fn pending_count(state: Self) -> u64
+    fn read(state: Self, slot: u64) -> Result<view T,view E> from { state } fails { Invalid }
+}
+
+/// Dispatch runs in the caller's effect environment, with exclusive
+/// access to the implementation. No second index or result cache.
+pub struct Batch<K,T,E,L> { pub loader: L }
+
+impl<K,T,E,L: Loader<K,T,E> + std.Default> std.Default for Batch<K,T,E,L> {
+    fn default() -> Self { Batch.new<K,T,E,L>() }
+}
+
+pub fn Batch.new<K,T,E,L: Loader<K,T,E> + std.Default>() -> Batch<K,T,E,L> {
+    let loader: L = std.Default.default()
+    Batch {loader}
+}
+
+pub fn Batch.admit<K,T,E,L: Loader<K,T,E>>(mut b: Batch<K,T,E,L>, key: K, allow_new: bool) -> (u64,bool) fails { NotFound } {
+    Loader.admit(mut b.loader,key,allow_new)?
+}
+
+pub fn Batch.pending_count<K,T,E,L: Loader<K,T,E>>(b: Batch<K,T,E,L>) -> u64 {
+    Loader.pending_count(b.loader)
+}
+
+pub fn Batch.read<K,T,E,L: Loader<K,T,E>>(b: Batch<K,T,E,L>, slot: u64) -> Result<view T,view E> from { b } fails { Invalid } {
+    Loader.read(b.loader,slot)?
+}
+
+pub fn Batch.gather<K,T,E,L: Loader<K,T,E>>(mut b: Batch<K,T,E,L>, keys: Vec<K>,
+    dispatch: |mut L| -> ()) -> Vec<u64> fails { NotFound } {
+    let slots: Vec<u64> = Vec.with_capacity(keys.len())
+    for key in keys {
+        let (slot, _) = b.admit(key,true)?
+        slots.push(slot)
+    }
+    if b.pending_count() > 0 { dispatch(mut b.loader) }
+    slots
+}
+
+impl<T,E> std.Default for Cache<T,E> {
+    fn default() -> Self { Cache.new<T,E>() }
+}
+
+impl<T,E> Loader<str,T,E> for Cache<T,E> {
+    fn admit(mut state: Self, key: str, allow_new: bool) -> (u64,bool) fails { NotFound } {
+        internal.request(mut state,key,allow_new)?
+    }
+    fn pending_count(state: Self) -> u64 { Cache.pending_count(state) }
+    fn read(state: Self, slot: u64) -> Result<view T,view E> fails { Invalid } {
+        if slot >= state.entries.len() { fail .Missing }
+        match state.entries[slot] {
+            .Missing => fail .Missing,
+            .Duplicate => fail .Duplicate,
+            .Value(i) => .Ok(state.values[i]),
+            .Failure(i) => .Err(state.errors[i]),
+        }
+    }
+}

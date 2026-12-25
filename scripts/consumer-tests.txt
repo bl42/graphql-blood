@@ -1,5 +1,29 @@
 namespace consumer
 
+@derive(graphql.Api)
+priv service Bookmarks {
+    @graphql.query
+    @dataloader.using(source:"by_id")
+    fn title(id: str) -> str
+    fn by_id(mut b: dataloader.Batch<str,Option<str>,graphql.FieldError,dataloader.Cache<Option<str>,graphql.FieldError>>)
+}
+
+priv layer Bookmarks.Live: Bookmarks {
+    fn title(id: str) -> str { id.clone() }
+    fn by_id(mut b: dataloader.Batch<str,Option<str>,graphql.FieldError,dataloader.Cache<Option<str>,graphql.FieldError>>) {
+        assert b.loader.pending() == ["one","missing","two"]
+        b.loader.resolve(move [dataloader.Row {key:"two",result:.Ok(.None)},dataloader.Row {key:"one",result:.Ok(.Some("found"))}])
+    }
+}
+
+test "the package adapter exposes loader output types and locates missing results by alias" {
+    provide { Bookmarks.Live } {
+        let r = Bookmarks.execute(graphql.Request {query:r#"{a:title(id:"one") b:title(id:"missing") c:title(id:"one") d:title(id:"two")}"#})
+        assert r.body.contains(r#""data":{"a":"found","b":null,"c":"found","d":null}"#)
+        assert r.body.contains(r#""path":["b"]"#)
+    }
+}
+
 test "owned search rows select a concrete payload and reject invalid discriminators" {
     let title = "An article title longer than a small inline string"
     let rows = [SearchRow {kind:"post",id:"1",label:title.clone(),author_id:.Some("2")},

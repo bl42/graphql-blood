@@ -1,0 +1,19 @@
+namespace dataloader
+
+test "a replaceable loader joins duplicates and keeps errors through later dispatches" {
+    let batch = Batch.new<str,str,str,Cache<str,str>>()
+    let first = batch.gather(["x","bad","x"]) { mut cache =>
+        assert cache.pending() == ["x","bad"]
+        cache.resolve(move [Row {key:"bad",result:.Err("denied")},Row {key:"x",result:.Ok("read")}])
+    }?
+    assert first.len() == 3 && first[0] == first[2]
+    assert batch.read(first[0])? is .Ok(x) && x == "read"
+    assert batch.read(first[1])? is .Err(e) && e == "denied"
+    let again = batch.gather(["bad","x"]) { mut cache => cache.reject("offline") }?
+    assert batch.read(again[0])? is .Err(e) && e == "denied"
+    assert batch.read(again[1])? is .Ok(x) && x == "read"
+    assert (try batch.admit("new",false)).is_err()
+    let (slot, fresh) = batch.admit("bad",false)?
+    assert !fresh && batch.read(slot)? is .Err(e) && e == "denied"
+    assert batch.pending_count() == 0
+}

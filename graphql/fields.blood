@@ -16,6 +16,7 @@ priv struct Fetch {
     ty: std.meta.Ty
     error: std.meta.Ty
     output: str
+    custom: Vec<std.meta.Ty> = []
 }
 
 priv fn loaders(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> Vec<Fetch> fails { std.meta.Refused } {
@@ -23,6 +24,16 @@ priv fn loaders(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> Vec<Fetch> fail
     let types: Vec<std.meta.Def> = []
     for op in ops {
         let sig = op.sig
+        if !sig.params.is_empty() && std.meta.ty_node(s,sig.params[0].ty) is .Named {def,args} &&
+            std.meta.def_info(s,def).path == "dataloader.Batch" {
+            if args.len() != 4 || !op.attrs.is_empty() || sig.params.len() != 1 ||
+                !(sig.params[0].convention is .Inout) || !sig.fails.is_empty() || !(std.meta.ty_node(s,sig.return_type) is .Unit) {
+                fail std.meta.Refused {field:sig.name.clone(),reason:"Expected a hidden fn source(mut batch: dataloader.Batch<K,T,E,L>)"}
+            }
+            let output = api_type(s,args[1],false,mut types,0)?
+            found.push(Fetch {sig:sig.clone(),ty:args[1],error:args[2],output,custom:args.clone()})
+            continue
+        }
         let .Some(row) = std.meta.instance_item(s, sig.return_type, "std.Vec") else { continue }
         let .Named {def,args} = std.meta.ty_node(s, row) else { continue }
         if std.meta.def_info(s, def).path != "dataloader.Row" || args.len() != 2 { continue }
@@ -112,14 +123,20 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
         let source = ""
         for attr in op.attrs {
             if attr.by.id != std.meta.declared_use(s, "dataloader.using")?.id { continue }
-            let bad = std.meta.Refused {field:op.sig.name.clone(),reason:"Expected @dataloader.using(source: \"name\") on a deferred resolver"}
-            if !source.is_empty() || attr.args.len() != 1 || binding(s, op)?.is_none() ||
-                std.meta.instance_item(s, op.sig.return_type, "dataloader.Load").is_none() { fail bad }
+            let bad = std.meta.Refused {field:op.sig.name.clone(),reason:"Expected @dataloader.using(source: \"name\") on a keyed resolver"}
+            if !source.is_empty() || attr.args.len() != 1 || binding(s, op)?.is_none() { fail bad }
             source = std.meta.attr_str(attr.args, "source", "")?
             if source.is_empty() { fail bad }
         }
         let .Some(item) = binding(s, op)? else { continue }
-        if item.parent != "Subscription" && !item.batch && std.meta.ty_node(s, item.result) is .Named {def,args} &&
+        if !source.is_empty() && std.meta.instance_item(s,item.result,"dataloader.Load").is_none() {
+            for fetch in fetches {
+                if fetch.sig.name != source || fetch.custom.is_empty() || item.batch || item.parent == "Subscription" { continue }
+                item.fetch = .Some(fetch.clone())
+                item.result = fetch.ty
+            }
+            if item.fetch.is_none() { fail std.meta.Refused {field:item.name.clone(),reason:"Expected a matching dataloader.Batch source"} }
+        } else if item.parent != "Subscription" && !item.batch && std.meta.ty_node(s, item.result) is .Named {def,args} &&
             std.meta.def_info(s, def).path == "graphql.Async" {
             let name = "finish_${item.sig.name}"
             let found = false
@@ -133,12 +150,11 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             }
             item.result = args[0]
             item.state = .Some(args[1])
-        }
-        if item.parent != "Subscription" && !item.batch && std.meta.instance_item(s, item.result, "dataloader.Load") is .Some(inner) {
+        } else if item.parent != "Subscription" && !item.batch && std.meta.instance_item(s, item.result, "dataloader.Load") is .Some(inner) {
             let types: Vec<std.meta.Def> = []
             let output = api_type(s, inner, false, mut types, 0)?
             for fetch in fetches {
-                if fetch.output != output || (!source.is_empty() && fetch.sig.name != source) { continue }
+                if !fetch.custom.is_empty() || fetch.output != output || (!source.is_empty() && fetch.sig.name != source) { continue }
                 if item.fetch.is_some() { fail std.meta.Refused {field:item.name.clone(),reason:"Ambiguous loader; choose @dataloader.using(source: \"name\")"} }
                 item.fetch = .Some(fetch.clone())
             }
@@ -381,7 +397,7 @@ priv fn source_expr(s: std.meta.Schema, mut b: std.meta.Builder, parent: str) ->
 }
 
 priv fn catch_load(s: std.meta.Schema, mut b: std.meta.Builder, sig: std.meta.FnSig,
-    body: std.meta.Expr, cache: std.meta.Expr, ty: std.meta.Ty, bulk: bool) -> std.meta.Expr fails { std.meta.Refused } {
+    body: std.meta.Expr, cache: std.meta.Expr, types: Vec<std.meta.Ty>, bulk: bool) -> std.meta.Expr fails { std.meta.Refused } {
     if sig.fails.is_empty() { return body }
     let err_ty = std.meta.push_ty(mut b, .Named {def:sig.fails[0],args:[]})
     let err = std.meta.local(mut b, "err")
@@ -390,10 +406,35 @@ priv fn catch_load(s: std.meta.Schema, mut b: std.meta.Builder, sig: std.meta.Fn
     args.push(std.meta.inout_arg(cache))
     args.push(std.meta.read_arg(err))
     let method = if bulk { "reject_load" } else { "enqueue_error" }
-    let handler = helper(s, mut b, method, args, [ty,err_ty])?
+    let params = types.clone()
+    params.push(err_ty)
+    let handler = helper(s, mut b, method, args, params)?
     let bind = std.meta.bind_pat(mut b, "err")
     let arm = std.meta.arm(mut b, bind, handler)
     std.meta.push_expr(mut b, .Try {body,arms:[arm],pass_on:false})
+}
+
+priv fn cache_types(s: std.meta.Schema, mut b: std.meta.Builder, source: Fetch, error: std.meta.Ty) -> Vec<std.meta.Ty> fails { std.meta.Refused } {
+    let state = if source.custom.is_empty() {
+        std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"dataloader.Cache")?,args:[source.ty,error]})
+    } else { source.sig.params[0].ty }
+    [source.ty,state]
+}
+
+priv fn dispatch_source(s: std.meta.Schema, mut b: std.meta.Builder, source: Fetch, cache: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let fetch = source.sig
+    if !source.custom.is_empty() {
+        let batch = std.meta.field_expr(mut b,cache,"cache")
+        return invoke(mut b,s.target,[std.meta.inout_arg(batch)],[],fetch.name)
+    }
+    let ty = source.ty
+    let keys = helper(s, mut b, "misses", [std.meta.read_arg(cache)], [ty])?
+    let raw = invoke(mut b, s.target, [std.meta.read_arg(keys)], [], fetch.name)
+    let rows = if fetch.fails.is_empty() { raw } else { propagate(mut b, raw) }
+    let local = std.meta.local(mut b, "rows")
+    let fill = helper(s, mut b, "fill_load", [std.meta.inout_arg(cache),std.meta.CallArg {convention:.Move,value:local}], [ty,source.error])?
+    let write = std.meta.let_expr(mut b, "rows", fetch.return_type, rows, fill)
+    catch_load(s, mut b, fetch, write, cache, [ty], true)?
 }
 
 /// Gather one decision per parent, fetch only missing keys, then resume
@@ -404,27 +445,35 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     let frame = std.meta.local(mut b, "frame")
     let cache = std.meta.local(mut b, "cache_${fetch.name}")
     let ty = item.result
+    let types = cache_types(s,mut b,source,field_error)?
     let decision = std.meta.local(mut b, "decision")
-    let push = helper(s, mut b, "enqueue", [std.meta.inout_arg(frame), std.meta.inout_arg(cache),
-        std.meta.CallArg {convention:.Move,value:decision}], [ty])?
+    let push = if source.custom.is_empty() {
+        helper(s, mut b, "enqueue", [std.meta.inout_arg(frame), std.meta.inout_arg(cache),
+            std.meta.CallArg {convention:.Move,value:decision}], [ty])?
+    } else {
+        helper(s,mut b,"enqueue_key",[std.meta.inout_arg(frame),std.meta.inout_arg(cache),std.meta.read_arg(decision)],source.custom)?
+    }
     let bind = std.meta.let_expr(mut b, "decision", item.sig.return_type, value, push)
-    let gather = catch_load(s, mut b, item.sig, bind, cache, ty, false)?
+    let gather = catch_load(s, mut b, item.sig, bind, cache, types, false)?
     let guarded = guard_resolver(s, mut b, gather)?
     let collect = for_parents(s, mut b, guarded)?
 
-    let pending = helper(s, mut b, "has_misses", [std.meta.read_arg(cache)], [ty])?
-    let keys = helper(s, mut b, "misses", [std.meta.read_arg(cache)], [ty])?
-    let raw = invoke(mut b, s.target, [std.meta.read_arg(keys)], [], fetch.name)
-    let rows = if fetch.fails.is_empty() { raw } else { propagate(mut b, raw) }
-    let local = std.meta.local(mut b, "rows")
-    let fill = helper(s, mut b, "fill_load", [std.meta.inout_arg(cache),std.meta.CallArg {convention:.Move,value:local}], [ty,source.error])?
-    let write = std.meta.let_expr(mut b, "rows", fetch.return_type, rows, fill)
-    let execute = catch_load(s, mut b, fetch, write, cache, ty, true)?
+    let pending = helper(s, mut b, "has_misses", [std.meta.read_arg(cache)], types)?
+    let execute = dispatch_source(s,mut b,source,cache)?
     let unit = std.meta.unit(mut b)
     let flush = std.meta.if_expr(mut b, pending, execute, unit)
 
     let rewind = helper(s, mut b, "rewind_load", [std.meta.inout_arg(frame)])?
-    let finish = if projected_object(s, typed, ty) is .Some(object) {
+    let finish = if !source.custom.is_empty() {
+        let get = helper(s,mut b,"custom_value",[std.meta.read_arg(frame),std.meta.inout_arg(cache)],source.custom)?
+        let result = propagate(mut b,get)
+        let borrowed = std.meta.push_ty(mut b,.View {elem:ty})
+        let returned = std.meta.local(mut b,"returned")
+        let completed = complete_value(s,mut b,typed,ty,returned,false)?
+        let accept = std.meta.let_expr(mut b,"returned",borrowed,result,completed)
+        let handle = on_error(s,mut b,accept,field_error)?
+        for_parents(s,mut b,handle)?
+    } else if projected_object(s, typed, ty) is .Some(object) {
         let method = if object.id == ty.id { "loaded_object" } else { "loaded_optional_object" }
         helper(s, mut b, method, [std.meta.inout_arg(frame),std.meta.inout_arg(cache)], [object])?
     } else {
@@ -438,10 +487,10 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     }
     // Both the runner parameter and the per-event local have this name.
     let recording = std.meta.inout_arg(std.meta.local(mut b, "recording"))
-    let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache),recording], [ty])?
+    let need = helper(s, mut b, "needs_keys", [std.meta.read_arg(frame),std.meta.read_arg(cache),recording], types)?
     let decide = std.meta.seq(mut b, steps, collect)
     let queue = std.meta.if_expr(mut b, need, decide, unit)
-    let early = helper(s, mut b, "collecting", [std.meta.inout_arg(frame), std.meta.read_arg(cache),recording], [ty])?
+    let early = helper(s, mut b, "collecting", [std.meta.inout_arg(frame), std.meta.read_arg(cache),recording], types)?
     let resolve = std.meta.block_tail(mut b, [flush,rewind], finish)
     let resume = std.meta.if_expr(mut b, early, unit, resolve)
     std.meta.block_tail(mut b, [queue], resume)
@@ -566,8 +615,9 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let field_error = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.FieldError")?, args: [] })
     let capacity = async_capacity(s, mut b, bindings, mut locals)?
     for fetch in fetches {
-        let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.LoadCache")?,args:[fetch.ty]})
-        let init = helper(s, mut b, "load_cache", [], [fetch.ty])?
+        let types = cache_types(s,mut b,fetch,field_error)?
+        let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.LoadCache")?,args:types.clone()})
+        let init = helper(s, mut b, "load_cache", [], types)?
         locals.push(.Let {name:"cache_${fetch.sig.name}",ty,value:init})
     }
     for item in bindings {

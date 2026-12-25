@@ -1,0 +1,133 @@
+namespace graphql
+
+priv struct AccountKey { tenant: str, id: str }
+
+priv layer AccountTrace: Trace {
+    let events: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>(Vec.new<str>())
+    fn add(event: str) { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.push(event.clone()) }) }
+    fn list() -> Vec<str> { std.sync.Shared.with_mutex(events, |mut v: Vec<str>| { v.clone() }) }
+}
+
+// A small independent implementation: no dataloader.Cache, string encoding
+// or hashing. The source below dispatches in pairs.
+priv struct Accounts {
+    keys: Vec<AccountKey> = []
+    rows: Vec<Option<Writer>> = []
+    denied: LookupError = .Denied
+}
+
+impl std.Default for Accounts {
+    fn default() -> Self { Accounts {} }
+}
+
+impl dataloader.Loader<AccountKey,Option<Writer>,LookupError> for Accounts {
+    fn admit(mut state: Self, key: AccountKey, allow_new: bool) -> (u64,bool) fails { NotFound } {
+        for i in 0..state.keys.len() {
+            if state.keys[i].tenant == key.tenant && state.keys[i].id == key.id { return (i,false) }
+        }
+        if !allow_new { fail NotFound {} }
+        state.keys.push(key.clone())
+        (state.keys.len()-1,true)
+    }
+    fn pending_count(state: Self) -> u64 { state.keys.len()-state.rows.len() }
+    fn read(state: Self, slot: u64) -> Result<view Option<Writer>,view LookupError> fails { dataloader.Invalid } {
+        if slot >= state.rows.len() { fail .Missing }
+        if state.keys[slot].id == "bad" { return .Err(state.denied) }
+        .Ok(state.rows[slot])
+    }
+}
+
+@derive(Api)
+priv service CustomFeed {
+    @query
+    fn articles() -> Vec<Article>
+    @mutation
+    fn update() -> Article
+    @field
+    @dataloader.using(source:"accounts")
+    fn author(parent: Article, tenant: str) -> AccountKey fails { LookupError }
+    fn accounts(mut batch: dataloader.Batch<AccountKey,Option<Writer>,LookupError,Accounts>)
+}
+
+priv layer CustomFeed.Test: CustomFeed needs { Trace } {
+    fn articles() -> Vec<Article> {
+        [Article {title:key.clone(),writer:key.clone()} for key in ["a","bad","a","hidden","none"]]
+    }
+    fn update() -> Article { Article {title:"edit",writer:"a"} }
+    fn author(parent: Article, tenant: str) -> AccountKey fails { LookupError } {
+        if tenant == "cancel" && parent.writer == "none" { Trace.add("selected") }
+        if parent.writer == "hidden" { fail .Denied }
+        AccountKey {tenant:tenant.clone(),id:parent.writer.clone()}
+    }
+    fn accounts(mut batch: dataloader.Batch<AccountKey,Option<Writer>,LookupError,Accounts>) {
+        while batch.loader.rows.len() < batch.loader.keys.len() {
+            let start = batch.loader.rows.len()
+            let end = std.num.min(start+2,batch.loader.keys.len())
+            let ids: Vec<str> = []
+            for i in start..end {
+                let k = batch.loader.keys[i]
+                ids.push("${k.tenant}:${k.id}")
+                if k.id == "bad" || k.id == "none" { batch.loader.rows.push(.None) }
+                else { batch.loader.rows.push(.Some(Writer {name:"${k.tenant}:${k.id}"})) }
+            }
+            Trace.add(std.text.join(ids,","))
+        }
+    }
+}
+
+test "custom loaders batch aliases by tenant, preserve per-parent errors and skip denied reads" {
+    provide { AccountTrace, CustomFeed.Test } {
+        let r = CustomFeed.execute(Request {query:r#"{articles{x:author(tenant:"1"){name} y:author(tenant:"2"){name} z:author(tenant:"1"){name}}}"#})
+        let body = std.json.Value.parse(r.body)?
+        let rows = body.get("data")?.get("articles")?
+        assert rows.at(0)?.encode() == r#"{"x":{"name":"1:a"},"y":{"name":"2:a"},"z":{"name":"1:a"}}"#
+        assert rows.at(2)?.encode() == rows.at(0)?.encode()
+        assert body.get("errors")?.len() == 6
+        for i in [1u64,3u64,4u64] { assert rows.at(i)?.encode() == r#"{"x":null,"y":null,"z":null}"# }
+        assert r.body.contains(r#""path":["articles",1,"z"]"#) && r.body.contains(r#""path":["articles",3,"y"]"#)
+        assert Trace.list() == ["1:a,1:bad","1:none,2:a","2:bad,2:none"]
+    }
+}
+
+test "custom loader credits apply before dispatch and reset only for the next operation" {
+    provide { AccountTrace, CustomFeed.Test } {
+        let req = Request {query:r#"{articles{author(tenant:"x"){name}}}"#}
+        req.settings.budget.max_loader_keys = 2
+        assert CustomFeed.execute(req).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert Trace.list().is_empty()
+        let write = Request {query:r#"mutation{a:update{author(tenant:"x"){name}} b:update{author(tenant:"x"){name}}}"#}
+        write.settings.budget.max_loader_keys = 1
+        assert CustomFeed.execute(write).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert Trace.list() == ["x:a"]
+        write.settings.budget.max_loader_keys = 2
+        assert !CustomFeed.execute(write).body.contains("errors")
+        assert Trace.list() == ["x:a","x:a","x:a"]
+    }
+}
+
+test "compiled custom loads skip unselected fields and allocate fresh request state" {
+    let req = Request {query:r#"query($skip:Boolean!){articles{author(tenant:"me") @skip(if:$skip){name}}}"#}
+    provide { AccountTrace, CustomFeed.Test, CustomFeed.Runner, Cancellation.Disabled, Compiled.Typed(req) } {
+        assert !Compiled.run(std.json.Value.parse(r#"{"skip":true}"#)?).body.contains("errors")
+        assert Trace.list().is_empty()
+        for _ in 0..2 {
+            let r = Compiled.run(std.json.Value.parse(r#"{"skip":false}"#)?)
+            assert r.body.contains(r#""name":"me:a""#)
+        }
+        assert Trace.list() == ["me:a,me:bad","me:none","me:a,me:bad","me:none"]
+    }
+}
+
+test "disconnect before dispatch cancels a custom source without reading its partial batch" {
+    provide { AccountTrace, CustomFeed.Test, CustomFeed.Runner, Execution.Typed, Production, std.sys.Poll.Test,
+              Cancellation.OnDisconnect([.Query]), StopBeforeDispatch } {
+        let r = Handler.run(Request {query:r#"{articles{author(tenant:"cancel"){name}}}"#})
+        assert r.status == 499 && r.body.contains("CLIENT_DISCONNECTED")
+        assert Trace.list() == ["selected"]
+    }
+}
+
+priv layer StopBeforeDispatch: Cancellation needs { Cancellation, Trace } {
+    fn disconnected() -> bool { !Trace.list().is_empty() }
+    ..
+}
