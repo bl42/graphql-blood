@@ -379,8 +379,8 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
         }
         let alias = p.name()?
         let name = if p.take(':') { p.name()? } else { alias.clone() }
-        let arguments = p.arguments()?
-        let directives = p.directives()?
+        let arguments: Vec<Argument> = if p.peek() == '(' { p.arguments()? } else { [] }
+        let directives: Vec<Directive> = if p.peek() == '@' { p.directives()? } else { [] }
         let selected = p.peek() == '{'
         let children: Vec<Field> = if selected { p.selections(depth + 1)? } else { [] }
         fields.push(Field { name, alias, arguments, children, directives, location, selected })

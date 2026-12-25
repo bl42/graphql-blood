@@ -65,6 +65,7 @@ priv fn append_parent(mut p: Parents, i: u64) { p.append(i) }
 priv struct Task {
     gather: bool = false
     single_member: bool = false
+    ordinary: bool
     parent: str
     field: Selection
     parents: Parents
@@ -121,9 +122,10 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
             for j in 0..field.children.len() { add_prefix(mut f, field.children[j].key, j == 0, parents.count) }
         }
         let scalar = field.scalar
+        let ordinary = field.argument_error.is_none() && !parent.starts_with("__") && !field.name.starts_with("__")
         let group = if fields.is_empty() { std.mem.replace(mut parents, Parents {}) } else { parents.clone() }
         f.stack.push(Task { parent: parent.clone(), field, parents: group,
-            key, coordinate, leaf_key, batch, scalar, single_member })
+            key, coordinate, leaf_key, batch, scalar, single_member, ordinary })
     }
     if gather && parent != "Mutation" { gather_fields(mut f, schema, first) }
 }
@@ -537,12 +539,15 @@ pub fn advance(mut f: Frame, schema: Schema, mut r: Recording) -> bool needs { C
         if f.current is .Some(t) {
             // One checkpoint after the whole selection, and before root
             // fields (including writes) and explicit batch dispatch.
-            if (!ready || t.batch || parent_at(t.parents, f.cursor) == 0) && interrupted(mut f) { return false }
+            if (!ready || t.batch || t.parents.first == 0) && interrupted(mut f) { return false }
             if ready {
                 if !r.active.is_empty() && r.group == 0 {
                     r.group = std.perf.now_ns()
                     r.before = f.errors.len()
                 }
+                // Introspection and argument errors are properties of the
+                // selection. Check them once when scheduling a list.
+                if t.ordinary { return true }
                 if t.field.argument_error is .Some(message) {
                     if schema.incremental { return true }
                     let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
@@ -550,7 +555,6 @@ pub fn advance(mut f: Frame, schema: Schema, mut r: Recording) -> bool needs { C
                     continue
                 }
                 if t.field.name != "__typename" {
-                    if !t.parent.starts_with("__") && !t.field.name.starts_with("__") { return true }
                     if schema.incremental { return true }
                     let p = parent_at(t.parents, f.cursor)
                     let value = if f.slots[p].payload is .Json {
