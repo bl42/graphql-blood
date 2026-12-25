@@ -3,14 +3,16 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  test:
+  reader-frontend:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Blood 0.0.19
+      - &blood
+        name: Install Blood 0.0.19
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz -o blood.tar.gz
@@ -18,17 +20,23 @@ jobs:
           mkdir toolchain
           tar -xzf blood.tar.gz -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - name: Exercise the isolated reader frontend with both providers
+        run: |
+          git clone --quiet --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git "$RUNNER_TEMP/blood-src"
+          python3 -B design/loader-lowering/run.py "$RUNNER_TEMP/blood-src"
+          python3 -B design/loader-lowering/verify.py
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - *checkout
+      - *blood
       - run: blood pkg fetch
       - run: blood test --engine native --release
       - run: blood test --engine native --guard
       - run: blood test --seeds 64
       - run: blood check
       - run: blood lint graphql/*.blood dataloader/*.blood examples/*/*.blood plugins/*/*.blood
-      - name: Exercise the isolated reader frontend with both providers
-        run: |
-          git clone --quiet --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git "$RUNNER_TEMP/blood-src"
-          python3 -B design/loader-lowering/run.py "$RUNNER_TEMP/blood-src"
-          python3 -B design/loader-lowering/verify.py
       - name: Verify benchmark round completeness and expected backend reads
         run: |
           python3 -B benchmarks/engines.py --report benchmarks/engines.csv
@@ -69,7 +77,8 @@ jobs:
           python3 -B scripts/pubsub.py "$RUNNER_TEMP/pubsub"
       - name: Verify cancellation of native HTTP and PostgreSQL reads
         run: |
-          export PATH="$(pg_config --bindir):$PATH"
+          pg_bin=$(pg_config --bindir)
+          export PATH="$pg_bin:$PATH"
           blood build backend.main --release -o "$RUNNER_TEMP/backend"
           python3 -B scripts/backend.py "$RUNNER_TEMP/backend"
       - name: Compose and query two native Federation 2 subgraphs

@@ -21,11 +21,15 @@ def frontend(upstream, work):
     sp.run(["git", "checkout", "--quiet", "--detach", PIN], check=True, cwd=compiler)
     for name in ["lower.blood", "lower_tests.blood"]:
         shutil.copyfile(HERE / name, compiler / "compiler/drive" / ("loader_" + name))
-    for cmd in (["load", "."], ["test", "--engine", "native", "--release", "compiler/drive/loader_lower_tests.blood"],
+    # Stage the upstream tree, then check our frontend and build the parser
+    # it reaches. A full load checks unrelated compiler and example packages.
+    env = {**os.environ, "BLOOD_JOBS": "2"}
+    for cmd in (["load", "--stage-only", "."], ["test", "--engine", "native", "--release", "compiler/drive/loader_lower_tests.blood"],
                 ["test", "--engine", "native", "--guard", "compiler/drive/loader_lower_tests.blood"],
-                ["check", "compiler/drive/loader_lower.blood"], ["lint", "compiler/drive/loader_lower.blood"],
+                ["check", "compiler/drive/loader_lower.blood", "compiler/drive/loader_lower_tests.blood"],
+                ["lint", "compiler/drive/loader_lower.blood", "compiler/drive/loader_lower_tests.blood"],
                 ["build", "blood.drive.lower_main", "--release", "-o", work / "lower"]):
-        sp.run(["blood", *cmd], cwd=compiler, check=True)
+        sp.run(["blood", *cmd], cwd=compiler, check=True, env=env)
     return work / "lower"
 
 
