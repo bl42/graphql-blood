@@ -9,3 +9,17 @@ Use native `std.tasks.PoolTasks` with spare capacity for a watcher per concurren
 The optional `graphql_pg` package at `plugins/postgres` exposes `graphql_pg.query(mut conn, config, work, sql, params, statement)?`. Exclusively lease a direct PostgreSQL connection and use the same server, database and role for `config`. The watcher connects only on cancellation and invokes `pg_cancel_backend` for the active statement. The caller drains the protocol and joins the watcher before returning the lease. Avoid transaction-pooling proxies. Configure `statement_timeout` on the database role: loss of control connectivity, insufficient privileges or a signal arriving before dispatch can leave the original query running. Discard a damaged connection and roll back failed transactions before reuse.
 
 Unmonitored reads dispatch directly. The ordinary GraphQL listener installs none of these layers. Run `blood build backend.main --release -o /tmp/backend` then `python3 -B scripts/backend.py /tmp/backend` with PostgreSQL tools on PATH. The driver starts a private database and a stalled HTTP server, checks both deadline and disconnect paths and reuses the database connection after interruption.
+
+## Scheduling independent PostgreSQL reads
+
+```blood
+let reads = graphql_pg.Schedule.new(8,128)?
+for key in keys {
+    let _ = reads.add("SELECT name FROM authors WHERE id=$1",[pg.Param.text(key)],1)?
+}
+let results = graphql_pg.run(mut conn,config,work,move reads)?
+```
+
+Use this inside a batch resolver with one exclusively leased connection. The first limit is statements per Sync (1–256), the second is reads per queue (1–65,536). `add` returns a stable zero-based result position. The optional last argument identifies a prepared statement. Overflow returns `OVERLOADED` before dispatch. Repeated keys retain separate positions; deduplicate in the loader if appropriate. Each result is a `pg.PipelineResult`; map `Error` and `Aborted` to safe field errors. A statement error aborts the rest of its chunk. Subsequent independent chunks proceed in autocommit mode. Use separate schedules per operation and mutation subtree. Only enqueue trusted, independent read statements; the adapter does not parse SQL or enforce read-only permissions. Use a read-only database role.
+
+The live driver checks mid-pipeline errors, recovery, ordering and a shared deadline across two chunks. In one PostgreSQL 17.12 loopback run, 10,000 checked `SELECT $1::text` reads took 87.9 ms at depth 1, 22.6 ms at depth 8 and 15.7 ms at depth 32. The 75 ms interruption tests closed the stalled HTTP socket in about 100 ms and cancelled `pg_sleep(3)` in 80–83 ms. These are local adapter measurements and exclude GraphQL parsing.

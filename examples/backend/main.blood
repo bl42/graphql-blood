@@ -41,11 +41,51 @@ priv fn exercise(config: pg.Config, url: str, flag: Atomic<bool>, by_peer: bool)
     0
 }
 
+priv fn pipeline(config: pg.Config) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, std.tasks.Tasks, graphql.Disconnect } {
+    let conn = pg.connect(config) ?? return 2
+    defer conn.close()
+    let work = graphql.InFlight.begin(.Query,graphql.Budget {})
+    let bad = graphql_pg.Schedule.new(3,4) ?? return 8
+    for sql in ["SELECT 1","SELECT 1/0","SELECT 3","SELECT 4"] { let _ = bad.add(sql,[]) ?? return 9 }
+    let results = graphql_pg.run(mut conn,config,work,move bad) ?? return 10
+    if results.len() != 4 || !(results[0] is .Query(_)) || !(results[1] is .Error(_)) ||
+        !(results[2] is .Aborted) || !(results[3] is .Query(_)) { return 11 }
+    for depth in [1u64,8u64,32u64] {
+        let start = std.perf.now_ns()
+        for _ in 0..100 {
+            let reads = graphql_pg.Schedule.new(depth,100) ?? return 12
+            for i in 0..100 {
+                let _ = reads.add("SELECT $1::text",[pg.Param.text("${i%10}")],1) ?? return 13
+            }
+            let rows = graphql_pg.run(mut conn,config,work,move reads) ?? return 14
+            if rows.len() != 100 { return 15 }
+            for i in 0..rows.len() {
+                let .Query(row) = rows[i] else { return 16 }
+                let .Some(bytes) = row.rows[0][0] else { return 17 }
+                if (std.text.from_utf8(bytes) ?? "") != "${i%10}" { return 18 }
+            }
+        }
+        let us = (std.perf.now_ns()-start)/1000
+        std.sys.Stdio.write_out("depth $depth: 10000 checked reads in $us us\n") ?? return 19
+    }
+    let slow = graphql_pg.Schedule.new(1,2) ?? return 20
+    for _ in 0..2 { let _ = slow.add("SELECT pg_sleep(0.15)",[]) ?? return 21 }
+    let limited = graphql.InFlight.begin(.Query,graphql.Budget {timeout_ms:200})
+    let start = std.perf.now_ns()
+    let result = try graphql_pg.run(mut conn,config,limited,move slow)
+    if !(result is .Err(e) && e.code == "EXECUTION_LIMIT_EXCEEDED") || std.perf.now_ns()-start > 290000000 { return 22 }
+    0
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio } {
     let port = std.num.parse_u64(std.sys.Env.var("BENCH_PORT") ?? return 1) ?? return 1
     if port > 65535 { return 1 }
     let config = pg.Config {host:"127.0.0.1",port:port.to_u16(),user:"reader",database:"postgres",
         password:std.sys.Env.var("BENCH_SECRET") ?? return 1,sslmode:.Disable,connect_timeout_ms:500}
+    if std.sys.Env.arg(0) == .Some("pipeline") {
+        provide { std.tasks.PoolTasks, graphql.Disconnect.Never } { return pipeline(config) }
+    }
     let upstream = std.sys.Env.var("UPSTREAM") ?? return 1
     provide { std.tasks.PoolTasks } {
         exercise(config,"http://127.0.0.1:$upstream/wait",Atomic.new<bool>(false),std.sys.Env.arg(0) == .Some("disconnect"))

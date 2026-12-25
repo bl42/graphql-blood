@@ -32,3 +32,4 @@ with tempfile.TemporaryDirectory() as path, cluster(Path(path),str(min(os.sched_
             assert sql("SELECT count(*) FROM pg_stat_activity WHERE state='active' AND usename='reader'")=='0'
             assert sql("SELECT sum(calls) FROM pg_stat_statements WHERE query LIKE '%pg_cancel_backend%' AND userid='reader'::regrole")=='1'
             print(mode,'HTTP closed after',round(ms,2),'ms;',proc.stdout.strip())
+        sp.run([sys.argv[1],'pipeline'],env=env,check=True,timeout=30)

@@ -1,0 +1,10 @@
+namespace graphql_pg
+
+test "bounded read queues preserve duplicate positions and refuse overflow before dispatch" {
+    let reads = Schedule.new(2,2)?
+    assert reads.add("SELECT 1",[])? == 0
+    assert reads.add("SELECT 1",[])? == 1
+    assert (try reads.add("SELECT 2",[])).is_err()
+    assert (try Schedule.new(0,2)).is_err()
+    assert (try Schedule.new(2,0)).is_err()
+}
