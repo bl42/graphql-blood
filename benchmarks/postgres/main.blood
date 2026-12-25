@@ -19,22 +19,54 @@ priv fn cell(bytes: Option<Vec<u8>>) -> str {
     let .Some(value) = bytes else { return "" }
     std.text.from_utf8(value) ?? ""
 }
+priv const AUTHOR: str = "SELECT id, name FROM authors WHERE id = $1"
 priv fn select(mut conn: pg.Conn, stmt: u64, key: str) -> Vec<(str,str)> needs {std.sys.Net, std.sys.Poll} {
     let sql = match stmt {
         1 => "SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100",
-        2 => "SELECT id, name FROM authors WHERE id = $1",
+        2 => AUTHOR,
         _ => "SELECT id, name FROM authors WHERE id = ANY($1::text[])",
     }
     let result = conn.query(sql, [pg.Param.text(key)], stmt, .Auto) ?? return []
     [(cell(row[0]),cell(row[1])) for row in result.rows]
 }
-priv fn worker(config: pg.Config, jobs: std.sync.Channel<Job>, ready: std.sync.Channel<bool>)
+
+// Only the fixed, single-operation engine benchmark can enter this path.
+// The posts query has completed and every queued job is an author lookup.
+priv fn pipeline_reads(mut conn: pg.Conn, jobs: std.sync.Channel<Job>, move first: Job, depth: u64)
+    needs {std.sys.Net, std.sys.Poll} {
+    let pipeline = pg.Pipeline.new()
+    let waiting = Vec.new_linear<Job>()
+    pipeline.add_query_stmt(AUTHOR, [pg.Param.text(first.key)], 2, .Auto)
+    waiting.push_linear(move first)
+    for _ in 1..depth {
+        let .Ok(next) = jobs.try_recv() else { break }
+        pipeline.add_query_stmt(AUTHOR, [pg.Param.text(next.key)], 2, .Auto)
+        waiting.push_linear(move next)
+    }
+    let results = conn.run_pipeline(move pipeline) ?? []
+    let i = 0u64
+    for job in move waiting {
+        let Job {stmt,key,slot,sink} = move job
+        let rows: Vec<(str,str)> = []
+        if i < results.len() && results[i] is .Query(result) {
+            rows = [(cell(row[0]),cell(row[1])) for row in result.rows]
+        }
+        let _ = sink.send(Reply {slot,rows:move rows})
+        sink.release()
+        i += 1
+    }
+}
+priv fn worker(config: pg.Config, jobs: std.sync.Channel<Job>, ready: std.sync.Channel<bool>, depth: u64)
     needs {std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Random, std.sys.TlsRoots, std.sys.Clock} {
     let conn = pg.connect(config) ?? { let _ = ready.send(false); return }
     defer conn.close()
     let _ = ready.send(true)
     loop {
         let job = jobs.recv() ?? return
+        if depth > 0 && job.stmt == 2 {
+            pipeline_reads(mut conn,jobs,move job,depth)
+            continue
+        }
         let Job {stmt,key,slot,sink} = move job
         let rows = select(mut conn, stmt, key)
         let _ = sink.send(Reply {slot,rows:move rows})
@@ -174,7 +206,15 @@ priv fn run(args: Vec<str>, jobs: std.sync.Channel<Job>) -> u8
 pub fn main() -> u8 needs {std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
                            std.sys.Dns, std.sys.Random, std.sys.TlsRoots} {
     let args = std.os.args()
-    if args.len() < 6 || args[5] != "postgres" { return 1 }
+    if args.len() < 6 { return 1 }
+    let depth = match args[5] {
+        "postgres" => 0u64,
+        "pipeline-1" => 1u64,
+        "pipeline-8" => 8u64,
+        _ => return 1,
+    }
+    if depth > 0 && (args.len() < 8 || args[0] != "engine" || args[1] != "blood" ||
+                     args[6] != "{posts{title author{name}}}") { return 1 }
     let port = std.num.parse_u64(std.sys.Env.var("BENCH_PORT") ?? return 1) ?? return 1
     let width = std.num.parse_u64(std.sys.Env.var("BENCH_POOL") ?? return 1) ?? return 1
     let config = pg.Config {host:"127.0.0.1",port:port.to_u16(),user:"reader",database:"postgres",
@@ -187,7 +227,7 @@ pub fn main() -> u8 needs {std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock
         scope {
             let tasks = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
             for _ in 0..width {
-                let task: std.tasks.Task<(),std.tasks.NoError> = fork { worker(config,jobs,ready) }
+                let task: std.tasks.Task<(),std.tasks.NoError> = fork { worker(config,jobs,ready,depth) }
                 tasks.push_linear(move task)
             }
             let ok = true

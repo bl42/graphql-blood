@@ -2,6 +2,9 @@
 
 [Raw samples](postgres.csv) · [Runner](postgres.py) · [Seed](postgres/seed.sql) · [In-memory benchmarks](four.md)
 
+The [follow-up pipelining comparison](pipelines.md) measures Blood and both
+Rust servers with up to eight outstanding author reads per connection.
+
 On 24 December 2026, **Blood led all loader cases and async-graphql led
 all direct cases**. The suite checked 422,414 timed operations plus 400,559
 warmup and reference operations across 192 samples. PostgreSQL recorded

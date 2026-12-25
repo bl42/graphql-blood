@@ -6,13 +6,65 @@ A native [Blood](https://github.com/anomalyco/blood) GraphQL server inspired by 
 
 ## Performance
 
-**[PostgreSQL comparison](benchmarks/postgres.md)** · 24 December 2026
+### PostgreSQL pipelining: Blood and Rust · 25 December 2026
 
-With four database connections, 64 HTTP clients and 100 posts by ten authors, Blood handled **20,169 requests/s** with its loader (3.31 ms p95). With 101 SQL calls per request, async-graphql led at **951 requests/s** and Blood handled **870**. Each server ran separately against the same warm local PostgreSQL database.
+For `{ posts { title author { name } } }` with 100 posts by ten authors,
+**async-graphql led direct reads. Blood led with pipelining and DataLoader.**
+The experimental pipeline is confined to the benchmark. The library and
+HTTP listener retain their existing behavior.
 
-**[Four-server benchmarks: Blood, Apollo Server, Juniper and async-graphql](benchmarks/four.md)** · 24 December 2026
+Median **µs per operation**, including database calls and checked JSON,
+excluding HTTP. Lower is better. Five rounds, four PostgreSQL connections
+and one application CPU, with each engine running separately.
 
-Resolving 100 posts with 10 distinct authors in memory took **8.10 µs** in Blood, **88.94 µs** in async-graphql, **135.84 µs** in Juniper and **162.96 µs** in Apollo Server. These are in-process medians from query text through checked JSON. With 5 ms simulated waits, the same direct operations took 5.14–6.41 ms. The comparison includes each server's loader, HTTP results with one and 16 clients, and the difference between Blood's ordinary and worker listeners.
+| Strategy | SQL calls | Blood | Juniper | async-graphql |
+|---|---:|---:|---:|---:|
+| Direct reads | 101 | 1,156.27 | 1,012.07 | **945.88** |
+| Pipeline, depth 1 | 101 | 1,180.40 | 999.20 | **930.39** |
+| Pipeline, depth 8 | 101 | **282.52** | 957.17 | 897.53 |
+| DataLoader | 2 | **83.63** | 572.69 | 1,213.55 |
+
+Blood's depth-eight pipeline reduced direct-read time by 76%.
+At depth eight, each fixture allows up to eight outstanding reads per connection.
+Blood groups statements behind one PostgreSQL `Sync`; the Rust fixtures
+use concurrent `tokio-postgres` queries. DataLoader combines author keys
+into one lookup, eliminating 99 SQL calls.
+
+```sh
+python3 -B benchmarks/pipelines.py --out local-pipelines.csv
+python3 -B benchmarks/pipelines.py --report local-pipelines.csv
+```
+
+[Setup, CPU selection and 100-author results](benchmarks/pipelines.md) · [Saved comparison](benchmarks/pipelines.py) · [Raw samples](benchmarks/pipelines.csv)
+
+### PostgreSQL over HTTP · 24 December 2026
+
+100 posts by ten authors, 64 HTTP clients and a four-connection database pool.
+Each server ran separately against the same warm local database. Blood used
+16 HTTP workers. Rates are median requests per second over three runs.
+
+| Metric | Blood | Juniper | async-graphql | Apollo Server |
+|---|---:|---:|---:|---:|
+| Direct reads, requests/s | 870 | 863 | **951** | 290 |
+| DataLoader, requests/s | **20,169** | 1,504 | 3,146 | 643 |
+| DataLoader, p95 latency | **3.31 ms** | 45.92 ms | 23.04 ms | 131.33 ms |
+| DataLoader, peak server memory | **10.9 MiB** | 33.3 MiB | 29.1 MiB | 276.4 MiB |
+
+[Full PostgreSQL results, SQL counts and reproduction](benchmarks/postgres.md) · [Raw samples](benchmarks/postgres.csv)
+
+### In-memory GraphQL engines · 24 December 2026
+
+Median microseconds per operation from query text through checked JSON, excluding HTTP. Lower is better.
+
+| Query | Blood | Juniper | async-graphql | Apollo Server |
+|---|---:|---:|---:|---:|
+| Greeting | **0.58** | 1.44 | 2.40 | 10.90 |
+| 100 titles | **5.02** | 61.18 | 45.43 | 59.54 |
+| 100 posts, ten authors | **8.10** | 135.84 | 88.94 | 162.96 |
+| Same query with DataLoader | **8.59** | 430.37 | 1,120.05 | 369.51 |
+
+async-graphql's default 1 ms batching delay dominates its single-operation loader time.
+[Full four-server comparison, simulated waits and reproduction](benchmarks/four.md) · [Raw samples](benchmarks/engines.csv)
 
 ### Earlier Apollo HTTP comparison
 

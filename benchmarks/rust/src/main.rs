@@ -3,13 +3,64 @@ use async_graphql as ag;
 use axum::{Json, Router, routing::post};
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
+
+const POSTS: &str =
+    "SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100";
+const AUTHOR: &str = "SELECT id, name FROM authors WHERE id = $1";
+
+// tokio-postgres pipelines concurrently polled queries on the same client.
+// Hold the pool leases across the engine loop and bound each client separately.
+struct Pipeline {
+    clients: Vec<(
+        deadpool_postgres::Client,
+        tokio_postgres::Statement,
+        tokio::sync::Semaphore,
+    )>,
+    next: AtomicUsize,
+    reached_depth: AtomicBool,
+}
+
+impl Pipeline {
+    async fn open(depth: usize) -> &'static Self {
+        static PIPELINE: OnceLock<Pipeline> = OnceLock::new();
+        let pool = database();
+        let mut clients = Vec::new();
+        for _ in 0..pool.status().max_size {
+            let client = pool.get().await.unwrap();
+            let statement = client.prepare_cached(AUTHOR).await.unwrap();
+            clients.push((client, statement, tokio::sync::Semaphore::new(depth)));
+        }
+        PIPELINE.get_or_init(|| Self {
+            clients,
+            next: AtomicUsize::new(0),
+            reached_depth: AtomicBool::new(false),
+        })
+    }
+
+    async fn author(&self, id: &str) -> Author {
+        let index = self.next.fetch_add(1, Ordering::Relaxed) % self.clients.len();
+        let (client, statement, slots) = &self.clients[index];
+        let _permit = slots.acquire().await.unwrap();
+        if !self.reached_depth.load(Ordering::Relaxed) && slots.available_permits() == 0 {
+            self.reached_depth.store(true, Ordering::Relaxed);
+        }
+        let rows = client.query(statement, &[&id]).await.unwrap();
+        Author {
+            name: rows[0].get(1),
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Fixture {
     db: Option<&'static deadpool_postgres::Pool>,
+    pipeline: Option<&'static Pipeline>,
     size: usize,
     distinct: usize,
     loaded: bool,
@@ -27,12 +78,14 @@ impl Fixture {
 
     async fn posts(&self) -> Vec<Post> {
         if let Some(db) = self.db {
-            let rows = select(
-                db,
-                "SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100",
-                &self.distinct.to_string(),
-            )
-            .await;
+            let cohort = self.distinct.to_string();
+            let rows = if let Some(pipeline) = self.pipeline {
+                let client = &pipeline.clients[0].0;
+                let statement = client.prepare_cached(POSTS).await.unwrap();
+                client.query(&statement, &[&cohort]).await.unwrap()
+            } else {
+                select(db, POSTS, &cohort).await
+            };
             return rows
                 .iter()
                 .map(|r| Post {
@@ -80,8 +133,11 @@ impl Fixture {
     }
 
     async fn author(&self, id: &str) -> Author {
+        if let Some(pipeline) = self.pipeline {
+            return pipeline.author(id).await;
+        }
         if let Some(db) = self.db {
-            let rows = select(db, "SELECT id, name FROM authors WHERE id = $1", &id).await;
+            let rows = select(db, AUTHOR, &id).await;
             return Author {
                 name: rows[0].get(1),
             };
@@ -102,7 +158,7 @@ async fn select(
 }
 
 fn database() -> &'static deadpool_postgres::Pool {
-    use std::{env::var, sync::OnceLock};
+    use std::env::var;
     static DB: OnceLock<deadpool_postgres::Pool> = OnceLock::new();
     DB.get_or_init(|| {
         let mut config = tokio_postgres::Config::new();
@@ -252,8 +308,17 @@ impl Engine {
 async fn main() {
     let args: Vec<_> = std::env::args().collect();
     let mode = &args[2];
+    let pipeline = if let Some(depth) = args[6].strip_prefix("pipeline-") {
+        assert_eq!(args[1], "engine");
+        assert_eq!(args[7], "{posts{title author{name}}}");
+        assert!(!mode.ends_with("-loader") && matches!(depth, "1" | "8"));
+        Some(Pipeline::open(depth.parse().unwrap()).await)
+    } else {
+        None
+    };
     let f = Fixture {
-        db: (args[6] == "postgres").then(database),
+        db: (args[6] == "postgres" || pipeline.is_some()).then(database),
+        pipeline,
         size: args[3].parse().unwrap(),
         distinct: args[4].parse().unwrap(),
         loaded: mode.ends_with("-loader"),
@@ -277,6 +342,12 @@ async fn main() {
     if args[1] == "engine" {
         let query = &args[7];
         let expected = engine.execute(f, query).await;
+        if let Some(pipeline) = pipeline {
+            assert!(
+                pipeline.reached_depth.load(Ordering::Relaxed),
+                "pipeline did not fill"
+            );
+        }
         for n in &args[8..] {
             let start = Instant::now();
             for _ in 0..n.parse::<usize>().unwrap() {
