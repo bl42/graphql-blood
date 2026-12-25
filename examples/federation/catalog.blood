@@ -1,0 +1,53 @@
+namespace federation.catalog
+
+@derive(graphql.Output)
+priv struct Product { pub id: graphql.ID, pub name: str, pub weight: i32 }
+
+@derive(graphql.Federated)
+priv service Store {
+    @graphql.query
+    fn products() -> Vec<Product>
+    @graphql.key(fields:"id")
+    @graphql.reference(source:"lookup")
+    fn product(id: graphql.ID) -> dataloader.Load<Option<Product>>
+    fn lookup(keys: Vec<str>) -> Vec<dataloader.Row<Option<Product>,graphql.FieldError>>
+}
+
+priv fn cue() -> Product { Product {id:graphql.ID {value:"1"},name:"Cue",weight:3} }
+priv fn chalk() -> Product { Product {id:graphql.ID {value:"2"},name:"Chalk",weight:1} }
+
+priv layer Live: Store {
+    fn products() -> Vec<Product> { [cue(),chalk(),cue()] }
+    fn product(id: graphql.ID) -> dataloader.Load<Option<Product>> { .Key(id.value.clone()) }
+    fn lookup(keys: Vec<str>) -> Vec<dataloader.Row<Option<Product>,graphql.FieldError>> {
+        let rows: Vec<dataloader.Row<Option<Product>,graphql.FieldError>> = []
+        for key in keys {
+            let item: Option<Product> = if key == "1" { .Some(cue()) } else if key == "2" { .Some(chalk()) } else { .None }
+            rows.push(dataloader.Row {key:key.clone(),result:.Ok(item)})
+        }
+        rows.reverse()
+        rows
+    }
+}
+
+pub fn serve(port: u16) needs { std.sys.Clock, std.sys.Net, std.sys.Poll }
+    fails { graphql.SchemaError, std.sys.IoError, http.RouteConflict } {
+    provide { Live } { Store.serve_subgraph(port)? }
+}
+
+test "ordinary execution hides federation fields and entity results retain input order and nulls" {
+    provide { Live } {
+        assert Store.execute(graphql.Request {query:"{_service{sdl}}"}).status == 400
+        let g = Store.subgraph()?
+        assert g.sdl.contains("@key") && !g.sdl.contains("lookup")
+        provide { Store.Entities } {
+            let values: Vec<std.json.Value> = []
+            for id in ["1","2","1","3"] {
+                values.push(std.json.Value.parse("{\"__typename\":\"Product\",\"id\":\"$id\"}")?)
+            }
+            let rows = graphql.Entities.resolve(values)?
+            assert rows.len() == 4 && rows[0] == rows[2] && rows[3].is_null()
+            assert rows[0].get("name")? == .Str("Cue") && rows[1].get("name")? == .Str("Chalk")
+        }
+    }
+}

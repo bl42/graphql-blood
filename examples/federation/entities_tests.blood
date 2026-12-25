@@ -1,0 +1,44 @@
+namespace federation.checks
+
+@derive(graphql.Output)
+priv struct Author { pub id: str, pub nickname: str, pub note: str }
+@derive(graphql.Output)
+priv struct Review { pub author: Author, pub tenant: str, pub id: i32, pub text: str }
+
+@derive(graphql.Federated)
+priv service Reviews {
+    @graphql.query
+    fn online() -> bool
+    @graphql.key(fields:"id")
+    @graphql.reference
+    @graphql.external(field:"nickname")
+    @graphql.inaccessible(field:"note")
+    fn author(id: str) -> Option<Author>
+    @graphql.key(fields:"tenant id")
+    @graphql.reference
+    @graphql.provides(field:"author",fields:"nickname")
+    @graphql.r#shareable(field:"tenant")
+    @graphql.override(field:"text",from:"legacy")
+    fn review(tenant: str, id: i32) -> Option<Review>
+}
+
+priv fn person(id: str) -> Author { Author {id:id.clone(),nickname:"Sam",note:""} }
+priv layer Live: Reviews {
+    fn online() -> bool { true }
+    fn author(id: str) -> Option<Author> { .Some(person(id)) }
+    fn review(tenant: str, id: i32) -> Option<Review> {
+        .Some(Review {author:person("a"),tenant:tenant.clone(),id,text:"ok"})
+    }
+}
+
+test "generated entity batches preserve mixed representation order and compound keys" {
+    let g = Reviews.subgraph()?
+    for text in ["@inaccessible","@provides","@override","@shareable","tenant id"] { assert g.sdl.contains(text) }
+    provide { Live, Reviews.Entities } {
+        let a = std.json.Value.parse(r#"{"__typename":"Author","id":"a"}"#)?
+        let r = std.json.Value.parse(r#"{"__typename":"Review","tenant":"x","id":42}"#)?
+        let rows = graphql.Entities.resolve([r.clone(),a,r])?
+        assert rows[0] == rows[2] && rows[0].get("tenant")? == .Str("x")
+        assert rows[1].get("__typename")? == .Str("Author")
+    }
+}

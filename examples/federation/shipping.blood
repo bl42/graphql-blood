@@ -1,0 +1,28 @@
+namespace federation.shipping
+
+@derive(graphql.Output)
+priv struct Product { pub id: graphql.ID, pub weight: i32, pub shippingCost: i32 }
+
+@derive(graphql.Federated)
+priv service Shipping {
+    @graphql.query
+    fn shippingOnline() -> bool
+    @graphql.key(fields:"id")
+    @graphql.reference
+    @graphql.external(field:"weight")
+    @graphql.r#requires(field:"shippingCost",fields:"weight")
+    fn product(id: graphql.ID, weight: i32) -> Option<Product>
+}
+
+priv layer Live: Shipping {
+    fn shippingOnline() -> bool { true }
+    fn product(id: graphql.ID, weight: i32) -> Option<Product> {
+        if weight < 1 || weight > 10000 { return .None }
+        .Some(Product {id:id.clone(),weight,shippingCost:weight*5})
+    }
+}
+
+pub fn serve(port: u16) needs { std.sys.Clock, std.sys.Net, std.sys.Poll }
+    fails { graphql.SchemaError, std.sys.IoError, http.RouteConflict } {
+    provide { Live } { Shipping.serve_subgraph(port)? }
+}

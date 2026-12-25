@@ -107,7 +107,7 @@ impl graphql.Output for Custom {
     fn project(value: Self) -> std.json.Value { .Null }
 }
 ${3:-}
-@derive(graphql.Api)
+@derive(graphql.${4:-Api})
 pub service Example {
     @graphql.query
     fn ping() -> bool
@@ -133,6 +133,10 @@ for name in schema execute serve subscribe; do
     reject "priv fn $name() -> bool" "$name: Reserved"
 done
 reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'
+reject $'@graphql.key(fields:"key")\n    @graphql.reference\n    fn byKey(key:str) -> Option<Row>' 'Expected a public federation field' '' Federated
+reject $'@graphql.key(fields:"title")\n    @graphql.reference\n    fn byTitle(title:i32) -> Option<Row>' 'matching typed parameters' '' Federated
+reject $'@graphql.key(fields:"title")\n    @graphql.reference\n    @graphql.external(field:"missing")\n    fn byTitle(title:str) -> Option<Row>' 'Expected a public federation field' '' Federated
+reject $'@graphql.key(fields:"title")\n    @graphql.reference(source:"missing")\n    fn byTitle(title:str) -> dataloader.Load<Option<Row>>' 'Missing matching reference loader source' '' Federated
 
 root_query=$'@graphql.query\n    fn row() -> Row\n    '
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>' 'Missing loader source'

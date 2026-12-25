@@ -196,7 +196,7 @@ priv fn describe(mut b: std.meta.Builder, helper: std.meta.Def, labels: Vec<str>
     invoke(mut b, helper, args)
 }
 
-priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn api_plan(s: std.meta.Schema, concurrent: bool = false, federated: bool = false) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let service_info = std.meta.def_info(s, s.target)
     let .Service { ops, mounts, .. } = service_info.shape else {
         fail std.meta.Refused { field: "", reason: "Apply graphql.Api to a service" }
@@ -205,6 +205,14 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
     if concurrent { return typed_plan(s, ops, true)? }
     let computed = std.meta.declared_use(s, "graphql.field")?
     for op in ops {
+        if federated {
+            for attr in op.attrs {
+                if attr.by.id == computed.id || attr.by.id == std.meta.declared_use(s,"graphql.subscription")?.id {
+                    fail std.meta.Refused {field:op.sig.name.clone(),reason:"Federated supports root operations and entity references"}
+                }
+            }
+            continue
+        }
         if std.meta.ty_node(s, op.sig.return_type) is .Named {def,..} &&
             std.meta.def_info(s, def).path == "graphql.Async" { return typed_plan(s, ops)? }
         for attr in op.attrs {
@@ -221,6 +229,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
     let marker = std.meta.declared_use(s, "graphql.mutation")?
     let query_marker = std.meta.declared_use(s, "graphql.query")?
     let objects: Vec<std.meta.Def> = []
+    let federation: Option<References> = if federated { .Some(references(s,ops,mut objects)?) } else { .None }
     let inputs: Vec<std.meta.Def> = []
     let stmts: Vec<std.meta.Expr> = []
     let arms: Vec<std.meta.MatchArm> = []
@@ -315,10 +324,10 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false) -> std.meta.Deriv
     let recording = std.meta.param(mut b, 2)
     let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute_prepared")?, [std.meta.read_arg(call), std.meta.CallArg {convention:.Move,value:req}, std.meta.inout_arg(recording)])
     let runner = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: legacy })
-    api_items(s, move b, stmts, dispatch, runner, false)?
+    api_items(s, move b, stmts, dispatch, runner, false,.None,[],.None,federation)?
 }
 
-priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None, streams: Vec<std.meta.MatchArm> = [], patches: Option<std.meta.Expr> = .None) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None, streams: Vec<std.meta.MatchArm> = [], patches: Option<std.meta.Expr> = .None, federation: Option<References> = .None) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let service_info = std.meta.def_info(s, s.target)
     let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
     let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
@@ -407,6 +416,7 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
         target:.Some(std.meta.declared_use(s,"graphql.Incremental")?),
         ops:[std.meta.ImplFn {name:"schema",overflow:.Default,body:valid},
              std.meta.ImplFn {name:"run",overflow:.Default,body:patch_body}]})
+    if federation is .Some(refs) { federation_items(s,mut b,mut items,refs,valid,target,port,unit)? }
     std.meta.items(b, items)
 }
 

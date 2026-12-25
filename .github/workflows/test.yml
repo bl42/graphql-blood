@@ -72,6 +72,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/gateway" --no-save --ignore-scripts --no-audit graphql@16.15.0 @apollo/gateway@2.14.5 @apollo/server@5.5.1
           blood build federation.main --release -o "$RUNNER_TEMP/subgraph"
           node "$RUNNER_TEMP/gateway/federation.mjs" "$RUNNER_TEMP/subgraph"
+          node "$RUNNER_TEMP/gateway/federation.mjs" "$RUNNER_TEMP/subgraph" typed
       - name: Decode offline Studio reports with Apollo
         run: |
           blood build diagnostics.main --release -o "$RUNNER_TEMP/diagnostics"

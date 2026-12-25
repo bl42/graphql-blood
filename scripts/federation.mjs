@@ -6,7 +6,7 @@ import {ApolloServer} from '@apollo/server'
 
 const base = Number(process.env.PORT || 4327)
 const subgraphs = ['catalog','shipping'].map((name,i)=>({name,url:`http://127.0.0.1:${base+i}/graphql`}))
-const children = subgraphs.map(({name},i)=>spawn(process.argv[2],[String(base+i),name],{stdio:'inherit'}))
+const children = subgraphs.map(({name},i)=>spawn(process.argv[2],[String(base+i),name,process.argv[3] || 'sdl'],{stdio:'inherit'}))
 const gateway = new ApolloGateway({supergraphSdl:new IntrospectAndCompose({subgraphs})})
 const server = new ApolloServer({gateway,apollo:{key:undefined,graphRef:undefined}})
 const post = async (url,query,variables={}) => {
@@ -42,6 +42,10 @@ try {
     assert.deepEqual(value,{data:{products:expected}})
   }
   await throughGateway()
+  const references=['2','1','2','missing'].map(id=>({id,__typename:'Product'}))
+  assert.deepEqual(await post(subgraphs[0].url,
+    'query Refs($r:[_Any!]!){_entities(representations:$r){... on Product{name}}}',{r:references}),
+    {_entities:[{name:'Chalk'},{name:'Cue'},{name:'Chalk'},null]})
   const t0=performance.now()
   for(let i=0;i<trials;i++)await throughGateway()
   console.log('Checked cross-subgraph operations/s',Math.round(trials*1000/(performance.now()-t0)))

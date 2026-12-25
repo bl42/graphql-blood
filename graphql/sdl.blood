@@ -505,6 +505,10 @@ priv fn interfaces(schema: Schema, name: str) -> Vec<str> {
 }
 
 pub fn Schema.sdl(schema: Schema) -> str {
+    render_sdl(schema,Map.new())
+}
+
+priv fn render_sdl(schema: Schema, tags_by_name: Map<str,str>) -> str {
     let blocks: Vec<str> = []
     if schema.explicit_roots {
         let roots = "schema${print_annotations(schema, "")} {\n  query: ${schema.query_root}"
@@ -560,6 +564,7 @@ pub fn Schema.sdl(schema: Schema) -> str {
         let implemented = interfaces(schema, name)
         if !implemented.is_empty() { text.push(" implements ${std.text.join(implemented, " & ")}") }
         text.push(print_annotations(schema, name))
+        if tags_by_name.lookup(name) is .Some(tags) { text.push(tags) }
         text.push(" {\n")
         for field in schema.fields {
             if field.parent != name { continue }
@@ -569,6 +574,7 @@ pub fn Schema.sdl(schema: Schema) -> str {
             if !field.arguments.is_empty() { text.push("(${print_params(schema, owner, field.arguments, ", ")})") }
             text.push(": ${field.type_name}")
             text.push(print_directives(schema, field.directives))
+            if tags_by_name.lookup(owner) is .Some(tags) { text.push(tags) }
             if field.deprecated is .Some(reason) { text.push(" @deprecated(reason: ${std.json.encode(reason)})") }
             text.push("\n")
         }

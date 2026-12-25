@@ -16,10 +16,34 @@ Pass the parsed subgraph by borrow to the listener. Provide your `graphql.Resolv
 
 **Trust boundary:** restrict the endpoint to authenticated gateway traffic. Discovery restrictions do not hide `_service`. Authorize each representation, validate any extra fields and enforce your own access rules. The router interprets composition and policy directives; a direct caller can supply external values. The native server validates key shapes and delegates lookups to application code.
 
-This is SDL-first subgraph support. Use unaliased directive imports; `@link` import objects, arbitrary namespaced directives and automatic code-first entity derivation are outside this API. The gateway owns composition, query planning and routing. Verify composition in CI when the schema changes.
+Use unaliased directive imports. The gateway owns composition, query planning and routing. Verify composition in CI when the schema changes.
+
+## Code-first services
+
+Append `typed` to each command above to run the generated [catalog](../examples/federation/catalog.blood) and [shipping](../examples/federation/shipping.blood) instead. Each is an ordinary Blood service with root operations and hidden reference methods:
+
+```blood
+@derive(graphql.Federated)
+priv service Store {
+    @graphql.query
+    fn products() -> Vec<Product>
+    @graphql.key(fields:"id")
+    @graphql.reference(source:"lookup")
+    fn product(id: graphql.ID) -> dataloader.Load<Option<Product>>
+    fn lookup(keys: Vec<str>) -> Vec<dataloader.Row<Option<Product>,graphql.FieldError>>
+}
+```
+
+Use `@derive(graphql.Output)` on `Product`. Provide your service layer and call `Store.serve_subgraph(port)?`. For a custom host, pair `Store.subgraph()?`, `Store.Resolver` and `Store.Entities` with the federation layer above. `Store.execute` and `Store.serve` keep federation endpoints hidden.
+
+`@graphql.reference` can also return `Option<Product>` directly. A reference and its source can fail with `graphql.FieldError`. A missing entity returns `.None`; a failed batch fails `_entities`. Each entity type has one reference and one space-separated key of public scalar fields. Parameter names and types must match the key and any required external inputs. Loader batches deduplicate per type and restore representation order, including duplicates. Return a row for each requested key.
+
+Place field directives on the reference, naming a public output field with `field:`. The supported annotations are `@graphql.external`, `@graphql.r#requires(fields:...)`, `@graphql.provides(fields:...)`, `@graphql.r#shareable`, `@graphql.inaccessible` and `@graphql.override(from:...)`. `r#` escapes Blood keywords. Composition checks cross-service constraints. This derive supports root queries and mutations returning projected data, with at least one query. Use SDL for nested or repeated keys, entity-only subgraphs or more complex directive sets.
 
 ## Verification
 
 The [CI driver](../scripts/federation.mjs) starts two native processes and composes their actual SDL with Apollo Gateway 2.14.5. Its test-only Apollo Server 5.5.1 uses GraphQL.js 16.15.0 for gateway compatibility. The core GraphQL.js 17 and Apollo Server 6 reference tests run separately.
 
 With `TRIALS=1000` one local run measured 106 ms from process startup through composition, 670 checked cross-subgraph operations/s and 132,980 checked entities/s directly against shipping (100 per request). The serial loopback driver checks JSON on each operation. The endpoint uses in-memory data; these rates include client work and exclude production database latency.
+
+A separate 500-trial code-first run measured 82 ms through composition, 1,008 gateway operations/s and 194,438 direct entities/s. The matching SDL run measured 94 ms, 1,069 operations/s and 180,530 entities/s. Single runs are sensitive to scheduling and warmup.

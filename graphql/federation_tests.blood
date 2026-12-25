@@ -1,6 +1,6 @@
 namespace graphql
 
-priv layer References: Entities {
+priv layer TestReferences: Entities {
     fn resolve(representations: Vec<std.json.Value>) -> Vec<std.json.Value> {
         let rows: Vec<std.json.Value> = []
         for rep in representations {
@@ -12,7 +12,7 @@ priv layer References: Entities {
 }
 
 priv fn subgraph_call(g: Subgraph, req: Request) -> Response {
-    provide { Context.Empty, Resolver.Properties, References, Federation(g) } {
+    provide { Context.Empty, Resolver.Properties, TestReferences, Federation(g) } {
         execute(g.schema,req)
     }
 }

@@ -1,0 +1,229 @@
+namespace graphql
+
+pub trait key {}
+pub trait reference {}
+pub trait external {}
+pub trait r#requires {}
+pub trait provides {}
+pub trait r#shareable {}
+pub trait inaccessible {}
+pub trait override {}
+
+@deriver(derive_federated, attr_owner: interface,
+    outputs:["fn {T}.schema","layer {T}.Resolver","layer {T}.Runner","fn {T}.execute","fn {T}.serve",
+        "fn {T}.subscribe","layer {T}.Incremental","fn {T}.subgraph","layer {T}.Entities","fn {T}.serve_subgraph"],
+    uses:[query,mutation,field,subscription,key,reference,external,r#requires,provides,r#shareable,inaccessible,override,
+        Subgraph,Entities,generated_subgraph,host_subgraph,ReferenceBatch,references_new,reference_rows,reference_matches,
+        reference_ready,reference_load,reference_keys,reference_pending,reference_fill,reference_finish,
+        dataloader.Load,dataloader.Row,internal.decode_value,Schema,Resolver,Request,Response,execute_prepared,run_direct,
+        Cancellation,Cancellation.Disabled,internal.empty,internal.field,internal.Draft,internal.finish,internal.invalid_schema,
+        std.sys.Net,std.sys.Poll,std.sys.Clock,internal.argument,internal.decode,internal.encode,internal.key,internal.property,
+        internal.reject,internal.declare,internal.enum_value,internal.input_field,internal.Runner,serve_typed,
+        Subscriber,Prepared,Recording,prepare_stream,stream_name,stream_argument,stream_error,invalid_stream,
+        next_event,event_recording,start_event,send_event,Stream.close,Incremental,advance_patch,run_patches,
+        std.Vec,std.Option,std.json.Value,FieldError])
+pub trait Federated {}
+
+@budget(max_steps: 12000000)
+pub fn derive_federated(s: std.meta.Schema) -> std.meta.DerivePlan {
+    api_plan(s,false,true) catch { std.meta.Refused {field,reason} => .Refuse {field,reason} }
+}
+
+priv struct Reference {
+    name: str
+    sig: std.meta.FnSig
+    ty: std.meta.Ty
+    fetch: Option<Fetch> = .None
+}
+priv struct References { entries: Vec<Reference> = [], annotations: str = "" }
+
+priv fn public_member(s: std.meta.Schema, def: std.meta.Def, name: str) -> std.meta.Ty fails { std.meta.Refused } {
+    let info = std.meta.def_info(s,def)
+    if info.shape is .Struct {fields,..} {
+        for f in fields { if f.name == name && !f.private { return f.ty } }
+    }
+    fail std.meta.Refused {field:"${info.name}.$name",reason:"Expected a public federation field"}
+}
+
+priv fn field_set(s: std.meta.Schema, def: std.meta.Def, text: str) -> Vec<str> fails { std.meta.Refused } {
+    let names: Vec<str> = []
+    let bad = std.meta.Refused {field:std.meta.def_info(s,def).name,reason:"Expected distinct scalar fields in federation field set"}
+    for name in text.split(" ") {
+        if name.is_empty() { continue }
+        let ty = public_member(s,def,name)?
+        let types: Vec<std.meta.Def> = []
+        let field = api_type(s,ty,false,mut types,0)?
+        if names.contains(name) || field.starts_with("[") || !types.is_empty() { fail bad }
+        names.push(name.clone())
+    }
+    if names.is_empty() { fail bad }
+    names
+}
+
+priv fn references(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, mut objects: Vec<std.meta.Def>) -> References fails { std.meta.Refused } {
+    let refs = References {}
+    let sources = loaders(s,ops)?
+    for op in ops {
+        let sig = op.sig
+        let marked = false
+        let source = ""
+        let fields = ""
+        let directed = false
+        let bad = std.meta.Refused {field:sig.name.clone(),reason:"Expected one @reference and @key with matching typed parameters"}
+        for attr in op.attrs {
+            let path = std.meta.def_info(s,attr.by).path
+            if path == "graphql.reference" {
+                if marked || attr.args.len() > 1 { fail bad }
+                marked = true
+                source = std.meta.attr_str(attr.args,"source","")?
+                if !attr.args.is_empty() && source.is_empty() { fail bad }
+            } else if path == "graphql.key" {
+                if !fields.is_empty() || attr.args.len() != 1 { fail bad }
+                fields = std.meta.attr_str(attr.args,"fields","")?
+                directed = true
+            } else if path.starts_with("graphql.") && path != "graphql.query" && path != "graphql.mutation" { directed = true }
+        }
+        if !marked && !directed { continue }
+        if !marked || fields.is_empty() || binding(s,op)?.is_some() || sig.fails.len() > 1 { fail bad }
+        if !sig.fails.is_empty() && sig.fails[0].id != std.meta.declared_use(s,"graphql.FieldError")?.id { fail bad }
+        let load = std.meta.instance_item(s,sig.return_type,"dataloader.Load")
+        let ty = load ?? sig.return_type
+        let result = std.meta.instance_item(s,ty,"std.Option") ?? fail bad
+        let .Named {def,..} = std.meta.ty_node(s,result) else { fail bad }
+        let info = std.meta.def_info(s,def)
+        if !(info.shape is .Struct {..}) { fail bad }
+        let name = info.name
+        for other in refs.entries { if other.name == name { fail bad } }
+        let output = api_type(s,ty,false,mut objects,0)?
+        let entry = Reference {name:name.clone(),sig:sig.clone(),ty}
+        if load.is_some() {
+            for fetch in sources {
+                if fetch.sig.name != source || fetch.output != output { continue }
+                if !fetch.sig.fails.is_empty() && fetch.sig.fails[0].id != std.meta.declared_use(s,"graphql.FieldError")?.id { fail bad }
+                entry.fetch = .Some(fetch.clone())
+            }
+            if entry.fetch.is_none() { fail std.meta.Refused {field:sig.name.clone(),reason:"Missing matching reference loader source"} }
+        } else if !source.is_empty() { fail bad }
+        let keys = field_set(s,def,fields)?
+        let params: Vec<str> = []
+        let externals: Vec<str> = []
+        for p in sig.params {
+            let member = public_member(s,def,p.name)?
+            if !std.meta.is_read(p.convention) || api_type(s,member,false,mut objects,0)? != api_type(s,p.ty,false,mut objects,0)? { fail bad }
+            params.push(p.name.clone())
+        }
+        for k in keys { if !params.contains(k) { fail bad } }
+        refs.annotations.push("$name @key(fields:\"${std.text.join(keys," ")}\")\n")
+        for attr in op.attrs {
+            if attr.by.id == std.meta.declared_use(s,"graphql.external")?.id {
+                externals.push(std.meta.attr_str(attr.args,"field","")?)
+            }
+        }
+        for p in params { if !keys.contains(p) && !externals.contains(p) { fail bad } }
+        let seen: Vec<str> = []
+        for attr in op.attrs {
+            let path = std.meta.def_info(s,attr.by).path
+            if path == "graphql.reference" || path == "graphql.key" { continue }
+            let field = std.meta.attr_str(attr.args,"field","")?
+            let member = public_member(s,def,field)?
+            let tag = "$path:$field"
+            if seen.contains(tag) { fail bad }
+            seen.push(tag)
+            let directive = match path {
+                "graphql.external" if attr.args.len() == 1 => "external",
+                "graphql.inaccessible" if attr.args.len() == 1 => "inaccessible",
+                "graphql.shareable" if attr.args.len() == 1 && !externals.contains(field) => "shareable",
+                "graphql.override" if attr.args.len() == 2 && !externals.contains(field) => {
+                    let from = std.meta.attr_str(attr.args,"from","")?
+                    if !schema_name(from) { fail bad }
+                    "override(from:\"$from\")"
+                },
+                "graphql.requires" | "graphql.provides" if attr.args.len() == 2 && !externals.contains(field) => {
+                    let required = path == "graphql.requires"
+                    let target = if required { def } else { leaf_def(s,member) ?? fail bad }
+                    let names = field_set(s,target,std.meta.attr_str(attr.args,"fields","")?)?
+                    if required {
+                        for n in names { if !externals.contains(n) || !params.contains(n) { fail bad } }
+                    }
+                    let label = if required { "requires" } else { "provides" }
+                    "$label(fields:\"${std.text.join(names," ")}\")"
+                },
+                _ => fail bad,
+            }
+            refs.annotations.push("$name.$field @$directive\n")
+        }
+        refs.entries.push(entry)
+    }
+    if refs.entries.is_empty() { fail std.meta.Refused {field:"",reason:"Declare an entity reference"} }
+    refs
+}
+
+priv fn reference_group(s: std.meta.Schema, mut b: std.meta.Builder, entry: Reference,
+    json: std.meta.Ty, input: std.meta.Expr, rows: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let batch_ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.ReferenceBatch")?,args:[entry.ty]})
+    let start = helper(s,mut b,"references_new",[],[entry.ty])?
+    let batch = std.meta.local(mut b,"batch")
+    let rep = std.meta.local(mut b,"rep")
+    let name = std.meta.str_lit(mut b,entry.name)
+    let matches = helper(s,mut b,"reference_matches",[std.meta.read_arg(rep),std.meta.read_arg(name)])?
+    let args: Vec<std.meta.CallArg> = []
+    let steps: Vec<std.meta.Step> = []
+    for p in entry.sig.params {
+        let key = std.meta.str_lit(mut b,p.name)
+        let decode = helper(s,mut b,"internal.decode_value",[std.meta.read_arg(rep),std.meta.read_arg(key)],[p.ty])?
+        steps.push(.Let {name:"arg_${p.name}",ty:p.ty,value:propagate(mut b,decode)})
+        args.push(std.meta.read_arg(std.meta.local(mut b,"arg_${p.name}")))
+    }
+    let value = invoke(mut b,s.target,args,[],entry.sig.name)
+    if !entry.sig.fails.is_empty() { value = propagate(mut b,value) }
+    let method = if entry.fetch.is_some() { "reference_load" } else { "reference_ready" }
+    let push = helper(s,mut b,method,[std.meta.inout_arg(batch),std.meta.CallArg {convention:.Move,value}],[entry.ty])?
+    let accept = std.meta.seq(mut b,steps,push)
+    let guarded = std.meta.if_expr(mut b,matches,accept,std.meta.unit(mut b))
+    let body: Vec<std.meta.Expr> = [each(mut b,json,input,"rep",guarded,false)]
+    if entry.fetch is .Some(fetch) {
+        let pending = helper(s,mut b,"reference_pending",[std.meta.read_arg(batch)],[entry.ty])?
+        let keys = helper(s,mut b,"reference_keys",[std.meta.read_arg(batch)],[entry.ty])?
+        let bulk = invoke(mut b,s.target,[std.meta.read_arg(keys)],[],fetch.sig.name)
+        if !fetch.sig.fails.is_empty() { bulk = propagate(mut b,bulk) }
+        let fill = helper(s,mut b,"reference_fill",[std.meta.inout_arg(batch),
+            std.meta.CallArg {convention:.Move,value:bulk}],[entry.ty,fetch.error])?
+        body.push(std.meta.if_expr(mut b,pending,fill,std.meta.unit(mut b)))
+    }
+    let finish = helper(s,mut b,"reference_finish",[std.meta.inout_arg(rows),std.meta.read_arg(input),
+        std.meta.read_arg(name),std.meta.CallArg {convention:.Move,value:batch}],[entry.ty])?
+    let complete = std.meta.block_tail(mut b,body,propagate(mut b,finish))
+    std.meta.let_expr(mut b,"batch",batch_ty,start,complete)
+}
+
+priv fn federation_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Vec<std.meta.Item>, refs: References,
+    schema: std.meta.Expr, target: std.meta.Ty, port: std.meta.Ty, unit: std.meta.Ty) fails { std.meta.Refused } {
+    let name = std.meta.def_info(s,s.target).name
+    let subgraph = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Subgraph")?,args:[]})
+    let text = std.meta.str_lit(mut b,refs.annotations)
+    let built = helper(s,mut b,"generated_subgraph",[std.meta.read_arg(schema),std.meta.read_arg(text)])?
+    let index = items.len()
+    items.push(.Fn {name:"$name.subgraph",params:[],return_type:subgraph,needs:[],overflow:.Default,body:propagate(mut b,built)})
+    let json = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.json.Value")?,args:[]})
+    let list = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.Vec")?,args:[json]})
+    let input = std.meta.param(mut b,0)
+    let init = helper(s,mut b,"reference_rows",[std.meta.read_arg(input)])?
+    let rows = std.meta.local(mut b,"output")
+    let groups: Vec<std.meta.Expr> = []
+    for entry in refs.entries { groups.push(reference_group(s,mut b,entry,json,input,rows)?) }
+    let result = std.meta.block_tail(mut b,groups,rows)
+    let dispatch = std.meta.let_expr(mut b,"output",list,init,result)
+    items.push(.Layer {name:"$name.Entities",params:[],needs:[target],target:.Some(std.meta.declared_use(s,"graphql.Entities")?),
+        ops:[std.meta.ImplFn {name:"resolve",overflow:.Default,body:dispatch}]})
+    let graph = propagate(mut b,invoke(mut b,std.meta.emitted_def(index),[]))
+    let host = helper(s,mut b,"host_subgraph",[std.meta.read_arg(graph),std.meta.read_arg(input)])?
+    let entities = std.meta.push_expr(mut b,.Provide {services:[std.meta.emitted_def(index+1)],body:propagate(mut b,host)})
+    let listen = std.meta.push_expr(mut b,.Provide {services:[std.meta.emitted_def(1)],body:entities})
+    let effects: Vec<std.meta.Ty> = [target]
+    for dep in ["std.sys.Net","std.sys.Poll","std.sys.Clock"] {
+        effects.push(std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,dep)?,args:[]}))
+    }
+    items.push(.Fn {name:"$name.serve_subgraph",params:[
+        std.meta.ParamSig {name:"port",ty:port,convention:.Read,attrs:[],refined:.None}
+    ],return_type:unit,needs:effects,overflow:.Default,body:listen})
+}

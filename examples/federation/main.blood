@@ -69,6 +69,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Pol
     let port = std.num.parse_u64(std.sys.Env.arg(0) ?? "4001") ?? return 1
     if port > 65535 { return 1 }
     let shipping_only = std.sys.Env.arg(1) == .Some("shipping")
+    if std.sys.Env.arg(2) == .Some("typed") {
+        if shipping_only { federation.shipping.serve(port.to_u16())? }
+        else { federation.catalog.serve(port.to_u16())? }
+        return 0
+    }
     let g = graphql.Subgraph.parse(if shipping_only { shipping() } else { catalog() })?
     serve(g,port.to_u16(),shipping_only)?
     0

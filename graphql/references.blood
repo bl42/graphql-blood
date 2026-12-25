@@ -1,0 +1,58 @@
+namespace graphql
+
+pub fn generated_subgraph(schema: Schema, annotations: str) -> Subgraph fails { SchemaError } {
+    let tags: Map<str,str> = Map.new()
+    for line in annotations.lines() {
+        let i = line.find(" ") ?? fail SchemaError {message:"Invalid generated annotation"}
+        let coordinate = line[0..i].clone()
+        let text = tags.lookup(coordinate) ?? ""
+        text.push(line[i..line.len()])
+        tags.insert(coordinate,text)
+    }
+    Subgraph.parse(render_sdl(schema,tags))?
+}
+
+pub fn host_subgraph(g: Subgraph, port: u16) needs { Entities, Resolver, std.sys.Net, std.sys.Clock, std.sys.Poll }
+    fails { std.sys.IoError, http.RouteConflict } {
+    provide { Federation(g), Production, Execution.Manual(g.schema), Server } { listen(port)? }
+}
+
+pub struct ReferenceBatch<T> {
+    priv decisions: Vec<dataloader.Load<T>> = []
+    priv cache: dataloader.Cache<T,FieldError>
+}
+pub fn references_new<T>() -> ReferenceBatch<T> { ReferenceBatch {cache:dataloader.Cache.new<T,FieldError>()} }
+pub fn reference_rows(input: Vec<std.json.Value>) -> Vec<std.json.Value> {
+    [std.json.Value.Null for _ in 0..input.len()]
+}
+pub fn reference_matches(rep: std.json.Value, name: str) -> bool {
+    ((rep.get_view("__typename") ?? return false).as_str() ?? "") == name
+}
+pub fn reference_ready<T>(mut batch: ReferenceBatch<T>, move item: T) { batch.decisions.push(.Ready(item)) }
+pub fn reference_load<T>(mut batch: ReferenceBatch<T>, move item: dataloader.Load<T>) {
+    if item is .Key(key) { batch.cache.request(key) }
+    batch.decisions.push(item)
+}
+pub fn reference_keys<T>(batch: ReferenceBatch<T>) -> Vec<str> { batch.cache.pending() }
+pub fn reference_pending<T>(batch: ReferenceBatch<T>) -> bool { batch.cache.has_pending() }
+pub fn reference_fill<T,E: Error>(mut batch: ReferenceBatch<T>, move rows: Vec<dataloader.Row<T,E>>) {
+    batch.cache.resolve_with(move rows,|move e:E| { E.public_error(e) })
+}
+
+pub fn reference_finish<T: Output + std.Clone>(mut rows: Vec<std.json.Value>, input: Vec<std.json.Value>, name: str,
+    move batch: ReferenceBatch<T>) fails { FieldError } {
+    let i = 0u64
+    for decision in move batch.decisions {
+        while i < input.len() && !reference_matches(input[i],name) { i += 1 }
+        if i >= input.len() { fail FieldError {message:"Invalid reference index"} }
+        let result = match move decision {
+            .Ready(value) => value,
+            .Key(key) => {
+                let outcome = batch.cache.get(key) ?? fail FieldError {message:"Missing or duplicate entity row"}
+                match move outcome { .Ok(value) => value, .Err(e) => fail e }
+            },
+        }
+        rows[i] = internal.union_output<T>(name,result)
+        i += 1
+    }
+}
