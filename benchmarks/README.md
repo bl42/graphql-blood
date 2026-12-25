@@ -1,5 +1,7 @@
 # GraphQL benchmarks
 
+**[Realtime, workers and Federation 2](realtime.md)** covers the six optional features, checks ordinary execution against the previous revision and links the [raw timing samples](realtime.csv).
+
 **[PostgreSQL pipelining: Blood and Rust](pipelines.md)** compares direct queries, two pipeline depths and request-local loaders on Blood, Juniper and async-graphql. [Run the comparison](pipelines.py) or [inspect the samples](pipelines.csv).
 
 **[PostgreSQL results and reproduction](postgres.md)** compare the same four servers against one seeded database, in process and with 1, 16 and 64 HTTP clients. The [runner](postgres.py) starts each server separately and checks the SQL counts recorded by PostgreSQL.

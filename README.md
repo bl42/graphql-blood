@@ -8,6 +8,8 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 
 ## Performance
 
+[Realtime and Federation measurements](benchmarks/realtime.md) include 32 alternating rounds of ordinary query execution with those features disabled, allocation counts and checked loopback results for all six additions.
+
 ### PostgreSQL pipelining: Blood and Rust · 25 December 2026
 
 For `{ posts { title author { name } } }` with 100 posts by ten authors,

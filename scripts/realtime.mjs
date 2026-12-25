@@ -7,6 +7,17 @@ import {readFileSync} from 'node:fs'
 import {createClient} from 'graphql-ws'
 import {createClient as createSSE} from 'graphql-sse'
 import WebSocket from 'ws'
+import {buildSchema,experimentalExecuteIncrementally,parse} from 'graphql-reference'
+
+async function reference(source) {
+  const result = await experimentalExecuteIncrementally({
+    schema:buildSchema('type Query { nums:[Int!]! online:Boolean! }'),
+    rootValue:{nums:[1,2,3],online:true},document:parse(source)
+  })
+  const parts=[result.initialResult]
+  for await (const part of result.subsequentResults) parts.push(part)
+  return JSON.parse(JSON.stringify(parts))
+}
 
 const port = Number(process.env.PORT || 4317)
 const url = `ws://127.0.0.1:${port}/graphql`
@@ -95,6 +106,13 @@ try {
   await assert.rejects(collect(client,'subscription{missing}'))
   await assert.rejects(collect(client,'{missing}'),e=>e[0].extensions.code==='GRAPHQL_VALIDATION_FAILED')
   const trials=Number(process.env.TRIALS || 100)
+  assert(Number.isSafeInteger(trials) && trials>0 && trials%4===0,'TRIALS must be a positive multiple of four')
+  const streamQuery='{nums @stream(initialCount:1)}'
+  const deferQuery='{... @defer(label:"a"){online}}'
+  const streamed=await reference(streamQuery)
+  const deferred=await reference(deferQuery)
+  assert.deepEqual(await collect(client,streamQuery),streamed)
+  assert.deepEqual(await collect(client,deferQuery),deferred)
   const start=performance.now()
   for(let i=0;i<trials;i+=4) {
     const results=await Promise.all(Array.from({length:4},()=>collect(client,query)))
@@ -108,14 +126,10 @@ try {
   const denied=await fetch(endpoint,{method:'POST',headers:{accept:'text/event-stream','content-type':'application/json'},body:JSON.stringify({query})})
   assert.equal(denied.status,403)
   assert.deepEqual(await collect(sse,query),expected)
-  const streamed=[{data:{nums:[1]},pending:[{id:'0',path:['nums']}],hasNext:true},
-    {hasNext:false,incremental:[{id:'0',items:[2,3]}],completed:[{id:'0'}]}]
-  const deferred=[{data:{},pending:[{id:'0',path:[],label:'a'}],hasNext:true},
-    {hasNext:false,incremental:[{id:'0',data:{online:true}}],completed:[{id:'0'}]}]
-  assert.deepEqual(await collect(sse,'{... @defer(label:"a"){online}}'),deferred)
+  assert.deepEqual(await collect(sse,deferQuery),deferred)
   const patchStart=performance.now()
   for(let i=0;i<trials;i+=4) {
-    const results=await Promise.all(Array.from({length:4},()=>collect(sse,'{nums @stream(initialCount:1)}')))
+    const results=await Promise.all(Array.from({length:4},()=>collect(sse,streamQuery)))
     for(const r of results) assert.deepEqual(r,streamed)
   }
   console.log('Incremental checked payloads/s',Math.round(2*trials*1000/(performance.now()-patchStart)))
