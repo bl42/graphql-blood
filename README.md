@@ -4,6 +4,8 @@ A native [Blood](https://github.com/anomalyco/blood) GraphQL server inspired by 
 
 **Experimental.** Since [0.0.1](https://github.com/bl42/graphql-blood/tree/v0.0.1), the development branch has added typed services, validated schema construction and request-scoped `Context` in place of the old `context` fields. See [compatibility and testing](COMPATIBILITY.md) for the supported GraphQL subset. The example listens on loopback over plain HTTP. Keep it off the public internet. Blood is pre-alpha and its TLS and cryptography are unaudited.
 
+On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime.md) · [Configured HTTP workers](docs/plugins.md#configured-http-workers) · [Apollo Federation 2 subgraphs](docs/federation.md).
+
 ## Performance
 
 ### PostgreSQL pipelining: Blood and Rust · 25 December 2026

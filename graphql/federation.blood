@@ -1,0 +1,148 @@
+namespace graphql
+
+/// Resolve one ordered batch. Preserve duplicates; null denotes an absent entity.
+pub service Entities {
+    fn resolve(representations: Vec<std.json.Value>) -> Vec<std.json.Value> fails { FieldError }
+}
+
+pub layer Entities.None: Entities {
+    fn resolve(representations: Vec<std.json.Value>) -> Vec<std.json.Value> fails { FieldError } {
+        fail FieldError {message:"Missing entity resolver"}
+    }
+}
+
+priv struct EntityKey { name: str, fields: Vec<Field> }
+pub struct Subgraph {
+    pub schema: Schema
+    pub sdl: str
+    priv keys: Vec<EntityKey>
+}
+
+priv fn federation_link() -> str {
+    r#"extend schema @link(url:"https://specs.apollo.dev/federation/v2.7", import:["@key","@external","@requires","@provides","@shareable","@inaccessible","@tag","@override","@extends","@interfaceObject","@composeDirective","@authenticated","@requiresScopes","@policy"])"#
+}
+
+// These definitions are for local validation. Composition receives the user's
+// original annotations and @link, without any of the transport types.
+priv fn federation_prelude() -> str {
+    r#"scalar _Any
+    scalar _FieldSet
+    type _Service { sdl: String! }
+    directive @link(url:String!, as:String, import:[String!]) repeatable on SCHEMA
+    directive @key(fields:_FieldSet!, resolvable:Boolean = true) repeatable on OBJECT | INTERFACE
+    directive @external(reason:String) on OBJECT | FIELD_DEFINITION
+    directive @requires(fields:_FieldSet!) on FIELD_DEFINITION
+    directive @provides(fields:_FieldSet!) on FIELD_DEFINITION
+    directive @shareable repeatable on OBJECT | FIELD_DEFINITION
+    directive @override(from:String!, label:String) on FIELD_DEFINITION
+    directive @extends on OBJECT | INTERFACE
+    directive @interfaceObject on OBJECT
+    directive @composeDirective(name:String!) repeatable on SCHEMA
+    directive @authenticated on FIELD_DEFINITION | OBJECT | INTERFACE | SCALAR | ENUM
+    directive @requiresScopes(scopes:[[String!]!]!) on FIELD_DEFINITION | OBJECT | INTERFACE | SCALAR | ENUM
+    directive @policy(policies:[[String!]!]!) on FIELD_DEFINITION | OBJECT | INTERFACE | SCALAR | ENUM
+    directive @tag(name:String!) repeatable on FIELD_DEFINITION | OBJECT | INTERFACE | UNION | ARGUMENT_DEFINITION | SCALAR | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
+    directive @inaccessible on FIELD_DEFINITION | OBJECT | INTERFACE | UNION | ARGUMENT_DEFINITION | SCALAR | ENUM | ENUM_VALUE | INPUT_OBJECT | INPUT_FIELD_DEFINITION
+    "#
+}
+
+priv fn representation(v: std.json.Value) -> Option<std.json.Value> {
+    if v.is_object() { .Some(v.clone()) } else { .None }
+}
+
+priv fn validate_key(schema: Schema, parent: str, fields: Vec<Field>) fails { SchemaError } {
+    if fields.is_empty() { fail SchemaError {message:"Empty key on $parent"} }
+    for field in fields {
+        let def = lookup(schema,parent,field.name) ?? fail SchemaError {message:"Unknown key field $parent.${field.name}"}
+        let child = base_type(def.type_name)
+        if field.name.starts_with("__") || field.spread.is_some() || field.alias != field.name ||
+            !field.arguments.is_empty() || !field.directives.is_empty() || !def.arguments.is_empty() ||
+            def.type_name.starts_with("[") || abstract_type(schema,child) || leaf(schema,child) == field.selected {
+            fail SchemaError {message:"Invalid key field $parent.${field.name}"}
+        }
+        if field.selected { validate_key(schema,child,field.children)? }
+    }
+}
+
+priv fn entity_key(schema: Schema, name: str, args: std.json.Value) -> EntityKey fails { SchemaError } {
+    let text = (args.get("fields") ?? .Null).as_str() ?? ""
+    let document = parse("{$text}") ?? fail SchemaError {message:"Invalid key on $name"}
+    if document.operations.len() != 1 || !document.fragments.is_empty() { fail SchemaError {message:"Invalid key on $name"} }
+    validate_key(schema,name,document.operations[0].fields)?
+    EntityKey {name:name.clone(),fields:document.operations[0].fields.clone()}
+}
+
+pub fn Subgraph.parse(source: str, move codecs: Vec<ScalarCodec> = []) -> Subgraph fails { SchemaError } {
+    codecs.push(ScalarCodec {name:"_Any",parse_value:representation,serialize:representation})
+    let schema = read_sdl("${federation_prelude()}\n$source",move codecs,true) catch {
+        SyntaxError {message,..} => fail SchemaError {message},
+    }
+    let keys: Vec<EntityKey> = []
+    let members: Vec<str> = []
+    let linked = false
+    for annotation in schema.annotations {
+        for d in annotation.directives {
+            if d.name == "link" && ((d.args.get("url") ?? .Null).as_str() ?? "").starts_with("https://specs.apollo.dev/federation/v2.") {
+                linked = true
+            }
+            if d.name != "key" { continue }
+            let name = annotation.coordinate
+            let key = entity_key(schema,name,d.args)?
+            if (d.args.get("resolvable") ?? .Null).as_bool() == .Some(false) || type_kind(schema,name) == "INTERFACE" { continue }
+            if !members.contains(name) { members.push(name.clone()) }
+            keys.push(move key)
+        }
+    }
+    if !members.is_empty() {
+        schema.types.push(TypeDefinition {name:"_Entity",kind:"UNION",values:members})
+        schema.fields.push(Definition {parent:schema.query_root.clone(),name:"_entities",type_name:"[_Entity]!",
+            arguments:[Parameter {name:"representations",type_name:"[_Any!]!"}]})
+    }
+    validate_schema(schema) catch { CoercionError {message} => fail SchemaError {message} }
+    Subgraph {schema,keys,sdl:if linked { source.clone() } else { "${federation_link()}\n$source" }}
+}
+
+priv fn matches_key(schema: Schema, parent: str, fields: Vec<Field>, rep: std.json.Value) -> bool {
+    for field in fields {
+        let value = rep.get_view(field.name) ?? return false
+        let def = lookup(schema,parent,field.name) ?? return false
+        if field.selected {
+            if !matches_key(schema,base_type(def.type_name),field.children,value) { return false }
+        } else if (try coerce_input(schema,def.type_name,value)).is_err() { return false }
+    }
+    true
+}
+
+priv fn resolve_entities(g: Subgraph, args: std.json.Value) -> std.json.Value needs { Entities } fails { FieldError } {
+    let input = args.get("representations") ?? .Null
+    let .List {items} = move input else { fail FieldError {message:"Missing representations",code:"BAD_USER_INPUT"} }
+    let reps: Vec<std.json.Value> = Vec {items}
+    if reps.len() > 4096 { fail FieldError {message:"Too many representations",code:"BAD_USER_INPUT"} }
+    for rep in reps {
+        let name = (rep.get("__typename") ?? .Null).as_str() ?? ""
+        let matched = for key in g.keys {
+            if name == key.name && matches_key(g.schema,name,key.fields,rep) { break true }
+        } else { false }
+        if !matched { fail FieldError {message:"Invalid entity representation",code:"BAD_USER_INPUT"} }
+    }
+    let rows = Entities.resolve(reps)?
+    if rows.len() != reps.len() { fail FieldError {message:"Invalid entity batch size"} }
+    for i in 0..rows.len() {
+        if !rows[i].is_null() && (rows[i].get("__typename") ?? .Null).as_str() != (reps[i].get("__typename") ?? .Null).as_str() {
+            fail FieldError {message:"Invalid entity result type"}
+        }
+    }
+    .List {items:move rows.items}
+}
+
+/// Intercept federation fields and delegate application fields to the installed resolver.
+pub layer Federation(g: Subgraph): Resolver needs { Resolver, Entities } {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } {
+        if call.parent == g.schema.query_root {
+            if call.name == "_service" { return .Bool(true) }
+            if call.name == "_entities" { return resolve_entities(g,call.args)? }
+        }
+        if call.parent == "_Service" && call.name == "sdl" { return .Str(g.sdl.clone()) }
+        Resolver.resolve(call)?
+    }
+}

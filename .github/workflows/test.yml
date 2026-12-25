@@ -5,7 +5,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +60,13 @@ jobs:
           sudo apt-get install -y redis-server
           blood build pubsub.main --release -o "$RUNNER_TEMP/pubsub"
           python3 -B scripts/pubsub.py "$RUNNER_TEMP/pubsub"
+      - name: Compose and query two native Federation 2 subgraphs
+        run: |
+          mkdir -p "$RUNNER_TEMP/gateway"
+          cp scripts/federation.mjs "$RUNNER_TEMP/gateway/"
+          npm install --prefix "$RUNNER_TEMP/gateway" --no-save --ignore-scripts --no-audit graphql@16.15.0 @apollo/gateway@2.14.5 @apollo/server@5.5.1
+          blood build federation.main --release -o "$RUNNER_TEMP/subgraph"
+          node "$RUNNER_TEMP/gateway/federation.mjs" "$RUNNER_TEMP/subgraph"
       - name: Decode offline Studio reports with Apollo
         run: |
           blood build diagnostics.main --release -o "$RUNNER_TEMP/diagnostics"

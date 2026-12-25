@@ -1,0 +1,45 @@
+namespace graphql
+
+priv layer References: Entities {
+    fn resolve(representations: Vec<std.json.Value>) -> Vec<std.json.Value> {
+        let rows: Vec<std.json.Value> = []
+        for rep in representations {
+            if (rep.get("id") ?? .Null).as_str() == .Some("missing") { rows.push(.Null) }
+            else { rows.push(rep.clone()) }
+        }
+        rows
+    }
+}
+
+priv fn subgraph_call(g: Subgraph, req: Request) -> Response {
+    provide { Context.Empty, Resolver.Properties, References, Federation(g) } {
+        execute(g.schema,req)
+    }
+}
+
+test "federation exposes annotated SDL without execution-only definitions" {
+    let g = Subgraph.parse("type Query { online:Boolean! }")?
+    let res = subgraph_call(g,Request {query:"{_service{sdl}}"})
+    let sdl = std.json.Value.parse(res.body)?.get("data")?.get("_service")?.get("sdl")?.as_str() ?? ""
+    assert sdl.contains("federation/v2.") && sdl.contains("type Query") && !sdl.contains("_service")
+    assert subgraph_call(g,Request {query:"{_entities(representations:[]){__typename}}"}).status == 400
+}
+
+test "entity results preserve mixed order, missing rows, duplicates and compound keys" {
+    let g = Subgraph.parse(r#"type User @key(fields:"id"){id:ID!}
+        type Book @key(fields:"isbn owner { id }"){isbn:String! owner:User!}"#)?
+    let res = subgraph_call(g,Request {
+        query:r#"query($r:[_Any!]!){_entities(representations:$r){__typename ... on Book{isbn} ... on User{id}}}"#,
+        variables:std.json.Value.parse(r#"{"r":[{"__typename":"User","id":"1"},{"__typename":"User","id":"missing"},{"__typename":"Book","isbn":"B","owner":{"id":"1"}},{"__typename":"User","id":"1"}]}"#)?})
+    assert res.body == r#"{"data":{"_entities":[{"__typename":"User","id":"1"},null,{"__typename":"Book","isbn":"B"},{"__typename":"User","id":"1"}]}}"#
+}
+
+test "invalid field sets and representations fail before reference resolution" {
+    assert (try Subgraph.parse(r#"type User @key(fields:"oops"){ id:ID! }"#)).is_err()
+    let g = Subgraph.parse(r#"type User @key(fields:"id"){id:ID!}
+        type Guest @key(fields:"id",resolvable:false){id:ID!}"#)?
+    for rep in [r#"{__typename:"User"}"#,r#"{__typename:"Guest",id:1}"#,r#"{__typename:"User",id:true}"#] {
+        let res = subgraph_call(g,Request {query:"{_entities(representations:[$rep]){__typename}}"})
+        assert res.body.contains("BAD_USER_INPUT")
+    }
+}

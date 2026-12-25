@@ -121,7 +121,7 @@ priv fn defaults_ready(schema: Schema, pending: Vec<PendingDefault>, input: Inpu
     true
 }
 
-priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>) -> Schema fails { SyntaxError } {
+priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = false) -> Schema fails { SyntaxError } {
     let p = Parser { source: source.clone(), at: 0 }
     p.ignore()
     let schema = Schema { fields: [], codecs }
@@ -300,6 +300,11 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>) -> Schema fails { S
             }
         }
         if !found { fail p.error("Cannot extend unknown directive @${ext.name}") }
+    }
+    if federated {
+        if !schema_defined && !objects.contains("Query") { objects.push("Query") }
+        let root = if schema_defined { schema.query_root.clone() } else { "Query" }
+        schema.fields.push(Definition {parent:root,name:"_service",type_name:"_Service!"})
     }
     let populated = object_names(schema)
     for name in objects {

@@ -1,0 +1,75 @@
+namespace federation
+
+priv fn catalog() -> str {
+    r#"type Query { products: [Product!]! }
+       type Product @key(fields:"id") { id: ID!, name: String!, weight: Int! }"#
+}
+
+priv fn shipping() -> str {
+    r#"type Product @key(fields:"id") {
+        id: ID!
+        weight: Int! @external
+        shippingCost: Int! @requires(fields:"weight")
+    }"#
+}
+
+priv fn product(id: str) -> std.json.Value {
+    let item = std.json.object()
+    item.push("__typename",.Str("Product"))
+    item.push("id",.Str(id.clone()))
+    if id == "1" {
+        item.push("name",.Str("Cue"))
+        item.push("weight",.from_i64(3))
+    } else if id == "2" {
+        item.push("name",.Str("Chalk"))
+        item.push("weight",.from_i64(1))
+    } else { return .Null }
+    item.finish()
+}
+
+priv layer Products: graphql.Resolver {
+    fn resolve(call: graphql.Call) -> std.json.Value {
+        if call.parent == "Query" && call.name == "products" {
+            let items = std.buf.new<std.json.Value>()
+            for id in ["1","2","1"] { items.push(product(id)) }
+            return .List {items}
+        }
+        call.source.get(call.name) ?? .Null
+    }
+}
+
+priv layer Lookup(shipping_only: bool): graphql.Entities {
+    fn resolve(representations: Vec<std.json.Value>) -> Vec<std.json.Value> {
+        let rows: Vec<std.json.Value> = []
+        for rep in representations {
+            let id = (rep.get("id") ?? .Null).as_str() ?? ""
+            if !shipping_only { rows.push(product(id)); continue }
+            let weight = (rep.get("weight") ?? .Null).as_i64() ?? 0
+            if weight < 1 || weight > 10000 { rows.push(.Null); continue }
+            let item = std.json.object()
+            item.push("__typename",.Str("Product"))
+            item.push("id",.Str(id))
+            item.push("shippingCost",.from_i64(weight * 5))
+            rows.push(item.finish())
+        }
+        rows
+    }
+}
+
+priv fn serve(g: graphql.Subgraph, port: u16, shipping_only: bool)
+    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict } {
+    provide { Products, Lookup(shipping_only), graphql.Federation(g), graphql.Production,
+              graphql.Execution.Manual(g.schema), graphql.Server } {
+        graphql.listen(port)?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Poll }
+    fails { graphql.SchemaError, std.sys.IoError, http.RouteConflict } {
+    let port = std.num.parse_u64(std.sys.Env.arg(0) ?? "4001") ?? return 1
+    if port > 65535 { return 1 }
+    let shipping_only = std.sys.Env.arg(1) == .Some("shipping")
+    let g = graphql.Subgraph.parse(if shipping_only { shipping() } else { catalog() })?
+    serve(g,port.to_u16(),shipping_only)?
+    0
+}
