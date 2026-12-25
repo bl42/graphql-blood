@@ -5,6 +5,8 @@ priv service Updates {
     @graphql.query
     fn online() -> bool
     @graphql.query
+    fn slow() -> bool
+    @graphql.query
     fn active() -> i32
     @graphql.query
     fn nums() -> Vec<i32>
@@ -16,8 +18,9 @@ priv service Updates {
     fn idle() -> graphql.Stream<str>
 }
 
-priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>): Updates {
+priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>): Updates needs { std.sys.Clock } {
     fn online() -> bool { true }
+    fn slow() -> bool { std.sys.Clock.sleep(std.time.millis(300)); true }
     fn active() -> i32 { active_count.load(.Relaxed) }
     fn nums() -> Vec<i32> { [1,2,3] }
     fn stop() -> bool { stopped.store(true,.Relaxed); true }
@@ -60,7 +63,7 @@ priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>
     needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
     provide { Updates.Live(active_count,stopped), Updates.Runner, graphql.Production,
               graphql.TypedServer, Shutdown(stopped), Sessions(active_count,stopped) } {
-        graphql.listen_realtime(port, graphql.RealtimeConfig {workers:8,init_ms:500,max_message_bytes:8192,max_queue_bytes:4096})?
+        graphql.listen_realtime(port, graphql.RealtimeConfig {workers:8,max_connections:40,init_ms:500,max_message_bytes:8192,max_queue_bytes:4096})?
     }
 }
 

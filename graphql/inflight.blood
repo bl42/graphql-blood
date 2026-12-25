@@ -39,7 +39,10 @@ pub fn InFlight.reason(work: InFlight) -> Option<StopReason> needs { Disconnect 
 
 pub fn InFlight.monitored(work: InFlight) -> bool { work.watch || work.timeout_ms != std.u64.MAX }
 
-pub fn InFlight.interrupted(work: InFlight, done: std.sync.WaitFlag) -> bool needs { Disconnect } {
+/// PoolTasks may run a fork on its caller when the carrier pool is exhausted.
+/// Refuse dispatch in that case: a watcher cannot wait for its own thread.
+pub fn InFlight.watch_backend(work: InFlight, done: std.sync.WaitFlag, owner: u64) -> bool needs { Disconnect } {
+    if std.perf.thread_id() == owner { done.notify_all(); return false }
     while !done.is_set() {
         if work.reason().is_some() { return !done.is_set() }
         if done.wait_timeout(2_000_000) { break }
@@ -62,8 +65,10 @@ pub fn InFlight.fetch(work: InFlight, req: http.ClientRequest, config: http.Stre
     let source = std.tasks.CancelSource.new()
     defer source.close()
     let done = std.sync.WaitFlag.new()
+    let owner = std.perf.thread_id()
     let result = scope {
-        let watcher = fork { if work.interrupted(done) { source.cancel() } }
+        let watcher = fork { if work.watch_backend(done,owner) { source.cancel() } }
+        if done.is_set() { watcher.join_ok(); fail FieldError {message:"Backend watcher unavailable",code:"OVERLOADED"} }
         let response = try http.get_text_with_cancel(req,config,source.token())
         done.notify_all()
         watcher.join_ok()

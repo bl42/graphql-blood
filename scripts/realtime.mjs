@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {setTimeout as wait} from 'node:timers/promises'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {readFileSync,readdirSync} from 'node:fs'
 import {createClient} from 'graphql-ws'
 import {createClient as createSSE} from 'graphql-sse'
 import WebSocket from 'ws'
@@ -25,7 +25,7 @@ const port = Number(process.env.PORT || 4317)
 const url = `ws://127.0.0.1:${port}/graphql`
 const child = spawn(process.argv[2], [String(port)], {stdio:'inherit'})
 const exited = once(child,'exit')
-const timer = setTimeout(() => { child.kill(); process.exit(1) }, 30000)
+const timer = setTimeout(() => { child.kill(); process.exit(1) }, 120000)
 const options = {url,webSocketImpl:WebSocket,retryAttempts:0,connectionParams:{token:'test'}}
 const client = createClient(options)
 const http = async query => (await fetch(url.replace('ws:', 'http:'), {
@@ -135,6 +135,19 @@ try {
   assert.equal((await post(query)).status,400)
   assert.deepEqual(await parts(deferQuery),deferred)
   assert.deepEqual(await parts(streamQuery),streamed)
+  const slow=await post('{online ... @defer {slow}}')
+  const reader=slow.body.getReader()
+  const decoder=new TextDecoder()
+  let prefix=''
+  while(!prefix.includes('"hasNext":true')){
+    const next=await reader.read()
+    assert(!next.done,'missing initial part')
+    prefix+=decoder.decode(next.value,{stream:true})
+  }
+  assert(!prefix.includes('"slow":') && prefix.includes('"online":true'))
+  assert.equal((await http('{active}')).data.active,1,'first part must precede completion')
+  await reader.cancel()
+  await until(async()=> (await http('{active}')).data.active===0)
   assert.equal((await parts('{missing}'))[0].errors[0].extensions.code,'GRAPHQL_VALIDATION_FAILED')
   const mimeStart=performance.now()
   for(let i=0;i<trials;i+=4) {
@@ -166,6 +179,34 @@ try {
   console.log('SSE checked events/s',Math.round(2*trials*1000/(performance.now()-sseStart)))
   console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
   sse.dispose()
+  const resources=()=>({
+    fds:readdirSync(`/proc/${child.pid}/fd`).length,
+    rss:Number(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmRSS:\s+(\d+)/)[1])
+  })
+  const full=await Promise.all(Array.from({length:40},connect))
+  const refused=await post(streamQuery)
+  assert.equal(refused.status,503,'shared connection limit')
+  await refused.text()
+  assert.equal((await http('{active}')).data.active,0)
+  await Promise.all(full.map(peer=>{const done=once(peer,'close');peer.close();return done}))
+  const cycles=Number(process.env.CHURN || 5)
+  assert(Number.isSafeInteger(cycles) && cycles>0)
+  const before=resources()
+  let peak=before.rss
+  for(let i=0;i<cycles;i++){
+    const peers=await Promise.all(Array.from({length:8},connect))
+    for(const peer of peers)peer.send(JSON.stringify(idle))
+    await until(async()=> (await http('{active}')).data.active===8)
+    const overloaded=await parts(streamQuery)
+    assert.equal(overloaded[0].errors[0].extensions.code,'OVERLOADED')
+    for(const peer of peers)peer.terminate()
+    await until(async()=> (await http('{active}')).data.active===0)
+    assert.deepEqual(await parts(streamQuery),streamed)
+    peak=Math.max(peak,resources().rss)
+  }
+  const after=resources()
+  assert(after.fds<=before.fds+2 && peak<=before.rss+8192,JSON.stringify({before,after,peak}))
+  console.log('Saturated worker cycles',cycles,{before,after,peak})
   const draining = await connect()
   draining.send(JSON.stringify(idle))
   await until(async()=> (await http('{active}')).data.active===1)

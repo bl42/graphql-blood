@@ -93,10 +93,10 @@ priv fn stream_step(mut reactor: http.Reactor, transport: http.SocketTransport, 
 
 priv fn pump_streams(mut reactor: http.Reactor, transport: http.SocketTransport, now: u64,
     mut clients: Vec<StreamClient>, pending: std.sync.Channel<OpenStream>, jobs: std.sync.Channel<LiveJob>,
-    gate: http.OffloadGate, config: RealtimeConfig) needs { std.sys.Net, std.sys.Poll } {
+    gate: http.OffloadGate, config: RealtimeConfig, peers: u64) needs { std.sys.Net, std.sys.Poll } {
     while pending.try_recv() is .Ok(open) {
         if !reactor.is_stream_alive(open.id) { continue }
-        if clients.len() >= config.max_connections || reactor.is_draining() {
+        if clients.len() + peers >= config.max_connections || reactor.is_draining() {
             let _ = reactor.close_stream_sockets(transport,open.id)
             continue
         }

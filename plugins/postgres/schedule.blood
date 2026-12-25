@@ -52,8 +52,10 @@ pub fn run(mut conn: pg.Conn, config: pg.Config, work: graphql.InFlight, move qu
     if !work.monitored() { return dispatch(mut conn,work,move queue)? }
     let done = std.sync.WaitFlag.new()
     let pid = conn.backend_pid()
+    let owner = std.perf.thread_id()
     let result = scope {
-        let watcher = fork { monitor(config,pid,work,done) }
+        let watcher = fork { monitor(config,pid,work,done,owner) }
+        if done.is_set() { watcher.join_ok(); fail graphql.FieldError {message:"Backend watcher unavailable",code:"OVERLOADED"} }
         let response = try dispatch(mut conn,work,move queue)
         done.notify_all()
         watcher.join_ok()

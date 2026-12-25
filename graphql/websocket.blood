@@ -175,7 +175,7 @@ priv fn live_reactor(port: u16, router: http.Router, config: RealtimeConfig, job
         opened.close_drain(|move conn: http.DetachedConn| { conn.close() })
         for p in move peers { p.close() }
     }
-    provide { RealtimeApp(config,opened,pending) } {
+    {
         let reactor = http.Reactor.open(options.config,raw,options.max_conns)?
         defer reactor.close_sockets(transport)
         let tick: u64 = 0
@@ -183,17 +183,20 @@ priv fn live_reactor(port: u16, router: http.Router, config: RealtimeConfig, job
             let before = std.sys.Clock.now() / 1_000_000
             reactor.wait_until(before,.Some(if peers.is_empty() && streams.is_empty() { 50 } else { 2 }))?
             let now = clock.now()
-            reactor.dispatch_stream_service_sockets(transport,router,now)?
+            let occupied = peers.len() + streams.len()
+            provide { RealtimeApp(config,opened,pending,occupied) } {
+                reactor.dispatch_stream_service_sockets(transport,router,now)?
+            }
             if now.ms >= tick {
                 tick = now.ms + 50
                 if !reactor.is_draining() && Lifecycle.stopping() {
                     reactor.begin_drain_sockets(transport,now.ms,drain_ms)
                 }
             }
-            pump_streams(mut reactor,transport,now.ms,mut streams,pending,jobs,gate,config)
+            pump_streams(mut reactor,transport,now.ms,mut streams,pending,jobs,gate,config,peers.len())
             while opened.len() > 0 {
                 let conn = opened.recv() ?? break
-                if peers.len() >= config.max_connections { conn.close(); continue }
+                if peers.len() + streams.len() >= config.max_connections { conn.close(); continue }
                 let (fd,rx) = conn.into_fd()
                 peers.push_linear(move Peer {fd,rx,deadline:now.ms.saturating_add(config.init_ms),tx:std.bytes.Bytes.new(),
                     fragment:std.bytes.Bytes.new(),ops:Vec.new_linear<LiveOperation>()})
@@ -245,7 +248,7 @@ priv fn live_pool(width: u64, jobs: std.sync.Channel<LiveJob>) needs { Realtime,
     }
 }
 
-priv layer RealtimeApp(config: RealtimeConfig, opened: std.sync.Channel<http.DetachedConn>, pending: std.sync.Channel<OpenStream>): http.StreamApp
+priv layer RealtimeApp(config: RealtimeConfig, opened: std.sync.Channel<http.DetachedConn>, pending: std.sync.Channel<OpenStream>, occupied: u64): http.StreamApp
     needs { http.App, std.sys.Net, Cancellation, Sockets, Realtime } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
     fn check_head(req: http.Request) -> http.HeadVerdict { http.HeadVerdict.for_head(req.head) }
@@ -253,14 +256,17 @@ priv layer RealtimeApp(config: RealtimeConfig, opened: std.sync.Channel<http.Det
         if req.method() == .Post && std.bytes.eq(req.path(),"/graphql") {
             let accept = req.header("accept") ?? ""
             if accept.trim().eq_ignore_ascii_case("text/event-stream") {
+                if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
                 return begin_stream(req,id,pending,config,date,mut tx,false)
             }
             if multipart(accept) is .Some(allowed) {
                 if !allowed { return stream_reject(mut tx,406,date) }
+                if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
                 return begin_stream(req,id,pending,config,date,mut tx,true)
             }
         }
         if req.head.is_upgrade() && std.bytes.eq(req.path(),"/graphql") {
+            if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
             let offered = (req.header("sec-websocket-protocol") ?? "").split(",")
             let supported = false
             for token in offered { if token.trim() == "graphql-transport-ws" { supported = true } }

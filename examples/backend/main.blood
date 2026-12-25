@@ -46,6 +46,10 @@ priv fn pipeline(config: pg.Config) -> u8
     let conn = pg.connect(config) ?? return 2
     defer conn.close()
     let work = graphql.InFlight.begin(.Query,graphql.Budget {})
+    // Simulate scheduler inline fallback: the same thread cannot both
+    // monitor a wait and signal completion after it returns.
+    let done = std.sync.WaitFlag.new()
+    if work.watch_backend(done,std.perf.thread_id()) || !done.is_set() { return 23 }
     let bad = graphql_pg.Schedule.new(3,4) ?? return 8
     for sql in ["SELECT 1","SELECT 1/0","SELECT 3","SELECT 4"] { let _ = bad.add(sql,[]) ?? return 9 }
     let results = graphql_pg.run(mut conn,config,work,move bad) ?? return 10
