@@ -1,0 +1,120 @@
+namespace graphql
+
+/// A bounded pool executes operations. The reactor alone owns the sockets.
+pub struct RealtimeConfig {
+    pub workers: u64 = 16
+    pub max_connections: u64 = 256
+    pub max_operations: u64 = 8
+    pub max_message_bytes: u64 = 1048576
+    pub max_queue_bytes: u64 = 1048576
+    pub init_ms: u64 = 3000
+    pub idle_ms: u64 = 60000
+    pub origins: Vec<str> = []
+}
+
+pub shareable service Realtime {
+    /// Return application-owned session data or None to refuse the connection.
+    fn authenticate(params: std.json.Value) -> Option<std.json.Value>
+    fn run(request: Request, session: std.json.Value, output: Delivery) fails { SubscriptionError }
+}
+
+pub fn Request.is_subscription(request: Request) -> bool fails { SubscriptionError } {
+    let doc = parse_request(request) catch { e => fail SubscriptionError {response:request_error(e)} }
+    let index = select_operation(doc.operations, request.operation_name) catch {
+        e => fail SubscriptionError {response:request_error(e)},
+    }
+    doc.operations[index].kind == "Subscription"
+}
+
+priv struct Mailbox {
+    limit: u64
+    bytes: u64 = 0
+    stopped: bool = false
+    overflow: bool = false
+    done: bool = false
+    failure: Option<Response> = .None
+    replies: Vec<Response> = []
+}
+
+pub struct Delivery { priv queue: std.sync.Shared<std.sync.Mutex<Mailbox>> }
+
+priv fn Delivery.release(move d: Delivery) { d.queue.release_mutex() }
+priv fn Delivery.stop(d: Delivery) { d.queue.with_mutex(|mut q: Mailbox| { q.stopped = true }) }
+pub fn Delivery.cancelled(d: Delivery) -> bool { d.queue.with_mutex(|mut q: Mailbox| { q.stopped }) }
+pub fn Delivery.send(d: Delivery, response: Response) -> bool {
+    d.queue.with_mutex(|mut q: Mailbox| {
+        if q.stopped { false }
+        else if response.body.len() + 64 > q.limit - q.bytes {
+            q.overflow = true
+            q.stopped = true
+            false
+        } else {
+            q.bytes += response.body.len() + 64
+            q.replies.push(response.clone())
+            true
+        }
+    })
+}
+
+pub layer Delivery.Output(d: Delivery): Subscriber needs { std.sys.Clock } {
+    fn send(response: Response) -> bool { d.send(response) }
+    fn idle() -> bool { std.sys.Clock.sleep(std.time.millis(2)); true }
+}
+
+pub layer Delivery.Watch(d: Delivery): Cancellation {
+    fn watches(kind: OperationKind) -> bool { kind == .Subscription }
+    fn disconnected() -> bool { d.cancelled() }
+}
+
+priv struct LiveJob { request: Request, session: std.json.Value, output: Delivery, permit: http.OffloadPermit }
+priv fn release_job(move job: LiveJob) { job.output.release(); job.permit.release() }
+
+priv fn operate(job: LiveJob) needs { Realtime } {
+    if job.output.cancelled() { return }
+    let result = try Realtime.run(job.request, job.session, job.output)
+    job.output.queue.with_mutex(|mut q: Mailbox| {
+        if result is .Err(err) { q.failure = .Some(err.response.clone()) }
+        q.done = true
+    })
+}
+
+priv fn live_worker(jobs: std.sync.Channel<LiveJob>) needs { Realtime } {
+    loop {
+        let job = jobs.recv() ?? return
+        defer release_job(move job)
+        operate(job)
+    }
+}
+
+priv struct LiveOperation { id: str, output: Delivery }
+priv fn close_operation(move op: LiveOperation) { op.output.stop(); op.output.release() }
+
+priv fn busy(output: Delivery) {
+    output.queue.with_mutex(|mut q: Mailbox| {
+        q.failure = .Some(Response.error(503,"Busy","OVERLOADED"))
+        q.done = true
+    })
+}
+
+priv fn start_live(jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, config: RealtimeConfig, session: std.json.Value,
+                   move request: Request, id: str) -> LiveOperation {
+    let output = Delivery {queue:std.sync.Shared.new_mutex<Mailbox>(Mailbox {limit:config.max_queue_bytes})}
+    let permit = gate.try_acquire() catch {
+        http.Overloaded {..} => { busy(output); return LiveOperation {id:id.clone(),output} },
+    }
+    let job = LiveJob {request,session:session.clone(),output:Delivery {queue:output.queue.share()},permit}
+    let ok = match jobs.try_send(move job) {
+        .Ok(_) => true,
+        .Err(.Closed {item}) => { release_job(move item); false },
+        .Err(.Full {item}) => { release_job(move item); false },
+    }
+    if !ok { busy(output) }
+    LiveOperation {id:id.clone(),output}
+}
+
+priv fn take_mail(d: Delivery) -> Mailbox {
+    d.queue.with_mutex(|mut q: Mailbox| {
+        q.bytes = 0
+        Mailbox {limit:q.limit,overflow:q.overflow,done:q.done,failure:q.failure.take(),replies:std.mem.take(mut q.replies)}
+    })
+}

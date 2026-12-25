@@ -128,6 +128,13 @@ priv layer WatchedApp: http.StreamApp needs { http.App, Sockets, Cancellation, s
     fn on_upgrade_detach(move detached: http.DetachedConn) { detached.close() }
 }
 
+priv fn tracked_reactor(port: u16, router: http.Router, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, drain_ms: u64)
+    needs { http.App, Realtime, Lifecycle, Cancellation, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError } {
+    let options = http.ServeOptions {}
+    provide { Sockets.Live(options.max_conns), TrackSockets } { live_reactor(port,router,config,jobs,drain_ms)? }
+}
+
 priv fn listen_watched(port: u16, drain_ms: u64)
     needs { http.App, Lifecycle, Cancellation, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { std.sys.IoError, http.RouteConflict } {

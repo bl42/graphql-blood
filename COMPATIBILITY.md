@@ -21,7 +21,7 @@ Document validation reports up to 100 distinct errors. Independent invalid selec
 
 `@derive(graphql.Api)` discovers `std.Json` input structs and enum arguments. Derive `graphql.Output` on unit enums and on unions of distinct output structs. [Typed interfaces](README.md#typed-unions-and-interfaces) use `@graphql.interface(fields: "id")` on a payload enum. Use SDL and a manual `Resolver` for interface inheritance, custom scalar codecs and custom field directives.
 
-[Code-first subscriptions](README.md#subscription-streams) use `@graphql.subscription` and `graphql.Stream<T>`. `Api` and `ConcurrentApi` reserve `subscribe` for the generated method. It delivers ordered event responses to a `Subscriber` layer. `graphql.subscribe` remains a synchronous pull API for manual schemas with an `EventSource` layer. HTTP streaming, WebSockets and SSE are outside these APIs.
+[Code-first subscriptions](README.md#subscription-streams) use `@graphql.subscription` and `graphql.Stream<T>`. `Api` and `ConcurrentApi` reserve `subscribe` for the generated method. It delivers ordered event responses to a `Subscriber` layer. `graphql.subscribe` remains a synchronous pull API for manual schemas with an `EventSource` layer. [Realtime transport](docs/realtime.md) is opt-in.
 
 The 512 parsed selections include spreads. Collection also limits each operation to 512 expanded field visits, the document to 4,096 selection visits, and traversal to 64 levels including fragment boundaries. Skipped branches are checked. A repeated named spread is collected once per merged parent group; a skipped spread can be revisited when included later.
 

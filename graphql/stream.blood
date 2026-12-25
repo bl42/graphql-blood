@@ -26,6 +26,8 @@ pub fn Stream.close<T: std.Portable>(move stream: Stream<T>) { stream.events.rel
 /// Return false to unsubscribe after this response.
 pub service Subscriber {
     fn send(response: Response) -> bool
+    /// A transport can yield briefly and request another cancellation check.
+    fn idle() -> bool { false }
 }
 
 /// Support for generated subscription methods.
@@ -48,12 +50,17 @@ pub fn stream_error<E: Error>(op: Prepared, error: E) -> SubscriptionError {
 
 pub fn invalid_stream() -> SubscriptionError { SubscriptionError {response:internal.invalid_schema()} }
 
-pub fn next_event<T: std.Portable>(stream: Stream<T>, op: Prepared) -> Option<T> needs { Cancellation } fails { SubscriptionError } {
-    if Cancellation.watches(.Subscription) && Cancellation.disconnected() { return .None }
-    let event = stream.events.recv() ?? return .None
-    match move event {
-        .Ok(data) => .Some(data),
-        .Err(error) => fail stream_error(op, error),
+pub fn next_event<T: std.Portable>(stream: Stream<T>, op: Prepared) -> Option<T> needs { Cancellation, Subscriber } fails { SubscriptionError } {
+    loop {
+        if Cancellation.watches(.Subscription) && Cancellation.disconnected() { return .None }
+        let read = stream.events.try_recv()
+        if read is .Err(.Closed) { return .None }
+        if read is .Err(.Empty) && Subscriber.idle() { continue }
+        let event = read.ok() ?? (stream.events.recv() ?? return .None)
+        match move event {
+            .Ok(data) => return .Some(data),
+            .Err(error) => fail stream_error(op, error),
+        }
     }
 }
 

@@ -1,0 +1,90 @@
+// Exercise the installed GraphQL clients over real sockets, including an idle source.
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+import {setTimeout as wait} from 'node:timers/promises'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {createClient} from 'graphql-ws'
+import WebSocket from 'ws'
+
+const port = Number(process.env.PORT || 4317)
+const url = `ws://127.0.0.1:${port}/graphql`
+const child = spawn(process.argv[2], [String(port)], {stdio:'inherit'})
+const exited = once(child,'exit')
+const timer = setTimeout(() => { child.kill(); process.exit(1) }, 30000)
+const options = {url,webSocketImpl:WebSocket,retryAttempts:0,connectionParams:{token:'test'}}
+const client = createClient(options)
+const http = async query => (await fetch(url.replace('ws:', 'http:'), {
+  method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({query})
+})).json()
+async function until(check) {
+  for(let i=0;i<100;i++) {
+    if(await check().catch(()=>false)) return
+    await wait(20)
+  }
+  throw Error('condition timed out')
+}
+async function closeCode(messages, expected) {
+  const ws = new WebSocket(url,'graphql-transport-ws')
+  const closed = once(ws,'close')
+  await once(ws,'open')
+  for (const message of messages) ws.send(JSON.stringify(message))
+  assert.equal((await closed)[0],expected)
+}
+const init = {type:'connection_init',payload:options.connectionParams}
+const idle = {type:'subscribe',id:'a',payload:{query:'subscription{idle}'}}
+async function collect(source,query) {
+  const items = []
+  for await(const result of source.iterate({query})) items.push(result)
+  return items
+}
+try {
+  await until(async()=> (await http('{online}')).data.online)
+  await closeCode([],4408)
+  await closeCode([idle],4401)
+  await closeCode([{type:'connection_init'}],4403)
+  await closeCode([init,init],4429)
+  await closeCode([init,idle,idle],4409)
+  await closeCode([init,{type:'unknown'}],4400)
+  const ws = new WebSocket(url,'graphql-transport-ws')
+  const received = []
+  ws.on('message',bytes=>received.push(JSON.parse(bytes)))
+  await once(ws,'open')
+  for(const m of [init,idle,{type:'ping',payload:{n:1}}]) ws.send(JSON.stringify(m))
+  await until(async()=>received.length===2)
+  assert.deepEqual(received,[{type:'connection_ack'},{type:'pong',payload:{n:1}}])
+  await until(async()=> (await http('{active}')).data.active===1)
+  ws.send(JSON.stringify({type:'complete',id:'a'}))
+  await until(async()=> (await http('{active}')).data.active===0)
+  ws.close()
+  const busy=new WebSocket(url,'graphql-transport-ws')
+  const errors=[]
+  busy.on('message',data=>{const m=JSON.parse(data);if(m.type==='error')errors.push(m)})
+  await once(busy,'open')
+  busy.send(JSON.stringify(init))
+  for(let i=0;i<8;i++)busy.send(JSON.stringify({...idle,id:String(i)}))
+  await until(async()=> (await http('{active}')).data.active===8)
+  await assert.rejects(collect(client,'{online}'), e=>e[0].extensions.code==='OVERLOADED')
+  busy.terminate()
+  await until(async()=> (await http('{active}')).data.active===0)
+  assert.deepEqual(errors,[])
+  const expected = [{data:{n:1}},{data:{n:2}}]
+  const query = 'subscription{n:count}'
+  const pair = await Promise.all([collect(client,query),collect(client,'{online}')])
+  assert.deepEqual(pair,[expected,[{data:{online:true}}]])
+  await assert.rejects(collect(client,'subscription{missing}'))
+  const trials=Number(process.env.TRIALS || 100)
+  const start=performance.now()
+  for(let i=0;i<trials;i+=4) {
+    const results=await Promise.all(Array.from({length:4},()=>collect(client,query)))
+    for (const r of results) assert.deepEqual(r,expected)
+  }
+  console.log('WS checked events/s',Math.round(2*trials*1000/(performance.now()-start)))
+  console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
+  await client.dispose()
+  await http('mutation{stop}')
+  assert.equal((await exited)[0],0)
+} finally {
+  clearTimeout(timer)
+  child.kill()
+}

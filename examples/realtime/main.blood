@@ -1,0 +1,65 @@
+namespace realtime
+
+@derive(graphql.Api)
+priv service Updates {
+    @graphql.query
+    fn online() -> bool
+    @graphql.query
+    fn active() -> i32
+    @graphql.mutation
+    fn stop() -> bool
+    @graphql.subscription
+    fn count() -> graphql.Stream<i32>
+    @graphql.subscription
+    fn idle() -> graphql.Stream<str>
+}
+
+priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>): Updates {
+    fn online() -> bool { true }
+    fn active() -> i32 { active_count.load(.Relaxed) }
+    fn stop() -> bool { stopped.store(true,.Relaxed); true }
+    fn count() -> graphql.Stream<i32> { graphql.Stream.from_values<i32>([1,2]) }
+    fn idle() -> graphql.Stream<str> { graphql.Stream.new<str>() }
+}
+
+priv layer Sessions(active_count: Atomic<i32>, stopped: Atomic<bool>): graphql.Realtime needs { std.sys.Clock } {
+    fn authenticate(params: std.json.Value) -> Option<std.json.Value> {
+        if (params.get("token") ?? .Null).as_str() == .Some("test") { .Some(.Str("reader")) } else { .None }
+    }
+    fn run(request: graphql.Request, session: std.json.Value, output: graphql.Delivery) fails { graphql.SubscriptionError } {
+        let _ = active_count.fetch_add(1,.Relaxed)
+        defer { let _ = active_count.fetch_add(-1,.Relaxed) }
+        provide { Updates.Live(active_count,stopped), graphql.Delivery.Output(output), graphql.Delivery.Watch(output) } {
+            if request.is_subscription()? { Updates.subscribe(request)? }
+            else {
+                let reply = Updates.execute(request)
+                if reply.status != 200 { fail graphql.SubscriptionError {response:reply} }
+                let _ = output.send(reply)
+            }
+        }
+    }
+}
+
+priv layer Shutdown(stopped: Atomic<bool>): graphql.Lifecycle needs { graphql.Lifecycle } {
+    fn start() {}
+    fn stopping() -> bool { stopped.load(.Relaxed) }
+    fn stop() {}
+}
+
+priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>)
+    needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    provide { Updates.Live(active_count,stopped), Updates.Runner, graphql.Production,
+              graphql.TypedServer, Shutdown(stopped), Sessions(active_count,stopped) } {
+        graphql.listen_realtime(port, graphql.RealtimeConfig {workers:8,init_ms:300})?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll } {
+    let args = std.os.args()
+    if args.is_empty() { return 1 }
+    let port = std.num.parse_u64(args[0]) ?? return 1
+    let active_count = Atomic.new<i32>(0)
+    let stopped = Atomic.new<bool>(false)
+    provide { std.tasks.PoolTasks } { serve_events(port.to_u16(),active_count,stopped) ?? return 2 }
+    0
+}
