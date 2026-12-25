@@ -51,7 +51,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/clients"
           cp scripts/realtime.mjs "$RUNNER_TEMP/clients/"
-          npm install --prefix "$RUNNER_TEMP/clients" --no-save --ignore-scripts --no-audit graphql@16.15.0 graphql-reference@npm:graphql@17.1.0 graphql-ws@6.5.0 ws@8.23.4 graphql-sse@2.6.4
+          npm install --prefix "$RUNNER_TEMP/clients" --no-save --ignore-scripts --no-audit graphql@16.15.0 graphql-reference@npm:graphql@17.1.0 graphql-ws@6.5.0 ws@8.23.4 graphql-sse@2.6.4 @apollo/client@4.3.12 rxjs@7.8.2
           blood build realtime.main --release -o "$RUNNER_TEMP/realtime"
           BLOOD_THREADS=16 node "$RUNNER_TEMP/clients/realtime.mjs" "$RUNNER_TEMP/realtime"
       - name: Verify Redis fan-out across native processes

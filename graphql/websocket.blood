@@ -250,9 +250,15 @@ priv layer RealtimeApp(config: RealtimeConfig, opened: std.sync.Channel<http.Det
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
     fn check_head(req: http.Request) -> http.HeadVerdict { http.HeadVerdict.for_head(req.head) }
     fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
-        if req.method() == .Post && std.bytes.eq(req.path(),"/graphql") &&
-           (req.header("accept") ?? "").trim().eq_ignore_ascii_case("text/event-stream") {
-            return begin_sse(req,id,pending,config,date,mut tx)
+        if req.method() == .Post && std.bytes.eq(req.path(),"/graphql") {
+            let accept = req.header("accept") ?? ""
+            if accept.trim().eq_ignore_ascii_case("text/event-stream") {
+                return begin_stream(req,id,pending,config,date,mut tx,false)
+            }
+            if multipart(accept) is .Some(allowed) {
+                if !allowed { return stream_reject(mut tx,406,date) }
+                return begin_stream(req,id,pending,config,date,mut tx,true)
+            }
         }
         if req.head.is_upgrade() && std.bytes.eq(req.path(),"/graphql") {
             let offered = (req.header("sec-websocket-protocol") ?? "").split(",")

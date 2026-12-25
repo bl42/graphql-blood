@@ -1,15 +1,39 @@
 namespace graphql
 
-priv struct OpenStream { id: http.ConnId, session: std.json.Value, request: Request }
-priv struct StreamClient { id: http.ConnId, op: LiveOperation, finishing: bool = false }
+priv struct OpenStream { id: http.ConnId, session: std.json.Value, request: Request, mime: bool }
+priv struct StreamClient { id: http.ConnId, op: LiveOperation, mime: bool, finishing: bool = false }
+
+priv fn multipart(accept: str) -> Option<bool> {
+    let offered = false
+    for item in accept.split(",") {
+        let params = item.split(";")
+        if params.is_empty() || !params[0].trim().eq_ignore_ascii_case("multipart/mixed") { continue }
+        offered = true
+        let valid = true
+        for i in 1..params.len() {
+            let pair = params[i].split("=")
+            if pair.len() != 2 { valid = false; break }
+            let key = pair[0].trim()
+            let value = pair[1].trim()
+            if key.eq_ignore_ascii_case("q") {
+                let quality = std.num.parse_f64(value) ?? 0.0
+                if !(quality > 0.0 && quality <= 1.0) { valid = false }
+            } else if !key.eq_ignore_ascii_case("incrementalSpec") || (value != "v0.2" && value != "\"v0.2\"") {
+                valid = false
+            }
+        }
+        if valid { return .Some(true) }
+    }
+    if offered { .Some(false) } else { .None }
+}
 
 priv fn stream_reject(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> http.StreamAction {
     http.write_response(mut tx,move http.Response.status(status),date,true,.Full)
     .Respond
 }
 
-priv fn begin_sse(req: http.Request, id: http.ConnId, pending: std.sync.Channel<OpenStream>, config: RealtimeConfig,
-                  date: [u8], mut tx: std.bytes.Bytes) -> http.StreamAction needs { Realtime } {
+priv fn begin_stream(req: http.Request, id: http.ConnId, pending: std.sync.Channel<OpenStream>, config: RealtimeConfig,
+                  date: [u8], mut tx: std.bytes.Bytes, mime: bool) -> http.StreamAction needs { Realtime } {
     let origin = req.header("origin") ?? ""
     if !origin.is_empty() && !config.origins.contains(origin) { return stream_reject(mut tx,403,date) }
     let .Some(session) = Realtime.authenticate_http(req) else { return stream_reject(mut tx,403,date) }
@@ -17,19 +41,35 @@ priv fn begin_sse(req: http.Request, id: http.ConnId, pending: std.sync.Channel<
     let request = decode_post(req.header("content-type") ?? "",req.body_bytes()) catch {
         e => return stream_reject(mut tx,e.status,date),
     }
-    if pending.try_send(move OpenStream {id,session,request}).is_err() { return stream_reject(mut tx,503,date) }
+    if mime && (request.operation_kind() ?? return stream_reject(mut tx,400,date)) != .Query {
+        return stream_reject(mut tx,400,date)
+    }
+    if pending.try_send(move OpenStream {id,session,request,mime}).is_err() { return stream_reject(mut tx,503,date) }
     let head = http.begin_response(mut tx,200,date)
+    let _ = http.push_header(mut tx,head,"Vary","Accept, Origin")
     if !origin.is_empty() {
         let _ = http.push_header(mut tx,head,"Access-Control-Allow-Origin",origin)
-        let _ = http.push_header(mut tx,head,"Vary","Origin")
+    }
+    if mime {
+        let _ = http.push_header(mut tx,head,"Content-Type","multipart/mixed; boundary=graphql; incrementalSpec=v0.2")
+        let _ = http.push_header(mut tx,head,"Cache-Control","no-store")
+        let _ = http.push_header(mut tx,head,"Connection","close")
+        http.finish_headers(mut tx,move head)
+        tx.push_str("\r\n--graphql")
+        return .StartSse {config:http.SseConfig {max_queue_bytes:config.max_queue_bytes,heartbeat_ms:0,write_timeout_ms:config.idle_ms}}
     }
     http.SseWriter.from_response(mut tx,move head).finish()
     .StartSse {config:http.SseConfig {max_queue_bytes:config.max_queue_bytes,heartbeat_ms:15000,write_timeout_ms:config.idle_ms}}
 }
 
-priv fn sse_next(mut reactor: http.Reactor, transport: http.SocketTransport, id: http.ConnId,
-                 event: str, data: str, now: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
-    let result = reactor.push_sse_sockets(transport,id,event,"",data,now)
+priv fn stream_next(mut reactor: http.Reactor, transport: http.SocketTransport, client: StreamClient,
+                  event: str, data: str, now: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let result = if client.mime {
+        // The following boundary lets clients consume this part before the
+        // next resolver finishes. Only its suffix depends on completion.
+        let part = if event == "complete" { "--\r\n" } else { "\r\nContent-Type: application/json\r\n\r\n$data\r\n--graphql" }
+        reactor.push_sse_raw_sockets(transport,client.id,part,now)
+    } else { reactor.push_sse_sockets(transport,client.id,event,"",data,now) }
     result is .Sent || result is .Queued
 }
 
@@ -41,14 +81,14 @@ priv fn stream_step(mut reactor: http.Reactor, transport: http.SocketTransport, 
     let mail = take_mail(client.op.output)
     if mail.overflow { return false }
     for reply in mail.replies {
-        if !sse_next(mut reactor,transport,id,"next",reply.body,now) { return false }
+        if !stream_next(mut reactor,transport,client,"next",reply.body,now) { return false }
     }
     if !mail.done { return true }
     if mail.failure is .Some(err) {
-        if !sse_next(mut reactor,transport,id,"next",err.body,now) { return false }
+        if !stream_next(mut reactor,transport,client,"next",err.body,now) { return false }
     }
     client.finishing = true
-    sse_next(mut reactor,transport,id,"complete","",now) && (reactor.stream_queued(id) ?? 0) > 0
+    stream_next(mut reactor,transport,client,"complete","",now) && (reactor.stream_queued(id) ?? 0) > 0
 }
 
 priv fn pump_streams(mut reactor: http.Reactor, transport: http.SocketTransport, now: u64,
@@ -61,7 +101,7 @@ priv fn pump_streams(mut reactor: http.Reactor, transport: http.SocketTransport,
             continue
         }
         let op = start_live(jobs,gate,config,open.session,move open.request,"")
-        clients.push_linear(move StreamClient {id:open.id,op})
+        clients.push_linear(move StreamClient {id:open.id,op,mime:open.mime})
     }
     let i: u64 = 0
     while i < clients.len() {

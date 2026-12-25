@@ -8,6 +8,8 @@ import {createClient} from 'graphql-ws'
 import {createClient as createSSE} from 'graphql-sse'
 import WebSocket from 'ws'
 import {buildSchema,experimentalExecuteIncrementally,parse} from 'graphql-reference'
+import {ApolloClient, ApolloLink, HttpLink, InMemoryCache, gql} from '@apollo/client/core'
+import {toArray,lastValueFrom} from 'rxjs'
 
 async function reference(source) {
   const result = await experimentalExecuteIncrementally({
@@ -122,6 +124,24 @@ try {
   console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
   await client.dispose()
   const endpoint=url.replace('ws:','http:')
+  const accept='multipart/mixed;incrementalSpec=v0.2, application/graphql-response+json, application/json'
+  const headers={accept,authorization:'Bearer test','content-type':'application/json'}
+  const link=new HttpLink({uri:endpoint,headers})
+  const apollo=new ApolloClient({link,cache:new InMemoryCache()})
+  const parts=source=>lastValueFrom(ApolloLink.execute(link,{query:gql(source)},{client:apollo}).pipe(toArray()))
+  const post=(query,extra={})=>fetch(endpoint,{method:'POST',headers:{...headers,...extra},body:JSON.stringify({query})})
+  assert.equal((await post(streamQuery,{authorization:''})).status,403)
+  assert.equal((await post(streamQuery,{accept:'multipart/mixed;incrementalSpec=v0.1'})).status,406)
+  assert.equal((await post(query)).status,400)
+  assert.deepEqual(await parts(deferQuery),deferred)
+  assert.deepEqual(await parts(streamQuery),streamed)
+  assert.equal((await parts('{missing}'))[0].errors[0].extensions.code,'GRAPHQL_VALIDATION_FAILED')
+  const mimeStart=performance.now()
+  for(let i=0;i<trials;i+=4) {
+    const results=await Promise.all(Array.from({length:4},()=>parts(streamQuery)))
+    for(const r of results) assert.deepEqual(r,streamed)
+  }
+  console.log('Multipart Apollo checked payloads/s',Math.round(2*trials*1000/(performance.now()-mimeStart)))
   const sse=createSSE({url:endpoint,headers:{authorization:'Bearer test'},retryAttempts:0})
   const denied=await fetch(endpoint,{method:'POST',headers:{accept:'text/event-stream','content-type':'application/json'},body:JSON.stringify({query})})
   assert.equal(denied.status,403)
