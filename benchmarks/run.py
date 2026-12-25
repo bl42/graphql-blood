@@ -41,11 +41,13 @@ FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
           "requests,elapsed_ns,p50_ns,p95_ns,new_connections,client_cpu_ns").split(",")
 
 
-def build_native(work, postgres=False):
+def build_native(work, postgres=False, plans=False):
     for package in ["graphql", "dataloader", "plugins", "examples"]:
         shutil.copytree(ROOT / package, work / package)
     fixture = HERE / ("postgres" if postgres else "native")
     shutil.copytree(fixture, work / "bench")
+    if plans:
+        shutil.copyfile(HERE / "plans.blood", work / "bench/main.blood")
     shutil.copyfile((fixture if postgres else ROOT) / "package.lock", work / "package.lock")
     manifest = (ROOT / "workspace.blood").read_text()
     (work / "workspace.blood").write_text(manifest.replace("examples/greetings", "bench"))

@@ -11,6 +11,20 @@ test "compiled operations bind fresh variables, defaults and field failures" {
     }
 }
 
+test "compiled operations reject oversized argument expansion and accept the next smaller request" {
+    let schema = Schema.parse("type Query{echo(text:[String!]!):[String!]!}")?
+    let request = Request {query:r"query($v:String!){echo(text:[$v,$v,$v,$v,$v])}"}
+    let text = "12345678"
+    for _ in 0..15 { text.push(text.clone()) }
+    let vars = std.json.object()
+    vars.push("v", .Str(text))
+    provide { EchoDoc, Cancellation.Disabled, Compiled.Manual(schema,request) } {
+        assert Compiled.run(vars.finish()).status == 413
+        let retry = Compiled.run(std.json.Value.parse(r#"{"v":"a"}"#)?)
+        assert retry.body == r#"{"data":{"echo":["a","a","a","a","a"]}}"#
+    }
+}
+
 test "compilation rejects read-only writes and respects dynamic directives and budgets" {
     let schema = Schema.parse("type Query{ok:Boolean} type Mutation{save:Boolean}")?
     provide { EchoDoc, Cancellation.Disabled } {

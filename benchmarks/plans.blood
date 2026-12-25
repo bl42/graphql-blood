@@ -1,0 +1,29 @@
+namespace bench
+
+priv layer Echo: graphql.Resolver {
+    fn resolve(call: graphql.Call) -> std.json.Value { call.args.get("s") ?? .Null }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { graphql.SchemaError,graphql.ValidationError,std.sys.IoError } {
+    let schema = graphql.Schema.parse("type Query{echo(s:String!):String!}")?
+    let request = graphql.Request {query:r#"query Read($s:String!){a:echo(s:$s) b:echo(s:$s)}"#}
+    let template = request.clone()
+    provide { Echo, graphql.Cancellation.Disabled, graphql.Execution.Manual(schema), graphql.Compiled.Manual(schema,template) } {
+        for round in 0..8 {
+            for order in 0..2 {
+                let compiled = (order+round)%2 == 1
+                let start = std.perf.now_ns()
+                for i in 0..20000 {
+                    let v = std.json.object()
+                    v.push("s",.Str("$i"))
+                    request.variables = v.finish()
+                    let result = if compiled { graphql.Compiled.run(request.variables) } else { graphql.Execution.run(request) }
+                    if result.status != 200 || result.body != "{\"data\":{\"a\":\"$i\",\"b\":\"$i\"}}" { return 2 }
+                }
+                let elapsed = std.perf.now_ns()-start
+                std.sys.Stdio.write_out("$round,$compiled,$elapsed\n")?
+            }
+        }
+    }
+    0
+}

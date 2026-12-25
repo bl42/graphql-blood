@@ -18,8 +18,16 @@ priv layer Arguments: graphql.Resolver needs { graphql.Context } {
     }
 }
 
-// These fixtures use deterministic resolvers. Compare both cold and warm
-// configured execution to the direct API before checking the reference.
+priv fn compiled(schema: graphql.Schema, req: graphql.Request) -> graphql.Response
+    needs { graphql.Resolver } fails { graphql.ValidationError } {
+    let template = graphql.Request {query:req.query.clone(),settings:req.settings}
+    provide { graphql.Cancellation.Disabled, graphql.Compiled.Manual(schema,template) } {
+        graphql.Compiled.run(req.variables)
+    }
+}
+
+// These single-operation fixtures use deterministic resolvers. Compare
+// cold, warm and compiled execution to the direct API before the reference.
 priv fn replay(schema: graphql.Schema, req: graphql.Request) -> graphql.Response needs { graphql.Resolver } {
     let direct = graphql.execute(schema, req)
     let (cold, warm) = provide { graphql.Cancellation.Disabled, graphql.Execution.Manual(schema), graphql.DocumentCache.Memory(1) } {
@@ -27,6 +35,8 @@ priv fn replay(schema: graphql.Schema, req: graphql.Request) -> graphql.Response
     }
     assert cold.status == direct.status && cold.body == direct.body
     assert warm.status == direct.status && warm.body == direct.body
+    let planned = compiled(schema, req) catch { graphql.ValidationError {response} => response }
+    assert planned.status == direct.status && planned.body == direct.body
     direct
 }
 

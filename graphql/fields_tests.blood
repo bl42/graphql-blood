@@ -143,6 +143,16 @@ test "compiled typed loaders keep results isolated and preserve aliases" {
     }
 }
 
+test "compiled mutations finish each root with a fresh loader cache on every execution" {
+    let request = Request {query:"mutation{a:update{author{name}} b:update{author{name}}}"}
+    provide { Trace.Test, Feed.Test, Feed.Runner, Cancellation.Disabled, Compiled.Typed(request) } {
+        for i in 1..3 {
+            assert Compiled.run(.Null).body == r#"{"data":{"a":{"author":{"name":"A"}},"b":{"author":{"name":"A"}}}}"#
+            assert Trace.list().len() == 2*i
+        }
+    }
+}
+
 test "cached typed operations reuse validation but never loader rows or mutation results" {
     provide { Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Production, DocumentCache.Memory(4) } {
         for i in 1..3 {

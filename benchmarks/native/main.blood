@@ -149,37 +149,9 @@ priv fn engine(args: Vec<str>) -> u8 needs { graphql.Execution, std.sys.Stdio } 
     0
 }
 
-priv layer Echo: graphql.Resolver {
-    fn resolve(call: graphql.Call) -> std.json.Value { call.args.get("s") ?? .Null }
-}
-
-priv fn plans() needs { std.sys.Stdio } fails { graphql.SchemaError,graphql.ValidationError,std.sys.IoError } {
-    let schema = graphql.Schema.parse("type Query{echo(s:String!):String!}")?
-    let request = graphql.Request {query:r#"query Read($s:String!){a:echo(s:$s) b:echo(s:$s)}"#}
-    let template = request.clone()
-    provide { Echo, graphql.Cancellation.Disabled, graphql.Execution.Manual(schema), graphql.Compiled.Manual(schema,template) } {
-        for round in 0..8 {
-            for order in 0..2 {
-                let compiled = (order+round)%2 == 1
-                let start = std.perf.now_ns()
-                for i in 0..20000 {
-                    let v = std.json.object()
-                    v.push("s",.Str("$i"))
-                    request.variables = v.finish()
-                    let result = if compiled { graphql.Compiled.run(request.variables) } else { graphql.Execution.run(request) }
-                    assert result.body == "{\"data\":{\"a\":\"$i\",\"b\":\"$i\"}}"
-                }
-                let elapsed = std.perf.now_ns()-start
-                std.sys.Stdio.write_out("$round,$compiled,$elapsed\n")?
-            }
-        }
-    }
-}
-
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
-    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, http.WorkerLimitExceeded, graphql.ValidationError } {
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, http.WorkerLimitExceeded } {
     let args = std.os.args()
-    if args.len() == 1 && args[0] == "plans" { plans()?; return 0 }
     if args.len() == 6 && args[0] == "profile" {
         let count = std.num.parse_u64(args[2]) ?? return 1
         let distinct = std.num.parse_u64(args[3]) ?? return 1

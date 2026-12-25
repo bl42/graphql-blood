@@ -33,9 +33,11 @@ Blood checks `Accept` **before** handing a request to application code. The [nat
 
 [Bounded concurrency](plugins.md#concurrent-query-roots) is opt-in for independent typed query roots. The caller joins workers and emits one response. Nested selections within a root and top-level mutations retain the serial scheduler.
 
-## Recommended order of work
+## Follow-up on the Apollo review
 
-| Priority | Missing capability | First acceptance check |
+The original priorities below led to [interruptible backend reads](backend.md), [multipart HTTP](multipart.md), [WebSockets and SSE](realtime.md), and [Federation 2 subgraphs](federation.md). Cancellation requires cooperative adapters. Apollo Gateway still handles composition and routing. See the [current compatibility table](../COMPATIBILITY.md) for remaining gaps.
+
+| Priority | Original comparison | First acceptance check |
 | --- | --- | --- |
 | 1 | **In-flight cancellation.** [Execution budgets](plugins.md#execution-budgets) bound resolver calls, list items, unique loader keys, response bytes and elapsed time. Both deadlines and [disconnect handling](plugins.md#client-disconnects) stop further dispatch. A running backend call can still finish. Apollo [propagates disconnects](https://github.com/apollographql/apollo-server/blob/e0f069fb47dfdcfd440bee63bbc97011b788f6d4/packages/server/src/standalone/index.ts#L124-L140). | Propagate cancellation into a cooperative backend client, release resources once and preserve committed writes. |
 | 2 | **Incremental results.** [Subscriptions](../graphql/subscription.blood) support pull, close and cancellation in process. Apollo supports [experimental multipart delivery](https://github.com/apollographql/apollo-server/blob/e0f069fb47dfdcfd440bee63bbc97011b788f6d4/packages/server/src/runHttpQuery.ts#L301-L416) and an optional [subscription callback plugin](https://github.com/apollographql/apollo-server/tree/e0f069fb47dfdcfd440bee63bbc97011b788f6d4/packages/server/src/plugin/subscriptionCallback). WebSocket and SSE integrations are separate choices. | Test partial payloads, backpressure, cancellation and cleanup with the chosen transport. |

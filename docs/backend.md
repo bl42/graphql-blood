@@ -8,7 +8,7 @@ Use native `std.tasks.PoolTasks` with spare capacity for a watcher per concurren
 
 The optional `graphql_pg` package at `plugins/postgres` exposes `graphql_pg.query(mut conn, config, work, sql, params, statement)?`. Exclusively lease a direct PostgreSQL connection and use the same server, database and role for `config`. The watcher connects only on cancellation and invokes `pg_cancel_backend` for the active statement. The caller drains the protocol and joins the watcher before returning the lease. Avoid transaction-pooling proxies. Configure `statement_timeout` on the database role: loss of control connectivity, insufficient privileges or a signal arriving before dispatch can leave the original query running. Discard a damaged connection and roll back failed transactions before reuse.
 
-Unmonitored reads dispatch directly. The ordinary GraphQL listener installs none of these layers. Run `blood build backend.main --release -o /tmp/backend` then `python3 -B scripts/backend.py /tmp/backend` with PostgreSQL tools on PATH. The driver starts a private database and a stalled HTTP server, checks both deadline and disconnect paths and reuses the database connection after interruption.
+Unmonitored reads dispatch directly. The ordinary GraphQL listener installs none of these layers. If the scheduler tries to run a watcher inline on the caller, the adapter returns `OVERLOADED` before starting the read. Run `blood build backend.main --release -o /tmp/backend` then `python3 -B scripts/backend.py /tmp/backend` with PostgreSQL tools on PATH. The driver starts a private database and a stalled HTTP server, checks both deadline and disconnect paths and reuses the database connection after interruption.
 
 ## Scheduling independent PostgreSQL reads
 

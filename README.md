@@ -10,14 +10,16 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 
 ## Performance
 
+The [latest comparison](benchmarks/roadmap/README.md) includes compiled operations, the ordinary query path with optional features disabled, four-server engine and HTTP results, PostgreSQL reads, and instructions for verifying the raw samples.
+
 [Realtime and Federation measurements](benchmarks/realtime.md) include 32 alternating rounds of ordinary query execution with those features disabled, allocation counts and checked loopback results for all six additions.
 
 ### PostgreSQL pipelining: Blood and Rust · 25 December 2026
 
 For `{ posts { title author { name } } }` with 100 posts by ten authors,
 **async-graphql led direct reads. Blood led with pipelining and DataLoader.**
-The experimental pipeline is confined to the benchmark. The library and
-HTTP listener retain their existing behavior.
+This fixture uses a benchmark-specific connection pool. Applications can opt
+into [bounded PostgreSQL read schedules](docs/backend.md#scheduling-independent-postgresql-reads) explicitly.
 
 Median **µs per operation**, including database calls and checked JSON,
 excluding HTTP. Lower is better. Five rounds, four PostgreSQL connections
