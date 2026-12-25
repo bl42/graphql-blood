@@ -65,7 +65,7 @@ priv fn append_parent(mut p: Parents, i: u64) { p.append(i) }
 priv struct Task {
     gather: bool = false
     single_member: bool = false
-    ordinary: bool
+    required: bool
     parent: str
     field: Selection
     parents: Parents
@@ -122,10 +122,10 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
             for j in 0..field.children.len() { add_prefix(mut f, field.children[j].key, j == 0, parents.count) }
         }
         let scalar = field.scalar
-        let ordinary = field.argument_error.is_none() && !parent.starts_with("__") && !field.name.starts_with("__")
+        let required = field.output.ends_with("!")
         let group = if fields.is_empty() { std.mem.replace(mut parents, Parents {}) } else { parents.clone() }
         f.stack.push(Task { parent: parent.clone(), field, parents: group,
-            key, coordinate, leaf_key, batch, scalar, single_member, ordinary })
+            key, coordinate, leaf_key, batch, scalar, single_member, required })
     }
     if gather && parent != "Mutation" { gather_fields(mut f, schema, first) }
 }
@@ -245,12 +245,13 @@ priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
 }
 
 @inline(always)
-priv fn link(mut f: Frame, parent: u64, key: u64, required: bool, list: bool, scalar: bool) -> u64 {
+priv fn link(mut f: Frame, parent: u64, key: u64, required: bool, list: bool, scalar: bool,
+             payload: Payload = .Empty, index: u64 = 0, move text: str = "") -> u64 {
     let i = f.slots.len()
     let last = f.slots[parent].last
     if last == 0 { f.slots[parent].first = i } else { f.slots[last].next = i }
     f.slots[parent].last = i
-    f.slots.push(Slot { parent, key, required, list, scalar })
+    f.slots.push(Slot { parent, key, required, list, scalar, payload, index, text })
     i
 }
 
@@ -328,7 +329,7 @@ pub fn accept(mut f: Frame, move value: std.json.Value) {
     if f.current is .Some(t) && t.scalar && !t.field.output.starts_with("[") {
         let parent = parent_at(t.parents, f.cursor)
         let key = t.key
-        let required = t.field.output.ends_with("!")
+        let required = t.required
         f.cursor += 1
         attach_leaf(mut f, parent, key, required, move value)
     } else { record(mut f, move value, .None) }
@@ -349,8 +350,8 @@ pub fn accept_text(mut f: Frame, move text: str) {
         set_text(mut f,parent,move text,.MemberText)
         return
     }
-    let i = link(mut f, parent, key, true, false, true)
-    set_text(mut f, i, move text)
+    if text.len() > 12 { f.extra_bytes += text.len() }
+    let _ = link(mut f, parent, key, true, false, true, .Text, 0, move text)
 }
 
 // Keep the response slots in source order. Only the parent indices used
@@ -415,24 +416,28 @@ pub fn accept_object<T: Output>(mut f: Frame, value: T) {
         T.project_member(value, t.field.children[0].name) is .Some(projected) {
         let parent = parent_at(t.parents, f.cursor)
         let field = t.key
-        let first_required = t.field.children[0].output.ends_with("!")
         let count = t.field.children.len()
         f.cursor += 1
-        let required = t.field.output.ends_with("!")
-        let object = link(mut f, parent, field, required, false, false)
+        let required = t.required
         // A single string has no pending children or null bubbling. Keep its
         // response key and value on the object and write both together.
         if count == 1 {
             match move projected {
                 .Str(text) => {
-                    f.slots[object].index = key
+                    if text.len() > 12 { f.extra_bytes += text.len() }
                     f.extra_bytes += 16
-                    set_text(mut f, object, move text, .MemberText)
+                    let _ = link(mut f, parent, field, required, false, false, .MemberText, key, move text)
                 },
-                other => attach_leaf(mut f, object, key, first_required, move other),
+                other => {
+                    let first_required = t.field.children[0].output.ends_with("!")
+                    let object = link(mut f, parent, field, required, false, false)
+                    attach_leaf(mut f, object, key, first_required, move other)
+                },
             }
             return
         }
+        let first_required = t.field.children[0].output.ends_with("!")
+        let object = link(mut f, parent, field, required, false, false)
         attach_leaf(mut f, object, key, first_required, move projected)
         for j in 1..count {
             if f.slots[object].dead { break }
@@ -545,9 +550,6 @@ pub fn advance(mut f: Frame, schema: Schema, mut r: Recording) -> bool needs { C
                     r.group = std.perf.now_ns()
                     r.before = f.errors.len()
                 }
-                // Introspection and argument errors are properties of the
-                // selection. Check them once when scheduling a list.
-                if t.ordinary { return true }
                 if t.field.argument_error is .Some(message) {
                     if schema.incremental { return true }
                     let error = FieldError { message: message.clone(), code: "BAD_USER_INPUT" }
@@ -555,6 +557,7 @@ pub fn advance(mut f: Frame, schema: Schema, mut r: Recording) -> bool needs { C
                     continue
                 }
                 if t.field.name != "__typename" {
+                    if !t.parent.starts_with("__") && !t.field.name.starts_with("__") { return true }
                     if schema.incremental { return true }
                     let p = parent_at(t.parents, f.cursor)
                     let value = if f.slots[p].payload is .Json {
