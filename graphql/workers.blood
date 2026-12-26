@@ -37,7 +37,7 @@ pub layer Worker.Routes(path: str): http.Exchange needs { http.App } {
         worker_routes(mut b,path,true,false)?
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        if req.match_status == 405 && std.bytes.eq(req.path(),path) { return .Reply(http.Response.wrong_method("GET, POST")) }
+        if req.match_status == 405 && std.bytes.eq(req.path(),path) { return .Reply(wrong_graphql_method(req)) }
         .Reply(http.App.handle(mut req))
     }
 }
@@ -101,7 +101,7 @@ pub layer WorkerApp.Routes(peers: WorkerPeers, path: str): http.Exchange needs {
         worker_routes(mut b,path,true,true)?
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        if req.match_status == 405 && std.bytes.eq(req.path(),path) { return .Reply(http.Response.wrong_method("GET, POST")) }
+        if req.match_status == 405 && std.bytes.eq(req.path(),path) { return .Reply(wrong_graphql_method(req)) }
         .Reply(http.App.handle(mut req))
     }
 }

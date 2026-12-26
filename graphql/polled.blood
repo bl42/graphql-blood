@@ -158,7 +158,7 @@ pub layer Polled(move schema: HttpSchema, capacity: u64, path: str): http.Exchan
         worker_routes(mut b,path,false,false)?
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        if req.match_status == 405 && std.bytes.eq(req.path(),path) { return .Reply(http.Response.wrong_method("POST")) }
+        if req.match_status == 405 && std.bytes.eq(req.path(),path) { return .Reply(http.Response.wrong_method(req.allow)) }
         .Reply(http.App.handle(mut req))
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) { close_request(queue,meta.conn_id) }

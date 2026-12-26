@@ -164,8 +164,10 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 }
 ```
 
-The loopback listener uses the standalone `/graphql` transport and its media,
-GET and method checks. The HTTP pool bounds queued and running requests,
+The worker handles `/graphql` with the usual media, GET and method checks.
+Both worker adapters reserve the pool for GraphQL; use inline routes for the
+rest of the app. To keep an existing REST worker pool, use the
+[reactor exchange](reactor.md#configured-listener). The HTTP pool bounds queued and running requests,
 returns 503 on saturation and enforces its own response-size ceiling. Choose
 a worker count within `http.WorkerPool.max_workers()` and leave capacity for
 any other tasks. Workers occupy native runtime resources while waiting.

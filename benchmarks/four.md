@@ -79,7 +79,7 @@ queue time or limiting connections would change that tradeoff.
 Median requests/s with 16 clients. Higher is better. The driver checked
 4,631,940 responses over 96 samples. [Raw rates and latency data](four.csv)
 
-| Query | Blood `serve` | Apollo Server | Juniper | async-graphql |
+| Query | Blood inline | Apollo Server | Juniper | async-graphql |
 |---|---:|---:|---:|---:|
 | Greeting | 252,380 | 29,918 | 157,924 | 141,341 |
 | 10 authors, direct | 75,090 | 6,440 | 6,115 | 9,611 |
@@ -99,7 +99,7 @@ every server. One batch pays the simulated fixed cost once.
 Each cell is **requests/s (p95 ms)**. The 5 ms delay is simulated. There
 were 50,148 checked requests in 60 samples. [Raw data](workers.csv)
 
-| Resolver and clients | Blood `serve` | Blood 16 workers | Apollo Server | Juniper | async-graphql |
+| Resolver and clients | Blood inline | Blood 16 workers | Apollo Server | Juniper | async-graphql |
 |---|---:|---:|---:|---:|---:|
 | Direct, 1 | 192 (5.23) | 190 (5.33) | 162 (6.85) | 152 (7.01) | 154 (6.63) |
 | Loader, 1 | 192 (5.44) | 191 (5.49) | 163 (7.12) | 144 (7.20) | 134 (7.68) |
@@ -112,7 +112,7 @@ The JS fixtures use timers; Rust uses Tokio sleep. Timer resolution and
 registration costs differ. No database, network backend or connection pool
 was used. These numbers measure scheduling under a fixed wait.
 
-All servers were pinned to one logical CPU. On Blood, `serve` waits inline
+All servers were pinned to one logical CPU. The original Blood fixture waits inline
 on the listener, so 16 clients queue behind each other. The optional
 [HTTP worker pool](../docs/plugins.md#concurrent-http-requests) variant
 uses 16 native HTTP workers, 32 admitted requests and `BLOOD_THREADS=24`

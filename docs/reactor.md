@@ -380,7 +380,8 @@ For HTTP, convert the schema with `let stored = schema.for_http()?` and
 install `graphql.Polled(move stored,cfg.max_conns,"/graphql")` with
 `graphql.PollResolver`, your `http.App`, `http.SseHub.None` and
 `http.PipeLane.None`. Supply `tick_ms:.Some(1)` in `http.ServerConfig`.
-This exchange accepts JSON POSTs and retains a separate frame
+This exchange reserves the worker lane for GraphQL. Other routes run inline.
+It accepts JSON POSTs and retains a separate frame
 per pending operation. Use `begin(id,req)` to establish request-local
 settings and identity; bind tickets to that ID. Never share private rows
 across operations. `resolve` returns an immediate result, failure or

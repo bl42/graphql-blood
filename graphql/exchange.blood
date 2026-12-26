@@ -106,7 +106,7 @@ pub layer Reactor(move schema: HttpSchema, handle: http.ServerHandle, config: ht
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
         if req.match_status == 405 && std.bytes.eq(req.path(),path) {
-            return .Reply(ResponsePolicy.apply(req,move http.Response.wrong_method("GET, POST")))
+            return .Reply(ResponsePolicy.apply(req,move wrong_graphql_method(req)))
         }
         http.Exchange.handle(meta,mut req,body)
     }

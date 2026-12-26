@@ -141,6 +141,7 @@ try:
         with client.getresponse() as reply:
             reply.read()
             assert reply.status == 405 and reply.getheader("X-Scoped") == "yes"
+            assert set(reply.getheader("Allow").split(", ")) == {"GET","POST","PUT","OPTIONS"}
         client.request("POST", "/graphql", '{"query":"{stats}"}',
                        {"Content-Type":"application/json", "X-Viewer":"observer"})
         assert json.load(client.getresponse()) == {"data":{"stats":"2/1/0/4/0"}}

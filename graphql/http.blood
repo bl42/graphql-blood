@@ -143,9 +143,15 @@ pub fn handle(mut r: http.At<Routes>) -> http.Response needs { HttpHandler, Resp
     ResponsePolicy.apply(r.req,move handle_graphql(r.req,true))
 }
 
+// Keep the host's other methods. Blood adds implicit HEAD to GET routes;
+// the GraphQL endpoint rejects it.
+priv fn wrong_graphql_method(req: http.Request) -> http.Response {
+    if req.allow.is_empty() { return http.Response.wrong_method("GET, POST") }
+    http.Response.wrong_method(req.allow.replace(", HEAD",""))
+}
+
 priv fn handle_graphql(req: http.Request, configured: bool = false) -> http.Response needs { HttpHandler } {
-    // The router advertises implicit HEAD for GET; this endpoint rejects HEAD.
-    if req.match_status == 405 { return http.Response.wrong_method("GET, POST") }
+    if req.match_status == 405 { return wrong_graphql_method(req) }
     if http.unmatched_response(req) is .Some(res) { return res }
     if req.method() != .Post && req.method() != .Get { return http.Response.wrong_method("GET, POST") }
     // Determine whether a response can be sent before invoking a mutation.
