@@ -48,7 +48,7 @@ priv service Feed {
 
 priv linear struct Reads {
     http_reads: graphql.HttpBatches = graphql.HttpBatches.new(2,4096)
-    db: graphql_pg.ReadBatches = graphql_pg.ReadBatches.new(4)
+    db: graphql_pg.ReadBatches = graphql_pg.ReadBatches.new(4,true)
     stopping: bool = false
 }
 
@@ -70,11 +70,21 @@ priv fn read_titles(mut pool: graphql.HttpBatches, job: graphql.BatchRequest, ur
 }
 
 priv fn read_authors(mut pool: graphql_pg.ReadBatches, job: graphql.BatchRequest, config: pg.Config,
-    slow: bool, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool
+    viewer: str, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
-    let sql = if slow { "SELECT pg_sleep(3) FROM (SELECT $1::json) input" }
-        else { "SELECT id,name FROM authors WHERE id IN (SELECT json_array_elements_text($1::json)) ORDER BY id" }
-    let result = pool.poll(job,config,sql,|| -> Vec<pg.Param> { [pg.Param.text(std.json.encode(cache.pending()))] })?
+    let sql = match viewer {
+        "slow" | "timeout" => "SELECT pg_sleep(3) FROM (SELECT $1::json) input",
+        // A leaked search_path would hide authors from the next viewer.
+        "change-session" => "SELECT id,name FROM authors WHERE id IN (SELECT json_array_elements_text($1::json)) AND set_config('search_path','pg_catalog',false) = 'pg_catalog'",
+        "broken" => "SELECT 1/0 FROM (SELECT $1::json) input",
+        _ => "SELECT id,name FROM authors WHERE id IN (SELECT json_array_elements_text($1::json)) ORDER BY id",
+    }
+    let changed = viewer == "change-role" || viewer == "change-password"
+    let result = if changed {
+        let other = config.clone()
+        if viewer == "change-role" { other.user = "other" } else { other.password = "invalid" }
+        pool.poll(job,other,sql,|| -> Vec<pg.Param> { [pg.Param.text(std.json.encode(cache.pending()))] })?
+    } else { pool.poll(job,config,sql,|| -> Vec<pg.Param> { [pg.Param.text(std.json.encode(cache.pending()))] })? }
     let .Some(data) = move result else { return false }
     let rows: Vec<dataloader.Row<str,graphql.FieldError>> = []
     let bad = graphql.FieldError {message:"Invalid author response"}
@@ -116,7 +126,7 @@ priv layer Feed.Live(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, 
     fn cancel_titles(id: u64) { reads.with(|mut state: Reads| { state.http_reads.cancel(id) }) }
     fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool {
         reads.with(|mut state: Reads| {
-            read_authors(mut state.db,job,config,viewer == "slow" || viewer == "timeout",mut cache) catch {
+            read_authors(mut state.db,job,config,viewer,mut cache) catch {
                 e => { cache.reject(e); true }
             }
         })

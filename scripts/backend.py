@@ -98,6 +98,12 @@ def batches(server, env):
         deadline = time.monotonic()+1.5
         while sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='graphql-poll' AND state='active' AND query LIKE '%pg_sleep(3)%'") != str(n):
             assert time.monotonic() < deadline, ("active batch reads", n)
+    def idle():
+        return sql("SELECT pid FROM pg_stat_activity WHERE usename='reader' AND state='idle' ORDER BY pid")
+    def one_idle():
+        pids = idle().splitlines()
+        assert len(pids) == 1, ("expected one reusable database connection", pids)
+        return int(pids[0])
     try:
         deadline = time.monotonic()+4
         while True:
@@ -124,6 +130,28 @@ def batches(server, env):
                 result = read(other)
                 assert result == {"data":{"posts":[{"title":title,"author":row["author"]}
                     for title,row in zip(["one","zero","one"],rows)]}}, result
+        assert read(send("author copy:author","change-session")) == {"data":{"posts":rows}}
+        pid = one_idle()
+        assert read(send("author copy:author")) == {"data":{"posts":rows}}
+        assert one_idle() == pid, "expected reuse after resetting the previous viewer's search_path"
+        for who in ("change-role", "change-password"):
+            denied = read(send("author",who))
+            assert denied["errors"][0]["message"] == "Database configuration changed", denied
+            assert one_idle() == pid
+        assert read(send("author","broken"))["errors"][0]["message"] == "Database read failed"
+        assert read(send("author copy:author")) == {"data":{"posts":rows}}
+        replacement = one_idle()
+        assert replacement != pid, "failed query returned its session to the pool"
+        assert sql(f"SELECT pg_terminate_backend({replacement}, 1000)") == "t"
+        # A stale socket can fail the current operation; never replay its query.
+        stale = read(send("author copy:author"))
+        if "errors" in stale:
+            assert stale["errors"][0]["message"] == "Database read failed", stale
+        else:
+            assert stale == {"data":{"posts":rows}}
+        assert read(send("author copy:author")) == {"data":{"posts":rows}}
+        before_timeout = one_idle()
+        assert before_timeout != replacement
         timed = send("title author","timeout")
         with peer() as pending:
             sessions(1)
@@ -131,6 +159,8 @@ def batches(server, env):
             assert pending.recv(1) == b''
             sessions(0)
         assert read(send("author copy:author")) == {"data":{"posts":rows}}
+        assert one_idle() != before_timeout, "timed-out session was reused"
+        print("Session reset, reuse and replacement after SQL error, termination and timeout passed")
         full = [send("author","slow") for _ in range(4)]
         sessions(4)
         assert read(send("author"))["errors"][0]["extensions"]["code"] == "OVERLOADED"
@@ -153,6 +183,32 @@ def batches(server, env):
         bulk = read(request("{bulk{author}}","reader"))
         assert bulk == {"data":{"bulk":[{"author":f"Name user-{i}"} for i in range(1024)]}}, str(bulk)[:300]
         print("1,024 distinct authors:",round((time.monotonic()-start)*1000,2),"ms")
+        samples = int(os.environ.get("BATCH_SAMPLES", "0"))
+        if samples:
+            # One persistent client and one warm lease. Verify every result
+            # and account for both the lookup and the session reset.
+            pid = one_idle()
+            sql("SELECT pg_stat_statements_reset()")
+            elapsed = []
+            conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=4)
+            body = json.dumps({"query":"{posts{author copy:author}}"})
+            for _ in range(samples):
+                start = time.monotonic_ns()
+                conn.request("POST","/graphql",body,{"Content-Type":"application/json","X-Viewer":"reader"})
+                with conn.getresponse() as response:
+                    data = response.read()
+                    elapsed.append(time.monotonic_ns()-start)
+                    assert response.status == 200 and not response.will_close
+                    assert json.loads(data) == {"data":{"posts":rows}}
+            conn.close()
+            assert one_idle() == pid
+            calls = sql("""SELECT sum(calls) FILTER (WHERE query LIKE '%FROM authors%'),
+                                  sum(calls) FILTER (WHERE query = 'DISCARD ALL')
+                           FROM pg_stat_statements WHERE userid='reader'::regrole""")
+            assert calls == f"{samples}|{samples}", calls
+            elapsed.sort()
+            print(f"{samples} pooled requests, ms p50/p95/p99:",
+                  *(round(elapsed[(samples*p-1)//100]/1e6,3) for p in (50,95,99)))
         held = send("author title","slow")
         with peer() as upstream:
             sessions(1)
@@ -161,6 +217,7 @@ def batches(server, env):
             assert upstream.recv(1) == b''
             sessions(0)
         held.close()
+        assert not idle(), "shutdown left an idle connection"
         print("Typed DataLoader: live HTTP + PostgreSQL, duplicate keys, overlap, overload, selective cancellation, timeout and shutdown passed")
     finally:
         if proc.poll() is None:

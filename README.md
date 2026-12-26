@@ -8,9 +8,16 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 
 [Interruptible HTTP and PostgreSQL reads](docs/backend.md) · [PostgreSQL pipelines](docs/backend.md#scheduling-independent-postgresql-reads) · [Compiled operations](docs/compiled.md) · [Multipart HTTP](docs/multipart.md) · [Code-first Federation](docs/federation.md#code-first-services).
 
-[Typed HTTP reactor](docs/reactor.md#typed-http-reactor) · [Saturation, tail latency and disabled-feature checks](benchmarks/concurrency.md) · [Two dependent service reads](design/loader-lowering/README.md).
+[Configured reactor and asynchronous DataLoader](docs/reactor.md#configured-listener) · [Typed HTTP reactor](docs/reactor.md#typed-http-reactor) · [Saturation, tail latency and disabled-feature checks](benchmarks/concurrency.md) · [Two dependent service reads](design/loader-lowering/README.md).
 
 ## Performance
+
+The [PostgreSQL p99 comparison](benchmarks/postgres.md#configured-reactor-and-p99)
+uses four connection tasks and one application CPU. With 64 clients reading
+100 posts by ten authors, the configured Blood reactor served 19,120
+requests/s at 5.519 ms p99. Blood workers served 20,093 at 3.425 ms p99.
+The [polled PostgreSQL adapter](docs/backend.md#typed-dataloader-providers)
+is tested separately.
 
 The [earlier comparison](benchmarks/roadmap/README.md) includes compiled operations, the ordinary query path with optional features disabled, four-server engine and HTTP results, PostgreSQL reads, and instructions for verifying the raw samples.
 

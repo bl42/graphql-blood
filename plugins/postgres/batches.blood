@@ -5,11 +5,15 @@ namespace graphql_pg
 pub linear struct ReadBatches {
     priv slots: graphql.BatchSlots<PollRead>
     priv retiring: Vec<PollRead> = Vec.new_linear<PollRead>()
+    priv idle: Vec<Idle> = Vec.new_linear<Idle>()
+    priv reuse: bool
+    priv bound: Option<pg.Config> = .None
     priv capacity: u64
 }
 
-pub fn ReadBatches.new(capacity: u64) -> ReadBatches {
-    ReadBatches {slots:graphql.BatchSlots.new<PollRead>(capacity),capacity}
+/// Reuse pins the first connection identity for this listener's lifetime.
+pub fn ReadBatches.new(capacity: u64, reuse: bool = false) -> ReadBatches {
+    ReadBatches {slots:graphql.BatchSlots.new<PollRead>(capacity),capacity,reuse}
 }
 
 pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config: pg.Config,
@@ -18,12 +22,21 @@ pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config
     if job.first && pool.slots.len()+pool.retiring.len_linear() >= pool.capacity {
         fail graphql.FieldError {message:"Database capacity exceeded",code:"OVERLOADED"}
     }
-    let read = pool.slots.acquire(job,|| -> PollRead {
-        PollRead.local(config,graphql.InFlight.begin(.Query,graphql.Budget {}),sql,bind())?
-    })?
+    let read = if job.first {
+        if pool.bound is .Some(c) && (config.host != c.host || config.port != c.port ||
+                config.user != c.user || config.database != c.database || config.password != c.password ||
+                !(config.sslmode is .Disable)) {
+            fail graphql.FieldError {message:"Database configuration changed"}
+        }
+        let work = graphql.InFlight.begin(.Query,graphql.Budget {})
+        let opened = open_read(config,work,sql,bind(),pool.reuse,|| { (try pool.idle.pop_linear()).ok() })?
+        if pool.reuse && pool.bound.is_none() { pool.bound = .Some(config.clone()) }
+        move opened
+    } else { pool.slots.take(job.id) ?? fail graphql.FieldError {message:"Missing backend read"} }
     let result = try read.poll()
     if result is .Ok(.None) { pool.slots.put(job.id,move read); return .None }
-    read.close()
+    if pool.reuse && result is .Ok(.Some(_)) { recycle(move read,mut pool.idle) }
+    else { read.close() }
     match move result { .Ok(value) => value, .Err(error) => fail error }
 }
 
@@ -47,7 +60,9 @@ pub fn ReadBatches.tick(mut pool: ReadBatches)
 
 pub fn ReadBatches.close(move pool: ReadBatches)
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
-    let ReadBatches {slots,retiring,..} = move pool
+    let ReadBatches {slots,retiring,idle,bound,..} = move pool
+    if move bound is .Some(config) { std.text.zeroize(mut config.password) }
+    for session in move idle { close_idle(move session) }
     slots.drain(|move read: PollRead| { read.cancel(); retiring.push_linear(move read) })
     for read in move retiring {
         while (try read.poll()) is .Ok(.None) {}

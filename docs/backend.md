@@ -16,10 +16,19 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   policy under application control. The fixture uses fixed loopback addresses
   and a fixed set of URL-safe keys.
 * `graphql_pg.ReadBatches.new(capacity)` accepts `pool.poll(job,config,sql,bind)`.
-  Build parameters in `bind` once, using the pending keys. This adapter uses
-  a new `PollRead` per batch. It requires loopback TCP without TLS and a
-  read-only PostgreSQL role. Set a server-side statement timeout. It has no
-  connection reuse or production TLS support.
+  Build parameters in `bind` once, using the pending keys. By default each
+  batch opens a new connection. Use `ReadBatches.new(capacity,true)` to
+  reuse connections on a single listener. Both modes require direct loopback
+  TCP without TLS and a read-only PostgreSQL role. Set a server-side
+  statement timeout and use trusted, parameterized reads.
+* Reuse pins the first connection's host, port, database, user, password
+  and TLS policy. Use separate pools for different database identities.
+  Close and recreate the pool to rotate credentials. A successful read
+  waits for an idle transaction, `DISCARD ALL` and a second idle response.
+  This clears session settings and prepared statements. A failed read,
+  cancellation or incomplete reset closes the connection. A stale socket
+  can fail one request; the adapter never replays a query. Idle connections
+  stay open until used again or until the pool closes.
 * Both return `OVERLOADED` before submitting excess work. Map errors to
   the affected keys, call `pool.cancel(id)` from the source's cancellation
   method and close the pools after the listener stops. PostgreSQL cancellation
@@ -30,7 +39,8 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   `python3 -B scripts/backend.py /tmp/backend --batches-only` runs the
   live test with one Blood thread and a private PostgreSQL cluster. It
   checks overlapping reads, duplicate keys, reordered SQL rows, overload,
-  selective disconnect, timeout, subsequent admission and graceful shutdown
+  selective disconnect, timeout, subsequent admission, session reset,
+  changed credentials, database termination and graceful shutdown
   with both backends active. The fixture's `shutdown` mutation and viewer
   header are test controls; keep them out of deployed schemas.
   Set `BATCH_ABORTS=1000` for a longer disconnect run. On PostgreSQL 18.7,

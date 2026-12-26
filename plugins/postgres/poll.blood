@@ -1,9 +1,17 @@
 namespace graphql_pg
 
-// A deliberately narrow, one-shot reader for local PostgreSQL. Only the
+// A deliberately narrow reader for local PostgreSQL. Only the
 // stock pg SCRAM client and extended-query codecs handle credentials/SQL.
 @derive(Copy,Eq)
-priv enum Phase { Start, Challenge, Verify, Auth, Startup, Parse, Bind, Describe, Rows, Sync, Done }
+priv enum Phase { Start, Challenge, Verify, Auth, Startup, Parse, Bind, Describe, Rows, Sync, Reset, ResetSync, Done }
+
+// No query bytes, row buffers or previous request state survive a lease.
+priv linear struct Idle { fd: std.os.Fd, pid: u32, secret: u32 }
+
+priv fn close_idle(move session: Idle) needs { std.sys.Net } {
+    let Idle {fd,..} = move session
+    std.sys.Net.close_quiet(move fd)
+}
 
 pub linear struct PollRead {
     priv fd: std.os.Fd
@@ -11,6 +19,7 @@ pub linear struct PollRead {
     priv port: u16
     priv connecting: bool
     priv phase: Phase = .Start
+    priv reuse: bool = false
     priv password: str
     priv scram: Option<pg.ScramClient> = .None
     priv work: graphql.InFlight
@@ -36,36 +45,64 @@ priv fn dial(port: u16) -> (std.os.Fd,bool) needs { std.sys.Net } fails { std.sy
 
 pub fn PollRead.local(config: pg.Config, work: graphql.InFlight, sql: str, params: Vec<pg.Param>) -> PollRead
     needs { graphql.Disconnect, std.sys.Net } fails { graphql.FieldError } {
+    open_read(config,work,sql,params,false,|| { .None })?
+}
+
+priv fn open_read(config: pg.Config, work: graphql.InFlight, sql: str, params: Vec<pg.Param>,
+    reuse: bool, lease: || -> Option<Idle>) -> PollRead
+    needs { graphql.Disconnect, std.sys.Net } fails { graphql.FieldError } {
     if work.reason() is .Some(reason) { fail reason.error() }
     if config.host != "127.0.0.1" || !(config.sslmode is .Disable) {
         fail graphql.FieldError {message:"PollRead requires explicit loopback TCP without TLS"}
     }
-    let startup: Vec<u8> = []
     let query: Vec<u8> = []
     let oids = [param.oid for param in params]
     try {
-        pg.encode_startup(config.user,config.database,"graphql-poll",mut startup)?
         pg.encode_parse("",sql,oids,mut query)?
         pg.encode_bind_params("","",params,mut query)?
         pg.encode_describe('P',"",mut query)?
         pg.encode_execute("",0,mut query)?
         pg.encode_sync(mut query)
+        // A separate simple query after Sync runs outside the read's transaction.
+        if reuse { pg.encode_query("DISCARD ALL",mut query)? }
     } catch { e => fail graphql.FieldError {message:"Cannot encode PostgreSQL request"} }
     let tx = std.bytes.Bytes.new()
+    let result = pg.QueryResult {fields:[],rows:[],rows_affected:0,command_tag:""}
+    if lease() is .Some(session) {
+        let Idle {fd,pid,secret} = move session
+        tx.push_bytes(query)
+        query.zeroize()
+        return PollRead {fd,pid,secret,connecting:false,port:config.port,work,tx,rx:std.bytes.Bytes.new(),
+            query:[],password:"",result,phase:.Parse,reuse}
+    }
+    let startup: Vec<u8> = []
+    pg.encode_startup(config.user,config.database,"graphql-poll",mut startup) ?? fail graphql.FieldError {message:"Cannot encode PostgreSQL startup"}
     tx.push_bytes(startup)
     let (fd,connecting) = dial(config.port) ?? fail graphql.FieldError {message:"Database unavailable"}
-    PollRead {fd,connecting,port:config.port,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),
-        result:pg.QueryResult {fields:[],rows:[],rows_affected:0,command_tag:""}}
+    PollRead {fd,connecting,port:config.port,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),result,reuse}
 }
 
-pub fn PollRead.close(move r: PollRead) needs { std.sys.Net } {
+priv fn clear_buffers(mut r: PollRead) {
     std.text.zeroize(mut r.password)
     r.tx.zeroize()
     r.rx.zeroize()
     r.query.zeroize()
+}
+
+pub fn PollRead.close(move r: PollRead) needs { std.sys.Net } {
+    clear_buffers(mut r)
     let PollRead {fd,original,..} = move r
     if move original is .Some(old) { std.sys.Net.close_quiet(move old) }
     std.sys.Net.close_quiet(move fd)
+}
+
+// Called exclusively after a successful poll, including the reset barrier.
+priv fn recycle(move r: PollRead, mut idle: Vec<Idle>) needs { std.sys.Net } {
+    if !r.reuse || r.offset != r.rx.len() || r.stopping.is_some() { r.close(); return }
+    clear_buffers(mut r)
+    let PollRead {fd,original,pid,secret,..} = move r
+    if move original is .Some(old) { std.sys.Net.close_quiet(move old); std.sys.Net.close_quiet(move fd); return }
+    idle.push_linear(Idle {fd,pid,secret})
 }
 
 priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Poll, std.sys.Net } fails { std.sys.IoError } {
@@ -120,7 +157,9 @@ priv fn message(mut r: PollRead, move msg: pg.BackendMsg) needs { std.sys.Random
             r.result.command_tag = tag
             r.phase = .Sync
         },
-        .ReadyForQuery {status:.Idle} if r.phase == .Sync => r.phase = .Done,
+        .ReadyForQuery {status:.Idle} if r.phase == .Sync => r.phase = if r.reuse { .Reset } else { .Done },
+        .CommandComplete {tag} if r.phase == .Reset && tag == "DISCARD ALL" => r.phase = .ResetSync,
+        .ReadyForQuery {status:.Idle} if r.phase == .ResetSync => r.phase = .Done,
         _ => fail bad,
     }
     if !send.is_empty() {
@@ -165,7 +204,9 @@ priv fn progress(mut r: PollRead) -> bool needs { std.sys.Net, std.sys.Poll, std
 // PostgreSQL v3 CancelRequest uses a new connection and the authenticated
 // backend key. This reader never returns a cancelled connection to a pool.
 priv fn cancel_read(mut r: PollRead, reason: graphql.StopReason) needs { std.sys.Net } fails { graphql.FieldError } {
-    if r.pid == 0 || r.sent < r.tx.len() || r.phase == .Startup { fail reason.error() }
+    // Execute can already be running while Sync or DISCARD ALL is still
+    // being written. Cancel even if only part of the query was sent.
+    if r.pid == 0 || r.phase == .Startup { fail reason.error() }
     let (socket,connecting) = dial(r.port) ?? fail reason.error()
     let old = std.mem.replace(mut r.fd,move socket)
     let previous = std.mem.replace(mut r.original,.Some(move old))
