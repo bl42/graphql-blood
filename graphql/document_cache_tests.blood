@@ -24,6 +24,20 @@ test "document cache never skips a custom execution policy" {
     }
 }
 
+test "a shared reactor cache validates the same document against each listener's schema" {
+    let first = Schema.parse("type Query { ok:Boolean }")?
+    let second = Schema.parse("type Query { other:Boolean }")?
+    let request = Request {query:"{ok}"}
+    let r = Recording {}
+    provide { Documents.Direct, DocumentCache.Reactor(2) } {
+        assert (try Documents.plan(1,first,request,mut r)).is_ok()
+        assert (try Documents.plan(2,second,request,mut r)).is_err()
+        assert (try Documents.plan(1,first,request,mut r)).is_ok()
+        let stats = DocumentCache.stats()
+        assert stats.hits == 1 && stats.misses == 2 && stats.entries == 1
+    }
+}
+
 test "document cache isolates variables, directives and errors on every hit" {
     let schema = Schema.parse("type Query { echo(text:String!):String ok:Boolean }")?
     let text = r#"query Read($s:String!,$skip:Boolean!){echo(text:$s) ok @skip(if:$skip)}"#

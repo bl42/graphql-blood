@@ -11,11 +11,10 @@ pub service DocumentCache {
     fn stats() -> CacheStats
 }
 
-// One immutable schema per executor or reactor listener. Budgets and error
-// formatting are per run.
+// A synchronous executor owns one immutable schema. Only the reactor
+// needs to store and hash a listener ID alongside these validation inputs.
 @derive(Eq, Hash)
 priv struct DocumentKey {
-    listener: u64
     query: str
     operation: str
     read_only: bool
@@ -70,18 +69,26 @@ pub layer DocumentCache.Reactor(capacity: u64): DocumentCache, Documents needs {
     }
     fn remember(hash: str, query: str) { Documents.remember(hash,query) }
     fn plan(listener: u64, schema: Schema, request: Request, mut r: Recording) -> Plan fails { Rejection } {
-        if capacity == 0 { return observed_plan(schema,request,mut r)? }
-        cached_plan(schema,request,cache,mut r,listener)?
+        if capacity == 0 || !cacheable(request) { return observed_plan(schema,request,mut r)? }
+        // Only the cache key is scoped. Validation still sees the original
+        // operation name. The delimiter separates variable-width IDs.
+        lookup_plan(schema,request,cache,mut r,move "$listener:${request.operation_name}")?
     }
 }
 
-priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording,
-    listener: u64 = 0) -> Plan fails { Rejection } {
-    if request.query.len() > 65536 || request.operation_name.len() > request.query.len() ||
-        (!request.variables.is_null() && !request.variables.is_object()) {
-        return observed_plan(schema, request, mut r)?
-    }
-    let key = DocumentKey { listener, query:request.query.clone(), operation:request.operation_name.clone(),
+priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Plan fails { Rejection } {
+    if !cacheable(request) { return observed_plan(schema,request,mut r)? }
+    lookup_plan(schema,request,cache,mut r,move request.operation_name.clone())?
+}
+
+priv fn cacheable(request: Request) -> bool {
+    request.query.len() <= 65536 && request.operation_name.len() <= request.query.len() &&
+        (request.variables.is_null() || request.variables.is_object())
+}
+
+priv fn lookup_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording,
+    move operation: str) -> Plan fails { Rejection } {
+    let key = DocumentKey { query:request.query.clone(), operation,
         read_only:request.read_only, introspection:request.settings.introspection,
         depth:request.settings.max_depth, complexity:request.settings.max_complexity }
     let hit = cache.with(|mut c: PlanCache| {
