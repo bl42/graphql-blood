@@ -37,6 +37,14 @@ from 13.49 to 17.82 µs. The medians describe this run. They are unsuitable
 as fixed performance thresholds. For a workload with database reads and
 TLS, see the [mounted PostgreSQL feed](proxy.md#mounted-server).
 
+### Repeat
+
+A [second run](mount-repeat.csv) of the same schedule checked 4,870,220 timed
+responses and 1,315,009 warmups. Median greeting CPU rose from 4.8786 to
+5.3483 µs (+9.6%); DataLoader rose from 15.7150 to 16.4103 µs (+4.4%).
+Mounted throughput was 97,916 and 24,586 requests/s respectively. The
+different rates on the same host are why we report the two runs separately.
+
 ## Execution without HTTP
 
 The [synchronous fixture](compare_native.py) built byte-identical executables
@@ -65,7 +73,7 @@ This check excludes the HTTP listener and reactor.
 * CPU time is the change in Linux `/proc/<pid>/task/*/schedstat` runtime
   across the client invocation, divided by **all** requests including
   warmup. Throughput uses timed requests divided by elapsed wall time.
-  Both counters are in nanoseconds in the CSV. The 144 samples cover
+  Both counters are in nanoseconds in the CSV. The first 144 samples cover
   6,695,118 timed requests and 1,792,531 warmups. Percentage changes use
   unrounded medians.
 
@@ -77,6 +85,7 @@ Python 3.12+, Go 1.27.4 and Blood 0.0.23. Adjust CPU affinity for your host.
 
 ```sh
 python3 -B benchmarks/mount.py --report benchmarks/mount.csv
+python3 -B benchmarks/mount.py --report benchmarks/mount-repeat.csv
 python3 -B benchmarks/mount.py --cpu 28 --load-cpus 20-23 --out local-mount.csv
 python3 -B benchmarks/compare_native.py a2ba639 293b226 --ordinary-only --rounds 2 --csv local-release.csv
 python3 -B benchmarks/compare_native.py a2ba639 293b226 --ordinary-only --rounds 2 --lto full --csv local-full.csv

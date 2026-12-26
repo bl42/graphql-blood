@@ -24,11 +24,11 @@ and scoped schema storage added **0.40 µs of server CPU per greeting** and
 | `{hello}` | 4.40 µs | 4.80 µs | +9.1% | 128,313 |
 | 100 posts, ten authors, DataLoader | 12.94 µs | 14.01 µs | +8.2% | 52,928 |
 
-Medians over 12 rounds on one application CPU. The client checked 6,695,118
+Medians over 12 rounds on one application CPU. A repeat measured **+9.6%**
+for greetings and **+4.4%** for DataLoader. The two runs checked 11,565,338
 timed responses across six configurations. Only GraphQL received traffic.
-The percentages compare server CPU per request; elapsed latency and throughput
-vary with host load. [Method and controls](benchmarks/mount.md) ·
-[Raw samples](benchmarks/mount.csv)
+Host load varied between runs. [Method and controls](benchmarks/mount.md) ·
+[First run](benchmarks/mount.csv) · [Repeat](benchmarks/mount-repeat.csv)
 
 ### PostgreSQL and other workloads
 
