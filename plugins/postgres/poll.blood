@@ -175,7 +175,8 @@ priv fn message(mut r: PollRead, move msg: pg.BackendMsg) needs { std.sys.Random
 }
 
 // One nonblocking step. Return false when the socket needs a later turn.
-priv fn progress(mut r: PollRead, endpoint: Option<Endpoint>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock }
+priv fn progress(mut r: PollRead, endpoint: Option<Endpoint>, wall: || -> Option<std.time.Timestamp> from { wall }) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random }
     fails { std.sys.IoError, pg.Error } {
     if r.connecting {
         let .Some(fd) = r.link.tcp else { fail pg.Error.Protocol("Missing socket") }
@@ -184,7 +185,7 @@ priv fn progress(mut r: PollRead, endpoint: Option<Endpoint>) -> bool needs { st
     }
     if endpoint is .Some(target) {
         let states = r.link.tls_state.view_linear()
-        if states.len == 0 || !(states[0] is .Open(_)) { return negotiate(mut r,target)? }
+        if states.len == 0 || !(states[0] is .Open(_)) { return negotiate(mut r,target,wall)? }
         if states[0] is .Open(s) && s.wants_write() { return transfer(mut r,true)? }
     }
     if r.sent < r.tx.len() {
@@ -246,14 +247,21 @@ pub fn PollRead.cancel(mut r: PollRead) needs { std.sys.Net } {
 }
 
 pub fn PollRead.poll(mut r: PollRead) -> Option<pg.QueryResult>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, graphql.Disconnect } fails { graphql.FieldError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, graphql.Disconnect } fails { graphql.FieldError } {
+    // Standalone reads are always local. Only verified pools consult wall time.
     let endpoint: Option<Endpoint> = .None
     defer close_endpoint(move endpoint)
-    advance_read(mut r,endpoint)?
+    drive_read(mut r,endpoint,|| { .None })?
 }
 
 priv fn advance_read(mut r: PollRead, endpoint: Option<Endpoint>) -> Option<pg.QueryResult>
     needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, graphql.Disconnect } fails { graphql.FieldError } {
+    drive_read(mut r,endpoint,|| { .Some(std.sys.Clock.wall()) })?
+}
+
+priv fn drive_read(mut r: PollRead, endpoint: Option<Endpoint>,
+    wall: || -> Option<std.time.Timestamp> from { wall }) -> Option<pg.QueryResult>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, graphql.Disconnect } fails { graphql.FieldError } {
     let bad = graphql.FieldError {message:"Database read failed"}
     if r.phase == .Done { fail bad }
     errdefer { r.phase = .Done }
@@ -266,7 +274,7 @@ priv fn advance_read(mut r: PollRead, endpoint: Option<Endpoint>) -> Option<pg.Q
         let started = std.perf.now_ns()
         r.yielded = false
         for step in 0..64 {
-            if !progress(mut r,endpoint)? || r.phase == .Done { break }
+            if !progress(mut r,endpoint,wall)? || r.phase == .Done { break }
             if step == 63 || std.perf.now_ns()-started >= 250000 { r.yielded = true; break }
         }
     } catch {

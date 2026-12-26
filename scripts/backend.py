@@ -68,7 +68,7 @@ def overlap(server, env):
         proc.terminate()
         proc.wait(timeout=3)
 
-def batches(server, env, reject_tls=False):
+def batches(server, env, reject_tls=False, stalled_tls=None):
     port = free_port()
     proc = sp.Popen([sys.argv[1], 'batches', port], env={**env, 'BLOOD_THREADS':'1'})
     def request(query, who):
@@ -108,14 +108,27 @@ def batches(server, env, reject_tls=False):
         deadline = time.monotonic()+4
         while True:
             try:
-                first = send("author") if reject_tls else send("title author copy:author", "slow")
+                first = send("author") if reject_tls or stalled_tls else send("title author copy:author", "slow")
                 break
             except ConnectionRefusedError:
                 assert proc.poll() is None and time.monotonic()<deadline
                 time.sleep(.01)
-        if reject_tls:
-            reply = read(first)
-            assert "errors" in reply and reply["errors"][0]["message"] == "Database read failed", reply
+        if reject_tls or stalled_tls:
+            if stalled_tls:
+                with stalled_tls.accept()[0] as peer:
+                    peer.settimeout(2)
+                    with peer.makefile("rb") as wire:
+                        assert wire.read(8) == bytes.fromhex("0000000804d2162f")  # SSLRequest
+                        peer.sendall(b"S")
+                        record = wire.read(5)
+                        assert len(record) == 5 and record[0] == 22
+                        assert wire.read(int.from_bytes(record[3:],"big"))[0] == 1  # ClientHello
+                        assert read(send("id")) == {"data":{"posts":[{"id":"user-"+i} for i in ("1","0","1")]}}
+                        assert read(first)["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED"
+                        assert wire.read(1) == b"", "handshake leaked past deadline"
+            else:
+                reply = read(first)
+                assert "errors" in reply and reply["errors"][0]["message"] == "Database read failed", reply
             assert not idle()
             assert read(request("mutation{shutdown}", "operator")) == {"data":{"shutdown":True}}
             assert proc.wait(timeout=2) == 0
@@ -247,12 +260,15 @@ def batches(server, env, reject_tls=False):
                   *(round(elapsed[(samples*p-1)//100]/1e6,3) for p in (50,95,99)))
         held = send("author title","slow")
         with peer() as upstream:
-            sessions(1)
+            also_held = [send("author","slow") for _ in range(3)]
+            sessions(4)
             assert read(request("mutation{shutdown}", "operator")) == {"data":{"shutdown":True}}
             assert proc.wait(timeout=2) == 0
             assert upstream.recv(1) == b''
             sessions(0)
         held.close()
+        for conn in also_held:
+            conn.close()
         assert not idle(), "shutdown left an idle connection"
         print("Typed DataLoader: live HTTP + PostgreSQL, duplicate keys, overlap, overload, selective cancellation, timeout and shutdown passed")
     finally:
@@ -277,6 +293,13 @@ def tls_batches(path, server, env):
     openssl("x509", "-req", "-in", "server.csr", "-CA", "trusted.crt", "-CAkey", "trusted.key",
             "-CAcreateserial", "-out", "server.crt", "-days", "1", "-extfile", "server.ext")
     secure = dict(env, BENCH_TLS_NAME="db.test", BENCH_TLS_CA=(data/"trusted.crt").read_text())
+    for invalid in (dict(secure, BENCH_TLS_NAME="127.0.0.1"), dict(secure, BENCH_TLS_CA="")):
+        assert sp.run([sys.argv[1], "batches", free_port()], env=invalid, timeout=3).returncode == 54
+    with socket.socket() as stalled_tls:
+        stalled_tls.bind(("127.0.0.1",0))
+        stalled_tls.listen()
+        stalled_tls.settimeout(3)
+        batches(server, dict(secure, BENCH_PORT=str(stalled_tls.getsockname()[1])), stalled_tls=stalled_tls)
     batches(server, secure, reject_tls=True)  # peer refuses SSLRequest, cleartext would succeed
     sql("ALTER SYSTEM SET ssl='on';")
     sql("SELECT pg_reload_conf()")
@@ -286,7 +309,7 @@ def tls_batches(path, server, env):
     batches(server, dict(secure, BENCH_TLS_NAME="wrong.test"), reject_tls=True)
     batches(server, dict(secure, BENCH_TLS_CA=(data/"unrelated.crt").read_text()), reject_tls=True)
     batches(server, secure)
-    print("Verified TLS 1.3, refusal, hostname and issuer checks passed")
+    print("Verified TLS 1.3, refusal, hostname, issuer and stalled handshake checks passed")
 
 def stalled(server):
     with server.accept()[0] as peer:

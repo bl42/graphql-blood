@@ -59,8 +59,8 @@ priv fn watch_read(r: PollRead, visit: |std.os.BorrowedFd| -> ()) {
 }
 
 // Never send StartupMessage or the cancellation key until verification succeeds.
-priv fn negotiate(mut r: PollRead, endpoint: Endpoint) -> bool
-    needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, pg.Error } {
+priv fn negotiate(mut r: PollRead, endpoint: Endpoint, wall: || -> Option<std.time.Timestamp> from { wall }) -> bool
+    needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError, pg.Error } {
     let bad = pg.Error.Protocol("PostgreSQL TLS negotiation failed")
     if r.link.tcp is .Some(fd) {
         if r.ssl_sent < 8 {
@@ -76,8 +76,9 @@ priv fn negotiate(mut r: PollRead, endpoint: Endpoint) -> bool
         let seed = std.sys.Random.bytes(32) ?? fail bad
         defer seed.zeroize()
         if seed.len() != 32 { fail bad }
+        let now = wall() ?? fail bad
         let .Some(socket) = std.mem.replace(mut r.link.tcp,.None) else { fail bad }
-        let hs = tls.io.Handshake.from_client_manual(endpoint.client,move socket,tls.array32(seed.view_of()),std.sys.Clock.wall())
+        let hs = tls.io.Handshake.from_client_manual(endpoint.client,move socket,tls.array32(seed.view_of()),now)
         r.link.tls_state.push_linear(.Handshake(move hs))
     }
     let current = r.link.tls_state.pop_linear() ?? fail bad

@@ -96,11 +96,16 @@ pub fn ReadBatches.sockets(pool: ReadBatches, visit: |std.os.BorrowedFd| -> ()) 
 
 pub fn ReadBatches.tick(mut pool: ReadBatches)
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
-    let i = pool.retiring.len_linear()
+    retire(mut pool.retiring,pool.endpoint)
+}
+
+priv fn retire(mut retiring: Vec<PollRead>, endpoint: Option<Endpoint>)
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+    let i = retiring.len_linear()
     while i > 0 {
         i -= 1
-        let read = pool.retiring.swap_remove(i) ?? break
-        if (try advance_read(mut read,pool.endpoint)) is .Ok(.None) { pool.retiring.push_linear(move read) }
+        let read = retiring.swap_remove(i) ?? break
+        if (try advance_read(mut read,endpoint)) is .Ok(.None) { retiring.push_linear(move read) }
         else { read.close() }
     }
 }
@@ -111,9 +116,12 @@ pub fn ReadBatches.close(move pool: ReadBatches)
     if move bound is .Some(config) { std.text.zeroize(mut config.password) }
     for session in move idle { close_idle(move session) }
     slots.drain(|move read: PollRead| { read.cancel(); retiring.push_linear(move read) })
-    for read in move retiring {
-        while (try advance_read(mut read,endpoint)) is .Ok(.None) {}
-        read.close()
+    // All cancellations are already on the clock. A stalled handshake must
+    // not consume the remaining shutdown time of another session.
+    while !retiring.is_empty_linear() {
+        retire(mut retiring,endpoint)
+        if !retiring.is_empty_linear() { std.sys.Clock.sleep(std.time.nanos(100000)) }
     }
+    for read in move retiring { read.close() }
     close_endpoint(move endpoint)
 }
