@@ -1,5 +1,7 @@
 # GraphQL benchmarks
 
+**[Application-owned HTTP server](mount.md)** measures CPU per request and throughput across the HTTP mount change. [Mounted PostgreSQL feed](proxy.md#mounted-server) covers direct HTTP, nginx and native HTTPS.
+
 **[A paginated feed behind nginx](proxy.md)** compares Blood, Apollo Server, Juniper and async-graphql with mixed PostgreSQL queries over direct HTTP and verified HTTPS.
 
 **[Native HTTPS](proxy.md#native-https)** compares the same Blood application on direct HTTP, nginx and Blood TLS 1.3.

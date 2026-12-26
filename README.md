@@ -12,12 +12,35 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 
 ## Performance
 
+### Application-owned HTTP server · 26 December 2026
+
+The [shared HTTP server](#one-http-server) lets GraphQL, REST and health checks
+use the same listener. With 16 clients, switching to Blood's `http.BoundServer`
+and scoped schema storage added **0.40 µs of server CPU per greeting** and
+**1.07 µs per DataLoader request** in this loopback run.
+
+| In-memory query | Previous CPU/request | Mounted CPU/request | Change | Mounted requests/s |
+|---|---:|---:|---:|---:|
+| `{hello}` | 4.40 µs | 4.80 µs | +9.1% | 128,313 |
+| 100 posts, ten authors, DataLoader | 12.94 µs | 14.01 µs | +8.2% | 52,928 |
+
+Medians over 12 rounds on one application CPU. The client checked 6,695,118
+timed responses across six configurations. Only GraphQL received traffic.
+The percentages compare server CPU per request; elapsed latency and throughput
+vary with host load. [Method and controls](benchmarks/mount.md) ·
+[Raw samples](benchmarks/mount.csv)
+
+### PostgreSQL and other workloads
+
 The [paginated feed comparison](benchmarks/proxy.md) runs Blood, Apollo Server,
 Juniper and async-graphql directly and behind the same nginx TLS endpoint.
 It mixes title-only pages with nested DataLoader reads from PostgreSQL.
-The [native HTTPS comparison](benchmarks/proxy.md#native-https) runs the
-same Blood application with and without a proxy and checks the effect of
-leaving HTTPS out of the application.
+The [mounted server results](benchmarks/proxy.md#mounted-server) cover
+direct HTTP, nginx and native HTTPS on the same Blood application.
+With 64 clients, the mounted server handled 15,543 requests/s over HTTP,
+12,399 through nginx and 12,930 over native HTTPS. Host load varied
+considerably, especially with one client.
+The earlier HTTP tables below predate the switch to `BoundServer`.
 
 The [PostgreSQL p99 comparison](benchmarks/postgres.md#configured-reactor-and-p99)
 uses four connection tasks and one application CPU. With 64 clients reading

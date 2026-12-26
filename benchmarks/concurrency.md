@@ -1,6 +1,8 @@
 # Native Blood concurrency: evidence and limits
 
 The [API guide](../docs/reactor.md) explains which parts work together.
+For the application-owned listener see the [HTTP mount comparison](mount.md)
+and the [mounted PostgreSQL feed](proxy.md#mounted-server).
 These are experimental results from one Linux host. The benchmark times a
 GraphQL operation with **one simulated 5 ms wait**. For actual network I/O
 see [live backend checks](#live-backend-checks). All GraphQL server and

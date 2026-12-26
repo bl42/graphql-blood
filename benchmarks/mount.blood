@@ -1,0 +1,28 @@
+priv fn host(port: u16) needs {http.App, std.sys.Clock, std.sys.Net, std.sys.Poll}
+    fails {http.RouteConflict, std.sys.IoError} {
+    provide { http.Exchange.FromApp, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None } {
+        let (server,handle) = http.BoundServer.bind(http.ServerConfig {port})?
+        defer handle.release()
+        server.run()?
+    }
+}
+
+pub fn main() -> u8 needs {std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Env, std.sys.Stdio}
+    fails {http.RouteConflict, std.sys.IoError, graphql.SchemaError} {
+    let args = std.os.args()
+    let port = std.num.parse_u64(args[0]) ?? return 1
+    let size = std.num.parse_u64(args[2]) ?? return 2
+    let distinct = std.num.parse_u64(args[3]) ?? return 3
+    provide { Fixture(size,distinct,0,args[5]=="trace",false) } {
+        if args[1] == "blood-loader" {
+            provide { Loaded.Live, Loaded.Runner, graphql.Production, graphql.Execution.Scoped, graphql.Server } {
+                host(port.to_u16())?
+            }
+        } else {
+            provide { Direct.Live, Direct.Runner, graphql.Production, graphql.Execution.Scoped, graphql.Server } {
+                host(port.to_u16())?
+            }
+        }
+    }
+    0
+}

@@ -2,7 +2,30 @@
 
 [Runner](proxy.py) · [Raw samples](proxy.csv) · [Database seed](postgres/seed.sql)
 
-## Results
+## Mounted server
+
+The [26 December run](mounted-https.csv) at `293b226` uses the application's
+`http.BoundServer` and the GraphQL reactor on one thread. This is the mixed
+PostgreSQL feed described [below](#workload). For the CPU cost of changing
+HTTP dispatch with in-memory resolvers, see the [mount comparison](mount.md).
+
+Each cell shows median **requests/s (p99 ms)** across three rounds. Both
+HTTPS paths verified the server certificate. nginx had its own CPU.
+
+| Path | 1 client | 16 clients | 64 clients |
+|---|---:|---:|---:|
+| Direct HTTP | 1,954 (6.059) | 14,527 (2.072) | 15,543 (6.705) |
+| nginx HTTPS | 2,769 (2.490) | 12,103 (4.495) | 12,399 (9.019) |
+| Native HTTPS | 3,652 (1.565) | 12,777 (3.055) | 12,930 (8.131) |
+
+All 27 samples passed the response and SQL checks: 495,481 timed requests,
+244,560 warmups, 1,332,104 reads and 1,332,104 session resets. Every nested
+request issued exactly one author query. The shared host was particularly
+variable at low concurrency: one-client native HTTPS ranged from 686 to
+4,833 requests/s. Use these figures as a snapshot of the mounted application.
+The spread prevents a reliable TLS ranking or a comparison across dates.
+
+## Earlier four-server results
 
 Blood served **17,680 requests/s at 4.329 ms p99** through nginx with 64
 clients. Direct HTTP reached 18,536 requests/s at 4.274 ms p99. Throughput
@@ -141,6 +164,7 @@ python3 -B benchmarks/proxy.py --out local-proxy.csv
 python3 -B benchmarks/proxy.py --report benchmarks/proxy.csv
 python3 -B benchmarks/proxy.py --native --check
 python3 -B benchmarks/proxy.py --native --out local-native.csv
+python3 -B benchmarks/proxy.py --native --report benchmarks/mounted-https.csv
 python3 -B benchmarks/proxy.py --native --report benchmarks/native-https.csv benchmarks/native-https-repeat.csv
 ```
 
