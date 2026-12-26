@@ -21,6 +21,7 @@ TYPED = "1e5bcfa5139fcfa89064845b467200a5854d6f37"
 BEFORE_CONFIGURED = "e1df7e9aff82e3b64d5e87894e870b4cf29a0325"
 CONFIGURED = "7a75a0136f7cfec2e7b6e0cc4ff97d945fbae121"
 WAKE = "c191ca7f9053ccc0c887b66a6efd8670e034c141"
+ADMISSION = "a0fe148f2926e8eb396e310b7dcb860f34780bc9"
 
 
 def collect(path, cpu):
@@ -83,11 +84,19 @@ def verify():
     roadmap.native(HERE / "configured-full-29.csv", CONFIGURED, 29, BEFORE_CONFIGURED, lto="full")
     roadmap.native(HERE / "wake-release-28.csv", WAKE, 28, BEFORE_CONFIGURED)
     roadmap.native(HERE / "wake-full-29.csv", WAKE, 29, BEFORE_CONFIGURED, lto="full")
+    roadmap.native(HERE / "admission-release-28.csv", ADMISSION, 28, BEFORE_CONFIGURED)
+    roadmap.native(HERE / "admission-full-30.csv", ADMISSION, 30, BEFORE_CONFIGURED, lto="full")
     for name in ("postgres-reactor", "postgres-wake"):
         path = HERE / f"{name}.csv"
         roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),
                      {("10", "4", c, mode, str(i)) for c in ("1", "16", "64")
                       for mode in [*postgres.MODES, postgres.REACTOR] for i in range(1, 4)})
+        postgres.report(path)
+    for name in ("postgres-sockets", "postgres-admission"):
+        path = HERE / f"{name}.csv"
+        roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),
+                     {(a, "4", c, mode, str(i)) for a in ("10", "100") for c in ("1", "16", "64")
+                      for mode in postgres.PROVIDERS for i in range(1, 4)})
         postgres.report(path)
     for name, modes, rounds in (("base", ("workers",), 1), ("final", saturation.MODES, 3),
                                 ("reactor", ("reactor",), 3), ("shards", ("shards",), 3),

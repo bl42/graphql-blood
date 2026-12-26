@@ -41,6 +41,38 @@ diagnostics, lifecycle and response policy. Its [HTTP test](scripts/scoped.py)
 checks isolation and graceful shutdown. The reactor supports asynchronous
 built-in and custom DataLoader sources. Direct execution, subscriptions and
 incremental delivery use their synchronous source methods.
+The [standalone inbox](examples/inbox/README.md) exercises a bearer-token
+identity, paginated SQL reads, request-local joins, per-mailbox mutations
+and SIGTERM while a read is blocked. The [backend integration](scripts/backend.py)
+also checks queued deadlines and disconnects, capacity limits, session
+reuse and recovery with live PostgreSQL and HTTP servers.
+
+### Reproduce the configured execution checks
+
+From a committed checkout with Blood 0.0.19, run the following on Linux
+with Node, npm, Python, `taskset`, Git and PostgreSQL development tools
+including `pg_stat_statements`. The database checks require a non-root user.
+The external consumer scripts resolve dependencies from the local Git commit.
+
+```sh
+blood pkg fetch
+blood test --engine native --release
+blood test --engine native --guard
+blood test graphql/reactor_tests.blood graphql/reactor_loader_tests.blood --engine native --release --asan
+bash scripts/consumer.sh
+export PATH="$(pg_config --bindir):$PATH"
+bash scripts/inbox.sh
+blood build backend.main --release --asan -o .blood/backend-asan
+BATCH_ABORTS=1000 BATCH_SAMPLES=250 python3 -B scripts/backend.py .blood/backend-asan --batches-only
+bash scripts/validation.sh
+python3 -B benchmarks/concurrency.py
+```
+
+The last command verifies archived samples offline. To measure current
+performance, use [the PostgreSQL runner](benchmarks/postgres.md#pooled-socket-adapter)
+and [paired ordinary builds](benchmarks/concurrency.md#ordinary-execution).
+Run them separately or choose disjoint physical cores, including SMT siblings.
+The focused ASan command covers the typed reactor and its loaders only.
 
 ### Apollo Server test correspondence
 

@@ -45,6 +45,59 @@ python3 -B benchmarks/postgres.py --reactor --clients 1 16 64 \
 python3 -B benchmarks/postgres.py --report local-reactor.csv
 ```
 
+## Pooled socket adapter
+
+`--sockets` compares three Blood DataLoader implementations on one
+application CPU and four PostgreSQL 18.7 connections. The two reactors
+use [the same typed service](postgres/reactor.blood), plan cache and
+provider interface. The socket version runs with `BLOOD_THREADS=1` and
+queues at most 128 batch IDs. Each operation reads 100 posts, then their
+distinct authors. The client checks every response byte. PostgreSQL must
+report one page read and one author batch per request, including warmup.
+The socket provider also verifies one `DISCARD ALL` per read. Connection
+tasks can retain prepared statements between requests and do not perform
+these resets.
+
+The [first run](postgres-sockets.csv) at `3726ba8` checked 673,048 timed
+operations, 2,680,754 reads and 684,350 resets including warmup. At 64
+clients the socket provider repeatedly resumed operations still queued
+for a connection. The [second run](postgres-admission.csv) at `a0fe148`
+sets `max_pending:1` on both reactors. The posts and authors reads already
+depend on one another, so that limit preserves the available concurrency.
+The socket provider reports blocked operations to the listener. It still
+scans the queue, handles disconnects and checks deadlines.
+
+The second run checked 725,557 timed operations, 2,888,806 reads and
+920,894 resets including warmup. Each cell is median **requests/s (p99 ms)**
+across three one-second samples. Only the first row of each group comes
+from the earlier run. The second run shared the machine with other checks
+on separate physical cores.
+
+| Authors | Provider | 1 client | 16 clients | 64 clients |
+|---:|---|---:|---:|---:|
+| 10 | Sockets, before | 7,808 (0.235) | 16,518 (1.097) | 9,365 (7.181) |
+| 10 | Sockets, skip blocked requests | 7,603 (0.232) | 19,137 (0.968) | 18,643 (3.647) |
+| 10 | Task-backed reactor | 8,528 (0.180) | 18,302 (1.469) | 19,159 (5.482) |
+| 10 | Workers | 7,944 (0.199) | 18,139 (1.349) | 20,309 (3.361) |
+| 100 | Sockets, before | 4,869 (0.315) | 12,005 (1.507) | 7,130 (9.448) |
+| 100 | Sockets, skip blocked requests | 4,723 (0.345) | 13,898 (1.349) | 13,332 (5.147) |
+| 100 | Task-backed reactor | 5,075 (0.308) | 15,022 (1.701) | 15,259 (6.767) |
+| 100 | Workers | 5,050 (0.297) | 15,764 (1.212) | 16,086 (4.314) |
+
+At 64 clients, socket throughput nearly doubled for ten authors. Workers
+still led throughput and p99 for both author counts at that load. The
+single-client runs saw no throughput gain. Tail latency varied: for 100
+authors and 64 clients, socket p99 ranged from 9.227 to 21.082 ms before
+and 5.138 to 6.418 ms after. These are short loopback measurements.
+
+Reproduce each run at its revision:
+
+```sh
+python3 -B benchmarks/postgres.py --sockets --clients 1 16 64 \
+  --authors 10 100 --rounds 3 --seconds 1 --out local-sockets.csv
+python3 -B benchmarks/postgres.py --report local-sockets.csv
+```
+
 ## Original PostgreSQL 17.12 comparison
 
 On 24 December 2026, **Blood led all loader cases and async-graphql led

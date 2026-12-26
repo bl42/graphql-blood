@@ -209,6 +209,31 @@ uses in-memory providers.
 
 ### Configured reactor and asynchronous sources
 
+The `e1df7e9` → `a0fe148` run checked 17,152,000 timed operations with
+`--ordinary-only --rounds 32`. All four normalized runner definitions,
+allocation profiles, backend calls and response bytes matched. Each binary
+also matched its counterpart in the `c191ca7` comparison below. The two
+revisions in each pair still produced different machine code. Under full
+LTO the candidate lost **all 32 pairs on both loader workloads**. Zero
+disabled-feature cost remains unproven.
+
+| Operation | [Release, CPU 28](admission-release-28.csv) ns/op | Change | [Full LTO, CPU 30](admission-full-30.csv) ns/op | Change |
+|---|---:|---:|---:|---:|
+| 100 titles | 4,358.7 → 4,379.6 | +0.48% | 3,409.0 → 3,399.2 | −0.29% |
+| Ten authors, direct | 7,720.8 → 7,760.0 | +0.51% | 6,367.6 → 6,619.0 | +3.95% |
+| Ten authors, loader | 8,393.5 → 8,391.5 | −0.02% | 6,879.7 → 7,249.3 | +5.37% |
+| 100 authors, loader | 11,327.6 → 11,328.6 | +0.01% | 9,086.8 → 9,473.8 | +4.26% |
+| Greeting | 592.2 → 581.8 | −1.77% | 471.6 → 472.8 | +0.26% |
+
+| Build | Base SHA-256 | Candidate SHA-256 |
+|---|---|---|
+| Release | `8f7c5b630a8b065f242f60edd2c99d2ff1093cbf1d319e0ba68e8de3acbf5427` | `fdccc5a9d98139ce0894e0747162e13929278559c62d6b8220afdc3db8d79814` |
+| Full LTO | `d79e366026aabada17861735a04eab95e91f6dd3e6fc6fa80d49f1ec396f97a9` | `03fe1a0a5c8ebfc5977db8147c4bc6ebda38ecbc48b9998a00d67d99366ed732` |
+
+These measurements ran alongside the database tests on separate physical
+cores. We excluded a preliminary `3726ba8` comparison because CPU 29 shares
+a core with the server on CPU 13. The full-LTO rerun uses CPU 30.
+
 After adding provider wakeups and PostgreSQL pooling, we repeated the
 same comparison with `c191ca7`. The four normalized runners, allocations,
 bytes, copies, reads and ordered JSON still matched. The executables
@@ -355,9 +380,11 @@ the default release regression.
 
 ### Configured listener and pooled reads
 
-The [PostgreSQL comparison](postgres.md#configured-reactor-and-p99) measures
-the task-backed pool. We also timed the separate `graphql_pg.ReadBatches`
-socket adapter on PostgreSQL 18.7. One persistent Python client requested
+The [four-server comparison](postgres.md#configured-reactor-and-p99) uses
+the task-backed pool. The [three-provider run](postgres.md#pooled-socket-adapter)
+compares Blood workers and both reactor providers with 1, 16 and 64 clients.
+
+In a separate test of `graphql_pg.ReadBatches` on PostgreSQL 18.7, one persistent Python client requested
 three posts with two distinct authors and a repeated author alias. The
 driver checked every response, one backend PID throughout, 2,000 author
 queries and 2,000 `DISCARD ALL` resets. Client, server and PostgreSQL

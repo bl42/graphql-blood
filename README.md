@@ -16,8 +16,9 @@ The [PostgreSQL p99 comparison](benchmarks/postgres.md#configured-reactor-and-p9
 uses four connection tasks and one application CPU. With 64 clients reading
 100 posts by ten authors, the configured Blood reactor served 19,120
 requests/s at 5.519 ms p99. Blood workers served 20,093 at 3.425 ms p99.
-The [polled PostgreSQL adapter](docs/backend.md#typed-dataloader-providers)
-is tested separately.
+The [socket adapter comparison](benchmarks/postgres.md#pooled-socket-adapter)
+measures the same queries with a single Blood thread, bounded admission
+and a verified session reset after each read.
 
 The [earlier comparison](benchmarks/roadmap/README.md) includes compiled operations, the ordinary query path with optional features disabled, four-server engine and HTTP results, PostgreSQL reads, and instructions for verifying the raw samples.
 
