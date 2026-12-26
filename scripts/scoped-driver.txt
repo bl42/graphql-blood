@@ -182,7 +182,7 @@ priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blo
         graphql.PersistedQueries.Memory(8), graphql.PersistedQueries.Automatic,
         graphql.DocumentCache.Reactor(32), Audit(cancelled,successful,hits), Headers,
         graphql.Cors.Reactor(["https://app.example"],true), Stop(state), Scoped(state,pool) } {
-        graphql.listen_reactor(Blog.schema()?,port,32,100)?
+        graphql.listen_reactor(Blog.schema()?,port,32,500)?
     }
     assert cancelled.load(.Relaxed) == 2 && successful.load(.Relaxed) == 3 && hits.load(.Relaxed) == 2
 }

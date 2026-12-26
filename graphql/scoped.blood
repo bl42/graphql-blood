@@ -199,10 +199,11 @@ priv fn drive_listener(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lan
             reactor.watch_signal_fd(fd) ?? ()
         })
         let wait = if flush || buffered { 0u64 } else { 1u64 }
-        reactor.wait_until(std.sys.Clock.now()/1000000,.Some(wait))?
+        let result = try reactor.wait_until(std.sys.Clock.now()/1000000,.Some(wait))
         if watching {
             let _ = ReactorHandler.sockets(|fd: std.os.BorrowedFd| { reactor.unwatch_signal_fd(fd) })
         }
+        if result is .Err(e) { fail e }
         let now = clock.now()
         reactor.dispatch_exchange_sockets(transport,router,session,now)?
         if reactor.is_draining() { continue }
@@ -212,7 +213,11 @@ priv fn drive_listener(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lan
         // Flush replies immediately, including the request that asked us to stop.
         flush = ready
         pending = !idle
-        if until != 0 && idle && !ready { reactor.begin_drain_sockets(transport,now.ms,drain_ms) }
+        if until != 0 && idle && !ready {
+            // Parked operations and pending HTTP writes share one deadline.
+            let remaining = if now.ms < until { until - now.ms } else { 0u64 }
+            reactor.begin_drain_sockets(transport,now.ms,remaining)
+        }
         if until == 0 && Lifecycle.stopping() { until = now.ms.saturating_add(drain_ms) }
     }
 }

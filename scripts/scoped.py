@@ -107,8 +107,16 @@ try:
     expect("11/9/2/23/2")
     held = send("held", "{posts{author}}")
     expect("12/9/2/25/2")
-    assert read(send("fast", "mutation{shutdown}"))["data"]["shutdown"]
-    assert proc.wait(timeout=4) == 0
+    # One stalled read and one incomplete HTTP request share the 500 ms drain.
+    with socket.create_connection(("127.0.0.1", port), timeout=2) as incomplete:
+        incomplete.sendall(b"POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Length: 50\r\n\r\n{")
+        start = time.monotonic()
+        assert read(send("fast", "mutation{shutdown}"))["data"]["shutdown"]
+        with send("fast", "mutation{edit{id}}").getresponse() as reply:
+            assert reply.status == 503
+        assert proc.wait(timeout=3) == 0
+        elapsed = time.monotonic() - start
+        assert .45 <= elapsed < .85, ("expected a single drain deadline", elapsed)
     held.close()
     print("Scoped reactor: CORS, identities, cached plans, APQ, masking, deduplication, cancellation, budgets, mutation barriers, tracing and shutdown passed")
 finally:

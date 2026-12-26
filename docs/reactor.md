@@ -127,7 +127,8 @@ turns provide execution; synchronous `Handler` or `Execution` wrappers
 and `http.App` middleware do not wrap this transport. Use `listen_reactor_on`
 for a caller-owned listener. On shutdown, new work is refused, accepted
 work gets up to `drain_ms` to complete, then outstanding work is cancelled.
-The underlying HTTP server also has a socket drain interval.
+Parked work and the final HTTP socket drain share that deadline. A blocking
+callback or application cleanup can still delay process exit.
 
 The configured listener advances parked work after socket events and
 provider signals. A 1 ms maximum poll wait covers timers and providers
