@@ -1,6 +1,6 @@
 # Bring your own DataLoader
 
-Use the [two package dependencies](../README.md#use-as-a-package) at the same revision.
+Use the [two package dependencies](guide.md#use-as-a-package) at the same revision.
 In a typed API, give a field a key type `K` and name a source taking
 `mut batch: dataloader.Batch<K,T,E,L>`. Blood checks the key and loader types.
 The GraphQL field returns `T`. Neither the key nor the source appears in the schema.
@@ -39,7 +39,7 @@ its type also changes the source signature. No runtime registry is involved.
 See the [independent implementation](../graphql/custom_loader_tests.blood) for a
 small composite-key loader that dispatches in pairs. The [external consumer](../scripts/consumer-tests.txt)
 uses `dataloader.Cache` through the same interface. The original
-[`Load<T>` API](../README.md#automatic-loader-batching) still supports early `.Ready`
+[`Load<T>` API](guide.md#automatic-loader-batching) still supports early `.Ready`
 values and string keys. Arbitrary resolver bodies calling a synchronous repository
 are outside the automatic grouping supported by this API.
 

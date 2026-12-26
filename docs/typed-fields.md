@@ -74,7 +74,7 @@ For fixed dependencies install `Blog.Runner` and `graphql.Execution.Scoped` in t
 
 ## Decoding mixed SQL results
 
-With Blood's optional `sql` package, add `@derive(sql.Row)` to the [README's `SearchRow`](../README.md#typed-unions-and-interfaces). Use its column mapping to implement `sql.Row` for the enum. The query returns one vector of typed results and keeps the discriminator out of the public schema.
+With Blood's optional `sql` package, add `@derive(sql.Row)` to the [guide's `SearchRow`](guide.md#typed-unions-and-interfaces). Use its column mapping to implement `sql.Row` for the enum. The query returns one vector of typed results and keeps the discriminator out of the public schema.
 
 ```blood
 impl sql.Row for SearchResult {

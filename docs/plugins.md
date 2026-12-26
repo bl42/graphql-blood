@@ -275,7 +275,7 @@ A group already in progress can finish all its calls after the deadline. Manual 
 
 When the executor detects an exhausted budget, it stops further dispatch and returns HTTP 200 with `data: null` and `extensions.code: "EXECUTION_LIMIT_EXCEEDED"` on the error. Field failures include the response path and source location. Earlier errors are retained when they fit. Already committed writes remain committed. Use application transactions when a mutation must be atomic.
 
-Each subscription event receives a fresh budget. For [typed subscriptions](../README.md#subscription-streams), the budget starts after the channel yields a value and counts its root completion as one resolver call. Source setup, idle time and `Subscriber.send` are outside this budget. `Subscription.next` counts `EventSource.next` as the root call. For `ResponseStream`, the event budget starts after `SourceStream.read` returns an event. A limit error ends the stream and closes an owned source once.
+Each subscription event receives a fresh budget. For [typed subscriptions](guide.md#subscription-streams), the budget starts after the channel yields a value and counts its root completion as one resolver call. Source setup, idle time and `Subscriber.send` are outside this budget. `Subscription.next` counts `EventSource.next` as the root call. For `ResponseStream`, the event budget starts after `SourceStream.read` returns an event. A limit error ends the stream and closes an owned source once.
 
 ### Client disconnects
 
@@ -329,7 +329,7 @@ priv layer Endpoint: graphql.HttpHandler needs { Sessions, graphql.Execution, gr
 }
 ```
 
-Share `Execution` only when the resolver implementation is independent of the viewer. If it needs request-local context, install the resolver, runner and execution layer in the same request scope as that context. See [the HTTP isolation test](../graphql/server_tests.blood) and [the request context example](../README.md#request-scoped-http).
+Share `Execution` only when the resolver implementation is independent of the viewer. If it needs request-local context, install the resolver, runner and execution layer in the same request scope as that context. See [the HTTP isolation test](../graphql/server_tests.blood) and [the request context example](guide.md#request-scoped-http).
 
 ## Document cache
 
@@ -410,7 +410,7 @@ For a custom exporter, implement a wrapper of the shareable `graphql.Diagnostics
 
 ## Install optional packages
 
-For an external project using all four adapters, the following manifest builds the [configured example](../examples/configured/main.blood). Remove unused adapters and their grants. Core users can keep the [smaller manifest](../README.md#request-scoped-http). Run `blood pkg lock` and commit the lockfile.
+For an external project using all four adapters, the following manifest builds the [configured example](../examples/configured/main.blood). Remove unused adapters and their grants. Core users can keep the [smaller manifest](guide.md#request-scoped-http). Run `blood pkg lock` and commit the lockfile.
 
 ```blood
 Package {

@@ -35,7 +35,7 @@ Blood checks `Accept` **before** handing a request to application code. The [nat
 
 [Document caching](plugins.md#document-cache) is independent of persisted query storage. Blood can reuse validated plans for fixed operations and parsed documents for variable operations. [Apollo also caches validated documents](https://github.com/apollographql/apollo-server/blob/e0f069fb47dfdcfd440bee63bbc97011b788f6d4/packages/server/src/requestPipeline.ts#L124-L303). Authorization and variable binding remain per request.
 
-[Derived interfaces and unions](../README.md#typed-unions-and-interfaces) support computed fields and loaders on concrete members. [Native tests](../graphql/abstract_tests.blood) compare mixed results against SDL, including aliases, fragments, null propagation and error paths.
+[Derived interfaces and unions](guide.md#typed-unions-and-interfaces) support computed fields and loaders on concrete members. [Native tests](../graphql/abstract_tests.blood) compare mixed results against SDL, including aliases, fragments, null propagation and error paths.
 
 [Execution diagnostics](plugins.md#execution-diagnostics) record request phases, selection groups, loader counts and outcomes. The [offline comparison](../scripts/diagnostics.mjs) decodes Studio reports with Apollo's protobuf library. Blood uses anonymous field shapes and group timing. Apollo's [plugin API](https://github.com/apollographql/apollo-server/blob/e0f069fb47dfdcfd440bee63bbc97011b788f6d4/packages/server/src/externalTypes/plugins.ts#L45-L185) also offers per-resolver callbacks.
 

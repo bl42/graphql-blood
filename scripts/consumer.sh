@@ -2,6 +2,7 @@
 # Exercise the documented API across a package boundary, including the deriver.
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
+guide="$root/docs/guide.md"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -70,25 +71,25 @@ manifest() {
     {
         echo 'Package { name: "consumer"'
         echo 'entry: "consumer.main"'
-        awk -v n="$1" '/^deps: / {i++; printing=i==n} /^```/ {printing=0} printing' "$root/README.md" |
+        awk -v n="$1" '/^deps: / {i++; printing=i==n} /^```/ {printing=0} printing' "$guide" |
             sed "s|https://github.com/bl42/graphql-blood.git\", branch: \"main|file://$root\", rev: \"$rev|"
         echo '}'
     } > package.blood
     blood pkg lock
 }
-sed -n '/^namespace consumer$/,/^```$/p' "$root/README.md" | sed '/^```$/d' > main.blood
+sed -n '/^namespace consumer$/,/^```$/p' "$guide" | sed '/^```$/d' > main.blood
 manifest 1
 blood check
 result=$(blood run)
 echo "$result"
 test "$result" = '{"data":{"hello":"Hello, Blood!"}}'
 
-# Add HTTP directly for the scoped README example.
+# Compile the README routes with the guide's service and HTTP entry point.
 manifest 2
 mv main.blood original.txt
 sed '/^pub fn main()/,$d' original.txt > main.blood
-sed -n '/^### One HTTP server/,/^### Settings and plugins/p' "$root/README.md" |
-    sed -n '/^@derive(http.Api)/,/^```$/p' | sed '/^```/d' >> main.blood
+sed -n '/^@derive(http.Api)/,/^```$/p' "$root/README.md" | sed '/^```/d' >> main.blood
+sed -n '/^pub fn main() needs { std.sys.Net/,/^```$/p' "$guide" | sed '/^```/d' >> main.blood
 blood build consumer.main --release -o mounted-site
 cp "$root/scripts/reactor-driver.txt" main.blood
 blood build consumer.main --release -o typed-reactor
@@ -103,9 +104,9 @@ python3 -B "$root/scripts/scoped.py" ./scoped-reactor prebound
 python3 -B "$root/scripts/scoped.py" ./scoped-reactor tls
 manifest 2
 mv original.txt main.blood
-sed -n '/^### Typed unions and interfaces/,/^### Nested field resolvers/p' "$root/README.md" |
+sed -n '/^### Typed unions and interfaces/,/^### Nested field resolvers/p' "$guide" |
     sed -n '/^```blood$/,/^```$/p' | sed '/^```/d' >> main.blood
-sed -n '/^### Request-scoped HTTP/,/^### Manual schemas/p' "$root/README.md" |
+sed -n '/^### Request-scoped HTTP/,/^### Manual schemas/p' "$guide" |
     sed -n '/^@derive(graphql.Api)/,/^```$/p' | sed '/^```/d' >> main.blood
 cp "$root/scripts/consumer-tests.txt" consumer_tests.blood
 blood test

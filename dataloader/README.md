@@ -41,7 +41,7 @@ row. Ordered and out-of-order replies have the same semantics.
 `Load<T>` describes a deferred `.Key(str)` or immediate `.Ready(T)` for an
 executor that can gather decisions before fetching. `@dataloader.using`
 identifies a source when an adapter needs to distinguish multiple sources.
-See the [GraphQL adapter](../README.md#automatic-loader-batching).
+See the [GraphQL adapter](../docs/guide.md#automatic-loader-batching).
 
 ## Bring your own loader
 

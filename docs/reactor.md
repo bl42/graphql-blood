@@ -164,7 +164,7 @@ address is IPv4 loopback. There is no plaintext fallback.
 Blood 0.0.23's TLS and cryptography are unaudited; keep native TLS out of
 production.
 
-Starting with the [direct HTTP dependencies](../README.md#request-scoped-http),
+Starting with the [direct HTTP dependencies](guide.md#request-scoped-http),
 add `Dep { name: "tls", source: .Blood, caps: [.Fs] }` and remove the
 `Grant` via `["http", "tls"]`. Keep the separate `tls.io` grant. Run
 `blood pkg lock`. Serving HTTPS additionally needs `std.sys.Random`.
