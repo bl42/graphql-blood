@@ -70,6 +70,7 @@ def verify():
     readiness(HERE / "readiness.csv")
     for cpu in (28, 15):
         roadmap.native(HERE / f"ordinary-{cpu}.csv", REACTOR, cpu, BASE)
+        roadmap.native(HERE / f"ordinary-full-{cpu}.csv", REACTOR, cpu, BASE, lto="full")
     for name, modes, rounds in (("base", ("workers",), 1), ("final", saturation.MODES, 3),
                                 ("reactor", ("reactor",), 3), ("shards", ("shards",), 3),
                                 ("matched", saturation.MATCHED, 3)):

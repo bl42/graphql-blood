@@ -6,6 +6,12 @@ GraphQL operation with **one simulated 5 ms wait**. For actual network I/O
 see [live backend checks](#live-backend-checks). All GraphQL server and
 adapter code on the Blood side is native Blood.
 
+**Build recommendation:** use `--release --lto full` for latency-sensitive
+applications on this branch. [Ordinary execution](#ordinary-execution)
+was 2.89–8.33% slower with the default release build. With full link-time
+optimization the candidate had a lower median in all ten comparisons.
+The HTTP measurements below use the default release build.
+
 ## What the comparison measures
 
 * Blood 0.0.19 (`5e13f0cd`), Rust 1.99.1 and Go 1.27.4 on an
@@ -60,7 +66,9 @@ per client. All 24 samples completed with zero timed dials, checking
 
 The ranking held. Shards trailed async-graphql throughput by 5.8% at
 1,024 clients and led by 16.7% at 10,000. At 10,000, Blood shards
-delivered 233,318–241,903 req/s across three rounds. The driver used
+delivered 233,318–241,903 req/s across three rounds. Per-round p99 ranged
+from 59.14 to 65.41 ms for shards, 75.64 to 96.12 ms for async-graphql
+and 94.32 to 119.76 ms for Juniper. The driver used
 about seven logical CPUs for all three nonblocking servers at that load.
 Across all six archived HTTP experiments, 704 successful samples account
 for 44,867,479 timed responses and 7,355,017 warmup responses.
@@ -121,7 +129,7 @@ All 1,024-client samples had zero timed dials. At 10,000 clients, the
 shared connection pool made up to 6,610 timed dials. Nominal clients
 did not imply that many open connections at the start of timing.
 
-| 16-core affinity | 1,024 req/s | p99 ms | 10,000 req/s | p99 ms | CPUs at 10k | Peak MiB | Switches/request |
+| 16-core affinity | req/s at 1,024 clients | p99 ms | req/s at 10,000 clients | p99 ms | CPUs at 10k | Peak MiB | Switches/request |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Blood workers | 3,152 | 331.0 | 3,154 | 3,169.2 | 0.09 | 60.9 | 2.063 |
 | Blood single reactor | 89,913 | 16.2 | 53,213 | 282.9 | 0.50 | 17.3 | 0.019 |
@@ -199,6 +207,40 @@ alternated 32 times per workload per CPU, checking 17,152,000 responses.
 | 100 authors, loader | 11,221 → 11,728 | +4.51% | 11,218 → 11,677 | +4.08% |
 | Greeting | 589 → 606 | +2.89% | 580 → 604 | +4.23% |
 
+### Link-time optimization
+
+The ordinary fixture creates each post and formats its title and user ID
+inside the timed loop. Sampling the titles case with `perf record -e cycles:u`
+put both builds' hottest instructions in that loop. In the
+base executable, `objdump` showed an inline path for formatting IDs below
+100. The candidate called a separate decimal-formatting function there.
+Matching resolver definitions do not guarantee the same machine code
+in the application. This observation does not explain every timing change.
+
+To test sensitivity to these decisions, we rebuilt **both** revisions
+with `blood build bench.main --release --lto full`. The fixture, request
+bodies, alternating order and iteration counts stayed fixed. The second
+comparison adds 17,152,000 checked operations. Full LTO increased the
+`.text` sections to 1,727,732 and 1,731,636 bytes. Separate trace checks
+on both builds confirmed 100 single-key reads for the direct author case
+and one batch of 10 or 100 keys for the corresponding loaders.
+
+| Operation | [CPU 28](ordinary-full-28.csv) ns/op | Change | [CPU 15](ordinary-full-15.csv) ns/op | Change |
+|---|---:|---:|---:|---:|
+| 100 titles | 3,924.8 → 3,902.5 | −0.57% | 3,939.2 → 3,926.9 | −0.31% |
+| Ten authors, direct | 7,176.9 → 7,134.9 | −0.58% | 7,192.7 → 7,167.8 | −0.35% |
+| Ten authors, loader | 7,880.1 → 7,826.5 | −0.68% | 7,844.0 → 7,799.6 | −0.57% |
+| 100 authors, loader | 10,136.5 → 9,987.5 | −1.47% | 10,161.8 → 9,941.9 | −2.16% |
+| Greeting | 499.3 → 470.4 | −5.79% | 492.4 → 472.9 | −3.95% |
+
+With full LTO the candidate was faster in 278 of 320 pairs. Heap profiles
+still matched the table above. The pinned conformance driver built with
+the same flags also returned zero unexpected mismatches. Sub-percent
+changes are small enough to warrant retesting on the target application.
+These samples demonstrate no median regression with full LTO on this
+fixture. They do not guarantee zero overhead across applications or fix
+the default release regression.
+
 ## Live backend checks
 
 One local run on PostgreSQL 18.7 with 100,000 posts and 10,000 authors:
@@ -243,6 +285,8 @@ python3 -B benchmarks/saturation.py shards.csv --shards --collect
 python3 -B benchmarks/concurrency.py --collect-readiness ready.csv --cpu 28
 python3 -B benchmarks/compare_native.py 648f814 54d0037 --inspect-runners --cpu 28 --rounds 32 --csv ordinary28.csv
 python3 -B benchmarks/compare_native.py 648f814 54d0037 --cpu 15 --rounds 32 --csv ordinary15.csv
+python3 -B benchmarks/compare_native.py 648f814 54d0037 --cpu 28 --rounds 32 --lto full --csv full28.csv
+python3 -B benchmarks/compare_native.py 648f814 54d0037 --cpu 15 --rounds 32 --lto full --csv full15.csv
 ```
 
 Omit `--collect` on `saturation.py` to print a single archive. Use

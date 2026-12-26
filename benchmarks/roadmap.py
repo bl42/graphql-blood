@@ -50,13 +50,13 @@ def plans(path):
     print(f"320,000 checked variable bindings: {before:.1f} → {after:.1f} ns/op ({after/before-1:+.2%})")
 
 
-def native(path, candidate, cpu, base=BASE):
+def native(path, candidate, cpu, base=BASE, *, lto=None):
     with path.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     if len(rows) != 64 * len(compare_native.CASES):
         raise ValueError("incomplete ordinary execution comparison")
     revisions = [base, candidate]
-    print(f"{base[:7]} → {candidate[:7]}, CPU {cpu}")
+    print(f"{base[:7]} → {candidate[:7]}, CPU {cpu}" + (f", {lto} LTO" if lto else ""))
     total = 0
     for group, (case, mode, count) in enumerate(compare_native.CASES):
         samples = [[], []]
@@ -66,7 +66,7 @@ def native(path, candidate, cpu, base=BASE):
             elapsed = int(row["elapsed_ns"])
             if ((row["case"], row["mode"], int(row["iterations"])) != (case, mode, count)
                     or row["revision"] != revisions[rev] or int(row["round"]) != trial+1
-                    or row["cpu"] != str(cpu) or elapsed <= 0):
+                    or row["cpu"] != str(cpu) or row.get("lto") != lto or elapsed <= 0):
                 raise ValueError(f"invalid native measurement {group}:{index}")
             samples[rev].append(elapsed/count)
             total += count

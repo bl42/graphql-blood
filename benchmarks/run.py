@@ -41,7 +41,7 @@ FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
           "requests,elapsed_ns,p50_ns,p95_ns,new_connections,client_cpu_ns").split(",")
 
 
-def build_native(work, postgres=False, plans=False, fixture=None):
+def build_native(work, postgres=False, plans=False, fixture=None, *, lto=None):
     for package in ["graphql", "dataloader", "plugins", "examples"]:
         shutil.copytree(ROOT / package, work / package)
     fixture = fixture or HERE / ("postgres" if postgres else "native")
@@ -52,7 +52,8 @@ def build_native(work, postgres=False, plans=False, fixture=None):
     manifest = (ROOT / "workspace.blood").read_text()
     (work / "workspace.blood").write_text(manifest.replace("examples/greetings", "bench"))
     sp.run(["blood", "pkg", "fetch"], cwd=work, check=True)
-    sp.run(["blood", "build", "bench.main", "--release", "-o", "server"], cwd=work, check=True)
+    flags = ["--lto", lto] if lto else []
+    sp.run(["blood", "build", "bench.main", "--release", *flags, "-o", "server"], cwd=work, check=True)
 
 
 def build(work, modes, http=True, postgres=False):

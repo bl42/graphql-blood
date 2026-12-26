@@ -6,6 +6,13 @@ Rust competitors in [the benchmarks](../benchmarks/concurrency.md).
 Keep these experiments on loopback. They do not change how applications
 call `Blog.execute(request)` or `Blog.serve(4000)?`.
 
+For latency-sensitive applications, use
+`blood build app.main --release --lto full` with your entry point. In
+[paired tests](../benchmarks/concurrency.md#ordinary-execution), the
+default release build slowed ordinary requests even with the optional
+features off. Full link-time optimization removed that measured slowdown
+on both test CPUs. Check both builds on your workload.
+
 ## Choose the execution path
 
 | Need | Entry point | What happens during a wait |

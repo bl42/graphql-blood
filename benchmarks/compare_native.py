@@ -18,7 +18,7 @@ CASES = [("titles","blood",13000), ("repeated","blood",8000),
          ("hello","blood",100000)]
 
 
-def build(rev, directory, fixture=None):
+def build(rev, directory, fixture=None, lto=None):
     sha = sp.check_output(["git","rev-parse","--verify","--end-of-options",rev+"^{commit}"], text=True).strip()
     source = directory.with_suffix(".src")
     archive = sp.check_output(["git","archive",sha,"graphql","dataloader","plugins","examples","workspace.blood","package.lock"], cwd=run.ROOT)
@@ -27,7 +27,7 @@ def build(rev, directory, fixture=None):
     original = run.ROOT
     try:
         run.ROOT = source
-        run.build_native(directory, fixture=fixture)
+        run.build_native(directory, fixture=fixture, lto=lto)
     finally:
         run.ROOT = original
     return sha
@@ -50,9 +50,12 @@ def main():
     parser.add_argument("candidate", nargs="?", default="HEAD")
     parser.add_argument("--cpu",type=int,default=max(os.sched_getaffinity(0)))
     parser.add_argument("--rounds",type=int,default=24)
+    parser.add_argument("--lto", choices=("off", "thin", "full"), help="apply the same link-time optimization mode to both builds")
     parser.add_argument("--csv",type=Path,required=True)
     parser.add_argument("--inspect-runners",action="store_true",help="compare generated LLVM runner definitions ignoring long hexadecimal identifiers")
     args = parser.parse_args()
+    if args.lto and args.inspect_runners:
+        parser.error("runner inspection compares pre-link IR; run it separately without --lto")
     if args.rounds < 2 or args.rounds % 2:
         parser.error("use a positive even number of rounds")
     with tempfile.TemporaryDirectory() as work, args.csv.open("x",newline="") as output:
@@ -63,20 +66,25 @@ def main():
         with tarfile.open(fileobj=io.BytesIO(archive)) as files:
             files.extractall(work, filter="data")
         fixture = Path(work)/"benchmarks/native"
-        revisions = [build(rev,d,fixture) for rev,d in zip([args.base,args.candidate],dirs)]
+        revisions = [build(rev,d,fixture,args.lto) for rev,d in zip([args.base,args.candidate],dirs)]
         if args.inspect_runners:
             left, right = map(runners, dirs)
             for name, bodies in left.items():
                 print(name, len(bodies), len(right[name]), "matching normalized runner definitions:",
                       bool(bodies) and sorted(bodies) == sorted(right[name]))
         writer = csv.writer(output,lineterminator="\n")
-        writer.writerow(["revision","case","mode","round","cpu","iterations","elapsed_ns"])
+        writer.writerow(["revision","case","mode","round","cpu","iterations","elapsed_ns"] + (["lto"] if args.lto else []))
         for case,mode,count in CASES:
             size,distinct,cost,*_ = engines.CASES[case]
             query,expected = engines.fixture(case)
+            trace,env = run.command(args.cpu,mode,size,distinct,cost,True,"engine",False)
+            reads = [] if case in ("hello","titles") else ([distinct] if mode.endswith("-loader") else [1]*size)
             profile = ["./server","profile","loader" if mode.endswith("-loader") else "direct",
                        str(size),str(distinct),"100",query]
             for d in dirs:
+                events = sp.check_output([*trace,query,"1"],cwd=d,env=env,text=True,timeout=60).splitlines()
+                if events[-1] != expected or list(map(int,events[:-2])) != ([0]+reads)*2:
+                    raise ValueError((case,mode,d.name,"wrong author reads or JSON"))
                 print(case,mode,d.name,sp.check_output(profile,cwd=d,text=True).strip())
             cmd,env = run.command(args.cpu,mode,size,distinct,cost,False,"engine",False)
             samples = [[],[]]
@@ -86,7 +94,7 @@ def main():
                         cwd=dirs[index],env=env,text=True,timeout=60).splitlines()
                     if body != expected or min(int(warm),int(elapsed)) <= 0:
                         raise ValueError((case,mode,i,index))
-                    writer.writerow([revisions[index],case,mode,i+1,args.cpu,count,elapsed])
+                    writer.writerow([revisions[index],case,mode,i+1,args.cpu,count,elapsed] + ([args.lto] if args.lto else []))
                     samples[index].append(int(elapsed)/count)
             before,after = map(median,samples)
             print(f"{case} {mode}: {before:.1f} -> {after:.1f} ns/op ({after/before-1:+.2%})")
