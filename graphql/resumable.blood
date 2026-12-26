@@ -1,0 +1,117 @@
+namespace graphql
+
+/// Manual-schema execution can leave the worker between resolver calls.
+/// A continuation owns all response slots; it must be resumed or abandoned.
+pub linear struct Continuation { priv schema: Schema, priv frame: Frame }
+pub enum Turn { Resolve { call: Call, state: Continuation }, Done(Response) }
+
+pub fn suspendable(move schema: Schema, request: Request) -> Turn needs { Cancellation } {
+    let frame = open_frame(schema,request) catch { e => return .Done(e) }
+    next_call(move Continuation {schema,frame})
+}
+
+priv fn open_frame(schema: Schema, request: Request) -> Frame needs { Cancellation } fails { Response } {
+    if schema.typed || schema.incremental { fail internal.invalid_schema() }
+    let plan = validate_request(schema,request) catch { e => fail request_error(e) }
+    let recording = Recording {}
+    start(schema,move Prepared {settings:request.settings,plan},mut recording)
+}
+
+priv fn pull_call(schema: Schema, mut frame: Frame) -> Result<Call,Response> needs { Cancellation } {
+    let recording = Recording {}
+    if advance(mut frame,schema,mut recording) && begin_resolver(mut frame) {
+        if frame.current is .Some(t) {
+            let slot = frame.slots[parent_at(t.parents,frame.cursor)]
+            let source = if slot.payload is .Json { frame.values[slot.index].clone() } else { std.json.Value.Null }
+            let call = Call {parent:t.parent.clone(),name:t.field.name.clone(),args:t.field.args.clone(),source,directives:t.field.directives.clone()}
+            return .Ok(call)
+        }
+    }
+    .Err(finish_frame(frame,mut recording))
+}
+
+priv fn next_call(move state: Continuation) -> Turn needs { Cancellation } {
+    match pull_call(state.schema,mut state.frame) {
+        .Ok(call) => .Resolve {call,state},
+        .Err(response) => { state.abandon(); .Done(response) },
+    }
+}
+
+pub fn Continuation.abandon(move state: Continuation) {
+    let Continuation {schema,frame} = move state
+    let _ = (move schema,move frame)
+}
+
+pub fn Continuation.resume(move state: Continuation, move result: Result<std.json.Value,FieldError>) -> Turn needs { Cancellation } {
+    settle_call(state.schema,mut state.frame,move result)
+    next_call(move state)
+}
+
+priv fn settle_call(schema: Schema, mut frame: Frame, move result: Result<std.json.Value,FieldError>) needs { Cancellation } {
+    if !interrupted(mut frame) {
+        match move result {
+            .Err(e) => item_error(mut frame,e),
+            .Ok(value) => {
+                let .Some(t) = frame.current else { return }
+                let parent = parent_at(t.parents,frame.cursor)
+                let key = t.key
+                let scalar = t.scalar
+                let output = t.field.output.clone()
+                frame.cursor += 1
+                attach_manual(schema,mut frame,parent,key,output,scalar,move value)
+            },
+        }
+    }
+}
+
+// A manual resolver returns untrusted JSON. Validate at the individual
+// response slot so a bad nullable item doesn't discard its siblings.
+priv fn attach_manual(schema: Schema, mut f: Frame, parent: u64, key: u64, output: str,
+    scalar: bool, move value: std.json.Value) {
+    let required = output.ends_with("!")
+    let list = output.starts_with("[")
+    let i = link(mut f,parent,key,required,list,scalar)
+    if value.is_null() { set_leaf(mut f,i,move value); return }
+    if list {
+        if move value is .List {items} {
+            if !spend(mut f.usage.left.max_list_items,items.len()) {
+                stop_frame(mut f,"list items",.Some(i))
+                return
+            }
+            let inner = output[1..output.len() - (if required { 2 } else { 1 })].clone()
+            let rows: Vec<std.json.Value> = Vec {items}
+            let j: u64 = 0
+            for row in move rows {
+                if f.usage.stopped || f.slots[i].dead { break }
+                attach_manual(schema,mut f,i,j,inner,scalar,move row)
+                j += 1
+            }
+            return
+        }
+    } else if scalar {
+        if serialize_scalar(schema,output,value) is .Some(v) { set_leaf(mut f,i,move v); return }
+    } else {
+        let base = base_type(output)
+        let abstract = abstract_type(schema,base)
+        if f.current is .Some(task) && (abstract || !task.field.branches.is_empty()) {
+            // An interface field can narrow to a concrete return type. Its
+            // merged selection still has branches, even without __typename.
+            let actual = if abstract { (value.get("__typename") ?? .Null).as_str() ?? "" } else { base.clone() }
+            let selected = std.u64.MAX
+            for j in 0..task.field.branches.len() {
+                if task.field.branches[j].name == actual { selected = j; break }
+            }
+            if selected == std.u64.MAX || !implements_type(schema,actual,base) {
+                invalidate(mut f,i,FieldError {message:"Invalid runtime type for $output."})
+                return
+            }
+            keep_json(mut f,i,move value)
+            group_member(mut f,selected,i)
+            return
+        }
+        keep_json(mut f,i,move value)
+        append_parent(mut f.children,i)
+        return
+    }
+    invalidate(mut f,i,FieldError {message:"Invalid result for $output."})
+}

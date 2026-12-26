@@ -1,0 +1,77 @@
+namespace graphql
+
+/// One owned, pre-resolved exchange. No DNS lookup, task fork or blocking
+/// wait in submit/poll. Always defer close, including on abandoned requests.
+pub linear struct Outbound {
+    priv core: http.ClientReactorCore
+    priv handles: Vec<http.BodyHandle>
+    priv work: InFlight
+    priv limit: u64
+    priv bytes: std.bytes.Bytes
+    priv done: bool = false
+    priv error: str = ""
+}
+
+pub fn Outbound.submit(config: http.ClientReactorConfig, move request: http.PreparedOpen, work: InFlight, limit: u64)
+    -> Outbound needs { Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FieldError } {
+    if work.reason() is .Some(reason) { request.zeroize(); fail reason.error() }
+    let core = http.ClientReactorCore.open(config) catch {
+        std.sys.IoError { .. } => { request.zeroize(); fail FieldError {message:"Cannot open HTTP reactor"} },
+    }
+    let _ = core.submit_open(move request,std.sys.Clock.now())
+    Outbound {core,handles:Vec.new_linear<http.BodyHandle>(),work,limit,bytes:std.bytes.Bytes.new()}
+}
+
+pub fn Outbound.close(move exchange: Outbound)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    exchange.bytes.zeroize()
+    let Outbound {core,handles,..} = move exchange
+    Vec.drain_with<http.BodyHandle>(move handles,|move h: http.BodyHandle| {
+        let _ = core.submit_close(move h,true,std.sys.Clock.now())
+    })
+    core.shutdown()
+}
+
+priv fn read_chunk(mut x: Outbound) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let size = std.num.min(16384u64,std.u64.saturating_add(x.limit - x.bytes.len(),1))
+    if x.core.submit_read(x.handles.view_linear()[0],size,std.sys.Clock.now()) is .Err(_) {
+        x.error = "Upstream read failed"
+    }
+}
+
+/// One nonblocking turn. None means yield to other requests.
+pub fn Outbound.poll(mut x: Outbound) -> Option<str>
+    needs { Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FieldError } {
+    if x.done || !x.error.is_empty() { fail FieldError {message:"HTTP exchange finished"} }
+    errdefer { x.done = true }
+    if x.work.reason() is .Some(reason) {
+        x.core.cancel_all(std.sys.Clock.now())
+        x.done = true
+        fail reason.error()
+    }
+    if !x.core.has_events() {
+        let _ = x.core.poll_once(.Some(0)) ?? fail FieldError {message:"HTTP reactor failed"}
+    }
+    let events = x.core.take_events()
+    Vec.drain_with<http.ReactorEvent>(move events,|move event: http.ReactorEvent| {
+        match move event {
+            .Opened {response,..} => {
+                let (status,_,handle) = http.OpenedResponse.into_parts(move response)
+                x.handles.push_linear(move handle)
+                if status < 200 || status >= 300 { x.error = "Upstream status $status" }
+                else { read_chunk(mut x) }
+            },
+            .ReadDone {chunk,..} => {
+                if chunk.data.len() > x.limit - x.bytes.len() { x.error = "Upstream body too large" }
+                else {
+                    x.bytes.push_bytes(chunk.data)
+                    if chunk.done { x.done = true } else { read_chunk(mut x) }
+                }
+            },
+            .ReadFailed {..} | .OpenFailed {..} | .Closed {..} => x.error = "Upstream request failed",
+        }
+    })
+    if !x.error.is_empty() { fail FieldError {message:x.error.clone()} }
+    if !x.done { return .None }
+    .Some(x.bytes.to_str() ?? fail FieldError {message:"Invalid UTF-8 in upstream body"})
+}

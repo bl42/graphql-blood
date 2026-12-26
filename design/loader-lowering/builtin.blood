@@ -6,7 +6,7 @@ priv layer Refuse: Users needs { Users, Data } {
     }
 }
 
-priv layer Lookup: Users needs { Data } {
+priv layer DirectoryLookup: Users needs { Data } {
     fn dispatch(mut batch: dataloader.Batch<str,User,UserError,dataloader.Cache<User,UserError>>) {
         Data.record("dispatch")
         let rows: Vec<dataloader.Row<User,UserError>> = []
@@ -15,7 +15,7 @@ priv layer Lookup: Users needs { Data } {
             if key == "1" {
                 rows.push(dataloader.Row {key:key.clone(),result:.Err(.Unavailable)})
             } else {
-                rows.push(dataloader.Row {key:key.clone(),result:.Ok(User {name:"User $key"})})
+                rows.push(dataloader.Row {key:key.clone(),result:.Ok(make_user(key))})
             }
         }
         rows.reverse()

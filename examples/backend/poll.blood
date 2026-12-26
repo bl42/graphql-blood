@@ -1,0 +1,50 @@
+namespace backend
+
+priv fn poll_reads(config: pg.Config) -> u8
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    let work = graphql.InFlight.begin(.Query,graphql.Budget {timeout_ms:3000})
+    let broken = graphql_pg.PollRead.local(config,work,"SELECT 1/0",[]) ?? return 42
+    defer broken.close()
+    loop {
+        match (try broken.poll()) {
+            .Ok(.None) => std.sys.Clock.sleep(std.time.nanos(100000)),
+            .Err(e) => { if e.message != "Database read failed" { return 43 }; break },
+            _ => return 44,
+        }
+    }
+    if !(try broken.poll()).is_err() { return 45 }
+    let slow = graphql_pg.PollRead.local(config,work,"SELECT $1::text FROM pg_sleep(0.2)",[pg.Param.text("slow")]) ?? return 31
+    defer slow.close()
+    let fast = graphql_pg.PollRead.local(config,work,"SELECT $1::text, NULL::text",[pg.Param.text("fast' ?")]) ?? return 32
+    defer fast.close()
+    let start = std.perf.now_ns()
+    let done = false
+    loop {
+        if !done {
+            let row = fast.poll() ?? return 33
+            if row is .Some(result) {
+                if result.rows.len() != 1 || result.rows[0][0] != .Some(std.bytes.of_str("fast' ?")) || result.rows[0][1].is_some() { return 34 }
+                done = true
+                std.sys.Stdio.write_out("fast: ${(std.perf.now_ns()-start)/1000} us\n") ?? return 35
+            }
+        }
+        let row = slow.poll() ?? return 36
+        if row is .Some(result) {
+            if !done || result.rows.len() != 1 || result.rows[0][0] != .Some(std.bytes.of_str("slow")) { return 37 }
+            std.sys.Stdio.write_out("slow: ${(std.perf.now_ns()-start)/1000} us\n") ?? return 38
+            break
+        }
+        std.sys.Clock.sleep(std.time.nanos(100000))
+    }
+    if !(try fast.poll()).is_err() { return 46 }
+    let limited = graphql.InFlight.begin(.Query,graphql.Budget {timeout_ms:150})
+    let late = graphql_pg.PollRead.local(config,limited,"SELECT pg_sleep(2)",[]) ?? return 39
+    defer late.close()
+    loop {
+        match (try late.poll()) {
+            .Ok(.None) => std.sys.Clock.sleep(std.time.nanos(100000)),
+            .Err(e) => { if e.code == "EXECUTION_LIMIT_EXCEEDED" { return 0 }; return 40 },
+            _ => return 41,
+        }
+    }
+}

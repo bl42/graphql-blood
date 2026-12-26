@@ -111,6 +111,46 @@ priv layer Workers(loaded: bool): graphql.Worker needs { Repository } {
     }
 }
 
+// The saturation matrix uses one post and one wait per operation.
+priv layer Polled: graphql.PollResolver needs { Repository } {
+    fn begin(id: u64, req: http.Request) -> graphql.Settings { graphql.Settings {} }
+    fn resolve(id: u64, call: graphql.Call) -> graphql.Async<std.json.Value,u64> {
+        if call.parent == "Query" {
+            Repository.begin()
+            return .Ready(graphql.Output.project(Repository.posts()))
+        }
+        if call.name == "author" { return .Pending(Repository.start_read()) }
+        .Ready(call.source.get(call.name) ?? .Null)
+    }
+    fn poll(id: u64, ticket: u64) -> Option<Result<std.json.Value,graphql.FieldError>> {
+        if std.perf.now_ns() < ticket { return .None }
+        .Some(.Ok(graphql.Output.project(lookup("user-0"))))
+    }
+    fn release(id: u64) {}
+}
+
+priv fn shards(port: u16, count: u64) needs { std.tasks.Tasks, Repository, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    scope {
+        let workers = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
+        for _ in 1..count {
+            let task: std.tasks.Task<(),std.tasks.NoError> = fork { shard(port) }
+            workers.push_linear(move task)
+        }
+        shard(port)
+        for task in move workers { task.join_ok() }
+    }
+}
+
+priv fn shard(port: u16) needs { Repository, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let schema = graphql.Schema.parse("type Query{posts:[Post!]!} type Post{title:String! author:Author!} type Author{name:String!}") catch { _ => { assert false; return } }
+    let listener = http.listen_reuseport(port) catch { _ => { assert false; return } }
+    provide { Polled } {
+        let result: Option<()> = try graphql.serve_polled_on(listener,schema,12000)
+        std.sys.Net.close_quiet(move listener)
+        assert result.is_some()
+    }
+}
+
 // Profile in process with the schema installed and the optional cache warm.
 priv fn measure(query: str, rounds: u64) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
     let request = graphql.Request { query: query.clone() }
@@ -185,9 +225,21 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
             }
         }
         if args.len() != 6 { return 1 }
+        let saturation = std.sys.Env.var("BENCH_SATURATION").is_some()
         match args[1] {
+            "shards" if io && size == 1 && distinct == 1 => provide { std.tasks.PoolTasks } {
+                let count = std.num.parse_u64(std.sys.Env.var("BENCH_SHARDS") ?? "1") ?? return 6
+                if count < 1 || count > 16 { return 6 }
+                shards(port.to_u16(),count)
+            },
+            "reactor" if io && size == 1 && distinct == 1 => provide { Polled } {
+                let schema = graphql.Schema.parse("type Query{posts:[Post!]!} type Post{title:String! author:Author!} type Author{name:String!}")?
+                graphql.serve_polled(port.to_u16(),schema,12000)?
+            },
             "workers" | "workers-loader" if io => provide { std.tasks.PoolTasks, Workers(args[1] == "workers-loader") } {
-                graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:32}})?
+                let limit: u64 = if saturation { 12000 } else { 32 }
+                let options = if saturation { http.ServeOptions {max_conns:12000} } else { http.ServeOptions {} }
+                graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:limit}},options)?
             },
             "blood" if io => provide { Timed.Live } { Timed.serve(port.to_u16())? },
             "blood" => provide { Direct.Live } { Direct.serve(port.to_u16())? },

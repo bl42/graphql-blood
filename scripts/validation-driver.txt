@@ -28,7 +28,7 @@ priv fn compiled(schema: graphql.Schema, req: graphql.Request) -> graphql.Respon
 
 // These single-operation fixtures use deterministic resolvers. Compare
 // cold, warm and compiled execution to the direct API before the reference.
-priv fn replay(schema: graphql.Schema, req: graphql.Request) -> graphql.Response needs { graphql.Resolver } {
+priv fn replay(move schema: graphql.Schema, req: graphql.Request) -> graphql.Response needs { graphql.Resolver, std.sys.Stdio } {
     let direct = graphql.execute(schema, req)
     let (cold, warm) = provide { graphql.Cancellation.Disabled, graphql.Execution.Manual(schema), graphql.DocumentCache.Memory(1) } {
         (graphql.Execution.run(req), graphql.Execution.run(req))
@@ -37,6 +37,23 @@ priv fn replay(schema: graphql.Schema, req: graphql.Request) -> graphql.Response
     assert warm.status == direct.status && warm.body == direct.body
     let planned = compiled(schema, req) catch { graphql.ValidationError {response} => response }
     assert planned.status == direct.status && planned.body == direct.body
+    provide { graphql.Cancellation.Disabled } {
+        loop (turn: graphql.Turn = graphql.suspendable(move schema,req)) {
+            match move turn {
+                .Resolve {call,state} => {
+                    let value = try graphql.Resolver.resolve(call)
+                    continue(state.resume(move value))
+                },
+                .Done(response) => {
+                    if response.status != direct.status || response.body != direct.body {
+                        std.sys.Stdio.eprintln("resumption mismatch ${req.query}: ${response.body} / ${direct.body}")
+                        assert false
+                    }
+                    break
+                },
+            }
+        }
+    }
     direct
 }
 
@@ -86,13 +103,13 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, st
             let req = graphql.Request { query: q.as_str() ?? "", variables: row.get("variables") ?? .Null }
             if row.get_view("variables").is_some() {
                 provide { graphql.Context.Fixed(ctx), Arguments } {
-                    let response = replay(schema, req)
+                    let response = replay(move schema, req)
                     std.sys.Stdio.write_out("${response.body}\n")?
                 }
                 continue
             }
             provide { graphql.Context.Fixed(ctx), graphql.Resolver.Properties } {
-                let response = replay(schema, req)
+                let response = replay(move schema, req)
                 std.sys.Stdio.write_out("${response.body}\n")?
             }
             continue

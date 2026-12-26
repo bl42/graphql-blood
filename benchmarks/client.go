@@ -34,6 +34,8 @@ func main() {
 	warm := flag.Duration("warm", time.Second, "unmeasured warmup")
 	duration := flag.Duration("duration", 3*time.Second, "measurement window")
 	countWarm := flag.Bool("count-warm", false, "include warmup count for database accounting")
+	tail := flag.Bool("tail", false, "append p99 and warmup count for saturation runs")
+	dedicated := flag.Bool("dedicated", false, "one prewarmed connection per client, no timed reconnects")
 	flag.Parse()
 	expected, err := os.ReadFile(*want)
 	if err != nil {
@@ -56,7 +58,10 @@ func main() {
 		Transport: transport, Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	request := func() {
+	if *tail {
+		client.Timeout = 30 * time.Second
+	}
+	request := func(client *http.Client) {
 		req, err := http.NewRequest("POST", *url, bytes.NewReader(payload))
 		if err != nil {
 			log.Fatal(err)
@@ -75,6 +80,7 @@ func main() {
 	}
 
 	results := make([][]int64, *clients)
+	dedicatedTransports := make([]*http.Transport, *clients)
 	warmups := make([]int, *clients)
 	var ready, done sync.WaitGroup
 	ready.Add(*clients)
@@ -85,21 +91,44 @@ func main() {
 	for i := 0; i < *clients; i++ {
 		go func(index int) {
 			defer done.Done()
-			samples := make([]int64, 0, 16384)
+			local := &client
+			if *dedicated {
+				t := transport.Clone()
+				t.MaxConnsPerHost = 1
+				t.MaxIdleConnsPerHost = 1
+				c := client
+				c.Transport = t
+				local = &c
+				dedicatedTransports[index] = t
+			}
+			samples := make([]int64, 0, min(16384, 262144 / *clients))
+			if *tail && *clients >= 1024 {
+				// Avoid overflowing the kernel's listener backlog with simultaneous dials.
+				time.Sleep(time.Duration(index/64) * 4 * time.Millisecond)
+				request(local)
+				warmups[index]++
+			}
+			if *dedicated && warmups[index] == 0 {
+				request(local)
+				warmups[index]++
+			}
 			for time.Now().Before(warmEnd) {
-				request()
+				request(local)
 				warmups[index]++
 			}
 			ready.Done()
 			<-start
 			for begin := time.Now(); begin.Before(deadline); begin = time.Now() {
-				request()
+				request(local)
 				samples = append(samples, time.Since(begin).Nanoseconds())
 			}
 			results[index] = samples
 		}(i)
 	}
 	ready.Wait()
+	if *dedicated && dials.Load() != int64(*clients) {
+		log.Fatalf("unexpected warmup dials: %d", dials.Load())
+	}
 	dials.Store(0)
 	cpuBegin := cpuTime()
 	begin := time.Now()
@@ -107,7 +136,15 @@ func main() {
 	close(start)
 	done.Wait()
 	elapsed := time.Since(begin)
+	if *dedicated && dials.Load() != 0 {
+		log.Fatalf("unexpected timed reconnects: %d", dials.Load())
+	}
 	cpu := cpuTime() - cpuBegin
+	if *dedicated {
+		for _, t := range dedicatedTransports {
+			t.CloseIdleConnections()
+		}
+	}
 	var all []int64
 	for _, samples := range results {
 		if len(samples) == 0 {
@@ -119,7 +156,10 @@ func main() {
 	count := len(all)
 	fmt.Printf("%d,%d,%d,%d,%d,%d", count, elapsed.Nanoseconds(),
 		all[(count*50-1)/100], all[(count*95-1)/100], dials.Load(), cpu)
-	if *countWarm {
+	if *tail {
+		fmt.Printf(",%d", all[(count*99-1)/100])
+	}
+	if *countWarm || *tail {
 		total := 0
 		for _, n := range warmups {
 			total += n

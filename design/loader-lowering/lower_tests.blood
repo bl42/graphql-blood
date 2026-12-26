@@ -1,6 +1,16 @@
 namespace blood.drive
 
-test "only terminal calls to generated readers can be grouped" {
+test "a second source can use a property of the first result but never replay or replace that read" {
+    let prelude = "namespace bench\npriv service Users { fn dispatch(mut batch: dataloader.Batch<str,User,UserError,Directory>) }\npriv service Companies { fn dispatch(mut batch: dataloader.Batch<str,Company,UserError,Employers>) }\npriv fn company(parent: Post) -> Company needs { Users,Companies } fails { UserError } "
+    let _ = lower_reads("$prelude{ let user = Users.by_id(parent.id)?; Companies.by_id(user.company_id)? }")?
+    for body in ["{ let user = Users.by_id(parent.id)?; Companies.by_id(parent.id)? }",
+        "{ let user = Users.by_id(parent.id)?; audit(); Companies.by_id(user.company_id)? }",
+        "{ let user = Users.by_id(parent.id)?; Companies.by_id(user.compute())? }"] {
+        assert (try lower_reads("$prelude$body")).is_err()
+    }
+}
+
+test "unsupported work around a generated reader is refused" {
     let prelude = "namespace bench\npriv service Users { fn dispatch(mut batch: dataloader.Batch<str,User,graphql.FieldError,Directory>) }\npriv fn posts() -> Vec<Post> { [] }\npriv fn author(parent: Post) -> User needs { Users } fails { graphql.FieldError } "
     for body in ["{ Users.by_id(parent.id)? }","{ Users.by_id(Policy.author_id(parent)?)? }"] {
         let _ = lower_reads("$prelude$body")?

@@ -4,6 +4,20 @@ priv service Users {
     fn dispatch(mut batch: dataloader.Batch<str,User,UserError,Directory>)
 }
 
+priv service Companies {
+    fn dispatch(mut batch: dataloader.Batch<str,Company,UserError,dataloader.Cache<Company,UserError>>)
+}
+
+priv fn company(parent: Post) -> Company needs { Users, Companies } fails { UserError } {
+    let user = Users.by_id(parent.author_id)?
+    Companies.by_id(user.company_id)?
+}
+
+priv fn workplace(parent: Post) -> Company needs { Users, Companies, Policy } fails { UserError } {
+    let user = Users.by_id(Policy.author_id(parent)?)?
+    Companies.by_id(user.company_id)?
+}
+
 priv fn posts() -> Vec<Option<Post>> needs { Data } { Data.posts() }
 
 @graphql.mutation

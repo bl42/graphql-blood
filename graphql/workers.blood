@@ -117,7 +117,7 @@ priv fn run_workers(port: u16, config: http.WorkerConfig, options: http.ServeOpt
 /// Standalone loopback transport for blocking handlers. Bound admission
 /// independently of each operation's pending reads. Close before joining,
 /// including when route compilation or binding the socket fails.
-pub fn serve_workers(port: u16, config: http.WorkerConfig = http.WorkerConfig {})
+pub fn serve_workers(port: u16, config: http.WorkerConfig = http.WorkerConfig {}, options: http.ServeOptions = http.ServeOptions {})
     needs { Worker, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     let pool = http.WorkerPool.new(config)?
@@ -127,7 +127,7 @@ pub fn serve_workers(port: u16, config: http.WorkerConfig = http.WorkerConfig {}
             let workers = fork { pool.run() }
             defer { pool.close(); workers.join_ok() }
             provide { http.WorkerLane.FromPool(pool), Worker.Routes, http.Ticker.None, http.PipeLane.None } {
-                http.serve_exchange(port)?
+                http.serve_exchange(port,options)?
             }
         }
     }

@@ -72,20 +72,37 @@ priv fn key_expr(src: str, tree: blood.Surface, id: blood.SurfaceExprId) -> str 
     fail bad
 }
 
-priv fn terminal(src: str, tree: blood.Surface, body: blood.SurfaceExprId, sources: Vec<Reader>) -> (Reader,str) fails { Refusal } {
-    let node = tree.exprs[body.index()]
-    let bad = Refusal {at:node.span.lo,reason:"expected a terminal call to a generated reader: Source.by_id(key)?"}
-    let .Block {stmts,tail} = node.kind else { fail bad }
-    if !stmts.is_empty() { fail bad }
-    let .Some(expr) = tail else { fail bad }
+priv fn lookup(tree: blood.Surface, expr: blood.SurfaceExprId, sources: Vec<Reader>) -> (Reader,blood.SurfaceExprId) fails { Refusal } {
+    let bad = Refusal {at:tree.exprs[expr.index()].span.lo,reason:"expected Source.by_id(key)?"}
     let .Propagate {operand} = tree.exprs[expr.index()].kind else { fail bad }
     let .DotCall {recv,member,args,type_args,..} = tree.exprs[operand.index()].kind else { fail bad }
     let .Path {name} = tree.exprs[recv.index()].kind else { fail bad }
     if member != "by_id" || args.len() != 1 || !type_args.is_empty() || !(args[0].binder is .View) { fail bad }
     for source in sources {
-        if name == source.name { return (source.clone(),key_expr(src,tree,args[0].value)?) }
+        if name == source.name { return (source.clone(),args[0].value) }
     }
     fail bad
+}
+
+priv struct Reads { first: Reader, key: str, second: Option<Reader> = .None, property: str = "" }
+
+priv fn reads(src: str, tree: blood.Surface, body: blood.SurfaceExprId, sources: Vec<Reader>) -> Reads fails { Refusal } {
+    let node = tree.exprs[body.index()]
+    let bad = Refusal {at:node.span.lo,reason:"expected a single read or two distinct readers joined by a property"}
+    let .Block {stmts,tail} = node.kind else { fail bad }
+    if !stmts.is_empty() { fail bad }
+    let .Some(expr) = tail else { fail bad }
+    if tree.exprs[expr.index()].kind is .Let {name,ty,value,body:rest} {
+        if name == "parent" || ty.is_some() { fail bad }
+        let (first,arg) = lookup(tree,value,sources)?
+        let (second,next) = lookup(tree,rest,sources)?
+        if first.name == second.name || first.error != second.error || name == second.name { fail bad }
+        let .Field {base,name:property} = tree.exprs[next.index()].kind else { fail bad }
+        if !(tree.exprs[base.index()].kind is .Path {name:root} && root == name) { fail bad }
+        return Reads {first,key:key_expr(src,tree,arg)?,second:.Some(second),property:property.clone()}
+    }
+    let (first,arg) = lookup(tree,expr,sources)?
+    Reads {first,key:key_expr(src,tree,arg)?}
 }
 
 priv fn adapter(src: str, tree: blood.Surface, sources: Vec<Reader>, grouped: bool) -> str fails { Refusal } {
@@ -118,16 +135,26 @@ priv fn adapter(src: str, tree: blood.Surface, sources: Vec<Reader>, grouped: bo
         if params.len() != 1 || params[0].name != "parent" || !(params[0].binder is .View) ||
             !params[0].attrs.is_empty() || !params[0].default.is_none() { fail bad }
         let .Declared {errors} = fails_row else { fail bad }
-        let (source,key) = terminal(src,tree,body,sources)?
-        if source.output != output || errors.len() != 1 || read_type(src,tree,errors[0]) != source.error { fail bad }
+        let chain = reads(src,tree,body,sources)?
+        let source = chain.first
+        let result_type = if chain.second is .Some(other) { other.output.clone() } else { source.output.clone() }
+        if result_type != output || errors.len() != 1 || read_type(src,tree,errors[0]) != source.error { fail bad }
         let parent = read_type(src,tree,params[0].ty)
         let returns = if grouped { source.key.clone() } else { output.clone() }
         let sig = "fn $name(parent: $parent) -> $returns fails { ${source.error} }"
         declarations.push("    @graphql.field\n")
-        if grouped { declarations.push("    @dataloader.using(source:\"fetch_${source.name}\")\n") }
+        if grouped {
+            let extra = if chain.second is .Some(other) { ",next:\"fetch_${other.name}\"" } else { "" }
+            declarations.push("    @dataloader.using(source:\"fetch_${source.name}\"$extra)\n")
+        }
         declarations.push("    $sig\n")
-        let call = if grouped { key.clone() } else { "${tree.ns}.$name(parent)?" }
+        let call = if grouped { chain.key.clone() } else { "${tree.ns}.$name(parent)?" }
         methods.push("    $sig { $call }\n")
+        if grouped && chain.second is .Some(other) {
+            let project = "fn next_$name(row: ${source.output}) -> ${other.key}"
+            declarations.push("    $project\n")
+            methods.push("    $project { row.${chain.property}.clone() }\n")
+        }
     }
     if grouped {
         for r in sources {

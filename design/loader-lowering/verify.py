@@ -43,3 +43,4 @@ if __name__ == "__main__":
     for core in (28, 15):
         verify(HERE / f"results-{core}.csv", core)
         verify(HERE / f"singleton-{core}.csv", core, check_singleton=True)
+        verify(HERE / f"chain-{core}.csv", core, check_singleton=True)

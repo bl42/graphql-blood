@@ -1,0 +1,58 @@
+namespace graphql
+
+priv layer LostPeer: Disconnect { fn gone() -> bool { true } }
+
+test "a disconnect terminates an outstanding upstream read" {
+    provide { std.sys.Host, Disconnect.Never } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f000001),0),std.sys.ListenOptions {backlog:4})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+        let work = InFlight.begin(.Query,Budget {timeout_ms:2000},[.Query])
+        let req = cfg.prepare_request(http.ClientRequest.get("http://127.0.0.1:$port/slow"),.None,["127.0.0.1"])?
+        let waiting = Outbound.submit(cfg,move req,work,5)?
+        defer waiting.close()
+        assert waiting.poll()?.is_none()
+        provide { LostPeer } {
+            assert (try waiting.poll()) is .Err(e) && e.code == "CLIENT_DISCONNECTED"
+        }
+        assert (try waiting.poll()).is_err()
+    }
+}
+
+test "a slow upstream yields while a second request finishes and split bodies stay intact" {
+    provide { std.sys.Host, Disconnect.Never } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f000001),0),std.sys.ListenOptions {backlog:4})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+        let work = InFlight.begin(.Query,Budget {timeout_ms:2000})
+        let a = cfg.prepare_request(http.ClientRequest.get("http://127.0.0.1:$port/slow"),.None,["127.0.0.1"])?
+        let slow = Outbound.submit(cfg,move a,work,5)?
+        defer slow.close()
+        let first = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move first)
+        assert slow.poll()?.is_none()
+        let b = cfg.prepare_request(http.ClientRequest.get("http://127.0.0.1:$port/fast"),.None,["127.0.0.1"])?
+        let fast = Outbound.submit(cfg,move b,work,5)?
+        defer fast.close()
+        let second = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move second)
+        std.sys.Net.send(second,std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhe"))?
+        for _ in 0..4 { assert fast.poll()?.is_none() }
+        std.sys.Net.send(second,std.bytes.of_str("llo"))?
+        let value = loop {
+            if fast.poll()? is .Some(text) { break text }
+        }
+        assert value == "hello"
+        assert slow.poll()?.is_none()
+        std.sys.Net.send(first,std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\ntoolong"))?
+        loop {
+            match (try slow.poll()) {
+                .Ok(.None) => (),
+                .Err(e) => { assert e.message == "Upstream body too large"; break },
+                _ => { assert false; break },
+            }
+        }
+    }
+}

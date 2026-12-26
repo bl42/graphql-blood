@@ -1,0 +1,209 @@
+namespace graphql_pg
+
+// A deliberately narrow, one-shot reader for local PostgreSQL. Only the
+// stock pg SCRAM client and extended-query codecs handle credentials/SQL.
+@derive(Copy,Eq)
+priv enum Phase { Start, Challenge, Verify, Auth, Startup, Parse, Bind, Describe, Rows, Sync, Done }
+
+pub linear struct PollRead {
+    priv fd: std.os.Fd
+    priv original: Option<std.os.Fd> = .None
+    priv port: u16
+    priv connecting: bool
+    priv phase: Phase = .Start
+    priv password: str
+    priv scram: Option<pg.ScramClient> = .None
+    priv work: graphql.InFlight
+    priv tx: std.bytes.Bytes
+    priv sent: u64 = 0
+    priv rx: std.bytes.Bytes
+    priv offset: u64 = 0
+    priv query: Vec<u8>
+    priv pid: u32 = 0
+    priv secret: u32 = 0
+    priv stopping: Option<graphql.StopReason> = .None
+    priv stopped_at: u64 = 0
+    priv result: pg.QueryResult
+}
+
+priv fn dial(port: u16) -> (std.os.Fd,bool) needs { std.sys.Net } fails { std.sys.IoError } {
+    let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f000001),port)
+    match std.sys.Net.connect_start(addr)? {
+        .Connected {fd} => (move fd,false),
+        .InProgress {fd} => (move fd,true),
+    }
+}
+
+pub fn PollRead.local(config: pg.Config, work: graphql.InFlight, sql: str, params: Vec<pg.Param>) -> PollRead
+    needs { graphql.Disconnect, std.sys.Net } fails { graphql.FieldError } {
+    if work.reason() is .Some(reason) { fail reason.error() }
+    if config.host != "127.0.0.1" || !(config.sslmode is .Disable) {
+        fail graphql.FieldError {message:"PollRead requires explicit loopback TCP without TLS"}
+    }
+    let startup: Vec<u8> = []
+    let query: Vec<u8> = []
+    let oids = [param.oid for param in params]
+    try {
+        pg.encode_startup(config.user,config.database,"graphql-poll",mut startup)?
+        pg.encode_parse("",sql,oids,mut query)?
+        pg.encode_bind_params("","",params,mut query)?
+        pg.encode_describe('P',"",mut query)?
+        pg.encode_execute("",0,mut query)?
+        pg.encode_sync(mut query)
+    } catch { e => fail graphql.FieldError {message:"Cannot encode PostgreSQL request"} }
+    let tx = std.bytes.Bytes.new()
+    tx.push_bytes(startup)
+    let (fd,connecting) = dial(config.port) ?? fail graphql.FieldError {message:"Database unavailable"}
+    PollRead {fd,connecting,port:config.port,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),
+        result:pg.QueryResult {fields:[],rows:[],rows_affected:0,command_tag:""}}
+}
+
+pub fn PollRead.close(move r: PollRead) needs { std.sys.Net } {
+    std.text.zeroize(mut r.password)
+    r.tx.zeroize()
+    r.rx.zeroize()
+    r.query.zeroize()
+    let PollRead {fd,original,..} = move r
+    if move original is .Some(old) { std.sys.Net.close_quiet(move old) }
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Poll, std.sys.Net } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut p) ?? () }
+    std.sys.Poll.register_fd(mut p,fd.borrow(),std.sys.Token {raw:1},std.sys.Interest.of(.Writable))?
+    let events: Vec<std.sys.PollEvent> = []
+    if std.sys.Poll.wait(mut p,mut events,.Some(0))? == 0 { return false }
+    std.sys.Net.connect_finish(fd)?
+    true
+}
+
+priv fn message(mut r: PollRead, move msg: pg.BackendMsg) needs { std.sys.Random } fails { pg.Error } {
+    let bad = pg.Error.Protocol("Unexpected PostgreSQL message")
+    let send: Vec<u8> = []
+    match move msg {
+        .AuthSasl {mechanisms} if r.phase == .Start && mechanisms.contains("SCRAM-SHA-256") => {
+            let bytes = std.sys.Random.bytes(18) ?? fail bad
+            let (client,first) = pg.ScramClient.client_first(std.enc.base64_str(bytes,.Standard))?
+            r.scram = .Some(move client)
+            pg.encode_sasl_initial_response("SCRAM-SHA-256",first,mut send)?
+            r.phase = .Challenge
+        },
+        .AuthSaslContinue {data} if r.phase == .Challenge => {
+            let .Some(client) = std.mem.replace(mut r.scram,.None) else { fail bad }
+            let text = std.text.from_utf8(data) ?? fail bad
+            let answer = client.handle_server_first(r.password,text)?
+            std.text.zeroize(mut r.password)
+            r.scram = .Some(move client)
+            pg.encode_sasl_response(answer,mut send)?
+            std.text.zeroize(mut answer)
+            r.phase = .Verify
+        },
+        .AuthSaslFinal {data} if r.phase == .Verify => {
+            let .Some(client) = std.mem.replace(mut r.scram,.None) else { fail bad }
+            client.verify_server_final(std.text.from_utf8(data) ?? fail bad)?
+            r.phase = .Auth
+        },
+        .AuthOk if r.phase == .Auth => r.phase = .Startup,
+        .BackendKeyData {pid,secret_key} if r.phase == .Startup => { r.pid = pid; r.secret = secret_key },
+        .ParameterStatus {..} | .NoticeResponse(_) => (),
+        .ReadyForQuery {status:.Idle} if r.phase == .Startup && r.pid != 0 => {
+            send = std.mem.take(mut r.query)
+            r.phase = .Parse
+        },
+        .ParseComplete if r.phase == .Parse => r.phase = .Bind,
+        .BindComplete if r.phase == .Bind => r.phase = .Describe,
+        .RowDescription {fields} if r.phase == .Describe => { r.result.fields = fields; r.phase = .Rows },
+        .DataRow {values} if r.phase == .Rows && values.len() == r.result.fields.len() && r.result.rows.len() < 65536 => r.result.rows.push(move values),
+        .CommandComplete {tag} if r.phase == .Rows => {
+            r.result.rows_affected = pg.parse_command_tag_rows(tag)
+            r.result.command_tag = tag
+            r.phase = .Sync
+        },
+        .ReadyForQuery {status:.Idle} if r.phase == .Sync => r.phase = .Done,
+        _ => fail bad,
+    }
+    if !send.is_empty() {
+        r.tx.zeroize()
+        r.tx.clear()
+        r.tx.push_bytes(send)
+        send.zeroize()
+        r.sent = 0
+    }
+}
+
+// The whole exchange, including headers, is capped. Decode at most one
+// message per turn so a long row stream cannot monopolize the caller.
+priv fn progress(mut r: PollRead) needs { std.sys.Net, std.sys.Poll, std.sys.Random }
+    fails { std.sys.IoError, pg.Error } {
+    if r.connecting {
+        if !connected(r.fd)? { return }
+        r.connecting = false
+    }
+    if r.sent < r.tx.len() {
+        r.sent += std.sys.Net.send_from(r.fd,r.tx,r.sent)?
+        return
+    }
+    if r.stopping.is_some() { r.phase = .Done; return }
+    let remaining = r.rx.len() - r.offset
+    if remaining >= 5 {
+        let data = r.rx.view_of()
+        let size = std.bytes.load_u32_be(data,r.offset+1).to_u64()
+        if size < 4 || size >= 8388608 { fail pg.Error.Protocol("Invalid message size") }
+        if remaining > size {
+            let msg = pg.decode_backend(data[r.offset],data[r.offset+5..r.offset+1+size])?
+            r.offset += 1+size
+            message(mut r,move msg)?
+            return
+        }
+    }
+    let limit = std.num.min(8192u64,8388608u64-r.rx.len())
+    if limit == 0 || std.sys.Net.recv_upto(r.fd,mut r.rx,limit)? == 0 { fail pg.Error.Protocol("Incomplete response") }
+}
+
+// PostgreSQL v3 CancelRequest uses a new connection and the authenticated
+// backend key. This reader never returns a cancelled connection to a pool.
+priv fn cancel_read(mut r: PollRead, reason: graphql.StopReason) needs { std.sys.Net } fails { graphql.FieldError } {
+    if r.pid == 0 || r.sent < r.tx.len() || r.phase == .Startup { fail reason.error() }
+    let (socket,connecting) = dial(r.port) ?? fail reason.error()
+    let old = std.mem.replace(mut r.fd,move socket)
+    let previous = std.mem.replace(mut r.original,.Some(move old))
+    if move previous is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+    r.connecting = connecting
+    r.tx.zeroize()
+    r.tx.clear()
+    r.tx.push_u32_be(16)
+    r.tx.push_u32_be(80877102)
+    r.tx.push_u32_be(r.pid)
+    r.tx.push_u32_be(r.secret)
+    r.sent = 0
+    r.stopping = .Some(reason)
+    r.stopped_at = std.perf.now_ns()
+}
+
+/// Start cancellation after the owner goes away. Poll until terminal and
+/// close; the cancellation packet may need several writable turns.
+pub fn PollRead.cancel(mut r: PollRead) needs { std.sys.Net } {
+    if r.stopping.is_some() || r.phase == .Done { return }
+    cancel_read(mut r,.Disconnected) catch { graphql.FieldError {..} => { r.phase = .Done } }
+}
+
+pub fn PollRead.poll(mut r: PollRead) -> Option<pg.QueryResult>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, graphql.Disconnect } fails { graphql.FieldError } {
+    let bad = graphql.FieldError {message:"Database read failed"}
+    if r.phase == .Done { fail bad }
+    errdefer { r.phase = .Done }
+    if r.stopping.is_none() && r.work.reason() is .Some(reason) { cancel_read(mut r,reason)? }
+    if r.stopping is .Some(reason) && std.perf.now_ns()-r.stopped_at >= 25000000 { fail reason.error() }
+    try { progress(mut r)? } catch {
+        std.sys.IoError {kind,..} => {
+            if kind is .WouldBlock { return .None }
+            if r.stopping is .Some(reason) { fail reason.error() }
+            fail bad
+        },
+        _ => fail bad,
+    }
+    if r.phase != .Done { return .None }
+    if r.stopping is .Some(reason) { fail reason.error() }
+    .Some(std.mem.replace(mut r.result,pg.QueryResult {fields:[],rows:[],rows_affected:0,command_tag:""}))
+}

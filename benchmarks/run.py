@@ -41,10 +41,10 @@ FIELDS = ("case,posts,authors,work_us,clients,round,order,server,fetches,keys,"
           "requests,elapsed_ns,p50_ns,p95_ns,new_connections,client_cpu_ns").split(",")
 
 
-def build_native(work, postgres=False, plans=False):
+def build_native(work, postgres=False, plans=False, fixture=None):
     for package in ["graphql", "dataloader", "plugins", "examples"]:
         shutil.copytree(ROOT / package, work / package)
-    fixture = HERE / ("postgres" if postgres else "native")
+    fixture = fixture or HERE / ("postgres" if postgres else "native")
     shutil.copytree(fixture, work / "bench")
     if plans:
         shutil.copyfile(HERE / "plans.blood", work / "bench/main.blood")
@@ -100,6 +100,8 @@ def command(cpu, mode, size, distinct, cost, trace, port, io):
     cmd = ["taskset", "-c", str(cpu), *exe, str(port), mode, str(size), str(distinct),
            str(cost), output]
     env = dict(os.environ, NODE_ENV="production", BLOOD_THREADS="24" if name == "workers" else "1")
+    if name == "shards":
+        env["BLOOD_THREADS"] = str(int(env["BENCH_SHARDS"]) + 1)
     for name in list(env):
         if name.startswith("APOLLO_") or name in ("NODE_OPTIONS", "BLOOD_RT_NOCACHE", "BLOOD_RT_SCRUB"):
             del env[name]

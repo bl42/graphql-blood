@@ -1,0 +1,117 @@
+namespace backend
+
+// A small integration fixture: one simultaneous read per backend. The
+// request ID owns the slot until completion, disconnect or deadline.
+priv linear struct Backends {
+    web: Option<(u64,graphql.Outbound)> = .None
+    db: Option<(u64,graphql_pg.PollRead)> = .None
+    cancelling: Option<u64> = .None
+    active: Set<u64> = Set.new()
+    released: u64 = 0
+}
+
+priv fn put_web(mut b: Backends, id: u64, move request: graphql.Outbound)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if std.mem.replace(mut b.web,.Some((id,move request))) is .Some((_,old)) { old.close(); assert false }
+}
+
+priv fn put_db(mut b: Backends, id: u64, move query: graphql_pg.PollRead) needs { std.sys.Net } {
+    if std.mem.replace(mut b.db,.Some((id,move query))) is .Some((_,old)) { old.close(); assert false }
+}
+
+priv fn cleanup(mut b: Backends, id: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    assert b.active.remove(id)
+    b.released += 1
+    if std.mem.replace(mut b.web,.None) is .Some((owner,request)) {
+        if id == owner { request.close() }
+        else { put_web(mut b,owner,move request) }
+    }
+    if std.mem.replace(mut b.db,.None) is .Some((owner,query)) {
+        if id == owner { query.cancel(); b.cancelling = .Some(id) }
+        put_db(mut b,owner,move query)
+    }
+}
+
+priv fn launch(mut b: Backends, id: u64, name: str, config: pg.Config, url: str) -> graphql.Async<std.json.Value,u64>
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let work = graphql.InFlight.begin(.Query,graphql.Budget {timeout_ms:1800})
+    if name == "released" { return .Ready(.Number(std.json.Number {text:"${b.released}"})) }
+    if name == "slow" && b.web.is_none() {
+        let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+        let req = cfg.prepare_request(http.ClientRequest.get(url),.None,["127.0.0.1"]) ?? return .Failed(graphql.FieldError {message:"Invalid upstream"})
+        let read = graphql.Outbound.submit(cfg,move req,work,128) catch { e => return .Failed(e) }
+        put_web(mut b,id,move read)
+        return .Pending(1)
+    }
+    if (name == "fast" || name == "delayed") && b.db.is_none() {
+        let sql = if name == "fast" { "SELECT $1::text" } else { "SELECT pg_sleep(3)" }
+        let params: Vec<pg.Param> = if name == "fast" { [pg.Param.text("from database")] } else { [] }
+        let query = graphql_pg.PollRead.local(config,work,sql,params) catch { e => return .Failed(e) }
+        put_db(mut b,id,move query)
+        return .Pending(2)
+    }
+    .Failed(graphql.FieldError {message:"Busy"})
+}
+
+priv fn progress(mut b: Backends, id: u64, ticket: u64) -> Option<Result<std.json.Value,graphql.FieldError>>
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if ticket == 1 && std.mem.replace(mut b.web,.None) is .Some((owner,request)) {
+        if owner != id { put_web(mut b,owner,move request); return .Some(.Err(graphql.FieldError {message:"Wrong request"})) }
+        let result = try request.poll()
+        if result is .Ok(.None) { put_web(mut b,owner,move request); return .None }
+        request.close()
+        if move result is .Ok(.Some(text)) { return .Some(.Ok(.Str(text))) }
+    }
+    if ticket == 2 && std.mem.replace(mut b.db,.None) is .Some((owner,query)) {
+        if owner != id { put_db(mut b,owner,move query); return .Some(.Err(graphql.FieldError {message:"Wrong request"})) }
+        let result = try query.poll()
+        if result is .Ok(.None) { put_db(mut b,owner,move query); return .None }
+        query.close()
+        if move result is .Ok(.Some(data)) && data.rows.len() == 1 && data.rows[0][0] is .Some(bytes) {
+            return .Some(.Ok(.Str(std.text.from_utf8(bytes) ?? "")))
+        }
+    }
+    .Some(.Err(graphql.FieldError {message:"Backend read failed"}))
+}
+
+priv layer LiveReads(config: pg.Config, url: str, slots: std.sync.Mutex<Backends>): graphql.PollResolver
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    fn begin(id: u64, req: http.Request) -> graphql.Settings {
+        slots.with(|mut b: Backends| { assert b.active.insert(id) })
+        let timeout = if req.header("x-short-deadline").is_some() { 250u64 } else { 2000u64 }
+        graphql.Settings {budget:graphql.Budget {timeout_ms:timeout}}
+    }
+    fn resolve(id: u64, call: graphql.Call) -> graphql.Async<std.json.Value,u64> {
+        slots.with(|mut b: Backends| { launch(mut b,id,call.name,config,url) })
+    }
+    fn poll(id: u64, ticket: u64) -> Option<Result<std.json.Value,graphql.FieldError>> {
+        slots.with(|mut b: Backends| { progress(mut b,id,ticket) })
+    }
+    fn release(id: u64) { slots.with(|mut b: Backends| { cleanup(mut b,id) }) }
+    fn tick() {
+        slots.with(|mut b: Backends| {
+            if b.cancelling is .Some(id) && progress(mut b,id,2).is_some() { b.cancelling = .None }
+        })
+    }
+}
+
+priv fn listen_reads(port: u16, config: pg.Config, url: str, slots: std.sync.Mutex<Backends>) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let schema = graphql.Schema.parse("type Query { slow:String! fast:String! delayed:String released:Int! }") ?? return 50
+    provide { graphql.Disconnect.Never, LiveReads(config,url,slots) } {
+        graphql.serve_polled(port,schema,32) ?? return 51
+    }
+    0
+}
+
+priv fn serve_reads(port: u16, config: pg.Config, url: str) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let slots = std.sync.Mutex.new<Backends>(Backends {})
+    let code = listen_reads(port,config,url,slots)
+    let remaining = slots.into_inner()
+    let Backends {web,db} = move remaining
+    if move web is .Some((_,request)) { request.close() }
+    if move db is .Some((_,query)) { query.close() }
+    code
+}

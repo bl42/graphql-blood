@@ -68,7 +68,7 @@ def application(work, lower):
             raise ValueError("Expected missing Users on the original resolver: " + diagnostic)
 
 
-def compare(work, cpu, out):
+def compare(work, cpu, out, chain=False):
     with out.open("x", newline="") as stream:
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow("loader,posts,distinct,cpu,round,mode,iterations,elapsed_ns,allocs_per_op".split(","))
@@ -76,10 +76,13 @@ def compare(work, cpu, out):
             for posts, distinct, count in CASES:
                 expected = json.dumps({"data": {"posts": [{"reviewer": {"name": f"User key-{i%distinct}"}} for i in range(posts)]}},
                                       separators=(",", ":"))
+                if chain:
+                    expected = json.dumps({"data": {"posts": [{"company": {"name": f"team-{i%distinct%2}"}} for i in range(posts)]}},
+                                          separators=(",", ":"))
                 times = {"direct": [], "grouped": []}
                 for trial in range(12):
                     for mode in (list(times) if trial % 2 == 0 else list(reversed(times))):
-                        cmd = ["taskset", "-c", str(cpu), work / name, mode, str(posts), str(distinct), str(count)]
+                        cmd = ["taskset", "-c", str(cpu), work / name, mode + ("-chain" if chain else ""), str(posts), str(distinct), str(count)]
                         elapsed, allocs, body = sp.check_output(cmd, text=True, timeout=30).splitlines()
                         if body != expected or min(int(elapsed), int(allocs)) <= 0:
                             raise ValueError((name, posts, distinct, mode, trial))
@@ -94,9 +97,10 @@ if __name__ == "__main__":
     parser.add_argument("upstream", type=Path, help="local Git checkout of anomalyco/blood containing the pinned revision")
     parser.add_argument("--cpu", type=int, default=max(os.sched_getaffinity(0)))
     parser.add_argument("--out", type=Path, help="new CSV for timings; omit to only build and test")
+    parser.add_argument("--chain", action="store_true", help="time the two dependent reads")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         application(work, frontend(args.upstream.resolve(), work))
         if args.out:
-            compare(work, args.cpu, args.out)
+            compare(work, args.cpu, args.out, args.chain)

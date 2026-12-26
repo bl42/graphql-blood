@@ -1,0 +1,57 @@
+namespace bench
+
+@derive(graphql.Api)
+priv service Ordered {
+    @graphql.query
+    fn wait(ms: i32) -> graphql.Async<bool,u64>
+    fn finish_wait(ticket: u64) -> bool fails { graphql.FieldError }
+}
+
+@derive(graphql.Api)
+priv service Ready {
+    @graphql.query
+    fn wait(ms: i32) -> graphql.Async<bool,u64>
+    fn finish_wait(ticket: u64) -> bool fails { graphql.FieldError }
+    fn ready_index(tickets: Vec<u64>) -> u64
+}
+
+priv fn until(ticket: u64) -> bool needs { std.sys.Clock } {
+    let now = std.perf.now_ns()
+    if now < ticket { std.sys.Clock.sleep(std.time.nanos(ticket-now)) }
+    true
+}
+
+priv layer Ordered.Live: Ordered needs { std.sys.Clock } {
+    fn wait(ms: i32) -> graphql.Async<bool,u64> { .Pending(std.perf.now_ns()+ms.to_u64()*1000000) }
+    fn finish_wait(ticket: u64) -> bool fails { graphql.FieldError } { until(ticket) }
+}
+
+priv layer Ready.Live: Ready needs { std.sys.Clock } {
+    fn wait(ms: i32) -> graphql.Async<bool,u64> { .Pending(std.perf.now_ns()+ms.to_u64()*1000000) }
+    fn finish_wait(ticket: u64) -> bool fails { graphql.FieldError } { until(ticket) }
+    fn ready_index(tickets: Vec<u64>) -> u64 {
+        let first: u64 = 0
+        for i in 1..tickets.len() { if tickets[i] < tickets[first] { first = i } }
+        first
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let req = graphql.Request {query:"{a:wait(ms:10) b:wait(ms:1) c:wait(ms:1) d:wait(ms:1) e:wait(ms:1) f:wait(ms:1) g:wait(ms:1) h:wait(ms:1) i:wait(ms:1)}",
+        settings:graphql.Settings {max_pending:2}}
+    let expected = r#"{"data":{"a":true,"b":true,"c":true,"d":true,"e":true,"f":true,"g":true,"h":true,"i":true}}"#
+    std.sys.Stdio.write_out("round,ready,elapsed_ns\n")?
+    provide { Ordered.Live,Ready.Live } {
+        for round in 0..101 {
+            for pos in 0..2 {
+                let ready = (round+pos)%2 == 1
+                let start = std.perf.now_ns()
+                let reply = if ready { Ready.execute(req) } else { Ordered.execute(req) }
+                let elapsed = std.perf.now_ns()-start
+                if reply.body != expected || reply.status != 200 { return 1 }
+                if round > 0 { std.sys.Stdio.write_out("$round,$ready,$elapsed\n")? }
+            }
+        }
+    }
+    0
+}

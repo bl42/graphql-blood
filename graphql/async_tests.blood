@@ -4,6 +4,66 @@ namespace graphql
 priv struct EventRow { pub id: i32 }
 
 @derive(Api)
+priv service RaceReads {
+    @query
+    fn read(id: i32) -> Async<Option<i32>,u64>
+    fn finish_read(ticket: u64) -> Option<i32> fails { FieldError }
+    fn ready_index(tickets: Vec<u64>) -> u64
+}
+
+priv layer RaceReads.Live(log: std.sync.Shared<std.sync.Mutex<Vec<str>>>): RaceReads needs { std.sys.Poll } {
+    fn read(id: i32) -> Async<Option<i32>,u64> {
+        log.with_mutex(|mut v: Vec<str>| { v.push("+$id") })
+        .Pending(id.to_u64())
+    }
+    fn finish_read(ticket: u64) -> Option<i32> fails { FieldError } {
+        log.with_mutex(|mut v: Vec<str>| { v.push("-$ticket") })
+        if ticket == 2 { fail FieldError {message:"bad row"} }
+        .Some(ticket.to_i32())
+    }
+    fn ready_index(tickets: Vec<u64>) -> u64 {
+        if tickets.contains(99) { return tickets.len() }
+        let slot = std.sync.IoSlot.new()
+        let sources = [slot.timer(if id == 1 { std.u64.MAX } else { 0 }) for id in tickets]
+        let ready = std.sync.wait_any(mut slot,sources,.Some(std.sync.wait_clock_ns())) ?? .None
+        slot.close() ?? return 0
+        if ready is .Some(index) { return index.to_u64() }
+        0
+    }
+}
+
+test "invalid readiness indices stop the request before any more reads" {
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer log.release_mutex()
+    provide { std.sys.Host, RaceReads.Live(log) } {
+        let r = RaceReads.execute(Request {query:"{a:read(id:99) b:read(id:2) c:read(id:3)}",settings:Settings {max_pending:2}})
+        assert r.status == 500 && r.body.contains("INTERNAL_SERVER_ERROR")
+        assert log.with_mutex(|mut v: Vec<str>| { std.text.join(v,",") }) == "+99,+2"
+    }
+}
+
+test "a ready later alias frees capacity before a slow first read and keeps its error path" {
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer log.release_mutex()
+    provide { std.sys.Host, RaceReads.Live(log) } {
+        let r = RaceReads.execute(Request {query:"{a:read(id:1) b:read(id:2) c:read(id:3)}",settings:Settings {max_pending:2}})
+        assert r.body.starts_with(r#"{"data":{"a":1,"b":null,"c":3}"#)
+        assert r.body.contains(r#""path":["b"]"#)
+        assert log.with_mutex(|mut v: Vec<str>| { std.text.join(v,",") }) == "+1,+2,-2,+3,-3,-1"
+    }
+}
+
+test "an unbounded window also settles ready reads before a slow head" {
+    let log = std.sync.Shared.new_mutex<Vec<str>>([])
+    defer log.release_mutex()
+    provide { std.sys.Host, RaceReads.Live(log) } {
+        let r = RaceReads.execute(Request {query:"{a:read(id:1) b:read(id:3)}",settings:Settings {max_pending:std.u32.MAX}})
+        assert r.body == r#"{"data":{"a":1,"b":3}}"#
+        assert log.with_mutex(|mut v: Vec<str>| { std.text.join(v,",") }) == "+1,+3,-3,-1"
+    }
+}
+
+@derive(Api)
 priv service Timeline {
     @query
     fn entries() -> Vec<EventRow>

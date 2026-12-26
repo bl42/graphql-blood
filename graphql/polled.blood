@@ -1,0 +1,173 @@
+namespace graphql
+
+/// Single-reactor provider for manual schemas. Every operation must be
+/// nonblocking. release owns cleanup on success, timeout and abandonment.
+pub service PollResolver {
+    fn begin(id: u64, req: http.Request) -> Settings
+    fn resolve(id: u64, call: Call) -> Async<std.json.Value,u64>
+    fn poll(id: u64, ticket: u64) -> Option<Result<std.json.Value,FieldError>>
+    fn release(id: u64)
+    /// Advance backend cleanup that outlives a disconnected client.
+    fn tick() {}
+}
+
+priv struct Held {
+    conn: http.ConnId
+    id: u64
+    media: str
+    ticket: u64
+    frame: Frame
+}
+priv struct Lane {
+    incoming: Map<u64,(http.ConnId,u64,http.Request)> = Map.new()
+    abandoned: Vec<u64> = []
+    active: Map<u64,Held> = Map.new()
+    ready: Vec<http.OffloadResult<http.Outcome>> = []
+}
+
+priv fn run_turn(mut lane: Lane, schema: Schema, conn: http.ConnId, id: u64, media: str, move frame: Frame)
+    needs { PollResolver, Cancellation } {
+    loop {
+        match pull_call(schema,mut frame) {
+            .Err(response) => {
+                PollResolver.release(id)
+                let reply = http_json(response.status,move response.body,media)
+                lane.ready.push(http.OffloadResult {conn,value:.Reply(move reply)})
+                break
+            },
+            .Ok(call) => {
+                match PollResolver.resolve(id,call) {
+                    .Ready(value) => settle_call(schema,mut frame,move Result.Ok(value)),
+                    .Failed(e) => settle_call(schema,mut frame,move Result.Err(e)),
+                    .Pending(ticket) => {
+                        lane.active.insert(conn.raw(),Held {conn,id,media:media.clone(),ticket,frame})
+                        break
+                    },
+                }
+            },
+        }
+    }
+}
+
+priv fn submit_turn(mut lane: Lane, schema: Schema, conn: http.ConnId, id: u64, req: http.Request)
+    needs { PollResolver, Cancellation } {
+    let .Some(media) = response_media(req) else {
+        lane.ready.push(http.OffloadResult {conn,value:.Reply(http.Response.status(406))})
+        return
+    }
+    let request = decode_post(req.header("content-type") ?? "",req.body_bytes()) catch {
+        e => {
+            let error = Response.error(e.status,e.message,"BAD_REQUEST")
+            lane.ready.push(http.OffloadResult {conn,value:.Reply(http_json(error.status,move error.body,media))})
+            return
+        },
+    }
+    request.settings = PollResolver.begin(id,req)
+    let frame = open_frame(schema,request) catch {
+        e => {
+            PollResolver.release(id)
+            lane.ready.push(http.OffloadResult {conn,value:.Reply(http_json(e.status,move e.body,media))})
+            return
+        },
+    }
+    run_turn(mut lane,schema,conn,id,media,move frame)
+}
+
+priv fn poll_turns(mut lane: Lane, schema: Schema) needs { PollResolver, Cancellation } {
+    let keys = [key for key in lane.active.keys_view()]
+    for key in keys {
+        let .Some(held) = lane.active.get_view(key) else { continue }
+        let result: Option<Result<std.json.Value,FieldError>> = if expired(held.frame.usage) { .Some(.Err(FieldError {message:"Expired"})) }
+            else { PollResolver.poll(held.id,held.ticket) }
+        let .Some(value) = move result else { continue }
+        let .Some(job) = lane.active.remove(key) else { continue }
+        settle_call(schema,mut job.frame,move value)
+        run_turn(mut lane,schema,job.conn,job.id,job.media,move job.frame)
+    }
+}
+
+priv layer PollRoutes(queue: std.sync.Shared<std.sync.Mutex<Lane>>): http.Exchange {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Post,"/graphql",0,.Worker {})?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(reply) { return .Reply(reply) }
+        .Reply(http.Response.wrong_method("POST"))
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        queue.with_mutex(|mut q: Lane| {
+            if q.active.remove(meta.conn_id.raw()) is .Some(job) { q.abandoned.push(job.id) }
+            let _ = q.incoming.remove(meta.conn_id.raw())
+        })
+    }
+}
+
+priv layer PollLane(capacity: u64, queue: std.sync.Shared<std.sync.Mutex<Lane>>): http.WorkerLane {
+    @inline fn is_active() -> bool { true }
+    @inline fn is_closed() -> bool { false }
+    @inline fn max_response_bytes() -> u64 { http.DEFAULT_WORKER_MAX_RESPONSE_BYTES }
+    fn claim_reactor(reactor_id: u64, move wake: http.OffloadWake) -> bool { wake.release(); true }
+    fn release_reactor(reactor_id: u64) {}
+    fn in_flight() -> u64 { queue.with_mutex(|mut q: Lane| { q.active.len()+q.ready.len()+q.incoming.len() }) }
+    fn try_submit(reactor_id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(),(http.Overloaded,http.Request)> {
+        let n = queue.with_mutex(|mut q: Lane| { q.active.len()+q.ready.len()+q.incoming.len() })
+        if n >= capacity { return .Err((http.Overloaded {in_flight:n,max_in_flight:capacity,retry_after_secs:.Some(1)},move req)) }
+        let pending = Option.Some(move req)
+        queue.with_mutex(|mut q: Lane| {
+            if std.mem.replace(mut pending,.None) is .Some(request) {
+                q.incoming.insert(conn.raw(),(conn,meta.request_id,move request))
+            }
+        })
+        .Ok(())
+    }
+    fn drain_into(reactor_id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let done = queue.with_mutex(|mut q: Lane| { std.mem.take(mut q.ready) })
+        let n = done.len()
+        out.append_move(move done)
+        n
+    }
+}
+
+priv layer LocalQueue(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lane>>): http.Ticker
+    needs { PollResolver, Cancellation } {
+    fn on_tick(now_ms: u64) -> http.TickAction {
+        queue.with_mutex(|mut q: Lane| {
+            for id in q.abandoned { PollResolver.release(id) }
+            q.abandoned.clear()
+            PollResolver.tick()
+            poll_turns(mut q,schema)
+            let input = std.mem.replace(mut q.incoming,Map.new())
+            input.for_each(|_key: u64, item: (http.ConnId,u64,http.Request)| {
+                let (conn,id,req) = item
+                submit_turn(mut q,schema,conn,id,req)
+            })
+        })
+        .Continue
+    }
+}
+
+/// Loopback POST transport with one private lane per listener. The 1 ms
+/// tick bounds idle waits. Keep CPU-intensive and blocking work off this lane.
+pub fn serve_polled(port: u16, schema: Schema, capacity: u64)
+    needs { PollResolver, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_on(http.LOOPBACK,port)?
+    defer std.sys.Net.close_quiet(move listener)
+    serve_polled_on(listener,schema,capacity)?
+}
+
+/// Caller owns the listener. Install a separate provider on each shard.
+pub fn serve_polled_on(listener: std.os.Fd, schema: Schema, capacity: u64)
+    needs { PollResolver, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    let queue = std.sync.Shared.new_mutex<Lane>(Lane {})
+    defer {
+        queue.with_mutex(|mut remaining: Lane| {
+            for id in remaining.abandoned { PollResolver.release(id) }
+            remaining.active.for_each(|_key: u64, job: Held| { PollResolver.release(job.id) })
+        })
+        queue.release_mutex()
+    }
+    provide { Cancellation.Disabled, LocalQueue(schema,queue), PollLane(capacity,queue), PollRoutes(queue), http.SseHub.None, http.PipeLane.None } {
+        http.serve_exchange_on(listener,http.ServeOptions {max_conns:capacity,tick_ms:.Some(1)})?
+    }
+}

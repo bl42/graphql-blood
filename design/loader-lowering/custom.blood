@@ -28,13 +28,13 @@ impl dataloader.Loader<str,User,UserError> for Directory {
         .Ok(state.rows[slot])
     }
 }
-priv layer Lookup: Users needs { Data } {
+priv layer DirectoryLookup: Users needs { Data } {
     fn dispatch(mut batch: dataloader.Batch<str,User,UserError,Directory>) {
         Data.record("dispatch")
         let keys = batch.loader.keys.keys_view()
         for i in batch.loader.rows.len()..keys.len() {
             Data.record(keys[i])
-            batch.loader.rows.push(User {name:"User ${keys[i]}"})
+            batch.loader.rows.push(make_user(keys[i]))
         }
     }
 }

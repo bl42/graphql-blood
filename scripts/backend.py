@@ -1,10 +1,72 @@
 """Cancel live upstream waits. A PostgreSQL disconnect alone leaves pg_sleep running."""
 from pathlib import Path
-import os, socket, subprocess as sp, sys, tempfile, time
+import http.client, json, os, socket, subprocess as sp, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
-from postgres import cluster
+from postgres import cluster, free_port
+
+def overlap(server, env):
+    port = free_port()
+    proc = sp.Popen([sys.argv[1], 'serve', port], env={**env,'BLOOD_THREADS':'1'})
+    def send(query, **headers):
+        conn = http.client.HTTPConnection('127.0.0.1',int(port),timeout=3)
+        conn.request('POST','/graphql',json.dumps({'query':query}),{'Content-Type':'application/json',**headers})
+        return conn
+    try:
+        deadline = time.monotonic()+3
+        while True:
+            try:
+                pending = send('{slow}')
+                break
+            except ConnectionRefusedError:
+                assert proc.poll() is None and time.monotonic()<deadline
+                time.sleep(.01)
+        with server.accept()[0] as peer:
+            peer.settimeout(3)
+            assert b'GET /wait' in peer.recv(4096)
+            start = time.monotonic()
+            fast = send('{fast}')
+            assert json.load(fast.getresponse()) == {'data':{'fast':'from database'}}
+            fast.close()
+            print('PostgreSQL completed while HTTP was stalled:',round((time.monotonic()-start)*1000,2),'ms')
+            peer.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndone')
+            assert json.load(pending.getresponse()) == {'data':{'slow':'done'}}
+            pending.close()
+        abandoned = send('{slow}')
+        with server.accept()[0] as peer:
+            peer.settimeout(1)
+            assert b'GET /wait' in peer.recv(4096)
+            abandoned.close()
+            assert peer.recv(1) == b''
+        pending = send('{delayed}')
+        active = "SELECT count(*) FROM pg_stat_activity WHERE application_name='graphql-poll' AND state='active' AND query='SELECT pg_sleep(3)'"
+        deadline = time.monotonic()+1
+        while sql(active) != '1':
+            assert time.monotonic()<deadline, 'delayed query never started'
+        pending.close()
+        deadline = time.monotonic()+1
+        while sql(active) != '0':
+            assert time.monotonic()<deadline, 'disconnect left delayed query running'
+        print('Disconnect stopped pending HTTP and PostgreSQL work')
+        timed = send('{slow}', **{'X-Short-Deadline':'1'})
+        with server.accept()[0] as peer:
+            peer.settimeout(1)
+            assert b'GET /wait' in peer.recv(4096)
+            assert json.load(timed.getresponse())['errors'][0]['extensions']['code'] == 'EXECUTION_LIMIT_EXCEEDED'
+            assert peer.recv(1) == b''
+            timed.close()
+        invalid = send('{unknown}')
+        assert invalid.getresponse().status == 400
+        invalid.close()
+        check = send('{released fast}')
+        assert json.load(check.getresponse()) == {'data':{'released':6,'fast':'from database'}}
+        check.close()
+        print('All six requests released exactly once, including deadline and validation failure')
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+        proc.wait(timeout=3)
 
 def stalled(server):
     with server.accept()[0] as peer:
@@ -33,3 +95,18 @@ with tempfile.TemporaryDirectory() as path, cluster(Path(path),str(min(os.sched_
             assert sql("SELECT sum(calls) FROM pg_stat_statements WHERE query LIKE '%pg_cancel_backend%' AND userid='reader'::regrole")=='1'
             print(mode,'HTTP closed after',round(ms,2),'ms;',proc.stdout.strip())
         sp.run([sys.argv[1],'pipeline'],env=env,check=True,timeout=30)
+        with sp.Popen([sys.argv[1],'poll'],env=env) as proc:
+            active = "SELECT count(*) FROM pg_stat_activity WHERE application_name='graphql-poll' AND state='active' AND query='SELECT pg_sleep(2)'"
+            deadline = time.monotonic() + 5
+            while proc.poll() is None and time.monotonic() < deadline:
+                if sql(active) == '1':
+                    break
+            else:
+                raise AssertionError(('missing cancellable query',proc.poll()))
+            assert proc.wait(timeout=1) == 0
+            # The kernel can accept CancelRequest just before the server processes it.
+            deadline = time.monotonic() + .5
+            while sql(active) != '0':
+                assert time.monotonic() < deadline, 'cancelled query still running'
+            print('Observed and cancelled the live two-second query')
+        overlap(server,env)

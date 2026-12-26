@@ -1,0 +1,64 @@
+namespace graphql
+
+priv fn begin_read(query: str, budget: Budget = Budget {}) -> Turn needs { Cancellation } {
+    let schema = Schema.parse("type Query{value:String} type Mutation{save:Row!} type Row{name:String!}") ?? return .Done(Response.error(500,"schema","BUG"))
+    suspendable(move schema,Request {query:query.clone(),settings:Settings {budget}})
+}
+
+priv fn expect_call(move turn: Turn, name: str) -> Continuation fails { NotFound } {
+    match move turn {
+        .Resolve {call,state} => {
+            if call.name != name { state.abandon(); fail NotFound {} }
+            move state
+        },
+        .Done(_) => fail NotFound {},
+    }
+}
+
+priv fn expect_done(move turn: Turn) -> Response {
+    match move turn {
+        .Resolve {state,..} => { state.abandon(); assert false; Response.error(500,"call","BUG") },
+        .Done(r) => r,
+    }
+}
+
+test "independent operations can resume in reverse order without replay or cross-request data" {
+    provide { Cancellation.Disabled } {
+        let a = expect_call(begin_read("{a:value b:value}"),"value")?
+        let b = expect_call(begin_read("{value}"),"value") catch { NotFound {..} => { a.abandon(); assert false; return } }
+        let second = expect_done(b.resume(move Result.Ok(std.json.Value.Str("second"))))
+        let next = expect_call(a.resume(move Result.Ok(std.json.Value.Str("first"))),"value")?
+        let r = expect_done(next.resume(move Result.Err(FieldError {message:"denied"})))
+        assert second.body == r#"{"data":{"value":"second"}}"#
+        assert r.body.starts_with(r#"{"data":{"a":"first","b":null}"#) && r.body.contains(r#""path":["b"]"#)
+    }
+}
+
+test "resumption preserves mutation barriers, validation, budgets and disconnects" {
+    provide { Cancellation.Disabled } {
+        assert expect_done(begin_read("{unknown}")).status == 400
+        let write = expect_call(begin_read("mutation{a:save{name} b:save{name}}",Budget {max_resolver_calls:2}),"save")?
+        let child = expect_call(write.resume(move Result.Ok(std.json.Value.Str("row"))),"name")?
+        assert expect_done(child.resume(move Result.Ok(std.json.Value.Str("one")))).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        provide { std.sys.Poll.Test,Cancellation.OnDisconnect([.Query]) } {
+            let pending = expect_call(begin_read("{value}"),"value")?
+            provide { Gone } {
+                assert expect_done(pending.resume(move Result.Ok(std.json.Value.Str("late")))).status == 499
+            }
+        }
+    }
+}
+
+test "resumed lists serialize each scalar and invalidate unknown runtime types at the original index" {
+    provide { Cancellation.Disabled } {
+        let schema = Schema.parse("type Query { ids:[ID] nodes:[Node] } interface Node { id:ID! } type A implements Node { id:ID! }")?
+        let ids = std.json.Value.parse("[1,true,null]")?
+        let nodes = std.json.Value.parse(r#"[{"__typename":"A"},{"__typename":"Bad"}]"#)?
+        let a = expect_call(suspendable(move schema,Request {query:"{ids nodes{__typename}}"}),"ids")?
+        let b = expect_call(a.resume(move Result.Ok(ids)),"nodes")?
+        let r = expect_done(b.resume(move Result.Ok(nodes)))
+        assert r.body.starts_with(r#"{"data":{"ids":["1",null,null],"nodes":[{"__typename":"A"},null]}"#)
+        assert r.body.contains(r#""path":["ids",1]"#)
+        assert r.body.contains(r#""path":["nodes",1]"#)
+    }
+}

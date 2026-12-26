@@ -1,6 +1,6 @@
-# Group terminal service reads at compile time
+# Group service reads at compile time
 
-This experiment runs on the `design/loader-lowering` branch. The
+This follow-up runs on the `experiment/reactor-roadmap` branch. The
 [library on main](https://github.com/bl42/graphql-blood/blob/main/docs/custom-loaders.md)
 accepts explicit typed keys. Only this branch includes the extra compiler step.
 
@@ -11,6 +11,11 @@ priv fn reviewer(parent: Post) -> User needs { Users } fails { UserError } {
 
 priv fn author(parent: Post) -> User needs { Users, Policy } fails { UserError } {
     Users.by_id(Policy.author_id(parent)?)?
+}
+
+priv fn company(parent: Post) -> Company needs { Users, Companies } fails { UserError } {
+    let user = Users.by_id(parent.author_id)?
+    Companies.by_id(user.company_id)?
 }
 ```
 
@@ -39,7 +44,9 @@ and two typed GraphQL services:
 * `Blog` evaluates the key expression once per selected parent and uses the
   [typed batch adapter](../../docs/custom-loaders.md). The hidden operation
   calls `Users.dispatch` through the installed provider. The executor
-  completes each waiting field from its assigned slot.
+  completes each waiting field from its assigned slot. A two-read field
+  borrows the first row, projects the next key and admits it to the second
+  provider. Errors occupy local slots. The first resolver never runs again.
 
 Blood checks the reference and grouped versions in the same application.
 The ordinary functions remain reachable through `Direct`, so a mistake
@@ -54,10 +61,11 @@ reject the original `reviewer` for its missing dependency in both builds.
 
 ## Scope and review
 
-The last read must be the whole field body, with `?` and one argument,
-either `parent.field` or `Policy.method(parent)?`. There is nothing to
-resume after the read. The frontend rejects statements, deferred cleanup,
-nested reads, fallback and post-read work in a field. Roots take no
+The first read takes either `parent.field` or `Policy.method(parent)?`.
+It may be the whole field body, or bind one `let` followed by a second
+reader on a property of that binding. Both reads use `?`, distinct services,
+and the same error type. The frontend rejects intervening statements,
+deferred cleanup, nested calls, fallback and post-read work. Roots take no
 arguments and are forwarded unchanged. A `@graphql.mutation` marker is
 transferred from the input function to the generated service declarations.
 The frontend groups child reads only. It never moves a read across roots.
@@ -65,7 +73,7 @@ The frontend groups child reads only. It never moves a read across roots.
 This is a deliberately small source language for a trusted application.
 The parser checks syntax and structure; the subsequent Blood build checks
 types, access and effects. It uses one namespace and reserves `Direct`,
-`Blog`, `fetch_<service>` and `<service>.by_id`. It compares source spellings
+`Blog`, `fetch_<service>`, `next_<field>` and `<service>.by_id`. It compares source spellings
 for the field result and its one error type. A domain error must implement
 `graphql.Error` and supply `invalid(reason: str)` for the reference reader.
 The example maps malformed results to the same public messages as the
@@ -93,6 +101,7 @@ git clone --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood.git "$wo
 python3 -B design/loader-lowering/run.py "$work/blood"
 python3 -B design/loader-lowering/run.py "$work/blood" --cpu 28 --out "$work/28.csv"
 python3 -B design/loader-lowering/run.py "$work/blood" --cpu 15 --out "$work/15.csv"
+python3 -B design/loader-lowering/run.py "$work/blood" --chain --cpu 28 --out "$work/chain.csv"
 python3 -B design/loader-lowering/verify.py
 ```
 
@@ -110,7 +119,28 @@ key exhaustion, fresh request state, and serial mutations. With 100 parents
 they check **100 dispatches → 1** and **100 key reads → 10 or 100** for each
 loader. Release and guarded builds run the same cases.
 
-## One-parent follow-up
+## Two dependent reads
+
+The `company` fixture maps 100 posts through ten or 100 user IDs to two
+companies. Direct execution makes 200 provider calls; grouping needs two.
+Two more tests check the authorization and cancellation boundaries, and a
+mutation fixture checks that both caches reset. The second source is the
+built-in cache in both applications. Keys are shared within the request;
+new second-stage keys from another field can still require a later dispatch.
+
+Median change in time from direct to grouped, 12 alternating pairs per
+cell, 2,496,000 checked operations ([CPU 28](chain-28.csv), [CPU 15](chain-15.csv)).
+
+| First loader | Parents / user keys | CPU 28 | CPU 15 | Allocations per operation |
+|---|---:|---:|---:|---:|
+| Built-in | 1 / 1 | +3.57% | +4.23% | 32 → 32 |
+| Custom | 1 / 1 | +4.65% | +4.10% | 29 → 29 |
+| Built-in | 100 / 10 | −67.67% | −67.96% | 1,831 → 53 |
+| Custom | 100 / 10 | −60.08% | −59.91% | 1,531 → 50 |
+| Built-in | 100 / 100 | −52.97% | −53.06% | 1,831 → 71 |
+| Custom | 100 / 100 | −48.77% | −48.65% | 1,531 → 68 |
+
+## One-parent follow-up (`648f814`)
 
 For one parent the executor keeps its result slot in the batch itself. It
 still admits keys, charges the operation budget and gathers sibling aliases.

@@ -87,10 +87,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Dns,
     if port > 65535 { return 1 }
     let config = pg.Config {host:"127.0.0.1",port:port.to_u16(),user:"reader",database:"postgres",
         password:std.sys.Env.var("BENCH_SECRET") ?? return 1,sslmode:.Disable,connect_timeout_ms:500}
+    if std.sys.Env.arg(0) == .Some("poll") {
+        provide { graphql.Disconnect.Never } { return poll_reads(config) }
+    }
     if std.sys.Env.arg(0) == .Some("pipeline") {
         provide { std.tasks.PoolTasks, graphql.Disconnect.Never } { return pipeline(config) }
     }
     let upstream = std.sys.Env.var("UPSTREAM") ?? return 1
+    if std.sys.Env.arg(0) == .Some("serve") {
+        let listen = std.num.parse_u64(std.sys.Env.arg(1) ?? return 1) ?? return 1
+        if listen > 65535 { return 1 }
+        return serve_reads(listen.to_u16(),config,"http://127.0.0.1:$upstream/wait")
+    }
     provide { std.tasks.PoolTasks } {
         exercise(config,"http://127.0.0.1:$upstream/wait",Atomic.new<bool>(false),std.sys.Env.arg(0) == .Some("disconnect"))
     }

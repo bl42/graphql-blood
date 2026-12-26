@@ -3,7 +3,78 @@ namespace bench
 @derive(graphql.Output)
 priv struct Post { pub title: str, priv author_id: str }
 @derive(graphql.Output)
-priv struct User { pub name: str }
+priv struct User { pub name: str, priv company_id: str }
+@derive(graphql.Output)
+priv struct Company { pub name: str }
+
+priv fn make_user(key: str) -> User {
+    User {name:"User $key",company_id:"team-${key.byte(key.len()-1)%2}"}
+}
+
+priv bundle Lookup = { DirectoryLookup, Employers }
+
+priv layer Employers: Companies needs { Data } {
+    fn dispatch(mut batch: dataloader.Batch<str,Company,UserError,dataloader.Cache<Company,UserError>>) { companies(mut batch) }
+}
+
+priv layer MissingEmployer: Companies needs { Companies, Data } {
+    fn dispatch(mut batch: dataloader.Batch<str,Company,UserError,dataloader.Cache<Company,UserError>>) {
+        Data.record("companies")
+        let rows: Vec<dataloader.Row<Company,UserError>> = []
+        for key in batch.loader.pending() {
+            Data.record(key)
+            let result: Result<Company,UserError> = if key == "team-1" { .Err(.Unavailable) } else { .Ok(Company {name:key.clone()}) }
+            rows.push(dataloader.Row {key:key.clone(),result})
+        }
+        batch.loader.resolve(move rows)
+    }
+}
+
+test "a failed company key keeps each alias path and its successful siblings" {
+    let req = graphql.Request {query:"{posts{work:company{name}}}"}
+    provide { Fixture(4,4,true,"key-"), Authorize, Lookup, MissingEmployer, Blog.Live } {
+        let r = Blog.execute(req)
+        assert r.body.contains(r#""path":["posts",1,"work"]"#) && r.body.contains(r#""path":["posts",3,"work"]"#)
+        assert r.body.contains("NOT_FOUND") && r.body.contains("team-0")
+        assert Data.events() == ["dispatch","key-0","key-1","key-2","key-3","companies","team-0","team-1"]
+    }
+}
+
+priv fn companies(mut batch: dataloader.Batch<str,Company,UserError,dataloader.Cache<Company,UserError>>) needs { Data } {
+    Data.record("companies")
+    let rows: Vec<dataloader.Row<Company,UserError>> = []
+    for key in batch.loader.pending() {
+        Data.record(key)
+        rows.push(dataloader.Row {key:key.clone(),result:.Ok(Company {name:key.clone()})})
+    }
+    rows.reverse()
+    batch.loader.resolve(move rows)
+}
+
+test "a hundred dependent reads need two dispatches and share keys with sibling fields" {
+    let req = graphql.Request {query:"{posts{company{name} reviewer{name} other:company{name}}}"}
+    let direct = provide { Fixture(100,10,false,"key-"), Authorize, Lookup, Direct.Live } { Direct.execute(req) }
+    provide { Fixture(100,10,true,"key-"), Authorize, Lookup, Blog.Live } {
+        let result = Blog.execute(req)
+        assert result.body == direct.body && !result.body.contains("errors")
+        assert Data.events() == ["dispatch","key-0","key-1","key-2","key-3","key-4","key-5","key-6","key-7","key-8","key-9","companies","team-0","team-1"]
+    }
+}
+
+test "dependent reads preserve the first error and refuse partial second batches over budget" {
+    let req = graphql.Request {query:"{posts{work:company{name}}}"}
+    provide { Fixture(3,3,true,""), Authorize, Lookup, Blog.Live } {
+        let r = Blog.execute(req)
+        assert r.body.contains(r#""path":["posts",1,"work"]"#)
+        assert r.body.contains("NOT_FOUND")
+        assert Data.events() == ["dispatch","0","1","2","companies","team-0"]
+    }
+    provide { Fixture(2,2,true,"key-"), Authorize, Lookup, Blog.Live } {
+        req.settings.budget.max_loader_keys = 3
+        assert Blog.execute(req).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert Data.events() == ["dispatch","key-0","key-1"]
+    }
+}
 
 priv enum UserError { Denied, Unavailable, Invalid(str) }
 priv fn UserError.invalid(reason: str) -> UserError { .Invalid(reason.clone()) }
@@ -48,6 +119,31 @@ priv layer Authorize: Policy needs { Data } {
 priv layer StopAfterPolicy: graphql.Cancellation needs { graphql.Cancellation, Data } {
     fn disconnected() -> bool { !Data.events().is_empty() }
     ..
+}
+
+test "authorization happens once before the first wave and denied parents cannot enqueue a company" {
+    provide { Fixture(3,3,true,"key-"), Authorize, Lookup, Blog.Live } {
+        let r = Blog.execute(graphql.Request {query:"{posts{workplace{name}}}"})
+        assert r.body.contains("FORBIDDEN") && r.body.contains(r#""path":["posts",2,"workplace"]"#)
+        assert Data.events() == ["0","1","2","dispatch","key-0","key-1","companies","team-0","team-1"]
+    }
+}
+
+test "cancellation between dispatches prevents the dependent read" {
+    provide { Fixture(2,2,true,"key-"), Authorize, Lookup, Blog.Live, Blog.Runner, graphql.Execution.Typed,
+              graphql.Production, std.sys.Poll.Test, graphql.Cancellation.OnDisconnect([.Query]), StopAfterPolicy } {
+        let r = graphql.Handler.run(graphql.Request {query:"{posts{company{name}}}"})
+        assert r.status == 499 && Data.events() == ["dispatch","key-0","key-1"]
+    }
+}
+
+test "both dependency caches reset at mutation and operation boundaries" {
+    provide { Fixture(1,1,true,""), Authorize, Lookup, Blog.Live } {
+        let req = graphql.Request {query:"mutation{a:edit{company{name}} b:edit{company{name}}}"}
+        assert !Blog.execute(req).body.contains("errors")
+        assert !Blog.execute(graphql.Request {query:"{posts{company{name}}}"}).body.contains("errors")
+        assert Data.events() == ["edit","dispatch","0","companies","team-0","edit","dispatch","0","companies","team-0","dispatch","0","companies","team-0"]
+    }
 }
 
 test "cancelling after key selection drops the pending batch" {
@@ -159,8 +255,8 @@ test "one hundred reads dispatch once per operation with exactly the distinct ke
     }
 }
 
-priv fn time_reads(rounds: u64) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
-    let req = graphql.Request {query:"{posts{reviewer{name}}}"}
+priv fn time_reads(rounds: u64, chain: bool) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
+    let req = graphql.Request {query:if chain { "{posts{company{name}}}" } else { "{posts{reviewer{name}}}" }}
     let first = graphql.Execution.run(req)
     if first.status != 200 || first.body.contains("errors") { return 3 }
     for _ in 0..100 { assert graphql.Execution.run(req).body == first.body }
@@ -184,10 +280,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } fails { std.sys.IoError
     let rounds = std.num.parse_u64(args[3]) ?? return 2
     if rounds == 0 || distinct == 0 { return 2 }
     provide { Fixture(count,distinct,false,"key-"), Authorize, Lookup, graphql.Cancellation.Disabled } {
-        if args[0] == "direct" {
-            return provide { Direct.Live, Direct.Runner, graphql.Execution.Typed } { time_reads(rounds)? }
+        let chain = args[0].ends_with("-chain")
+        if args[0].starts_with("direct") {
+            return provide { Direct.Live, Direct.Runner, graphql.Execution.Typed } { time_reads(rounds,chain)? }
         }
-        provide { Blog.Live, Blog.Runner, graphql.Execution.Typed } { time_reads(rounds)? }
+        provide { Blog.Live, Blog.Runner, graphql.Execution.Typed } { time_reads(rounds,chain)? }
     }
 }
 

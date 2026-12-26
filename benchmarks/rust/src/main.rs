@@ -304,8 +304,19 @@ impl Engine {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() {
+fn main() {
+    let mut builder = match std::env::var("BENCH_TOKIO_THREADS") {
+        Ok(n) => {
+            let mut builder = tokio::runtime::Builder::new_multi_thread();
+            builder.worker_threads(n.parse().unwrap());
+            builder
+        }
+        Err(_) => tokio::runtime::Builder::new_current_thread(),
+    };
+    builder.enable_all().build().unwrap().block_on(run());
+}
+
+async fn run() {
     let args: Vec<_> = std::env::args().collect();
     let mode = &args[2];
     let pipeline = if let Some(depth) = args[6].strip_prefix("pipeline-") {

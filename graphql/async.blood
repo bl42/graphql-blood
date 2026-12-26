@@ -17,10 +17,18 @@ priv fn pending_slot(f: Frame) -> (u64,u64) {
 
 pub fn gathering(f: Frame) -> bool { f.current is .Some(t) && t.gather }
 
-// Only bounded operations need an index shared across resolver types.
+// Bounded and readiness-driven operations index pending work across resolver types.
 // A full window resolves one handle into its original queue, where the
 // ordinary completion pass can apply errors and nullability in field order.
 pub struct Window { priv active: Map<(u64,u64),str>, priv epoch: u64 = 0 }
+
+// Only generated runners opting into selection store ticket IDs.
+pub struct TicketWindow {
+    priv active: Map<(u64,u64),(str,u64)>
+    priv epoch: u64 = 0
+    priv selected: (u64,u64)
+}
+pub fn ticket_window() -> TicketWindow { TicketWindow {active:Map.new(),selected:(0,0)} }
 pub fn window() -> Window { Window {active:Map.new()} }
 pub fn saturated(f: Frame, mut w: Window) -> bool {
     if f.settings.max_pending == std.u32.MAX || f.settings.max_pending <= 1 { return false }
@@ -30,8 +38,39 @@ pub fn saturated(f: Frame, mut w: Window) -> bool {
     w.active.len() >= f.settings.max_pending.to_u64()
 }
 
+pub fn awaiting_ticket(f: Frame, mut w: TicketWindow) -> bool {
+    if w.epoch != f.epoch { w.active.clear(); w.epoch = f.epoch }
+    if gathering(f) { return w.active.len() >= f.settings.max_pending.to_u64() }
+    w.active.contains(pending_slot(f))
+}
+
 pub fn waiting_field(w: Window) -> str {
     w.active.get(w.active.keys_view()[0]) ?? ""
+}
+
+pub fn selected_field(w: TicketWindow) -> str {
+    let (field,_) = w.active.get(w.selected) ?? return ""
+    field
+}
+
+pub fn tickets(w: TicketWindow) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(w.active.len())
+    for key in w.active.keys_view() {
+        let (_,id) = w.active.get(key) ?? continue
+        out.push(id)
+    }
+    out
+}
+
+pub fn select_ready(mut f: Frame, mut w: TicketWindow, index: u64) -> bool needs { Cancellation } {
+    if !after_wait(mut f) { return false }
+    if index >= w.active.len() {
+        f.rejected = .Some(Response.error(500,"Pending read selection failed","INTERNAL_SERVER_ERROR"))
+        if f.current is .Some(t) { f.cursor = t.parents.count }
+        return false
+    }
+    w.selected = w.active.keys_view()[index]
+    true
 }
 
 pub fn waiting<T,S>(w: Window, mut q: Pending<T,S>) -> S fails { FieldError } {
@@ -64,6 +103,31 @@ pub fn launch<T,S>(mut f: Frame, mut w: Window, mut q: Pending<T,S>, move item: 
     if f.settings.max_pending != std.u32.MAX && item is .Pending(_) { w.active.insert(pending_slot(f),coordinate(f)) }
     q.items.insert(pending_slot(f), move item)
     f.cursor += 1
+}
+
+pub fn launch_ticket<T>(mut f: Frame, mut w: TicketWindow, mut q: Pending<T,u64>, move item: Async<T,u64>) {
+    if item is .Pending(id) { w.active.insert(pending_slot(f),(coordinate(f),id)) }
+    q.items.insert(pending_slot(f), move item)
+    f.cursor += 1
+}
+
+pub fn selected_ticket<T,S>(w: TicketWindow, mut q: Pending<T,S>) -> S fails { FieldError } {
+    if q.items.remove(w.selected) is .Some(item) && move item is .Pending(handle) { return handle }
+    fail FieldError {message:"Missing pending handle"}
+}
+
+pub fn settle_ticket<T,S>(mut w: TicketWindow, mut q: Pending<T,S>, move value: T) {
+    let _ = w.active.remove(w.selected)
+    q.items.insert(w.selected,.Ready(move value))
+}
+
+pub fn reject_ticket<T,S>(mut w: TicketWindow, mut q: Pending<T,S>, error: FieldError) {
+    let _ = w.active.remove(w.selected)
+    q.items.insert(w.selected,.Failed(error.clone()))
+}
+
+pub fn resume_ticket<T,S>(f: Frame, mut q: Pending<T,S>) -> Async<T,S> {
+    q.items.remove(pending_slot(f)) ?? .Failed(FieldError {message:"Missing pending result"})
 }
 
 pub fn launched<T,S>(f: Frame, q: Pending<T,S>) -> bool { q.items.contains(pending_slot(f)) }

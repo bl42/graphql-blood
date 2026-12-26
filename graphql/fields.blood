@@ -8,6 +8,7 @@ priv struct Binding {
     owner: Option<std.meta.Ty> = .None
     batch: bool = false
     fetch: Option<Fetch> = .None
+    dependent: Option<Fetch> = .None
     state: Option<std.meta.Ty> = .None
 }
 
@@ -121,11 +122,16 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
     let query_root = false
     for op in ops {
         let source = ""
+        let follow = ""
         for attr in op.attrs {
             if attr.by.id != std.meta.declared_use(s, "dataloader.using")?.id { continue }
             let bad = std.meta.Refused {field:op.sig.name.clone(),reason:"Expected @dataloader.using(source: \"name\") on a keyed resolver"}
-            if !source.is_empty() || attr.args.len() != 1 || binding(s, op)?.is_none() { fail bad }
+            if !source.is_empty() || attr.args.is_empty() || attr.args.len() > 2 || binding(s, op)?.is_none() { fail bad }
             source = std.meta.attr_str(attr.args, "source", "")?
+            if attr.args.len() == 2 {
+                follow = std.meta.attr_str(attr.args,"next","")?
+                if follow.is_empty() || follow == source { fail bad }
+            }
             if source.is_empty() { fail bad }
         }
         let .Some(item) = binding(s, op)? else { continue }
@@ -136,6 +142,14 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
                 item.result = fetch.ty
             }
             if item.fetch.is_none() { fail std.meta.Refused {field:item.name.clone(),reason:"Expected a matching dataloader.Batch source"} }
+            if !follow.is_empty() {
+                for fetch in fetches {
+                    if fetch.sig.name == follow && !fetch.custom.is_empty() {
+                        item.dependent = .Some(fetch.clone())
+                        item.result = fetch.ty
+                    }
+                }
+            }
         } else if item.parent != "Subscription" && !item.batch && std.meta.ty_node(s, item.result) is .Named {def,args} &&
             std.meta.def_info(s, def).path == "graphql.Async" {
             let name = "finish_${item.sig.name}"
@@ -160,6 +174,9 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             }
             if item.fetch.is_none() { fail std.meta.Refused {field:item.name.clone(),reason:"Missing loader source for $output"} }
             item.result = inner
+        }
+        if !follow.is_empty() && item.dependent.is_none() {
+            fail std.meta.Refused {field:item.name.clone(),reason:"Expected two distinct custom batch sources"}
         }
         let key = "${item.parent}.${item.name}"
         if keys.contains(key) { fail std.meta.Refused { field: key, reason: "Duplicate computed field" } }
@@ -228,7 +245,16 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             }
         }
     }
-    generate_fields(s, bindings, objects, typed, fetches, concurrent)?
+    let reactive = false
+    for op in ops {
+        if op.sig.name == "ready_index" && binding(s,op)?.is_none() {
+            if op.sig.params.len() != 1 || !std.meta.is_read(op.sig.params[0].convention) || !op.sig.fails.is_empty() {
+                fail std.meta.Refused {field:"ready_index",reason:"Expected fn ready_index(tickets: Vec<u64>) -> u64"}
+            }
+            reactive = true
+        }
+    }
+    generate_fields(s, bindings, objects, typed, fetches, concurrent, reactive)?
 }
 
 priv fn leaf_def(s: std.meta.Schema, ty: std.meta.Ty) -> Option<std.meta.Def> {
@@ -437,6 +463,51 @@ priv fn dispatch_source(s: std.meta.Schema, mut b: std.meta.Builder, source: Fet
     catch_load(s, mut b, fetch, write, cache, [ty], true)?
 }
 
+priv fn finish_custom(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, source: Fetch,
+    cache: std.meta.Expr, field_error: std.meta.Ty) -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let get = helper(s,mut b,"custom_value",[std.meta.read_arg(frame),std.meta.inout_arg(cache)],source.custom)?
+    let result = propagate(mut b,get)
+    let borrowed = std.meta.push_ty(mut b,.View {elem:source.ty})
+    let returned = std.meta.local(mut b,"returned")
+    let completed = complete_value(s,mut b,typed,source.ty,returned,false)?
+    let accept = std.meta.let_expr(mut b,"returned",borrowed,result,completed)
+    let handle = on_error(s,mut b,accept,field_error)?
+    for_parents(s,mut b,handle)?
+}
+
+// The second selection runs only during completion. A failed first row
+// occupies a local error slot, so it cannot submit a key or shift a sibling.
+priv fn follow_read(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, name: str,
+    first: Fetch, second: Fetch, source: std.meta.Expr, field_error: std.meta.Ty) -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let cache = std.meta.local(mut b,"cache_${second.sig.name}")
+    let recording = std.meta.inout_arg(std.meta.local(mut b,"recording"))
+    let types = cache_types(s,mut b,second,field_error)?
+    let prepare = helper(s,mut b,"needs_keys",[std.meta.read_arg(frame),std.meta.inout_arg(cache),recording],types)?
+    let get = helper(s,mut b,"custom_value",[std.meta.read_arg(frame),std.meta.inout_arg(source)],first.custom)?
+    let row = propagate(mut b,get)
+    let key = invoke(mut b,s.target,[std.meta.read_arg(row)],[],"next_$name")
+    let admit = helper(s,mut b,"enqueue_key",[std.meta.inout_arg(frame),std.meta.inout_arg(cache),std.meta.read_arg(key)],second.custom)?
+    let err = std.meta.local(mut b,"err")
+    let reject = helper(s,mut b,"enqueue_error",[std.meta.inout_arg(frame),std.meta.inout_arg(cache),std.meta.read_arg(err)],[types[0],types[1],field_error])?
+    let pat = std.meta.bind_pat(mut b,"err")
+    let arm = std.meta.arm(mut b,pat,reject)
+    let decision = std.meta.push_expr(mut b,.Try {body:admit,arms:[arm],pass_on:false})
+    let collect = for_parents(s,mut b,decision)?
+    let pending = helper(s,mut b,"has_misses",[std.meta.read_arg(cache)],types)?
+    let dispatch = dispatch_source(s,mut b,second,cache)?
+    let unit = std.meta.unit(mut b)
+    let flush = std.meta.if_expr(mut b,pending,dispatch,unit)
+    let rewind = helper(s,mut b,"rewind_load",[std.meta.inout_arg(frame)])?
+    let finish = finish_custom(s,mut b,typed,second,cache,field_error)?
+    let done = std.meta.block_tail(mut b,[flush,rewind],finish)
+    let stopped = helper(s,mut b,"collecting",[std.meta.inout_arg(frame),std.meta.read_arg(cache),recording],types)?
+    let tail = std.meta.if_expr(mut b,stopped,unit,done)
+    let run = std.meta.block_tail(mut b,[collect],tail)
+    std.meta.if_expr(mut b,prepare,run,unit)
+}
+
 /// Gather one decision per parent, fetch only missing keys, then resume
 /// completion in parent order without invoking the resolver again.
 priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, item: Binding,
@@ -444,7 +515,7 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     let fetch = source.sig
     let frame = std.meta.local(mut b, "frame")
     let cache = std.meta.local(mut b, "cache_${fetch.name}")
-    let ty = item.result
+    let ty = source.ty
     let types = cache_types(s,mut b,source,field_error)?
     let decision = std.meta.local(mut b, "decision")
     let push = if source.custom.is_empty() {
@@ -464,15 +535,10 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
     let flush = std.meta.if_expr(mut b, pending, execute, unit)
 
     let rewind = helper(s, mut b, "rewind_load", [std.meta.inout_arg(frame)])?
-    let finish = if !source.custom.is_empty() {
-        let get = helper(s,mut b,"custom_value",[std.meta.read_arg(frame),std.meta.inout_arg(cache)],source.custom)?
-        let result = propagate(mut b,get)
-        let borrowed = std.meta.push_ty(mut b,.View {elem:ty})
-        let returned = std.meta.local(mut b,"returned")
-        let completed = complete_value(s,mut b,typed,ty,returned,false)?
-        let accept = std.meta.let_expr(mut b,"returned",borrowed,result,completed)
-        let handle = on_error(s,mut b,accept,field_error)?
-        for_parents(s,mut b,handle)?
+    let finish = if item.dependent is .Some(second) {
+        follow_read(s,mut b,typed,item.sig.name,source,second,cache,field_error)?
+    } else if !source.custom.is_empty() {
+        finish_custom(s,mut b,typed,source,cache,field_error)?
     } else if projected_object(s, typed, ty) is .Some(object) {
         let method = if object.id == ty.id { "loaded_object" } else { "loaded_optional_object" }
         helper(s, mut b, method, [std.meta.inout_arg(frame),std.meta.inout_arg(cache)], [object])?
@@ -498,7 +564,7 @@ priv fn load_field(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>,
 
 // Emit one typed dispatch for a full window. Keep the resolved value in
 // its own queue until the ordinary completion pass reaches its parent.
-priv fn async_capacity(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>,
+priv fn async_capacity(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>, reactive: bool,
     mut locals: Vec<std.meta.Step>) -> std.meta.Expr fails { std.meta.Refused } {
     let w = std.meta.local(mut b, "window")
     let arms: Vec<std.meta.MatchArm> = []
@@ -507,16 +573,16 @@ priv fn async_capacity(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Ve
         let .Some(state) = item.state else { continue }
         let types: Vec<std.meta.Ty> = [item.result,state]
         let q = std.meta.local(mut b, "pending_${item.sig.name}")
-        let take = helper(s, mut b, "waiting", [std.meta.read_arg(w),std.meta.inout_arg(q)], types)?
+        let take = helper(s, mut b, if reactive { "selected_ticket" } else { "waiting" }, [std.meta.read_arg(w),std.meta.inout_arg(q)], types)?
         let handle = std.meta.local(mut b, "ticket")
         let finish = invoke(mut b, s.target, [std.meta.read_arg(handle)], [], "finish_${item.sig.name}")
         let result = std.meta.local(mut b, "result")
-        let save = helper(s, mut b, "settled", [std.meta.inout_arg(w),std.meta.inout_arg(q),
+        let save = helper(s, mut b, if reactive { "settle_ticket" } else { "settled" }, [std.meta.inout_arg(w),std.meta.inout_arg(q),
             std.meta.CallArg {convention:.Move,value:result}], types)?
         let done = std.meta.let_expr(mut b, "result", item.result, propagate(mut b, finish), save)
         let body = std.meta.let_expr(mut b, "ticket", state, propagate(mut b, take), done)
         let err = std.meta.local(mut b, "err")
-        let reject = helper(s, mut b, "rejected", [std.meta.inout_arg(w),std.meta.inout_arg(q),std.meta.read_arg(err)], types)?
+        let reject = helper(s, mut b, if reactive { "reject_ticket" } else { "rejected" }, [std.meta.inout_arg(w),std.meta.inout_arg(q),std.meta.read_arg(err)], types)?
         let bind = std.meta.bind_pat(mut b, "err")
         let arm = std.meta.arm(mut b, bind, reject)
         let flush = std.meta.push_expr(mut b, .Try {body,arms:[arm],pass_on:false})
@@ -524,24 +590,38 @@ priv fn async_capacity(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Ve
         arms.push(std.meta.arm(mut b, pat, flush))
     }
     if arms.is_empty() { return yes }
-    let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.Window")?,args:[]})
-    locals.push(.Let {name:"window",ty,value:helper(s, mut b, "window", [])?})
+    let window_name = if reactive { "graphql.TicketWindow" } else { "graphql.Window" }
+    let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,window_name)?,args:[]})
+    locals.push(.Let {name:"window",ty,value:helper(s, mut b, if reactive { "ticket_window" } else { "window" }, [])?})
     let f = std.meta.local(mut b, "frame")
-    let full = helper(s, mut b, "saturated", [std.meta.read_arg(f),std.meta.inout_arg(w)])?
-    let key = helper(s, mut b, "waiting_field", [std.meta.read_arg(w)])?
+    let full = helper(s, mut b, if reactive { "awaiting_ticket" } else { "saturated" }, [std.meta.read_arg(f),std.meta.inout_arg(w)])?
+    let key = helper(s, mut b, if reactive { "selected_field" } else { "waiting_field" }, [std.meta.read_arg(w)])?
     let wild = std.meta.wild_pat(mut b)
     let unit = std.meta.unit(mut b)
     arms.push(std.meta.arm(mut b, wild, unit))
     let flush = std.meta.match_expr(mut b, key, arms)
     let check = helper(s, mut b, "after_wait", [std.meta.inout_arg(f)])?
     let wait = std.meta.block_tail(mut b, [flush], check)
+    if reactive {
+        let ids = helper(s,mut b,"tickets",[std.meta.read_arg(w)])?
+        let index = invoke(mut b,s.target,[std.meta.read_arg(ids)],[],"ready_index")
+        let choose = helper(s,mut b,"select_ready",[std.meta.inout_arg(f),std.meta.inout_arg(w),std.meta.read_arg(index)])?
+        let no = std.meta.bool_lit(mut b,false)
+        wait = std.meta.if_expr(mut b,choose,wait,no)
+        let again = std.meta.push_expr(mut b,.Recur {args:[]})
+        let abort = std.meta.push_expr(mut b,.Break {value:no})
+        let done = std.meta.push_expr(mut b,.Break {value:yes})
+        let poll = std.meta.if_expr(mut b,wait,again,abort)
+        let body = std.meta.if_expr(mut b,full,poll,done)
+        return std.meta.push_expr(mut b,.TailLoop {inits:[],body})
+    }
     std.meta.if_expr(mut b, full, wait, yes)
 }
 
 // A start returns an owned value or a typed handle, never a borrowed parent.
 // Only pending handles invoke the service's finish operation.
 priv fn async_body(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, state: std.meta.Ty,
-    value: std.meta.Expr, completed: std.meta.Expr, field_error: std.meta.Ty, capacity: std.meta.Expr, mut locals: Vec<std.meta.Step>) -> std.meta.Expr fails { std.meta.Refused } {
+    value: std.meta.Expr, completed: std.meta.Expr, field_error: std.meta.Ty, capacity: std.meta.Expr, reactive: bool, mut locals: Vec<std.meta.Step>) -> std.meta.Expr fails { std.meta.Refused } {
     let types: Vec<std.meta.Ty> = [item.result,state]
     let name = "pending_${item.sig.name}"
     let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.Pending")?,args:types.clone()})
@@ -551,8 +631,8 @@ priv fn async_body(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, s
     let f = std.meta.local(mut b, "frame")
     let w = std.meta.local(mut b, "window")
     let decision = std.meta.local(mut b, "decision")
-    let store = helper(s, mut b, "launch", [std.meta.inout_arg(f),std.meta.inout_arg(w),std.meta.inout_arg(q),
-        std.meta.CallArg {convention:.Move,value:decision}], types)?
+    let store = helper(s, mut b, if reactive { "launch_ticket" } else { "launch" }, [std.meta.inout_arg(f),std.meta.inout_arg(w),std.meta.inout_arg(q),
+        std.meta.CallArg {convention:.Move,value:decision}], if reactive { [item.result] } else { types.clone() })?
     let start = std.meta.let_expr(mut b, "decision", item.sig.return_type, value, store)
     let unit = std.meta.unit(mut b)
     let limited = std.meta.if_expr(mut b, capacity, start, unit)
@@ -570,8 +650,13 @@ priv fn async_body(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, s
     let failed = variant(mut b, def, "Failed", variants[2].fields[0].name, "error", reject)
     let input = std.meta.push_expr(mut b, .Move {value:decision})
     let consume = std.meta.match_expr(mut b, input, [ready,wait,failed])
-    let saved = helper(s, mut b, "resume", [std.meta.read_arg(f),std.meta.inout_arg(w),std.meta.inout_arg(q)], types)?
+    let saved = if reactive {
+        helper(s,mut b,"resume_ticket",[std.meta.read_arg(f),std.meta.inout_arg(q)],types)?
+    } else {
+        helper(s, mut b, "resume", [std.meta.read_arg(f),std.meta.inout_arg(w),std.meta.inout_arg(q)], types)?
+    }
     let queued = std.meta.let_expr(mut b, "decision", item.sig.return_type, saved, consume)
+    if reactive { queued = std.meta.if_expr(mut b,capacity,queued,unit) }
     let inline = std.meta.let_expr(mut b, "decision", item.sig.return_type, value, consume)
     let immediate = std.meta.if_expr(mut b, capacity, inline, unit)
     let direct = guard_resolver(s, mut b, immediate)?
@@ -602,7 +687,7 @@ priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.
     std.meta.push_expr(mut b, .TailLoop { inits: [], body: step })
 }
 
-priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>, concurrent: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>, concurrent: bool, reactive: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let b = std.meta.builder(s)
     let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
     let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
@@ -613,7 +698,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let inputs: Vec<std.meta.Def> = []
     let frame = std.meta.local(mut b, "frame")
     let field_error = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.FieldError")?, args: [] })
-    let capacity = async_capacity(s, mut b, bindings, mut locals)?
+    let capacity = async_capacity(s, mut b, bindings, reactive, mut locals)?
     for fetch in fetches {
         let types = cache_types(s,mut b,fetch,field_error)?
         let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.LoadCache")?,args:types.clone()})
@@ -678,7 +763,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
         } else { complete_value(s, mut b, typed, item.result, returned, true)? }
         if item.state is .Some(state) {
             stmts.push(describe(mut b, std.meta.declared_use(s, "graphql.internal.async_field")?, [key.clone()]))
-            let body = async_body(s, mut b, item, state, value, completed, field_error, capacity, mut locals)?
+            let body = async_body(s, mut b, item, state, value, completed, field_error, capacity, reactive, mut locals)?
             if item.owner.is_some() { body = for_parents(s, mut b, body)? }
             let tail = std.meta.seq(mut b, steps, body)
             let pat = std.meta.str_pat(mut b, key)
