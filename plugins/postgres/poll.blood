@@ -16,7 +16,7 @@ priv fn close_idle(move session: Idle) needs { std.sys.Net } {
 pub linear struct PollRead {
     priv link: Link
     priv ssl_sent: u64 = 0
-    priv original: Option<std.os.Fd> = .None
+    priv original: Option<Link> = .None
     priv addr: std.sys.SocketAddr
     priv connecting: bool
     priv phase: Phase = .Start
@@ -82,7 +82,7 @@ priv fn open_read(config: pg.Config, work: graphql.InFlight, sql: str, params: V
     pg.encode_startup(startup_params,mut startup) ?? fail graphql.FieldError {message:"Cannot encode PostgreSQL startup"}
     tx.push_bytes(startup)
     let (fd,connecting) = dial(addr) ?? fail graphql.FieldError {message:"Database unavailable"}
-    PollRead {link:.Tcp(move fd),connecting,addr,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),result,reuse}
+    PollRead {link:Link {tcp:.Some(move fd)},connecting,addr,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),result,reuse}
 }
 
 priv fn clear_buffers(mut r: PollRead) {
@@ -95,7 +95,7 @@ priv fn clear_buffers(mut r: PollRead) {
 pub fn PollRead.close(move r: PollRead) needs { std.sys.Net } {
     clear_buffers(mut r)
     let PollRead {link,original,..} = move r
-    if move original is .Some(old) { std.sys.Net.close_quiet(move old) }
+    if move original is .Some(old) { close_link(move old) }
     close_link(move link)
 }
 
@@ -104,7 +104,7 @@ priv fn recycle(move r: PollRead, mut idle: Vec<Idle>) needs { std.sys.Net } {
     if !r.reuse || r.offset != r.rx.len() || r.stopping.is_some() { r.close(); return }
     clear_buffers(mut r)
     let PollRead {link,original,pid,secret,..} = move r
-    if move original is .Some(old) { std.sys.Net.close_quiet(move old); close_link(move link); return }
+    if move original is .Some(old) { close_link(move old); close_link(move link); return }
     idle.push_linear(Idle {link,pid,secret})
 }
 
@@ -178,26 +178,18 @@ priv fn message(mut r: PollRead, move msg: pg.BackendMsg) needs { std.sys.Random
 priv fn progress(mut r: PollRead, endpoint: Option<Endpoint>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock }
     fails { std.sys.IoError, pg.Error } {
     if r.connecting {
-        let .Tcp(fd) = r.link else { fail pg.Error.Protocol("Missing socket") }
+        let .Some(fd) = r.link.tcp else { fail pg.Error.Protocol("Missing socket") }
         if !connected(fd)? { return false }
         r.connecting = false
     }
-    if endpoint is .Some(target) && !(r.link is .Secure(_)) { return negotiate(mut r,target)? }
-    if r.link is .Secure(stream) && stream.wants_write() {
-        let current = std.mem.replace(mut r.link,.Closed)
-        match move current {
-            .Secure(s) => {
-                let state = s.flush()
-                restore_link(mut r,.Secure(move s))
-                if state is .Failed {..} { fail pg.Error.Protocol("TLS flush failed") }
-                return state is .Done
-            },
-            other => { close_link(move other); fail pg.Error.Protocol("Missing TLS session") },
-        }
+    if endpoint is .Some(target) {
+        let states = r.link.tls_state.view_linear()
+        if states.len == 0 || !(states[0] is .Open(_)) { return negotiate(mut r,target)? }
+        if states[0] is .Open(s) && s.wants_write() { return transfer(mut r,true)? }
     }
     if r.sent < r.tx.len() {
         if endpoint.is_some() { return transfer(mut r,true)? }
-        let .Tcp(fd) = r.link else { fail pg.Error.Protocol("Missing socket") }
+        let .Some(fd) = r.link.tcp else { fail pg.Error.Protocol("Missing socket") }
         let sent = std.sys.Net.send_from(fd,r.tx,r.sent)?
         r.sent += sent
         return sent != 0
@@ -218,7 +210,7 @@ priv fn progress(mut r: PollRead, endpoint: Option<Endpoint>) -> bool needs { st
     let limit = std.num.min(8192u64,8388608u64-r.rx.len())
     if limit == 0 { fail pg.Error.Protocol("Incomplete response") }
     if endpoint.is_some() { return transfer(mut r,false)? }
-    let .Tcp(fd) = r.link else { fail pg.Error.Protocol("Missing socket") }
+    let .Some(fd) = r.link.tcp else { fail pg.Error.Protocol("Missing socket") }
     if std.sys.Net.recv_upto(fd,mut r.rx,limit)? == 0 { fail pg.Error.Protocol("Incomplete response") }
     true
 }
@@ -230,15 +222,10 @@ priv fn cancel_read(mut r: PollRead, reason: graphql.StopReason) needs { std.sys
     // being written. Cancel even if only part of the query was sent.
     if r.pid == 0 || r.phase == .Startup { fail reason.error() }
     let (socket,connecting) = dial(r.addr) ?? fail reason.error()
-    let previous_link = std.mem.replace(mut r.link,.Tcp(move socket))
-    let old = match move previous_link {
-        .Tcp(fd) => move fd,
-        .Secure(s) => s.into_fd(),
-        other => { close_link(move other); fail reason.error() },
-    }
+    let old = std.mem.replace(mut r.link,Link {tcp:.Some(move socket)})
     r.ssl_sent = 0
     let previous = std.mem.replace(mut r.original,.Some(move old))
-    if move previous is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+    if move previous is .Some(link) { close_link(move link) }
     r.connecting = connecting
     r.tx.zeroize()
     r.tx.clear()

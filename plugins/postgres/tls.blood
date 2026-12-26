@@ -26,28 +26,35 @@ pub fn ReadBatches.verified(config: pg.Config, addr: std.sys.SocketAddr, ca_pem:
     move pool
 }
 
-priv enum Link { Tcp(std.os.Fd), Handshake(tls.io.Handshake), Secure(tls.io.Stream), Closed }
-
-priv fn close_link(move link: Link) needs { std.sys.Net } {
-    match move link {
-        .Tcp(fd) => std.sys.Net.close_quiet(move fd),
-        .Handshake(hs) => hs.close(),
-        .Secure(stream) => stream.close(),
-        .Closed => (),
-    }
+// A TLS handshake is over 2 KiB. Keep exactly one linear state off the
+// read's hot path, allocating its backing storage only after SSLRequest.
+priv enum Secure { Handshake(tls.io.Handshake), Open(tls.io.Stream) }
+priv struct Link {
+    tcp: Option<std.os.Fd>
+    tls_state: Vec<Secure> = Vec.new_linear<Secure>()
 }
 
-priv fn restore_link(mut r: PollRead, move link: Link) needs { std.sys.Net } {
-    close_link(std.mem.replace(mut r.link,move link))
+priv fn close_link(move link: Link) needs { std.sys.Net } {
+    let Link {tcp,tls_state} = move link
+    if move tcp is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+    for state in move tls_state {
+        match move state {
+            .Handshake(hs) => hs.close(),
+            .Open(stream) => stream.close(),
+        }
+    }
 }
 
 priv fn watch_read(r: PollRead, visit: |std.os.BorrowedFd| -> ()) {
     if r.connecting { return }
-    match r.link {
-        .Tcp(fd) => if r.sent == r.tx.len() || r.ssl_sent == 8 { visit(fd.borrow()) },
-        .Handshake(hs) => if !hs.wants_write() { visit(hs.borrow_fd()) },
-        .Secure(s) => if r.sent == r.tx.len() && !s.wants_write() { visit(s.borrow_fd()) },
-        .Closed => (),
+    if r.link.tcp is .Some(fd) {
+        if r.sent == r.tx.len() || r.ssl_sent == 8 { visit(fd.borrow()) }
+    }
+    for state in r.link.tls_state.view_linear() {
+        match state {
+            .Handshake(hs) => if !hs.wants_write() { visit(hs.borrow_fd()) },
+            .Open(s) => if r.sent == r.tx.len() && !s.wants_write() { visit(s.borrow_fd()) },
+        }
     }
 }
 
@@ -55,7 +62,7 @@ priv fn watch_read(r: PollRead, visit: |std.os.BorrowedFd| -> ()) {
 priv fn negotiate(mut r: PollRead, endpoint: Endpoint) -> bool
     needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, pg.Error } {
     let bad = pg.Error.Protocol("PostgreSQL TLS negotiation failed")
-    if r.link is .Tcp(fd) {
+    if r.link.tcp is .Some(fd) {
         if r.ssl_sent < 8 {
             let request: Vec<u8> = []
             pg.encode_ssl_request(mut request)
@@ -69,31 +76,34 @@ priv fn negotiate(mut r: PollRead, endpoint: Endpoint) -> bool
         let seed = std.sys.Random.bytes(32) ?? fail bad
         defer seed.zeroize()
         if seed.len() != 32 { fail bad }
-        let old = std.mem.replace(mut r.link,.Closed)
-        match move old {
-            .Tcp(socket) => restore_link(mut r,.Handshake(tls.io.Handshake.from_client_manual(
-                endpoint.client,move socket,tls.array32(seed.view_of()),std.sys.Clock.wall()))),
-            other => { close_link(move other); fail bad },
-        }
+        let .Some(socket) = std.mem.replace(mut r.link.tcp,.None) else { fail bad }
+        let hs = tls.io.Handshake.from_client_manual(endpoint.client,move socket,tls.array32(seed.view_of()),std.sys.Clock.wall())
+        r.link.tls_state.push_linear(.Handshake(move hs))
     }
-    let current = std.mem.replace(mut r.link,.Closed)
+    let current = r.link.tls_state.pop_linear() ?? fail bad
     match move current {
         .Handshake(hs) => match hs.advance() ?? fail bad {
-            .Waiting {hs:next} => { restore_link(mut r,.Handshake(move next)); false },
-            .Open {stream} => { restore_link(mut r,.Secure(move stream)); true },
+            .Waiting {hs:next} => { r.link.tls_state.push_linear(.Handshake(move next)); false },
+            .Open {stream} => { r.link.tls_state.push_linear(.Open(move stream)); true },
         },
-        other => { close_link(move other); fail bad },
+        .Open(s) => { s.close(); fail bad },
     }
 }
 
 priv fn transfer(mut r: PollRead, writing: bool) -> bool needs { std.sys.Net } fails { pg.Error } {
     let bad = pg.Error.Protocol("PostgreSQL TLS transfer failed")
-    let link = std.mem.replace(mut r.link,.Closed)
-    match move link {
-        .Secure(s) => {
+    let state = r.link.tls_state.pop_linear() ?? fail bad
+    match move state {
+        .Open(s) => {
+            if s.wants_write() {
+                let result = s.flush()
+                r.link.tls_state.push_linear(.Open(move s))
+                if result is .Failed {..} { fail bad }
+                return result is .Done
+            }
             let (next,flow) = if writing { s.write(r.tx.view_of()[r.sent..r.tx.len()]) }
                 else { s.read(mut r.rx) }
-            restore_link(mut r,.Secure(move next))
+            r.link.tls_state.push_linear(.Open(move next))
             if r.rx.len() > 8388608 { fail bad }
             match flow {
                 .Moved {n} => { if writing { r.sent += n }; n > 0 },
@@ -101,6 +111,6 @@ priv fn transfer(mut r: PollRead, writing: bool) -> bool needs { std.sys.Net } f
                 _ => fail bad,
             }
         },
-        other => { close_link(move other); fail bad },
+        .Handshake(hs) => { hs.close(); fail bad },
     }
 }
