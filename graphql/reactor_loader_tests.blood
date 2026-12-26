@@ -1,0 +1,232 @@
+namespace graphql
+
+@derive(Output)
+priv struct LaneItem { pub key: str }
+
+@derive(ReactorApi)
+priv service LaneFeed {
+    @query
+    fn rows() -> Vec<LaneItem>
+    @mutation
+    fn change() -> Option<LaneItem>
+    @field
+    @dataloader.using(source:"writers")
+    fn child(parent: LaneItem) -> str
+    @field
+    fn invalid(parent: LaneItem) -> str fails { FieldError }
+    @field
+    @dataloader.using(source:"writers",next:"teams")
+    fn team(parent: LaneItem) -> str
+    fn next_team(row: LaneItem) -> str
+    @field
+    @dataloader.using(source:"writers",next:"regions")
+    fn area(parent: LaneItem) -> str
+    fn next_area(row: LaneItem) -> str
+    fn regions(mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>)
+    fn poll_regions(job: BatchRequest, mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>) -> bool
+    fn cancel_regions(id: u64)
+    fn writers(mut batch: dataloader.Batch<str,LaneItem,FieldError,dataloader.Cache<LaneItem,FieldError>>)
+    fn poll_writers(job: BatchRequest, mut batch: dataloader.Batch<str,LaneItem,FieldError,dataloader.Cache<LaneItem,FieldError>>) -> bool
+    fn cancel_writers(id: u64)
+    fn teams(mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>)
+    fn poll_teams(job: BatchRequest, mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>) -> bool
+    fn cancel_teams(id: u64)
+    @field
+    fn slow(parent: LaneItem) -> dataloader.Load<str>
+    fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
+    fn poll_labels(job: BatchRequest, mut cache: dataloader.Cache<str,FieldError>) -> bool
+    fn cancel_labels(id: u64)
+    @field
+    fn legacy(parent: LaneItem) -> Async<str,str>
+    fn ready_legacy(key: str) -> bool
+    fn finish_legacy(key: str) -> str fails { FieldError }
+    fn cancel_legacy(key: str)
+}
+
+priv layer LaneFeed.Live(open: Atomic<bool>): LaneFeed needs { Trace } {
+    fn rows() -> Vec<LaneItem> { [LaneItem {key:"a"},LaneItem {key:"a"}] }
+    fn change() -> Option<LaneItem> { Trace.add("write"); .Some(LaneItem {key:"a"}) }
+    fn child(parent: LaneItem) -> str { parent.key.clone() }
+    fn invalid(parent: LaneItem) -> str fails { FieldError } { fail FieldError {message:"invalid"} }
+    fn team(parent: LaneItem) -> str { Trace.add("key"); parent.key.clone() }
+    fn next_team(row: LaneItem) -> str { Trace.add("next"); row.key.clone() }
+    fn area(parent: LaneItem) -> str { parent.key.clone() }
+    fn next_area(row: LaneItem) -> str { Trace.add("region"); row.key.clone() }
+    fn regions(mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>) { assert false }
+    fn poll_regions(job: BatchRequest, mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>) -> bool {
+        assert job.first && batch.loader.pending() == ["b"]
+        Trace.add("regions")
+        batch.loader.resolve([dataloader.Row {key:"b",result:.Ok("east")}])
+        true
+    }
+    fn cancel_regions(id: u64) { assert false }
+    fn writers(mut batch: dataloader.Batch<str,LaneItem,FieldError,dataloader.Cache<LaneItem,FieldError>>) { assert false }
+    fn poll_writers(job: BatchRequest, mut batch: dataloader.Batch<str,LaneItem,FieldError,dataloader.Cache<LaneItem,FieldError>>) -> bool {
+        assert batch.loader.pending() == ["a"]
+        if job.first { Trace.add("writers"); return false }
+        batch.loader.resolve([dataloader.Row {key:"a",result:.Ok(LaneItem {key:"b"})}])
+        true
+    }
+    fn cancel_writers(id: u64) { Trace.add("cancel writers") }
+    fn teams(mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>) { assert false }
+    fn poll_teams(job: BatchRequest, mut batch: dataloader.Batch<str,str,FieldError,dataloader.Cache<str,FieldError>>) -> bool {
+        assert batch.loader.pending() == ["b"]
+        if job.first { Trace.add("teams"); return false }
+        batch.loader.resolve([dataloader.Row {key:"b",result:.Ok("team")}])
+        true
+    }
+    fn cancel_teams(id: u64) { Trace.add("cancel teams") }
+    fn slow(parent: LaneItem) -> dataloader.Load<str> { .Key(parent.key.clone()) }
+    fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> { [] }
+    fn poll_labels(job: BatchRequest, mut cache: dataloader.Cache<str,FieldError>) -> bool {
+        let keys = cache.pending()
+        assert keys.len() == 1
+        if job.first { Trace.add(if keys[0] == "a" { "labels" } else { "nested labels" }) }
+        if !open.load(.Acquire) { return false }
+        cache.resolve([dataloader.Row {key:keys[0].clone(),result:.Ok("label")}])
+        true
+    }
+    fn cancel_labels(id: u64) { Trace.add("cancel labels") }
+    fn legacy(parent: LaneItem) -> Async<str,str> { Trace.add("legacy"); .Pending(parent.key.clone()) }
+    fn ready_legacy(key: str) -> bool { open.load(.Acquire) }
+    fn finish_legacy(key: str) -> str fails { FieldError } { key.clone() }
+    fn cancel_legacy(key: str) { Trace.add("cancel legacy") }
+}
+
+priv fn lane_test(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>, abandon: bool, width: u32, reverse: bool = false) needs { Trace } fails { SchemaError } {
+    provide { LaneFeed.Live(open), Cancellation.Disabled, LaneFeed.Turns(pool) } {
+        let schema = LaneFeed.schema()?
+        let query = if reverse { "{rows{slow team}}" } else { "{rows{team slow}}" }
+        let req = Request {query,settings:Settings {max_pending:width,budget:Budget {max_loader_keys:3,max_resolver_calls:5}}}
+        let plan = validate_request(schema,req) ?? { assert false; return }
+        let r = Recording {active:[OperationTrace {}],start:std.perf.now_ns()}
+        let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
+        let .Hold(first) = Turns.drive(schema,move frame,mut r,4) else { assert false; return }
+        if width == 1 { assert Trace.list() == ["key","key","writers"] }
+        else { assert Trace.list() == ["key","key","writers","labels"] }
+        let .Hold(second) = Turns.drive(schema,move first,mut r,4) else { assert false; return }
+        assert Trace.list().contains("teams")
+        if abandon {
+            Turns.abandon(4)
+            Turns.abandon(4)
+            assert Trace.list() == ["key","key","writers","labels","next","next","teams","cancel teams","cancel labels"]
+            return
+        }
+        let .Hold(third) = Turns.drive(schema,move second,mut r,4) else { assert false; return }
+        open.store(true,.Release)
+        let .Done(reply) = Turns.drive(schema,move third,mut r,4) else { assert false; return }
+        if reverse {
+            assert reply.body == r#"{"data":{"rows":[{"slow":"label","team":"team"},{"slow":"label","team":"team"}]}}"#
+        } else { assert reply.body == r#"{"data":{"rows":[{"team":"team","slow":"label"},{"team":"team","slow":"label"}]}}"# }
+        assert Trace.list().len() == 7
+        let i = if reverse { 2u64 } else { 1u64 }
+        assert r.active[0].fields[i].batches == 2
+        assert r.active[0].fields[3-i].batches == 1
+    }
+}
+
+test "a ready loader unlocks its dependent batch while an unrelated source waits" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { lane_test(pool,Atomic.new(false),false,std.u32.MAX)? }
+}
+
+test "a single pending slot serializes source dispatch without replaying keys" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { lane_test(pool,Atomic.new(false),false,1)? }
+}
+
+test "a slow first selection cannot delay a ready sibling's dependent keys or reorder JSON" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { lane_test(pool,Atomic.new(false),false,std.u32.MAX,true)? }
+}
+
+test "abandonment cancels only outstanding batches once across both stages" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { lane_test(pool,Atomic.new(false),true,std.u32.MAX)? }
+}
+
+priv fn nested_loads(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>, mutation: bool) needs { Trace } fails { SchemaError } {
+    provide { LaneFeed.Live(open), Cancellation.Disabled, LaneFeed.Turns(pool) } {
+        let schema = LaneFeed.schema()?
+        let query = if mutation { "mutation{a:change{child{key} invalid slow} b:change{slow}}" }
+            else { "{rows{child{slow} slow}}" }
+        let req = Request {query}
+        let plan = validate_request(schema,req) ?? { assert false; return }
+        let r = Recording {}
+        let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
+        let .Hold(first) = Turns.drive(schema,move frame,mut r,4) else { assert false; return }
+        let .Hold(second) = Turns.drive(schema,move first,mut r,4) else { assert false; return }
+        if mutation {
+            assert Trace.list() == ["write","writers","labels","cancel labels","write","labels"]
+        } else { assert Trace.list() == ["writers","labels"] }
+        open.store(true,.Release)
+        let .Done(reply) = Turns.drive(schema,move second,mut r,4) else { assert false; return }
+        if mutation {
+            assert reply.body.contains(r#""data":{"a":null,"b":{"slow":"label"}}"#)
+            assert reply.body.contains(r#""path":["a","invalid"]"#)
+        } else {
+            assert Trace.list() == ["writers","labels","nested labels"]
+            assert reply.body == r#"{"data":{"rows":[{"child":{"slow":"label"},"slow":"label"},{"child":{"slow":"label"},"slow":"label"}]}}"#
+        }
+    }
+}
+
+test "a nested request for a busy source cannot append keys to submitted work" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { nested_loads(pool,Atomic.new(false),false)? }
+}
+
+test "null propagation releases a mutation's unread batches before the next write" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { nested_loads(pool,Atomic.new(false),true)? }
+}
+
+priv fn mixed_window(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>) needs { Trace } fails { SchemaError } {
+    provide { LaneFeed.Live(open), Cancellation.Disabled, LaneFeed.Turns(pool) } {
+        let schema = LaneFeed.schema()?
+        let req = Request {query:"{rows{slow legacy}}",settings:Settings {max_pending:2,budget:Budget {max_resolver_calls:5}}}
+        let plan = validate_request(schema,req) ?? { assert false; return }
+        let r = Recording {}
+        let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
+        let .Hold(first) = Turns.drive(schema,move frame,mut r,4) else { assert false; return }
+        assert Trace.list().len() <= 2 && Trace.list().contains("labels")
+        open.store(true,.Release)
+        let .Done(reply) = Turns.drive(schema,move first,mut r,4) else { assert false; return }
+        assert reply.body == r#"{"data":{"rows":[{"slow":"label","legacy":"a"},{"slow":"label","legacy":"a"}]}}"#
+        assert Trace.list().len() == 3
+    }
+}
+
+test "explicit handles and loader batches respect one pending limit" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { mixed_window(pool,Atomic.new(false))? }
+}
+
+priv fn shared_dependency(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>) needs { Trace } fails { SchemaError } {
+    provide { LaneFeed.Live(open), Cancellation.Disabled, LaneFeed.Turns(pool) } {
+        let schema = LaneFeed.schema()?
+        let req = Request {query:"{rows{team area}}"}
+        let plan = validate_request(schema,req) ?? { assert false; return }
+        let r = Recording {}
+        let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
+        let .Hold(first) = Turns.drive(schema,move frame,mut r,4) else { assert false; return }
+        let .Hold(second) = Turns.drive(schema,move first,mut r,4) else { assert false; return }
+        assert Trace.list() == ["key","key","writers","next","next","teams","region","region","regions"]
+        let .Done(reply) = Turns.drive(schema,move second,mut r,4) else { assert false; return }
+        assert reply.body == r#"{"data":{"rows":[{"team":"team","area":"east"},{"team":"team","area":"east"}]}}"#
+        assert Trace.list().len() == 9
+    }
+}
+
+test "two dependents of a shared source dispatch independently without repeating their keys" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { shared_dependency(pool,Atomic.new(false))? }
+}

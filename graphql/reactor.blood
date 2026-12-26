@@ -11,6 +11,16 @@ pub enum Progress { Hold(Frame), Done(Response) }
 pub fn hold_frame(move f: Frame) -> Progress { .Hold(move f) }
 pub fn done_frame(move reply: Response) -> Progress { .Done(move reply) }
 
+// Finite windows may leave part of a gather for the ordinary completion
+// pass. Skipping a speculative start never spends a resolver call.
+pub fn gather_handle(mut f: Frame, mut w: Window, reserved: u64) -> bool {
+    if !gathering(f) || f.settings.max_pending == std.u32.MAX { return true }
+    if w.epoch != f.epoch { w.active.clear(); w.epoch = f.epoch }
+    if w.active.len() + reserved < f.settings.max_pending.to_u64() { return true }
+    if f.current is .Some(t) { f.cursor = t.parents.count }
+    false
+}
+
 // A single lane owns the map. Transfer ownership across the service's
 // read-only boundary without copying, borrowing or sharing resolver state.
 pub struct Parked<T> { priv entries: std.sync.Channel<Map<u64,T>> }

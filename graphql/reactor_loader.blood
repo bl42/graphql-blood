@@ -1,0 +1,250 @@
+namespace graphql
+
+/// A distinct ID for each dispatch, including repeated dispatches of the
+/// same source within one operation. Only the first call may submit I/O.
+@derive(Copy)
+pub struct BatchRequest { pub id: u64, pub first: bool, priv checked: u64 = 0 }
+
+pub fn idle_batch() -> BatchRequest { BatchRequest {id:0,first:false} }
+pub fn batch_active(job: BatchRequest) -> bool { job.id != 0 }
+// Only generated polled runners store this scheduling state. The ordinary
+// Frame and the loader's key/row representation are unchanged.
+pub struct LoadTurn {
+    priv round: u64 = 0
+    priv epoch: u64 = 0
+    priv handles: u64 = 0
+    priv waiting: str = ""
+    priv second: bool = false
+    priv pending: Map<str,u64> = Map.new()
+    priv active: Set<str> = Set.new()
+    priv gathered: Map<u64,str> = Map.new()
+    priv deferred: Map<u64,str> = Map.new()
+    priv reordered: Set<u64> = Set.new()
+}
+pub fn load_turn() -> LoadTurn { LoadTurn {} }
+pub fn next_round(mut turn: LoadTurn) { turn.round += 1 }
+pub fn reserve_batch(turn: LoadTurn) -> u64 { turn.active.len()+1 }
+pub fn count_handles(mut turn: LoadTurn, w: Window) {
+    turn.handles = if w.epoch == turn.epoch { w.active.len() } else { 0 }
+}
+pub fn reset_loads(f: Frame, mut turn: LoadTurn) -> bool {
+    if turn.epoch == f.epoch { return false }
+    turn.epoch = f.epoch
+    turn.pending.clear()
+    turn.active.clear()
+    turn.gathered.clear()
+    turn.deferred.clear()
+    true
+}
+pub fn clear_batch(mut job: BatchRequest) { job = idle_batch() }
+
+// Admission mutates the provider's cache. A later group may only add keys
+// after the provider has settled the previously submitted set.
+pub fn busy_load(f: Frame, turn: LoadTurn, job: BatchRequest, second: bool) -> bool {
+    if !batch_active(job) { return false }
+    let .Some(t) = f.current else { return false }
+    if second { return !t.gather }
+    t.gather || !turn.gathered.contains(t.key)
+}
+pub fn queue_load<T,L: LoadState>(mut f: Frame, mut turn: LoadTurn, name: str, second: bool,
+    mut cache: LoadCache<T,L>, mut r: Recording) needs { Cancellation } {
+    if f.rejected.is_some() { return }
+    let .Some(t) = f.current else { return }
+    if !r.active.is_empty() { observe_keys(f,cache,mut r) }
+    if has_misses(cache) && !turn.pending.contains(name) {
+        turn.pending.insert(name.clone(),t.field.trace_index.to_u64())
+    }
+    if t.gather {
+        turn.gathered.insert(t.key,name.clone())
+        return
+    }
+    if second && turn.gathered.contains(t.key) {
+        // Another sibling can use this cache before we return. Keep the
+        // second-stage decisions with their original parent positions.
+        cache.active.parents = t.parents.clone()
+        cache.gathered.insert(t.key,move cache.active)
+        cache.active = LoadBatch {}
+    }
+    if interrupted(mut f) { return }
+    rewind_load(mut f)
+    turn.waiting = name.clone()
+    turn.second = second
+}
+
+pub fn begin_batch(mut job: BatchRequest, mut turn: LoadTurn, name: str, f: Frame, mut r: Recording) -> bool {
+    if job.checked == turn.round || !turn.pending.contains(name) { return false }
+    job.first = !batch_active(job)
+    if job.first {
+        let bound = std.num.max(f.settings.max_pending.to_u64(),1u64)
+        // Reserve a slot for the current dependency regardless of source declaration order.
+        let reserve = name != turn.waiting && !turn.active.contains(turn.waiting)
+        if turn.waiting.is_empty() || turn.active.len() + turn.handles + (if reserve { 1u64 } else { 0u64 }) >= bound { return false }
+        job.id = std.sync.next_unique_id()
+        if job.id == 0 { job.id = std.sync.next_unique_id() }
+        let _ = turn.active.insert(name.clone())
+        if !r.active.is_empty() && turn.pending.lookup(name) is .Some(i) { r.active[0].fields[i].batches += 1 }
+    }
+    job.checked = turn.round
+    true
+}
+pub fn settle_batch(mut job: BatchRequest, mut turn: LoadTurn, name: str, ready: bool) {
+    if !ready { return }
+    job = idle_batch()
+    let _ = turn.active.remove(name)
+    let _ = turn.pending.remove(name)
+}
+
+// A gathered sibling already owns its decisions. It can consume its rows
+// and start descendants before the earlier field completes. Never cross
+// a mutation, a different parent group or a new admission pass.
+pub fn waiting_load(mut f: Frame, mut turn: LoadTurn, mut r: Recording) -> bool {
+    if turn.waiting.is_empty() && f.current is .Some(task) && turn.deferred.remove(task.key) is .Some(source) {
+        turn.waiting = source
+        turn.second = true
+        rewind_load(mut f)
+    }
+    if !turn.pending.contains(turn.waiting) { return false }
+    let .Some(t) = f.current else { return true }
+    if !turn.gathered.contains(t.key) { return true }
+    let index = f.stack.len()
+    while index > 0 {
+        index -= 1
+        let sibling: view Task = f.stack[index]
+        if sibling.gather || sibling.parent != t.parent || sibling.parents.first != t.parents.first ||
+            sibling.parents.count != t.parents.count || sibling.parents.sparse != t.parents.sparse { break }
+        let .Some(first) = turn.gathered.lookup(sibling.key) else { continue }
+        let second = turn.deferred.contains(sibling.key)
+        let name = turn.deferred.lookup(sibling.key) ?? first
+        if turn.pending.contains(name) { continue }
+        let next = f.stack.remove(index) ?? return true
+        if turn.second { turn.deferred.insert(t.key,turn.waiting.clone()) }
+        if second { let _ = turn.deferred.remove(next.key) }
+        for i in 0..t.parents.count { let _ = turn.reordered.insert(parent_at(t.parents,i)) }
+        if !r.active.is_empty() { end_group(f,mut r); r.group = std.perf.now_ns(); r.before = f.errors.len() }
+        if std.mem.replace(mut f.current,.Some(move next)) is .Some(previous) { f.stack.push(move previous) }
+        turn.waiting = name
+        turn.second = second
+        return false
+    }
+    true
+}
+
+// schedule assigns descending keys to siblings. Only parents whose fields
+// completed out of order need their linked list repaired before encoding.
+pub fn order_loads(mut f: Frame, turn: LoadTurn) {
+    for p in turn.reordered.items_view() {
+        let children: Vec<u64> = []
+        let child = f.slots[p].first
+        while child != 0 { children.push(child); child = f.slots[child].next }
+        children.sort_by_key(|i: u64| { std.u64.MAX - f.slots[i].key })
+        if children.is_empty() { continue }
+        f.slots[p].first = children[0]
+        for i in 1..children.len() { f.slots[children[i-1]].next = children[i] }
+        f.slots[children[children.len()-1]].next = 0
+    }
+}
+pub fn resume_load(mut turn: LoadTurn, second: bool) -> bool {
+    if turn.waiting.is_empty() || turn.second != second { return false }
+    turn.waiting = ""
+    true
+}
+
+priv fn polled_source(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, name: str) -> bool fails { std.meta.Refused } {
+    let poll = false
+    let cancel = false
+    for op in ops {
+        let sig = op.sig
+        if sig.name != "poll_$name" && sig.name != "cancel_$name" { continue }
+        let bad = std.meta.Refused {field:sig.name.clone(),reason:"Expected hidden poll_$name(job: graphql.BatchRequest, mut batch) -> bool and cancel_$name(id: u64)"}
+        if !op.attrs.is_empty() || !sig.fails.is_empty() || sig.params.is_empty() ||
+            !std.meta.is_read(sig.params[0].convention) { fail bad }
+        if sig.name == "poll_$name" {
+            let .Named {def,..} = std.meta.ty_node(s,sig.params[0].ty) else { fail bad }
+            if def.id != std.meta.declared_use(s,"graphql.BatchRequest")?.id || sig.params.len() != 2 ||
+                !(sig.params[1].convention is .Inout) || !(std.meta.ty_node(s,sig.return_type) is .Bool) { fail bad }
+            poll = true
+        } else {
+            if sig.params.len() != 1 || !(std.meta.ty_node(s,sig.params[0].ty) is .Scalar(.U64)) ||
+                !(std.meta.ty_node(s,sig.return_type) is .Unit) { fail bad }
+            cancel = true
+        }
+    }
+    if poll != cancel { fail std.meta.Refused {field:name.clone(),reason:"A polled source requires both poll_$name and cancel_$name"} }
+    poll
+}
+
+priv fn batch_locals(s: std.meta.Schema, mut b: std.meta.Builder, sources: Vec<Fetch>, mut locals: Vec<std.meta.Step>)
+    fails { std.meta.Refused } {
+    let phase = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.LoadTurn")?,args:[]})
+    let init = helper(s,mut b,"load_turn",[])?
+    locals.push(.Let {name:"load_phase",ty:phase,value:init})
+    let ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.BatchRequest")?,args:[]})
+    for source in sources {
+        let idle = helper(s,mut b,"idle_batch",[])?
+        locals.push(.Let {name:"job_${source.sig.name}",ty,value:idle})
+    }
+}
+
+priv fn stage_batch(s: std.meta.Schema, mut b: std.meta.Builder, source: Fetch, types: Vec<std.meta.Ty>, second: bool) -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let phase = std.meta.local(mut b,"load_phase")
+    let flag = std.meta.bool_lit(mut b,second)
+    let name = std.meta.str_lit(mut b,source.sig.name)
+    let cache = std.meta.local(mut b,"cache_${source.sig.name}")
+    let recording = std.meta.local(mut b,"recording")
+    helper(s,mut b,"queue_load",[std.meta.inout_arg(frame),std.meta.inout_arg(phase),std.meta.read_arg(name),
+        std.meta.read_arg(flag),std.meta.inout_arg(cache),std.meta.inout_arg(recording)],types)?
+}
+
+priv fn resume_batch(s: std.meta.Schema, mut b: std.meta.Builder, second: bool, ready: std.meta.Expr,
+    other: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let phase = std.meta.local(mut b,"load_phase")
+    let flag = std.meta.bool_lit(mut b,second)
+    let next = helper(s,mut b,"resume_load",[std.meta.inout_arg(phase),std.meta.read_arg(flag)])?
+    std.meta.if_expr(mut b,next,ready,other)
+}
+
+priv fn guard_admission(s: std.meta.Schema, mut b: std.meta.Builder, source: Fetch, second: bool,
+    body: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let phase = std.meta.local(mut b,"load_phase")
+    let job = std.meta.local(mut b,"job_${source.sig.name}")
+    let flag = std.meta.bool_lit(mut b,second)
+    let busy = helper(s,mut b,"busy_load",[std.meta.read_arg(frame),std.meta.read_arg(phase),
+        std.meta.read_arg(job),std.meta.read_arg(flag)])?
+    let paused = std.meta.local(mut b,"paused")
+    let yes = std.meta.bool_lit(mut b,true)
+    let wait = std.meta.push_expr(mut b,.Assign {place:paused,value:yes})
+    std.meta.if_expr(mut b,busy,wait,body)
+}
+
+priv fn poll_batches(s: std.meta.Schema, mut b: std.meta.Builder, plan: ReactorPlan,
+    phase: std.meta.Expr) -> std.meta.Expr fails { std.meta.Refused } {
+    let actions: Vec<std.meta.Expr> = []
+    let unit = std.meta.unit(mut b)
+    let flag = std.meta.push_ty(mut b,.Bool)
+    let frame = std.meta.local(mut b,"frame")
+    let recording = std.meta.param(mut b,2)
+    for item in plan.bindings {
+        if item.state.is_none() { continue }
+        let window = std.meta.local(mut b,"window")
+        actions.push(helper(s,mut b,"count_handles",[std.meta.inout_arg(phase),std.meta.read_arg(window)])?)
+        break
+    }
+    for source in plan.polled {
+        let name = source.sig.name
+        let cache = std.meta.local(mut b,"cache_$name")
+        let label = std.meta.str_lit(mut b,name)
+        let batch = std.meta.field_expr(mut b,cache,"cache")
+        let job = std.meta.local(mut b,"job_$name")
+        let begin = helper(s,mut b,"begin_batch",[std.meta.inout_arg(job),std.meta.inout_arg(phase),
+            std.meta.read_arg(label),std.meta.read_arg(frame),std.meta.inout_arg(recording)])?
+        let poll = invoke(mut b,s.target,[std.meta.read_arg(job),std.meta.inout_arg(batch)],[],"poll_$name")
+        let ready = std.meta.local(mut b,"ready")
+        let end = helper(s,mut b,"settle_batch",[std.meta.inout_arg(job),std.meta.inout_arg(phase),std.meta.read_arg(label),std.meta.read_arg(ready)])?
+        let check = std.meta.let_expr(mut b,"ready",flag,poll,end)
+        actions.push(std.meta.if_expr(mut b,begin,check,unit))
+    }
+    let waiting = helper(s,mut b,"waiting_load",[std.meta.inout_arg(frame),std.meta.inout_arg(phase),std.meta.inout_arg(recording)])?
+    std.meta.block_tail(mut b,actions,waiting)
+}

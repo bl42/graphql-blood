@@ -20,6 +20,7 @@ your workload.
 |---|---|---|
 | A blocking library | `graphql.serve_workers` | A worker stays occupied. Set worker count and admission separately from `http.ServeOptions.max_conns`. |
 | Overlapping typed HTTP requests | `@derive(graphql.ReactorApi)` and `Blog.serve(port)` | A pending field yields to other requests. The listener retains private typed state for each operation. |
+| Authenticated typed requests and asynchronous DataLoader | `graphql.listen_reactor` with `Blog.Turns` | Reinstall the request's layers on each turn. Independent loader sources share the pending limit. |
 | Overlapping typed reads in one operation | `@derive(graphql.Api)` with `Async<T,u64>` | The provider selects a ticket; `finish_<field>` can still block the caller. |
 | Release the listener to work on other requests | `graphql.serve_polled` with `PollResolver` | A manual-schema operation parks at one resolver boundary. Other requests can progress on the same thread. |
 | Group ordinary service reads across parents | [Isolated reader frontend](../design/loader-lowering/README.md) | Generated typed code groups the selected keys. Each dispatch remains a synchronous service call. |
@@ -28,7 +29,90 @@ Arbitrary typed functions cannot suspend their
 native stacks. A blocking loader, CPU-intensive callback or synchronous
 name lookup can still stall a reactor. Keep this work off its thread.
 
-## Typed HTTP reactor
+## Typed DataLoader on the reactor
+
+Keep the field synchronous. Give its source a nonblocking provider and a
+cancellation operation. Only the annotated fields appear in the schema.
+
+```blood
+@derive(graphql.ReactorApi)
+priv service Blog {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn title(parent: Post) -> dataloader.Load<str>
+    fn titles(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>
+    fn poll_titles(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool
+    fn cancel_titles(id: u64)
+}
+```
+
+`title` can return `.Key(parent.id.clone())` or `.Ready(value)`. Direct
+`Blog.execute(request)` calls `titles` for misses. `Blog.serve` and
+`Blog.Turns` use `poll_titles` when present. Sources without the pair
+keep their synchronous dispatch. For an explicit `@dataloader.using`
+source with `dataloader.Batch<K,T,E,L>`, the second parameter of `poll_`
+is the same mutable batch as in its synchronous source. The application
+still controls key identity, result mapping and cache policy.
+
+* Submit once when `job.first` is true. Use `job.id` to own the exchange
+  until completion. Return `false` while pending. The next call has the
+  same ID; do not resubmit. Never block the listener.
+* On success or failure, settle the batch, release the exchange and
+  return `true`. An immediate result can do this on the first call.
+  If GraphQL abandons pending work it calls `cancel_titles(id)` once.
+  Implement cancellation even if the provider usually finishes immediately.
+* `Settings.max_pending` limits simultaneous batches and pending handles
+  per operation. Zero and one serialize dispatch. An active source owns
+  its submitted key set. New keys for that source wait until it settles.
+  A ready gathered sibling can start its dependent batch while a different
+  source is pending. The response retains selection order. Each mutation
+  root starts with fresh caches after the previous root's work is closed.
+* Key resolvers are evaluated during collection. Enforce authorization
+  before returning a key. Use stable request-local policy decisions;
+  do not rely on the timing of another source's I/O to grant access.
+
+## Configured listener
+
+The [external application](../scripts/scoped-driver.txt) shows the full
+wiring. Allocate one `graphql.parked<Blog.Suspended>()` per listener,
+defer `graphql.close_parked(move pool)`, and implement
+`graphql.ReactorHandler`:
+
+```blood
+priv layer Scoped(pool: graphql.Parked<Blog.Suspended>): graphql.ReactorHandler
+    needs { Identity, graphql.Documents, graphql.Errors, graphql.Cancellation } {
+    fn authenticate(req: http.Request) -> std.json.Value fails { graphql.ValidationError } {
+        Identity.verify(req)?
+    }
+    fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
+        provide { graphql.Context.Fixed(identity), graphql.Settings.Production, Blog.Live, Blog.Turns(pool) } {
+            graphql.proceed(schema,mut turn)
+        }
+    }
+}
+```
+
+Install your identity verifier, `graphql.ReactorDefaults` and `Scoped(pool)`
+around `graphql.listen_reactor(Blog.schema()?,4000,128)?`. Replace the
+example's test header with real authentication. `authenticate` runs once
+after HTTP decoding. A rejection carries a public `ValidationError.response`.
+`run` must call `proceed` once per entry, including cleanup. Reinstall
+the identity and its dependent layers together. Keep backend resources
+outside this block: a new layer instance is constructed on each entry.
+
+The listener runs document preparation, validation policy and planning
+once, retains sampling and execution budgets across suspensions, and
+registers persisted documents on completion. `Errors`, `Diagnostics`,
+`ResponsePolicy` and `Lifecycle` can be installed explicitly. The typed
+turns provide execution; synchronous `Handler` or `Execution` wrappers
+and `http.App` middleware do not wrap this transport. Use `listen_reactor_on`
+for a caller-owned listener. On shutdown, new work is refused, accepted
+work gets up to `drain_ms` to complete, then outstanding work is cancelled.
+The underlying HTTP server also has a socket drain interval. Both typed
+listeners use a 1 ms ticker and a linear scan of parked requests.
+
+## Typed HTTP reactor with explicit handles
 
 Use the reactor when a field starts work and returns a handle immediately.
 The server owns the scheduling loop. For example, `Directory.start` can
@@ -97,10 +181,9 @@ mixes synchronous fields, typed handles, built-in and custom loaders and mutatio
   list items, keys, response bytes and execution time through `serve_on`.
   Bound underlying provider queues separately. Synchronous work on a
   lane delays all requests on it.
-* This listener binds one service layer per listener. It keeps operation
-  data separate but does not install per-request identities or configured
-  plugins. Do not keep a current viewer in shared mutable state. Use the
-  configured HTTP handler when authentication depends on request headers.
+* `Blog.serve` binds one service layer per listener. Use the
+  [configured listener](#configured-listener) for per-request identities.
+  Do not keep a current viewer in shared mutable state.
   Subscriptions, incremental delivery and uploads use their own transports.
 
 ## Typed readiness

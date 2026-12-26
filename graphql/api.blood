@@ -49,6 +49,8 @@ pub trait Api {}
         "fn {T}.subscribe", "layer {T}.Incremental", "struct {T}.Suspended", "layer {T}.Turns",
         "fn {T}.serve", "fn {T}.serve_on"],
     uses: [Turns, Progress, Parked, parked, close_parked, restore, park, defer_read, abandoned_reads,
+        BatchRequest, idle_batch, begin_batch, batch_active, settle_batch, LoadTurn, load_turn, queue_load, waiting_load, resume_load, next_round, order_loads,
+        reset_loads, busy_load, clear_batch, gather_handle, reserve_batch, count_handles,
         hold_frame, done_frame, serve_turns, serve_turns_on, Budget, std.os.Fd,
         query, mutation, dataloader.using, dataloader.Load, dataloader.Row, dataloader.Cache, dataloader.Batch,
         LoadCache, load_cache, enqueue, enqueue_error, enqueue_key, custom_value,

@@ -3,6 +3,7 @@ namespace graphql
 priv struct ReactorPlan {
     locals: Vec<std.meta.Step>
     bindings: Vec<Binding>
+    polled: Vec<Fetch>
     frame_ty: std.meta.Ty
     step: std.meta.Expr
     more: std.meta.Expr
@@ -16,6 +17,20 @@ priv fn reactor_arg(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
 priv fn reactor_cleanup(s: std.meta.Schema, mut b: std.meta.Builder, plan: ReactorPlan,
     stored: bool) -> std.meta.Expr fails { std.meta.Refused } {
     let actions: Vec<std.meta.Expr> = []
+    for source in plan.polled {
+        let key = "job_${source.sig.name}"
+        let job = if stored {
+            let saved = std.meta.local(mut b,"saved")
+            std.meta.field_expr(mut b,saved,key)
+        } else { std.meta.local(mut b,key) }
+        let active = helper(s,mut b,"batch_active",[std.meta.read_arg(job)])?
+        let id = std.meta.field_expr(mut b,job,"id")
+        let cancel = invoke(mut b,s.target,[std.meta.read_arg(id)],[],"cancel_${source.sig.name}")
+        let reset = helper(s,mut b,"clear_batch",[std.meta.inout_arg(job)])?
+        let release = std.meta.block_tail(mut b,[cancel],reset)
+        let unit = std.meta.unit(mut b)
+        actions.push(std.meta.if_expr(mut b,active,release,unit))
+    }
     for item in plan.bindings {
         let .Some(state) = item.state else { continue }
         if !item.cancel { continue }
@@ -81,12 +96,27 @@ priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Ve
     let again = std.meta.push_expr(mut b,.Recur {args:[]})
     let proceed = std.meta.if_expr(mut b,paused,pause,again)
     let step = std.meta.block_tail(mut b,[plan.step],proceed)
+    let phase = std.meta.local(mut b,"load_phase")
     let clear = reactor_cleanup(s,mut b,plan,false)?
+    if !plan.polled.is_empty() {
+        let wait = poll_batches(s,mut b,plan,phase)?
+        step = std.meta.if_expr(mut b,wait,pause,step)
+        let changed = helper(s,mut b,"reset_loads",[std.meta.read_arg(frame),std.meta.inout_arg(phase)])?
+        let unit = std.meta.unit(mut b)
+        let reset = std.meta.if_expr(mut b,changed,clear,unit)
+        step = std.meta.block_tail(mut b,[reset],step)
+        let order = helper(s,mut b,"order_loads",[std.meta.inout_arg(frame),std.meta.read_arg(phase)])?
+        clear = std.meta.block_tail(mut b,[clear],order)
+    }
     let done = helper(s,mut b,"done_frame",[std.meta.CallArg {convention:.Move,value:plan.finish}])?
     let end = std.meta.block_tail(mut b,[clear],done)
     let stop = std.meta.push_expr(mut b,.Break {value:end})
     let branch = std.meta.if_expr(mut b,plan.more,step,stop)
     let run = std.meta.push_expr(mut b,.TailLoop {inits:[],body:branch})
+    if !plan.polled.is_empty() {
+        let start = helper(s,mut b,"next_round",[std.meta.inout_arg(phase)])?
+        run = std.meta.block_tail(mut b,[start],run)
+    }
     bindings.push(.Let {name:"paused",ty:flag,value:no})
     bindings.push(.Let {name:"frame",ty:plan.frame_ty,value:std.meta.push_expr(mut b,.Move {value:input})})
     let execute = std.meta.seq(mut b,bindings,run)

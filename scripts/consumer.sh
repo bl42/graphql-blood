@@ -89,6 +89,9 @@ mv main.blood original.txt
 cp "$root/scripts/reactor-driver.txt" main.blood
 blood build consumer.main --release -o typed-reactor
 python3 -B "$root/scripts/reactor.py" ./typed-reactor
+cp "$root/scripts/scoped-driver.txt" main.blood
+blood build consumer.main --release -o scoped-reactor
+python3 -B "$root/scripts/scoped.py" ./scoped-reactor
 mv original.txt main.blood
 sed -n '/^### Typed unions and interfaces/,/^### Nested field resolvers/p' "$root/README.md" |
     sed -n '/^```blood$/,/^```$/p' | sed '/^```/d' >> main.blood
@@ -153,6 +156,9 @@ reject "$reactor_field" 'Expected nonblocking fn ready_author' '' ReactorApi
 reject "${reactor_field}fn ready_author(key:str) -> i32" 'Readiness must return bool' '' ReactorApi
 reject "${reactor_field}fn ready_author(key:str) -> bool"$'\n    fn cancel_author(key:str) -> bool' 'Cancellation must return unit' '' ReactorApi
 reject 'fn serve_on()' 'Reserved for the generated listener' '' ReactorApi
+reactor_loader=$'@graphql.query\n    fn title() -> dataloader.Load<str>\n    fn titles(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>\n    '
+reject "${reactor_loader}fn poll_titles(job:graphql.BatchRequest, mut cache:dataloader.Cache<str,graphql.FieldError>) -> bool" 'requires both poll_titles and cancel_titles' '' ReactorApi
+reject "${reactor_loader}fn poll_titles(job:str) -> bool" 'Expected hidden poll_titles' '' ReactorApi
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn rows(keys: str) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Expected a hidden source'
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn a(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>\n    fn b(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Ambiguous loader'
 bad_field() {

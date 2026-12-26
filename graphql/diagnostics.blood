@@ -186,8 +186,7 @@ priv fn observed_plan(schema: Schema, request: Request, mut r: Recording) -> Pla
     observed_validation(schema, request, doc, mut r)?
 }
 
-priv fn dispatch(move request: Request, counter: Atomic<u64>) -> Response
-    needs { Diagnostics, Documents, Validation, Execution, Errors } {
+priv fn start_recording(counter: Atomic<u64>) -> Recording needs { Diagnostics } {
     let r = Recording {}
     if Diagnostics.enabled() {
         let ticket = counter.fetch_add(1, .Relaxed)
@@ -196,16 +195,26 @@ priv fn dispatch(move request: Request, counter: Atomic<u64>) -> Response
             r.active = [OperationTrace {ticket}]
         }
     }
-    let reply = run_operation(move request, mut r)
+    r
+}
+
+priv fn report_recording(mut r: Recording, status: u16) needs { Diagnostics } {
     if r.active.try_pop() is .Some(trace) {
         trace.completed_ns = std.perf.now_ns()
         trace.duration_ns = trace.completed_ns - r.start
-        trace.status = reply.status
-        if reply.status == 499 { trace.outcome = .Cancelled }
-        else if reply.status >= 400 && trace.outcome == .Success { trace.outcome = .Rejected }
+        trace.status = status
+        if status == 499 { trace.outcome = .Cancelled }
+        else if status >= 400 && trace.outcome == .Success { trace.outcome = .Rejected }
         if trace.outcome != .Success && trace.errors == 0 { trace.errors = 1 }
         Diagnostics.record_owned(move trace)
     }
+}
+
+priv fn dispatch(move request: Request, counter: Atomic<u64>) -> Response
+    needs { Diagnostics, Documents, Validation, Execution, Errors } {
+    let r = start_recording(counter)
+    let reply = run_operation(move request, mut r)
+    report_recording(mut r,reply.status)
     reply
 }
 

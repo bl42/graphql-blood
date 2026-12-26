@@ -1,0 +1,193 @@
+namespace consumer
+
+@derive(graphql.Output)
+priv struct Post { pub id: str }
+
+@derive(graphql.ReactorApi)
+priv service Blog {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.query
+    fn stats() -> str
+    @graphql.mutation
+    fn release() -> bool
+    @graphql.mutation
+    fn shutdown() -> bool
+    @graphql.mutation
+    fn edit() -> Post
+    @graphql.field
+    @dataloader.using(source:"users")
+    fn author(parent: Post) -> str fails { graphql.FieldError }
+    fn users(mut batch: dataloader.Batch<str,Option<str>,graphql.FieldError,dataloader.Cache<Option<str>,graphql.FieldError>>)
+    fn poll_users(job: graphql.BatchRequest, mut batch: dataloader.Batch<str,Option<str>,graphql.FieldError,dataloader.Cache<Option<str>,graphql.FieldError>>) -> bool
+    fn cancel_users(id: u64)
+    @graphql.field
+    fn title(parent: Post) -> dataloader.Load<str>
+    fn titles(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>
+    fn poll_titles(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool
+    fn cancel_titles(id: u64)
+}
+
+priv struct State {
+    active: Map<u64,str> = Map.new()
+    open: bool = false
+    starts: u64 = 0
+    finishes: u64 = 0
+    cancels: u64 = 0
+    keys: u64 = 0
+    writes: u64 = 0
+    stopped: bool = false
+}
+
+priv fn viewer() -> str needs { graphql.Context } {
+    let .Some(.Str(name)) = graphql.Context.get("viewer") else { return "missing" }
+    name.clone()
+}
+
+priv fn answer(keys: Vec<str>) -> Vec<dataloader.Row<Option<str>,graphql.FieldError>> needs { graphql.Context } {
+    assert keys.len() == 1 && keys[0] == "x"
+    if viewer() == "error" {
+        return [dataloader.Row {key:"x",result:.Err(graphql.FieldError {message:"private"})}]
+    }
+    [dataloader.Row {key:"x",result:.Ok(.Some(viewer()))}]
+}
+
+priv layer Blog.Live(state: std.sync.Mutex<State>): Blog needs { graphql.Context } {
+    fn posts() -> Vec<Post> { [Post {id:"x"},Post {id:"x"}] }
+    fn stats() -> str {
+        let (a,b,c,d,e) = state.with(|mut s: State| { (s.starts,s.finishes,s.cancels,s.keys,s.writes) })
+        "$a/$b/$c/$d/$e"
+    }
+    fn release() -> bool { state.with(|mut s: State| { s.open = true }); true }
+    fn shutdown() -> bool { state.with(|mut s: State| { s.stopped = true }); true }
+    fn edit() -> Post { state.with(|mut s: State| { s.writes += 1 }); Post {id:"x"} }
+    fn author(parent: Post) -> str fails { graphql.FieldError } {
+        state.with(|mut s: State| { s.keys += 1 })
+        if viewer() == "denied" { fail graphql.FieldError {message:"denied",code:"FORBIDDEN"} }
+        parent.id.clone()
+    }
+    fn users(mut batch: dataloader.Batch<str,Option<str>,graphql.FieldError,dataloader.Cache<Option<str>,graphql.FieldError>>) {
+        let rows = answer(batch.loader.pending())
+        batch.loader.resolve(move rows)
+    }
+    fn poll_users(job: graphql.BatchRequest, mut batch: dataloader.Batch<str,Option<str>,graphql.FieldError,dataloader.Cache<Option<str>,graphql.FieldError>>) -> bool {
+        let name = viewer()
+        let ready = state.with(|mut s: State| {
+            if job.first {
+                assert !s.active.contains(job.id)
+                s.starts += 1
+                s.active.insert(job.id,name.clone())
+            }
+            assert s.active.lookup(job.id) == .Some(name.clone())
+            if name == "held" || ((name == "slow" || name == "expires") && !s.open) { return false }
+            let _ = s.active.remove(job.id)
+            s.finishes += 1
+            true
+        })
+        if ready {
+            let rows = answer(batch.loader.pending())
+            batch.loader.resolve(move rows)
+        }
+        ready
+    }
+    fn cancel_users(id: u64) {
+        let name = viewer()
+        state.with(|mut s: State| {
+            assert s.active.remove(id) == .Some(name.clone())
+            s.cancels += 1
+        })
+    }
+    fn title(parent: Post) -> dataloader.Load<str> { .Key(parent.id.clone()) }
+    fn titles(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>> {
+        [dataloader.Row {key:"x",result:.Ok("direct")}]
+    }
+    fn poll_titles(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool {
+        assert job.first && cache.pending().len() == 1
+        state.with(|mut s: State| { s.starts += 1; s.finishes += 1 })
+        cache.resolve([dataloader.Row {key:"x",result:.Ok("title-${viewer()}")}])
+        true
+    }
+    fn cancel_titles(id: u64) { assert false }
+}
+
+priv layer Policy: graphql.Validation needs { graphql.Context } {
+    fn settings(request: graphql.Request) -> graphql.Settings {
+        let keys = if viewer() == "limited" { 0u64 } else { 4u64 }
+        let timeout = if viewer() == "expires" { 100u64 } else { 5000u64 }
+        graphql.Settings {introspection:false,mask_internal_errors:true,
+            budget:graphql.Budget {max_loader_keys:keys,timeout_ms:timeout}}
+    }
+}
+
+priv layer Scoped(state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspended>): graphql.ReactorHandler
+    needs { graphql.Documents, graphql.Errors, graphql.Cancellation } {
+    fn authenticate(req: http.Request) -> std.json.Value fails { graphql.ValidationError } {
+        let name = req.header("x-viewer") ?? fail graphql.ValidationError {
+            response:graphql.Response.error(401,"Sign in","UNAUTHENTICATED")}
+        let keys: Vec<str> = ["viewer"]
+        let values: Vec<std.json.Value> = [.Str(name.clone())]
+        .Object {keys:move keys.items,values:move values.items}
+    }
+    fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
+        provide { graphql.Context.Fixed(identity), Policy, Blog.Live(state), Blog.Turns(pool) } {
+            graphql.proceed(schema,mut turn)
+        }
+    }
+}
+
+priv layer Headers: graphql.ResponsePolicy {
+    fn apply(req: http.Request, move reply: http.Response) -> http.Response {
+        reply.with_header("X-Scoped","yes")
+    }
+}
+
+priv layer Stop(state: std.sync.Mutex<State>): graphql.Lifecycle {
+    fn start() {}
+    fn stopping() -> bool { state.with(|mut s: State| { s.stopped }) }
+    fn stop() {
+        state.with(|mut s: State| {
+            assert s.active.is_empty() && s.cancels == 3 && s.starts == s.finishes + s.cancels
+        })
+    }
+}
+
+priv layer Audit(cancelled: Atomic<u64>, successful: Atomic<u64>): graphql.Diagnostics {
+    fn sample(ticket: u64) -> bool { true }
+    fn record(trace: graphql.OperationTrace) {
+        if trace.outcome == .Cancelled {
+            assert trace.status == 499
+            let _ = cancelled.fetch_add(1,.Relaxed)
+        }
+        if trace.outcome == .Success && trace.fields.len() == 4 && trace.fields[0].name == "posts" {
+            assert trace.parse.is_some() && trace.validation.is_some()
+            assert trace.execution.is_some() && trace.serialization.is_some()
+            assert trace.fields[1].batches == 1 && trace.fields[2].batches == 1 && trace.fields[3].batches == 0
+            let _ = successful.fetch_add(1,.Relaxed)
+        }
+    }
+}
+
+priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspended>,
+    cancelled: Atomic<u64>, successful: Atomic<u64>)
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    provide { graphql.Context.Empty, Blog.Live(state) } {
+        let reply = Blog.execute(graphql.Request {query:"{posts{title}}"})
+        assert reply.body.contains("direct")
+    }
+    provide { graphql.Errors.Public, graphql.Cancellation.Disabled, graphql.Documents.Direct,
+        graphql.PersistedQueries.Memory(8), graphql.PersistedQueries.Automatic,
+        Audit(cancelled,successful), Headers, Stop(state), Scoped(state,pool) } {
+        graphql.listen_reactor(Blog.schema()?,port,32,100)?
+    }
+    assert cancelled.load(.Relaxed) == 2 && successful.load(.Relaxed) == 3
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Env }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    let state = std.sync.Mutex.new(State {})
+    defer { let _ = state.into_inner() }
+    let pool = graphql.parked<Blog.Suspended>()
+    defer graphql.close_parked(move pool)
+    let port = std.num.parse_u64(std.os.args()[0]) ?? return
+    listen(port.to_u16(),state,pool,Atomic.new(0u64),Atomic.new(0u64))?
+}

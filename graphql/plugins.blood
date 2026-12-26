@@ -116,18 +116,17 @@ pub layer Handler.Live: Handler needs { Documents, Validation, Execution, Errors
     fn run_owned(move request: Request) -> Response { let r = Recording {}; run_operation(move request, mut r) }
 }
 
+priv fn configure_operation(mut operation: Request, mut r: Recording) -> Option<str>
+    needs { Documents, Validation } fails { ValidationError } {
+    errdefer { if !r.active.is_empty() { r.active[0].outcome = .Rejected } }
+    let registration = Documents.prepare(mut operation)?
+    operation.settings = Validation.settings(operation)?
+    registration
+}
+
 priv fn run_operation(move operation: Request, mut r: Recording) -> Response needs { Documents, Validation, Execution, Errors } {
-    let registration = Documents.prepare(mut operation) catch {
-        ValidationError { response } => {
-            if !r.active.is_empty() { r.active[0].outcome = .Rejected }
-            return Errors.format(move response)
-        },
-    }
-    operation.settings = Validation.settings(operation) catch {
-        ValidationError { response } => {
-            if !r.active.is_empty() { r.active[0].outcome = .Rejected }
-            return Errors.format(move response)
-        },
+    let registration = configure_operation(mut operation,mut r) catch {
+        ValidationError { response } => return Errors.format(move response),
     }
     let reply = if r.active.is_empty() { Execution.run(operation) } else { Execution.observed(operation, mut r) }
     if reply.status == 200 && registration is .Some(hash) { Documents.remember(hash, operation.query) }
