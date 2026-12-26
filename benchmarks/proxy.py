@@ -1,4 +1,4 @@
-"""Compare direct HTTP and nginx TLS termination for a mixed PostgreSQL feed."""
+"""Compare direct HTTP, nginx TLS termination and optional native HTTPS on a PostgreSQL feed."""
 import argparse
 from contextlib import contextmanager
 import csv
@@ -11,7 +11,8 @@ import subprocess as sp
 import tempfile
 import time
 
-from postgres import SERVERS, SOCKETS, cluster, free_port
+import https_fixture
+from postgres import REACTOR, SERVERS, SOCKETS, cluster, free_port
 from run import SEED, build, command, stop
 
 MODES = [SOCKETS, "apollo-loader", "juniper-loader", "async-graphql-loader"]
@@ -62,6 +63,9 @@ def running(work, cmd, env, port):
 def route(work, path, backend):
     if path == "http":
         yield ["-url", f"http://127.0.0.1:{backend}/graphql"]
+        return
+    if path == "native":
+        yield ["-url", f"https://127.0.0.1:{backend}/graphql", "-ca", "cert.pem"]
         return
     port = free_port()
     (work / "nginx.conf").write_text(f"""
@@ -121,9 +125,13 @@ def reads(sql):
 def sample(work, sql, database, clients, mode, path, check):
     port = free_port()
     cmd, env = command(13, mode, 100, 10, 0, False, port, False)
-    cmd[-1] = "postgres-sockets" if mode == SOCKETS else "postgres"
+    cmd[-1] = {SOCKETS:"postgres-sockets", REACTOR:"postgres-reactor"}.get(mode, "postgres")
     env = {k: v for k, v in env.items() if not k.startswith(("PG", "BENCH_"))}
     env.update(BENCH_PORT=database["BENCH_PORT"], BENCH_SECRET=database["BENCH_SECRET"], BENCH_POOL="4")
+    if path == "native":
+        env.update(BENCH_CERT="cert.pem", BENCH_KEY="key.pem")
+    if mode == REACTOR:
+        env["BLOOD_THREADS"] = "5"
     sql("SELECT pg_stat_statements_reset();")
     with running(work, cmd, env, port), route(work, path, port) as target:
         result = sp.check_output(["taskset", "-c", "8-11", "./client", *target,
@@ -155,35 +163,48 @@ def validate(row):
             and nested <= calls <= rows <= 100 * nested and rows >= distinct
             and rows <= distinct + (calls - nested) * 10
             and row["resets"] == (n + calls if mode == SOCKETS else 0)
-            and (mode != SOCKETS or (calls, rows) == (nested, distinct))):
+            and (mode not in (SOCKETS, REACTOR) or (calls, rows) == (nested, distinct))):
         raise ValueError(row)
 
 
-def schedule(check=False):
+def schedule(check=False, native=False):
     rng = random.Random(SEED)
     pairs = [(mode, path) for mode in MODES for path in PATHS]
+    if native:
+        pairs = [(SOCKETS, path) for path in [*PATHS, "native"]]
+        if check:
+            # A single client must wake from a worker completion without any other traffic.
+            yield 1, 1, 1, REACTOR, "native"
     for clients in ([4] if check else [1, 16, 64]):
         for trial in range(1, 2 if check else 4):
             for order, pair in enumerate(rng.sample(pairs, len(pairs)), 1):
                 yield clients, trial, order, *pair
 
 
-def report(path):
-    groups = {}
-    requests = queries = 0
+def checked_rows(path, native):
     with path.open() as stream:
         reader = csv.DictReader(stream)
         if reader.fieldnames != FIELDS:
             raise ValueError("wrong fields")
-        for key, raw in zip(schedule(), reader, strict=True):
+        for key, raw in zip(schedule(native=native), reader, strict=True):
             row = {k: v if k in ("mode", "path") else int(v) for k, v in raw.items()}
             if tuple(row[k] for k in FIELDS[:5]) != key:
                 raise ValueError(("wrong sample", key))
             validate(row)
-            groups.setdefault((key[0], key[3], key[4]), []).append(row)
+            yield row
+
+
+def report(paths, native=False):
+    groups = {}
+    requests = warmup = queries = resets = 0
+    for path in paths:
+        for row in checked_rows(path, native):
+            groups.setdefault((row["clients"], row["mode"], row["path"]), []).append(row)
             requests += row["requests"]
+            warmup += row["warmup"]
             queries += row["post_calls"] + row["author_calls"]
-    print(f"{requests:,} timed requests, {queries:,} SQL reads including warmup")
+            resets += row["resets"]
+    print(f"{requests:,} timed requests, {warmup:,} warmups, {queries:,} SQL reads and {resets:,} resets")
     print("clients mode path req/s p50 p95 p99 (ms) author calls per nested request")
     for (clients, mode, path), rows in sorted(groups.items()):
         rate = median(r["requests"] * 1e9 / r["elapsed_ns"] for r in rows)
@@ -194,24 +215,23 @@ def report(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path)
+    parser.add_argument("--report", type=Path, nargs="+", help="verify complete runs and report medians across samples")
     parser.add_argument("--out", type=Path, default=Path("local-proxy.csv"))
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--native", action="store_true", help="compare the three Blood transports")
     args = parser.parse_args()
     if args.report:
-        return report(args.report)
+        return report(args.report, args.native)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        build(work, SERVERS, postgres=True)
+        build(work, ["blood"] if args.native else SERVERS, postgres=True)
         (work / "mix.json").write_text(json.dumps(list(workload()), separators=(",", ":")))
-        sp.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                "-nodes", "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
-                "-keyout", "key.pem", "-out", "cert.pem"], cwd=work, check=True)
+        https_fixture.identity(work)
         with (cluster(work, "0-3") as (sql, database),
               (work / "check.csv" if args.check else args.out).open("x", newline="") as out):
             writer = csv.writer(out, lineterminator="\n")
             writer.writerow(FIELDS)
-            for key in schedule(args.check):
+            for key in schedule(args.check, args.native):
                 clients, _, _, mode, path = key
                 values = sample(work, sql, database, clients, mode, path, args.check)
                 row = [*key, *values]
@@ -220,7 +240,7 @@ def main():
                 out.flush()
                 print(*key, "verified", flush=True)
     if not args.check:
-        report(args.out)
+        report([args.out], args.native)
 
 
 if __name__ == "__main__":

@@ -159,28 +159,43 @@ priv layer Public(pool: graphql.Parked<Feed.Suspended>): graphql.ReactorHandler
     }
 }
 
+priv fn localhost(cert_path: str, key_path: str) -> tls.TlsServer
+    needs { std.sys.Fs } fails { std.sys.IoError, tls.ServerConfigError } {
+    let cert = std.sys.Fs.read(cert_path)?
+    let key = std.sys.Fs.read(key_path)?
+    defer { std.crypto.Wipe.wipe_in_place(mut key) }
+    let identity = tls.ServerIdentity.from_pem(cert.view_of(),key.view_of(),["localhost"])?
+    tls.TlsServer.from_config(tls.ServerConfig {identities:[identity],fallback:.Some(0),alpn:["http/1.1"]})?
+}
+
 priv fn listen(port: u16, cohort: str, pool: graphql.Parked<Feed.Suspended>) -> u8
-    needs { Source, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { Source, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     provide { graphql.ReactorDefaults, graphql.DocumentCache.Reactor(128), Feed.Live(cohort), Public(pool) } {
         let schema = Feed.schema() ?? return 4
-        graphql.listen_reactor(schema,port,128) ?? return 5
+        if std.sys.Env.var("BENCH_CERT") is .Some(cert) {
+            let server = localhost(cert,std.sys.Env.var("BENCH_KEY") ?? return 6) ?? return 6
+            graphql.listen_reactor_tls(schema,port,128,move server) ?? return 5
+        } else {
+            if std.sys.Env.var("BENCH_KEY").is_some() { return 6 }
+            graphql.listen_reactor(schema,port,128) ?? return 5
+        }
     }
     0
 }
 
-priv fn run_feed(port: u16, cohort: str) -> u8 needs { Source, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn run_feed(port: u16, cohort: str) -> u8 needs { Source, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let pool = graphql.parked<Feed.Suspended>()
     defer graphql.close_parked(move pool)
     listen(port,cohort,pool)
 }
 
 priv fn tasks_feed(port: u16, jobs: std.sync.Channel<Job>, cohort: str, replies: std.sync.Mutex<Replies>) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     provide { Tasks(jobs,replies) } { run_feed(port,cohort) }
 }
 
 priv fn serve_reactor(port: u16, jobs: std.sync.Channel<Job>, cohort: str) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     let replies = std.sync.Mutex.new(Replies {slots:graphql.BatchSlots.new<std.sync.Channel<Reply>>(128)})
     let result = tasks_feed(port,jobs,cohort,replies)
     let Replies {slots,wake,completed} = replies.into_inner()
@@ -191,12 +206,12 @@ priv fn serve_reactor(port: u16, jobs: std.sync.Channel<Job>, cohort: str) -> u8
 }
 
 priv fn socket_feed(port: u16, cohort: str, config: pg.Config, reads: std.sync.Mutex<graphql_pg.ReadBatches>) -> u8
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs } {
     provide { Sockets(config,reads) } { run_feed(port,cohort) }
 }
 
 priv fn serve_sockets(port: u16, config: pg.Config, width: u64, cohort: str) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Env, std.sys.Fs } {
     provide { graphql.Disconnect.Never } {
         let reads = std.sync.Mutex.new(graphql_pg.ReadBatches.queued(width,128,true))
         defer { reads.into_inner().close() }

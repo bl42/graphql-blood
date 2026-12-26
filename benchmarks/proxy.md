@@ -31,6 +31,49 @@ matters when comparing throughput. These short runs on a shared Linux host
 measure each stack with the settings below; small differences and tail
 latencies can vary. No production traffic was replayed.
 
+## Native HTTPS
+
+The [first run](native-https.csv) and [repeat](native-https-repeat.csv)
+compare three transports on the same configured Blood application at
+`e448729` with the benchmark fixture in this directory. The table gives
+median **requests/s (p99 ms)** across six samples per cell. Each sample
+has its own p99. Both encrypted paths verified a temporary certificate.
+Native TLS runs on the application's CPU. nginx has an additional CPU.
+
+| Path | 1 client | 16 clients | 64 clients |
+|---|---:|---:|---:|
+| Direct HTTP | 5,837 (0.624) | 14,716 (4.094) | 11,158 (24.033) |
+| nginx HTTPS | 4,666 (0.878) | 13,528 (6.467) | 14,126 (14.877) |
+| Native HTTPS | 5,799 (0.445) | 13,681 (3.481) | 10,519 (18.829) |
+
+The 54 samples checked 1,075,205 timed requests, 553,846 warmups,
+2,932,350 SQL reads and as many session resets. Native HTTPS accounted
+for 348,855 timed requests. Variance was large on this shared host:
+at 64 clients native HTTPS ranged from 2,557 to 14,830 requests/s and
+direct HTTP from 2,528 to 17,361. Treat these results as evidence of
+working concurrent transports. They cannot establish a precise TLS cost
+or rank the transports reliably. The earlier four-server measurements
+above were collected separately.
+
+In a separate Linux `strace` run with 16 HTTPS clients, 2,676 of 6,746
+waits delivered client and PostgreSQL events together from one epoll
+descriptor. No wait requested 1 ms. `--native --check` also exercises a
+single HTTPS client with the worker-backed provider to check completion
+wakeups without other client traffic. [The stall diagnostic](reactor_waits.py)
+checks that an unrelated HTTPS operation completes while a backend is
+stalled and that the execution deadline closes the backend socket.
+
+### Disabled HTTPS
+
+We built the `1e25598` synchronous fixture (using `ordinary_fixture` in
+[compare_native.py](compare_native.py)) and its HTTP-only PostgreSQL
+fixture against `1e25598` and `e448729` with Blood 0.0.23. Each executable
+was byte-identical across the two revisions. The synchronous binaries
+were 847,120 bytes in release and 867,960 with full LTO. The PostgreSQL
+binaries were 3,477,752 and 3,381,440 bytes respectively. These checks
+cover applications that do not reference `listen_reactor_tls`. The
+comparison server in this directory includes both modes in one executable.
+
 ## Where TLS ends
 
 Terminating TLS in front of an application is a supported deployment model.
@@ -49,17 +92,10 @@ encryption and peer authentication on each hop. Direct HTTP is the control.
 The difference includes the extra proxy hop, buffering and connection reuse
 as well as encryption.
 
-Blood 0.0.23 already provides
+The [native HTTPS listener](../docs/reactor.md#native-https) uses Blood 0.0.23's
 [`BoundServer.run_tls`](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/http/server/server.blood#L934-L947)
-for HTTP/1.1 over TLS 1.3. The configured GraphQL listener currently drives
-the HTTP reactor directly. A shared-loop integration can let Blood own TLS,
-use `WorkerLane` for requests and responses, and use
-[`PipeLane`](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/http/server/pipe.blood#L73-L119)
-to register upstream sockets and deadlines. That lane also serves HTTP
-proxy streams and uses a [private event tag](https://github.com/anomalyco/blood/blob/f3fc22cb0beab5bef698feaf274a7d472deb61af/pkg/http/server/exchange.blood#L1551-L1579).
-A stable integration needs to address both constraints, cancellation and
-graceful drain. Blood TLS is unaudited. All four applications
-in the comparison below use the same external TLS termination.
+for HTTP/1.1 over TLS 1.3. Blood TLS is unaudited. All four applications
+in the original comparison use the same external TLS termination.
 
 ## Workload
 
@@ -103,6 +139,9 @@ database, certificate and private key. Run as an unprivileged user.
 python3 -B benchmarks/proxy.py --check
 python3 -B benchmarks/proxy.py --out local-proxy.csv
 python3 -B benchmarks/proxy.py --report benchmarks/proxy.csv
+python3 -B benchmarks/proxy.py --native --check
+python3 -B benchmarks/proxy.py --native --out local-native.csv
+python3 -B benchmarks/proxy.py --native --report benchmarks/native-https.csv benchmarks/native-https-repeat.csv
 ```
 
 The full run pins PostgreSQL to CPUs 0–3, nginx to 5, the driver to 8–11

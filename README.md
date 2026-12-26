@@ -15,6 +15,9 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 The [paginated feed comparison](benchmarks/proxy.md) runs Blood, Apollo Server,
 Juniper and async-graphql directly and behind the same nginx TLS endpoint.
 It mixes title-only pages with nested DataLoader reads from PostgreSQL.
+The [native HTTPS comparison](benchmarks/proxy.md#native-https) runs the
+same Blood application with and without a proxy and checks the effect of
+leaving HTTPS out of the application.
 
 The [PostgreSQL p99 comparison](benchmarks/postgres.md#configured-reactor-and-p99)
 uses four connection tasks and one application CPU. With 64 clients reading
