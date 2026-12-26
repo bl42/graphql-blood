@@ -6,11 +6,12 @@ GraphQL operation with **one simulated 5 ms wait**. For actual network I/O
 see [live backend checks](#live-backend-checks). All GraphQL server and
 adapter code on the Blood side is native Blood.
 
-**Build recommendation:** use `--release --lto full` for latency-sensitive
-applications on this branch. [Ordinary execution](#ordinary-execution)
-was 2.89–8.33% slower with the default release build. With full link-time
-optimization the candidate had a lower median in all ten comparisons.
-The HTTP measurements below use the default release build.
+**Build recommendation:** try `--release --lto full` for latency-sensitive
+applications. In the [comparison against the previous main](#ordinary-execution)
+the typed revision took 0.64–2.32% longer on ordinary operations under
+default release flags. With full link-time optimization the changes
+ranged from −1.05% to +0.50%. The HTTP measurements below use the default
+release build.
 
 ## What the comparison measures
 
@@ -36,7 +37,9 @@ The HTTP measurements below use the default release build.
   buffers and client memory are outside application RSS.
 * The Blood worker control uses 16 workers and a queue limit of 12,000.
   At 5 ms the theoretical ceiling is 3,200 requests/s. The single reactor
-  and shards use the manual schema and 1 ms tick. Each shard owns a
+  and manual shards use a manual schema. Typed shards run `Timed.serve_on`
+  with `@derive(graphql.ReactorApi)` and an owned author ID and deadline.
+  Both listeners use a 1 ms tick. Each shard owns a
   `SO_REUSEPORT` listener with capacity 12,000. Juniper 0.18.0 and
   async-graphql 7.2.1 use Axum and Tokio 1.55.0; `-mt` sets the runtime
   worker count to the CPU limit. The other Rust modes run on one thread.
@@ -46,7 +49,36 @@ The HTTP measurements below use the default release build.
   is no inference here about production throughput, arbitrary queries,
   database saturation or a general winner between runtimes.
 
-## Five-second confirmation
+## Typed HTTP listener
+
+The [typed run](saturation-typed.csv) used `1e5bcfa` and 16 cores.
+Each client had a dedicated connection. The driver checked 21,288,272
+timed responses and 790,622 warmups over 24 five-second samples with
+zero timed dials. The Blood rows use the same release binary. Each
+typed shard calls the generated `Timed.serve_on` with a separate listener.
+These numbers require multiple listeners. `Timed.serve(port)` starts one.
+
+| Clients | Server | req/s | p50 ms | p95 ms | p99 ms | Peak MiB | CPUs |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1,024 | Blood typed | 132,478 | 7.71 | 8.96 | 10.20 | 20.9 | 1.59 |
+| 1,024 | Blood manual | 134,177 | 7.65 | 8.86 | 10.12 | 18.6 | 1.45 |
+| 1,024 | Juniper MT | 137,400 | 7.12 | 10.15 | 12.03 | 71.0 | 5.26 |
+| 1,024 | async-graphql MT | 140,695 | 6.97 | 9.78 | 11.47 | 66.1 | 4.64 |
+| 10,000 | Blood typed | 233,664 | 37.28 | 59.38 | 63.91 | 46.3 | 3.54 |
+| 10,000 | Blood manual | 236,648 | 36.34 | 59.87 | 62.43 | 34.4 | 3.07 |
+| 10,000 | Juniper MT | 195,576 | 45.10 | 83.22 | 104.89 | 353.2 | 7.53 |
+| 10,000 | async-graphql MT | 202,065 | 43.40 | 68.08 | 95.63 | 309.3 | 6.73 |
+
+Typed throughput was 1.3% below manual at both loads. At 10,000 clients
+the typed path used 11.9 MiB more peak memory and about 0.47 more CPUs.
+Throughput ranged from 226,776 to 238,935 req/s for typed and 229,378
+to 238,245 for manual. The driver used about seven of its eight CPUs.
+Against async-graphql MT, the typed listener trailed by 5.8% at 1,024
+clients and led by 15.6% at 10,000. Its p99 was lower at both loads.
+The [earlier worker comparison](#five-second-confirmation-with-workers)
+used the same load shape on a different revision.
+
+## Five-second confirmation with workers
 
 The [longer run](saturation-sustained.csv) rebuilt `54d0037` and repeated
 the two highest loads on 16 cores, with a private prewarmed connection
@@ -70,7 +102,7 @@ delivered 233,318–241,903 req/s across three rounds. Per-round p99 ranged
 from 59.14 to 65.41 ms for shards, 75.64 to 96.12 ms for async-graphql
 and 94.32 to 119.76 ms for Juniper. The driver used
 about seven logical CPUs for all three nonblocking servers at that load.
-Across all six archived HTTP experiments, 704 successful samples account
+Across the six earlier HTTP experiments, 704 successful samples account
 for 44,867,479 timed responses and 7,355,017 warmup responses.
 
 ## Matched persistent connections
@@ -177,6 +209,39 @@ uses in-memory providers.
 
 ## Ordinary execution
 
+### Previous main versus typed reactor revision
+
+Both builds use `a5cd767`'s fixture, including its original `@derive(graphql.Api)`
+services. We ran 32 alternating pairs per workload and build mode on CPU 28,
+17,152,000 checked operations in all. The library changed from `a5cd767`
+to `1e5bcfa`, including the single-parent loader optimization, manual and
+typed listeners and the worker options. This measures the combined change
+with the reactor disabled. Each column uses identical flags on both sides.
+
+| Operation | [Release](typed-release-28.csv) ns/op | Change | [Full LTO](typed-full-28.csv) ns/op | Change |
+|---|---:|---:|---:|---:|
+| 100 titles | 4,387.0 → 4,453.5 | +1.51% | 3,939.7 → 3,945.9 | +0.16% |
+| Ten authors, direct | 7,851.9 → 7,902.1 | +0.64% | 7,172.9 → 7,184.6 | +0.16% |
+| Ten authors, loader | 8,282.5 → 8,471.4 | +2.28% | 7,851.4 → 7,850.6 | −0.01% |
+| 100 authors, loader | 11,276.2 → 11,538.3 | +2.32% | 10,131.4 → 10,024.7 | −1.05% |
+| Greeting | 587.7 → 599.6 | +2.02% | 484.3 → 486.7 | +0.50% |
+
+The candidate won 6/160 default release pairs and 87/160 full-LTO pairs.
+Allocation counts, bytes, buffer copies and backend read counts matched
+in both comparisons. The heap profiles are the same as the table below.
+The default regression was consistent. Full LTO narrowed the difference,
+but these measurements do not establish zero cost.
+
+As a separate check, we removed the HTTP dispatch and timed service call
+from the base fixture's entry point, leaving only direct and loader
+execution. Comparing `648f814` (already using the single-parent loader
+optimization) with `1e5bcfa`, neither emitted LLVM IR contained the typed
+reactor helpers. The four normalized direct and loader runner bodies
+matched; one loader function changed linkage from `hidden` to `internal`.
+The executable `.text` sections differed (743,376 versus 743,632 bytes).
+
+### Earlier manual reactor comparison
+
 We built the unmodified `648f814` fixture against that revision and
 `54d0037`. The runner comparison found four direct, four loader and two
 ordinary async LLVM definitions in each build. All ten matched after
@@ -270,7 +335,7 @@ python3 -B design/loader-lowering/verify.py
 ```
 
 `python3 -B benchmarks/concurrency.py --smoke` builds the native servers,
-checks the worker, single-reactor and sharded responses and runs the
+checks the worker, single-reactor, manual and typed sharded responses and runs the
 typed readiness example on an available CPU. CI does not require a speedup.
 
 On Linux with the stated CPU IDs, enough file descriptors, Blood 0.0.19,
@@ -279,10 +344,13 @@ Go and Rust installed, choose unused filenames. Each collection is separate.
 ```sh
 python3 -B benchmarks/saturation.py matched.csv --matched --collect
 python3 -B benchmarks/saturation.py sustained.csv --sustained --collect
+python3 -B benchmarks/saturation.py typed.csv --typed --collect
 python3 -B benchmarks/saturation.py five.csv --collect
 python3 -B benchmarks/saturation.py single.csv --reactor --collect
 python3 -B benchmarks/saturation.py shards.csv --shards --collect
 python3 -B benchmarks/concurrency.py --collect-readiness ready.csv --cpu 28
+python3 -B benchmarks/compare_native.py a5cd767 1e5bcfa --cpu 28 --rounds 32 --csv typed-release.csv
+python3 -B benchmarks/compare_native.py a5cd767 1e5bcfa --cpu 28 --rounds 32 --lto full --csv typed-full.csv
 python3 -B benchmarks/compare_native.py 648f814 54d0037 --inspect-runners --cpu 28 --rounds 32 --csv ordinary28.csv
 python3 -B benchmarks/compare_native.py 648f814 54d0037 --cpu 15 --rounds 32 --csv ordinary15.csv
 python3 -B benchmarks/compare_native.py 648f814 54d0037 --cpu 28 --rounds 32 --lto full --csv full28.csv

@@ -67,7 +67,8 @@ try:
     counts("4/4/8/2/2")
     fast = receive(send("{rows(id:2){id name read again:name}}", "GET", **preflight))
     assert fast == {"data":{"rows":[{"id":2,"name":"key-2","read":"key-2","again":"key-2"}]*2}}, fast
-    abandoned = send("{rows(id:3){read}}")
+    # Disconnect before the next selection dispatches its gathered keys.
+    abandoned = send("{rows(id:3){read name}}")
     counts("6/5/12/4/2")
     abandoned.close()
     counts("6/5/12/4/4")

@@ -15,6 +15,8 @@ import saturation
 HERE = Path(__file__).resolve().parent
 BASE = "648f8144839f8d248dfe434b70a4680ce76c8b4f"
 REACTOR = "54d0037550416a4d49d9ca67c5295eeda775d2aa"
+BEFORE_TYPED = "a5cd767a105e3dae32d8fdd82da564825a599dde"
+TYPED = "1e5bcfa5139fcfa89064845b467200a5854d6f37"
 
 
 def collect(path, cpu):
@@ -71,6 +73,8 @@ def verify():
     for cpu in (28, 15):
         roadmap.native(HERE / f"ordinary-{cpu}.csv", REACTOR, cpu, BASE)
         roadmap.native(HERE / f"ordinary-full-{cpu}.csv", REACTOR, cpu, BASE, lto="full")
+    roadmap.native(HERE / "typed-release-28.csv", TYPED, 28, BEFORE_TYPED)
+    roadmap.native(HERE / "typed-full-28.csv", TYPED, 28, BEFORE_TYPED, lto="full")
     for name, modes, rounds in (("base", ("workers",), 1), ("final", saturation.MODES, 3),
                                 ("reactor", ("reactor",), 3), ("shards", ("shards",), 3),
                                 ("matched", saturation.MATCHED, 3)):
@@ -78,6 +82,8 @@ def verify():
         saturation.report(HERE / f"saturation-{name}.csv", modes, rounds)
     print("sustained")
     saturation.report(HERE / "saturation-sustained.csv", saturation.MATCHED, 3, (16,), (1024, 10000), 5)
+    print("typed")
+    saturation.report(HERE / "saturation-typed.csv", saturation.TYPED, 3, (16,), (1024, 10000), 5)
 
 
 if __name__ == "__main__":
