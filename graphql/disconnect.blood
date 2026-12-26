@@ -84,7 +84,7 @@ priv shareable service Sockets {
     fn socket(id: http.ConnId) -> i32
 }
 
-priv layer Sockets.Live(capacity: u64): Sockets {
+pub layer WatchSockets(capacity: u64): Sockets {
     // Index by slot, with the generation and descriptor in one word.
     let slots: Vec<Atomic<u64>> = Vec.zeroed_atomic_u64(capacity)
     fn register(token: u64, fd: i32) {
@@ -113,54 +113,21 @@ priv layer TrackSockets: std.sys.Poll needs { std.sys.Poll, Sockets } {
     ..
 }
 
-/// The reactor dispatches synchronously and retains ownership of every descriptor.
-priv layer WatchedApp: http.StreamApp needs { http.App, Sockets, Cancellation, std.sys.Net } {
+// Watching peer hangups needs Blood's Poll-backed reactor: io_uring does
+// not register client sockets through the Poll service.
+priv layer SocketPoll: http.PipeLane needs { http.PipeLane } {
+    fn is_active() -> bool { true }
+    ..
+}
+
+priv layer WatchedApp: http.Exchange needs { http.App, Sockets, Cancellation } {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
-    fn check_head(req: http.Request) -> http.HeadVerdict { http.HeadVerdict.for_head(req.head) }
-    fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
-        Cancellation.attach(Sockets.socket(id))
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        Cancellation.attach(Sockets.socket(meta.conn_id))
         defer Cancellation.attach(-1)
-        let reply = http.App.handle(mut req)
-        http.write_response(mut tx, move reply, date, close, .Full)
-        .Respond
-    }
-    fn on_stream_close(id: http.ConnId, reason: http.StreamCloseReason) {}
-    fn on_upgrade_detach(move detached: http.DetachedConn) { detached.close() }
-}
-
-priv fn tracked_reactor(port: u16, router: http.Router, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, drain_ms: u64)
-    needs { http.App, Realtime, Lifecycle, Cancellation, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError } {
-    let options = http.ServeOptions {}
-    provide { Sockets.Live(options.max_conns), TrackSockets } { live_reactor(port,router,config,jobs,drain_ms)? }
-}
-
-priv fn listen_watched(port: u16, drain_ms: u64)
-    needs { http.App, Lifecycle, Cancellation, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    let router = http.compile_app()?
-    let listener = http.listen(port)?
-    defer { std.sys.Net.close(move listener) ?? () }
-    std.sys.Net.set_nonblocking(listener, true)?
-    let raw = listener.borrow().raw_fd()
-    let transport = http.SocketTransport {listener: raw}
-    let options = http.ServeOptions {}
-    let clock = http.DateCache.new()
-    provide { Sockets.Live(options.max_conns), TrackSockets, WatchedApp } {
-        let reactor = http.Reactor.open(options.config, raw, options.max_conns)?
-        defer reactor.close_sockets(transport)
-        let tick = std.sys.Clock.now() / 1_000_000 + 100
-        while !reactor.is_drained() {
-            let before = std.sys.Clock.now() / 1_000_000
-            reactor.wait_until(before, .Some(if before < tick { tick - before } else { 0 }))?
-            let now = clock.now()
-            reactor.dispatch_stream_service_sockets(transport, router, now)?
-            if now.ms >= tick {
-                tick = now.ms + 100
-                if !reactor.is_draining() && Lifecycle.stopping() {
-                    reactor.begin_drain_sockets(transport, now.ms, drain_ms)
-                }
-            }
-        }
+        .Reply(http.App.handle(mut req))
     }
 }
+
+pub bundle WatchedExchange = { TrackSockets, WatchedApp, http.WorkerLane.None,
+    http.PipeLane.None, SocketPoll, http.SseHub.None, Lifecycle.Ticker }

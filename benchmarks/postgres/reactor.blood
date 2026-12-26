@@ -172,12 +172,19 @@ priv fn listen(port: u16, cohort: str, pool: graphql.Parked<Feed.Suspended>) -> 
     needs { Source, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Random } {
     provide { graphql.ReactorDefaults, graphql.DocumentCache.Reactor(128), Feed.Live(cohort), Public(pool) } {
         let schema = Feed.schema() ?? return 4
-        if std.sys.Env.var("BENCH_CERT") is .Some(cert) {
-            let server = localhost(cert,std.sys.Env.var("BENCH_KEY") ?? return 6) ?? return 6
-            graphql.listen_reactor_tls(schema,port,128,move server) ?? return 5
-        } else {
-            if std.sys.Env.var("BENCH_KEY").is_some() { return 6 }
-            graphql.listen_reactor(schema,port,128) ?? return 5
+        let schema = schema.for_http() ?? return 4
+        let cfg = http.ServerConfig {port,max_conns:128}
+        let (server,handle) = http.BoundServer.bind(cfg.clone()) ?? return 5
+        defer handle.release()
+        provide { graphql.EmptyExchange, graphql.ReactorLoop, graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+            if std.sys.Env.var("BENCH_CERT") is .Some(cert) {
+                let key = std.sys.Env.var("BENCH_KEY") ?? { server.close(); return 6 }
+                let secure = localhost(cert,key) ?? { server.close(); return 6 }
+                server.run_tls(move secure) ?? return 5
+            } else {
+                if std.sys.Env.var("BENCH_KEY").is_some() { server.close(); return 6 }
+                server.run() ?? return 5
+            }
         }
     }
     0

@@ -50,6 +50,55 @@ priv fn representation(v: std.json.Value) -> Option<std.json.Value> {
     if v.is_object() { .Some(v.clone()) } else { .None }
 }
 
+priv fn any_codec() -> ScalarCodec {
+    ScalarCodec {name:"_Any",parse_value:representation,serialize:representation}
+}
+
+priv struct StoredSubgraph { schema: HttpSchema, sdl: str, keys: Vec<EntityKey> }
+
+priv fn store_graph(move g: Subgraph) -> StoredSubgraph {
+    StoredSubgraph {schema:store_schema(move g.schema),sdl:move g.sdl,keys:move g.keys}
+}
+
+priv fn graph_slot(move g: Subgraph) -> std.sync.Mutex<Option<StoredSubgraph>> fails { SchemaError } {
+    if g.schema.codecs.len() != 1 || g.schema.codecs[0].name != "_Any" {
+        fail SchemaError {message:"Install custom scalar codecs inside the request scope"}
+    }
+    std.sync.Mutex.new<Option<StoredSubgraph>>(.Some(store_graph(move g)))
+}
+
+priv fn drop_graph(move slot: std.sync.Mutex<Option<StoredSubgraph>>) { let _ = slot.into_inner() }
+
+priv fn federated_request(slot: std.sync.Mutex<Option<StoredSubgraph>>, request: Request, mut r: Recording,
+    cached: Option<view std.sync.Mutex<PlanCache>>) -> Response needs { Resolver, Entities, Cancellation } {
+    let .Some(saved) = slot.with(|mut item: Option<StoredSubgraph>| { item.take() }) else { return internal.invalid_schema() }
+    let schema = saved.schema.into_schema()
+    schema.codecs.push(any_codec())
+    let g = Subgraph {schema,sdl:move saved.sdl,keys:move saved.keys}
+    defer {
+        let stored = Option.Some(store_graph(move g))
+        slot.with(|mut item: Option<StoredSubgraph>| { item = stored.take() })
+    }
+    provide { Federation(g), Execution.Manual(g.schema) } {
+        if cached is .Some(cache) { return Execution.cached(request,cache,mut r) ?? internal.invalid_schema() }
+        if r.active.is_empty() { Execution.run(request) } else { Execution.observed(request,mut r) }
+    }
+}
+
+/// Reuse a validated subgraph on one HTTP event loop.
+pub layer Execution.Federated(move graph: Subgraph): Execution needs { Resolver, Entities, Cancellation } fails { SchemaError } {
+    let slot: std.sync.Mutex<Option<StoredSubgraph>> = graph_slot(move graph)?
+    defer drop_graph(move slot)
+    fn run(request: Request) -> Response {
+        let r = Recording {}
+        federated_request(slot,request,mut r,.None)
+    }
+    fn observed(request: Request, mut r: Recording) -> Response { federated_request(slot,request,mut r,.None) }
+    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> {
+        .Some(federated_request(slot,request,mut r,.Some(cache)))
+    }
+}
+
 priv fn validate_key(schema: Schema, parent: str, fields: Vec<Field>) fails { SchemaError } {
     if fields.is_empty() { fail SchemaError {message:"Empty key on $parent"} }
     for field in fields {
@@ -73,7 +122,7 @@ priv fn entity_key(schema: Schema, name: str, args: std.json.Value) -> EntityKey
 }
 
 pub fn Subgraph.parse(source: str, move codecs: Vec<ScalarCodec> = []) -> Subgraph fails { SchemaError } {
-    codecs.push(ScalarCodec {name:"_Any",parse_value:representation,serialize:representation})
+    codecs.push(any_codec())
     let schema = read_sdl("${federation_prelude()}\n$source",move codecs,true) catch {
         SyntaxError {message,..} => fail SchemaError {message},
     }

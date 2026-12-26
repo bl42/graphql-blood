@@ -178,15 +178,26 @@ priv fn localhost(cert_path: str, key_path: str) -> tls.TlsServer
 }
 
 priv fn listen_batches(port: u16, config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, pool: graphql.Parked<Feed.Suspended>) -> u8
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, http.RouteConflict } {
     let schema = Feed.schema() ?? return 52
+    let schema = schema.for_http() ?? return 52
     provide { graphql.ReactorDefaults, Shutdown(reads), Requests(config,url,reads,pool) } {
-        if std.sys.Env.var("BENCH_CERT") is .Some(cert) {
-            let server = localhost(cert,std.sys.Env.var("BENCH_KEY") ?? return 55) ?? return 55
-            graphql.listen_reactor_tls(schema,port,32,move server,100) ?? return 53
-        } else {
-            if std.sys.Env.var("BENCH_KEY").is_some() { return 55 }
-            graphql.listen_reactor(schema,port,32,100) ?? return 53
+        let cfg = http.ServerConfig {port,max_conns:32,drain_ms:100}
+        let (server,handle) = http.BoundServer.bind(cfg.clone())?
+        defer handle.release()
+        provide { graphql.EmptyExchange, graphql.ReactorLoop, graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+            if std.sys.Env.var("BENCH_CERT") is .Some(cert) {
+                let key = std.sys.Env.var("BENCH_KEY") ?? { server.close(); return 55 }
+                let secure = localhost(cert,key) ?? { server.close(); return 55 }
+                server.run_tls(move secure)?
+            } else {
+                if std.sys.Env.var("BENCH_KEY").is_some() { server.close(); return 55 }
+                server.run()?
+            }
+        } catch {
+            std.sys.IoError {kind:.TimedOut,path} if graphql.drain_expired(path) => return 0,
+            e => fail e,
         }
     }
     0
@@ -202,7 +213,7 @@ priv fn serve_batches(port: u16, config: pg.Config, url: str, ca: Option<str>) -
             graphql_pg.ReadBatches.verified(config,addr,pem,4,2) ?? return 54
         } else { graphql_pg.ReadBatches.queued(4,2,true) }
         let reads = std.sync.Mutex.new<Reads>(Reads {db})
-        let code = listen_batches(port,config,url,reads,pool)
+        let code = listen_batches(port,config,url,reads,pool) ?? 53
         let Reads {http_reads,db,..} = reads.into_inner()
         http_reads.close()
         db.close()

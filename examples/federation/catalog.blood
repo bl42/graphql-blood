@@ -32,7 +32,7 @@ priv layer Live: Store {
 
 pub fn serve(port: u16) needs { std.sys.Clock, std.sys.Net, std.sys.Poll }
     fails { graphql.SchemaError, std.sys.IoError, http.RouteConflict } {
-    provide { Live } { Store.serve_subgraph(port)? }
+    provide { Live, Store.Resolver, Store.Entities } { federation.host(Store.subgraph()?,port)? }
 }
 
 test "ordinary execution hides federation fields and entity results retain input order and nulls" {

@@ -214,7 +214,21 @@ priv fn run(args: Vec<str>, jobs: std.sync.Channel<Job>) -> u8
         let port = std.num.parse_u64(args[0]) ?? return 1
         if args[5] == "postgres-reactor" { return serve_reactor(port.to_u16(),jobs,args[3]) }
         provide { Workers(jobs,args[3],loaded) } {
-            graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:128}})?
+            let cfg = http.ServerConfig {port:port.to_u16()}
+            let pool = http.WorkerPool.new(http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:128}})?
+            defer pool.release()
+            provide { graphql.Worker.Dispatch("/graphql"), http.SseHub.None } {
+                scope {
+                    let workers = fork { pool.run() }
+                    defer { pool.close(); workers.join_ok() }
+                    provide { graphql.EmptyApp, graphql.Worker.Routes("/graphql"), http.Ticker.None,
+                              http.WorkerLane.FromPool(pool), http.PipeLane.None } {
+                        let (server,handle) = http.BoundServer.bind(move cfg)?
+                        defer handle.release()
+                        server.run()?
+                    }
+                }
+            }
         }
     }
     0

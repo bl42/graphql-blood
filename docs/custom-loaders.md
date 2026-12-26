@@ -31,7 +31,7 @@ pub layer Blog.Live: Blog needs { Posts, Policy, Users } {
 
 Here `Policy.author_key` checks access and returns a tenant and user ID. `Denied`
 and `LookupError` implement `graphql.Error`. Install the application layers with
-`provide { Posts.Live, Policy.Live, Users.Live, Blog.Live } { Blog.serve(4000)? }`.
+`Posts.Live, Policy.Live, Users.Live, Blog.Live, Blog.Runner` in the [HTTP app](../README.md#one-http-server).
 The `Users` layer can choose the backend, split a batch, retry, or cache externally.
 `Directory` is the concrete request state, selected at compile time. Changing
 its type also changes the source signature. No runtime registry is involved.

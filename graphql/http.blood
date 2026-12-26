@@ -89,9 +89,19 @@ pub service HttpHandler {
     fn run_owned(req: http.Request, move operation: Request) -> Response { HttpHandler.run(req, operation) }
 }
 
-pub layer HttpHandler.Standalone(schema: Schema): HttpHandler needs { Resolver } {
+priv fn manual_schema(move schema: Schema) -> std.sync.Mutex<Option<HttpSchema>> fails { SchemaError } {
+    if schema.typed { fail SchemaError {message:"Computed fields need a generated runner"} }
+    http_schema_slot(schema.for_http()?)
+}
+
+pub layer HttpHandler.Manual(move schema: Schema): HttpHandler needs { Resolver } fails { SchemaError } {
+    let slot: std.sync.Mutex<Option<HttpSchema>> = manual_schema(move schema)?
+    defer drop_schema_slot(move slot)
     fn run(req: http.Request, operation: Request) -> Response {
-        execute(schema, operation)
+        let .Some(saved) = slot.with(|mut item: Option<HttpSchema>| { item.take() }) else { return internal.invalid_schema() }
+        let current = saved.into_schema()
+        defer put_schema(slot,move current)
+        execute(current, operation)
     }
 }
 
@@ -106,8 +116,31 @@ pub layer HttpHandler.App: http.App needs { HttpHandler } {
 }
 
 priv fn graphql_routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-    b.add(.Get, "/graphql", 0)?
-    b.add(.Post, "/graphql", 1)?
+    b.push_prefix("/graphql")?
+    defer { let _ = b.pop_prefix() }
+    let _ = Routes.register(mut b,0)?
+}
+
+/// Native route table for @http.mount. Blood owns the prefix and route IDs.
+@derive(Copy)
+pub struct Routes {}
+
+impl http.ApiTable for Routes {
+    fn layout(base: u32, _offset: u8) -> (Self,u32) { (Routes {},base.saturating_add(2)) }
+    fn register(mut b: http.RouterBuilder, base: u32) -> (Self,u32) fails { http.RouteConflict } {
+        b.add(.Get,"/",base)?
+        b.add(.Post,"/",base.saturating_add(1))?
+        Routes.layout(base,0)
+    }
+    fn push_endpoints(prefix: str, mut out: Vec<http.EndpointContract>) {
+        let path = if prefix.is_empty() { "/" } else { prefix.clone() }
+        out.push(http.EndpointContract {operation:"graphqlGet",method:.Get,path:path.clone()})
+        out.push(http.EndpointContract {operation:"graphqlPost",method:.Post,path})
+    }
+}
+
+pub fn handle(mut r: http.At<Routes>) -> http.Response needs { HttpHandler, ResponsePolicy } {
+    ResponsePolicy.apply(r.req,move handle_graphql(r.req,true))
 }
 
 priv fn handle_graphql(req: http.Request, configured: bool = false) -> http.Response needs { HttpHandler } {
@@ -140,18 +173,4 @@ priv fn http_reply(move response: Response, media: str) -> http.Response {
         return http_json(405, move response.body, media).with_header("Allow", "POST")
     }
     http_json(response.status, move response.body, media)
-}
-
-/// Serve /graphql on loopback with the caller's resolver.
-pub fn serve(schema: Schema, port: u16)
-    needs { Resolver, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict, SchemaError } {
-    if schema.typed { fail SchemaError { message: "Use the generated API to serve computed fields" } }
-    provide { HttpHandler.Standalone(schema), HttpHandler.App } { http.serve(port)? }
-}
-
-pub fn serve_typed(schema: Schema, port: u16)
-    needs { internal.Runner, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    provide { internal.TypedHandler(schema), HttpHandler.App } { http.serve(port)? }
 }

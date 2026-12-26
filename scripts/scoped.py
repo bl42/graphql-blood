@@ -43,6 +43,7 @@ def read(conn, status=200):
         body = reply.read()
         assert reply.status == status, (reply.status, body)
         assert reply.getheader("X-Scoped") == "yes"
+        assert reply.getheader("X-Site") == "shared"
         assert reply.getheader("Access-Control-Allow-Origin") == "https://app.example"
         assert reply.getheader("Cache-Control") == "no-store"
     conn.close()
@@ -64,7 +65,7 @@ if mode == "tls":
     cert, key = https_fixture.identity(tmp.name)
     context = https_fixture.client(cert)
     cmd.extend([cert, key])
-proc = subprocess.Popen(cmd, env=dict(os.environ, BLOOD_THREADS="1"))
+proc = subprocess.Popen(cmd, env=dict(os.environ, BLOOD_THREADS="4"))
 try:
     deadline = time.monotonic() + 4
     while True:
@@ -120,6 +121,30 @@ try:
     assert read(send("fast", None, ext))["errors"][0]["extensions"]["code"] == "PERSISTED_QUERY_NOT_FOUND"
     slow = send("slow", query, ext)
     expect("2/1/0/4/0")
+    with closing(connect()) as client:
+        client.connect()
+        connection = client.sock
+        for path, status, body in [("/health", 200, b"ok"), ("/posts/42", 200, b"post 42"), ("/report", 200, b"report"),
+                                   ("/graphql/missing", 404, None), ("/posts", 404, None)]:
+            client.request("GET", path, headers={"Origin": "https://app.example"})
+            with client.getresponse() as response:
+                actual = response.read()
+                assert response.status == status and (body is None or actual == body), (path, response.status, actual)
+                assert response.getheader("X-Scoped") is None
+                assert response.getheader("X-Site") == "shared"
+                assert response.getheader("Access-Control-Allow-Origin") is None
+        client.request("PUT", "/graphql")
+        with client.getresponse() as reply:
+            assert reply.status == 200 and reply.read() == b"updated"
+            assert reply.getheader("X-Scoped") is None
+        client.request("DELETE", "/graphql", headers={"Origin":"https://app.example"})
+        with client.getresponse() as reply:
+            reply.read()
+            assert reply.status == 405 and reply.getheader("X-Scoped") == "yes"
+        client.request("POST", "/graphql", '{"query":"{stats}"}',
+                       {"Content-Type":"application/json", "X-Viewer":"observer"})
+        assert json.load(client.getresponse()) == {"data":{"stats":"2/1/0/4/0"}}
+        assert client.sock is connection
     assert read(send("fast", query, ext)) == {"data":{"posts":[{"author":"fast","title":"title-fast","copy":"fast"}]*2}}
     assert read(send("other", None, ext))["data"]["posts"][0]["author"] == "other"
     expect("6/5/0/12/0")

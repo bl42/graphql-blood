@@ -17,6 +17,18 @@ priv fn subgraph_call(g: Subgraph, req: Request) -> Response {
     }
 }
 
+test "a mounted subgraph retains SDL, keys and the _Any codec across requests" {
+    let g = Subgraph.parse(r#"type User @key(fields:"id"){id:ID!}"#)?
+    provide { Context.Empty, Resolver.Properties, TestReferences, Production, Execution.Federated(move g), Server } {
+        for _ in 0..2 {
+            let req = http.TestReq.post("/graphql").body_json(r#"{"query":"{_service{sdl} _entities(representations:[{__typename:\"User\",id:\"1\"}]){...on User{id}}}"}"#)
+            let data = std.json.Value.parse(http.call_req(req).body_text()?)?.get("data")?
+            assert data.get("_entities")?.encode() == r#"[{"id":"1"}]"#
+            assert data.get("_service")?.get("sdl")?.encode().contains("@key")
+        }
+    }
+}
+
 test "federation exposes annotated SDL without execution-only definitions" {
     let g = Subgraph.parse("type Query { online:Boolean! }")?
     let res = subgraph_call(g,Request {query:"{_service{sdl}}"})

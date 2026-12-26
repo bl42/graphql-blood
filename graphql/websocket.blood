@@ -153,88 +153,24 @@ priv fn ws_step(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<Live
     !p.closing
 }
 
-priv fn live_reactor(port: u16, router: http.Router, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, drain_ms: u64)
-    needs { http.App, Realtime, Lifecycle, Cancellation, Sockets, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError } {
-    let listener = http.listen(port)?
-    defer { std.sys.Net.close_quiet(move listener) }
-    std.sys.Net.set_nonblocking(listener,true)?
-    let raw = listener.borrow().raw_fd()
-    let transport = http.SocketTransport {listener:raw}
-    let options = http.ServeOptions {}
-    let clock = http.DateCache.new()
-    let gate = http.OffloadGate.new(http.OffloadOptions {max_in_flight:config.workers})
-    defer gate.release()
-    let opened = std.sync.Channel.new<http.DetachedConn>(std.num.clamp(config.max_connections,1u64,options.max_conns))
-    let peers = Vec.new_linear<Peer>()
-    let streams = Vec.new_linear<StreamClient>()
-    let pending = std.sync.Channel.new<OpenStream>(std.num.clamp(config.max_connections,1u64,options.max_conns))
-    defer {
-        pending.release()
-        for stream in move streams { close_operation(move stream.op) }
-        opened.close_drain(|move conn: http.DetachedConn| { conn.close() })
-        for p in move peers { p.close() }
-    }
-    {
-        let reactor = http.Reactor.open(options.config,raw,options.max_conns)?
-        defer reactor.close_sockets(transport)
-        let tick: u64 = 0
-        while !reactor.is_drained() {
-            let before = std.sys.Clock.now() / 1_000_000
-            reactor.wait_until(before,.Some(if peers.is_empty() && streams.is_empty() { 50 } else { 2 }))?
-            let now = clock.now()
-            let occupied = peers.len() + streams.len()
-            provide { RealtimeApp(config,opened,pending,occupied) } {
-                reactor.dispatch_stream_service_sockets(transport,router,now)?
-            }
-            if now.ms >= tick {
-                tick = now.ms + 50
-                if !reactor.is_draining() && Lifecycle.stopping() {
-                    reactor.begin_drain_sockets(transport,now.ms,drain_ms)
-                }
-            }
-            pump_streams(mut reactor,transport,now.ms,mut streams,pending,jobs,gate,config,peers.len())
-            while opened.len() > 0 {
-                let conn = opened.recv() ?? break
-                if peers.len() + streams.len() >= config.max_connections { conn.close(); continue }
-                let (fd,rx) = conn.into_fd()
-                peers.push_linear(move Peer {fd,rx,deadline:now.ms.saturating_add(config.init_ms),tx:std.bytes.Bytes.new(),
-                    fragment:std.bytes.Bytes.new(),ops:Vec.new_linear<LiveOperation>()})
-            }
-            let i: u64 = 0
-            while i < peers.len() {
-                if reactor.is_draining() { ws_close(mut peers[i],1001) }
-                if ws_step(mut peers[i],config,jobs,gate,now.ms) { i += 1; continue }
-                let peer = peers.swap_remove(i) ?? break
-                peer.close()
-            }
-        }
-    }
+/// Bounded operation workers, independent of the application's listener.
+pub struct LivePool {
+    priv config: RealtimeConfig
+    priv jobs: std.sync.Channel<LiveJob>
 }
 
-pub fn listen_realtime(port: u16, config: RealtimeConfig = RealtimeConfig {}, drain_ms: u64 = 5000)
-    needs { http.App, Realtime, Lifecycle, Cancellation, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    Lifecycle.start()
-    defer Lifecycle.stop()
-    let router = http.compile_app()?
-    let effective = config.clone()
-    effective.workers = std.num.min(config.workers,http.WorkerPool.max_workers())
-    let width = std.num.max(effective.workers,1u64)
-    let jobs = std.sync.Channel.new<LiveJob>(width)
-    defer jobs.close_drain(|move job: LiveJob| { release_job(move job) })
-    serve_live(port,router,effective,drain_ms,width,jobs)?
+pub fn LivePool.new(move config: RealtimeConfig) -> LivePool needs { std.tasks.Tasks } {
+    config.workers = std.num.min(config.workers,http.WorkerPool.max_workers())
+    let jobs = std.sync.Channel.new<LiveJob>(std.num.max(config.workers,1u64))
+    LivePool {config,jobs}
 }
 
-priv fn serve_live(port: u16, router: http.Router, config: RealtimeConfig, drain_ms: u64, width: u64,
-    jobs: std.sync.Channel<LiveJob>)
-    needs { http.App, Realtime, Lifecycle, Cancellation, std.tasks.Tasks, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError } {
-    scope {
-        let pool = fork { live_pool(width,jobs) }
-        defer { jobs.close(); pool.join_ok() }
-        tracked_reactor(port,router,config,jobs,drain_ms)?
-    }
+pub fn LivePool.close(pool: LivePool) { pool.jobs.close() }
+pub fn LivePool.release(move pool: LivePool) {
+    pool.jobs.close_drain(|move job: LiveJob| { release_job(move job) })
+}
+pub fn LivePool.run(pool: LivePool) needs { Realtime, std.tasks.Tasks } {
+    live_pool(std.num.max(pool.config.workers,1u64),pool.jobs)
 }
 
 priv fn live_pool(width: u64, jobs: std.sync.Channel<LiveJob>) needs { Realtime, std.tasks.Tasks } {
@@ -248,50 +184,113 @@ priv fn live_pool(width: u64, jobs: std.sync.Channel<LiveJob>) needs { Realtime,
     }
 }
 
-priv layer RealtimeApp(config: RealtimeConfig, opened: std.sync.Channel<http.DetachedConn>, pending: std.sync.Channel<OpenStream>, occupied: u64): http.StreamApp
-    needs { http.App, std.sys.Net, Cancellation, Sockets, Realtime } {
+priv struct Clients {
+    peers: Vec<Peer> = Vec.new_linear<Peer>()
+    streams: Vec<StreamClient> = Vec.new_linear<StreamClient>()
+}
+
+priv fn open_clients() -> std.sync.Mutex<Clients> needs { Lifecycle } {
+    Lifecycle.start()
+    std.sync.Mutex.new(Clients {})
+}
+
+priv fn close_clients(move clients: std.sync.Mutex<Clients>) needs { std.sys.Net, Lifecycle } {
+    let Clients {peers,streams} = clients.into_inner()
+    for stream in move streams { close_operation(move stream.op) }
+    for peer in move peers { peer.close() }
+    Lifecycle.stop()
+}
+
+priv fn stream_gate(pool: LivePool) -> http.OffloadGate {
+    http.OffloadGate.new(http.OffloadOptions {max_in_flight:pool.config.workers})
+}
+priv fn drop_gate(move gate: http.OffloadGate) { gate.release() }
+
+priv fn upgrade(req: http.Request, config: RealtimeConfig) -> http.Outcome {
+    let origin = req.header("origin") ?? ""
+    if !origin.is_empty() && !config.origins.contains(origin) { return .Reply(http.Response.status(403)) }
+    let offered = (req.header("sec-websocket-protocol") ?? "").split(",")
+    let supported = false
+    for token in offered { if token.trim() == "graphql-transport-ws" { supported = true } }
+    let accept = http.websocket_accept_key(req.header("sec-websocket-key") ?? "")
+    if !supported || req.method() != .Get || !(req.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") ||
+        (req.header("sec-websocket-version") ?? "") != "13" || accept.is_empty() { return .Reply(http.Response.status(400)) }
+    let head = http.ResponseHead.new(101)
+    head.headers.set("Connection","Upgrade") ?? return .Abort
+    head.headers.set("Upgrade","websocket") ?? return .Abort
+    head.headers.set("Sec-WebSocket-Accept",accept) ?? return .Abort
+    head.headers.set("Sec-WebSocket-Protocol","graphql-transport-ws") ?? return .Abort
+    .Upgrade {head}
+}
+
+/// Wrap an application with streaming negotiation only on its GraphQL route.
+pub layer Realtime.Exchange(pool: LivePool, path: str): http.Exchange, http.Ticker
+    needs { http.App, std.sys.Net, std.sys.Clock, Cancellation, Sockets, Realtime, Lifecycle } {
+    let clients: std.sync.Mutex<Clients> = open_clients()
+    defer close_clients(move clients)
+    let gate: http.OffloadGate = stream_gate(pool)
+    defer drop_gate(move gate)
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { http.App.routes(mut b)? }
-    fn check_head(req: http.Request) -> http.HeadVerdict { http.HeadVerdict.for_head(req.head) }
-    fn handle(id: http.ConnId, mut req: http.Request, date: [u8], close: bool, mut tx: std.bytes.Bytes) -> http.StreamAction {
-        if req.method() == .Post && std.bytes.eq(req.path(),"/graphql") {
-            let accept = req.header("accept") ?? ""
-            if accept.trim().eq_ignore_ascii_case("text/event-stream") {
-                if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
-                return begin_stream(req,id,pending,config,date,mut tx,false)
-            }
-            if response_media(req,true) == .Some("multipart/mixed") {
-                if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
-                return begin_stream(req,id,pending,config,date,mut tx,true)
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if req.route_pattern() == .Some(path) {
+            let sse = (req.header("accept") ?? "").trim().eq_ignore_ascii_case("text/event-stream")
+            let mime = !sse && response_media(req,true) == .Some("multipart/mixed")
+            if req.head.is_upgrade() || (req.method() == .Post && (sse || mime)) {
+                return clients.with(|mut c: Clients| -> http.Outcome {
+                    if c.peers.len()+c.streams.len() >= pool.config.max_connections { return .Reply(http.Response.status(503)) }
+                    if req.head.is_upgrade() { return upgrade(req,pool.config) }
+                    begin_stream(req,meta.conn_id,mut c.streams,pool,gate,mime)
+                })
             }
         }
-        if req.head.is_upgrade() && std.bytes.eq(req.path(),"/graphql") {
-            if occupied + opened.len() + pending.len() >= config.max_connections { return stream_reject(mut tx,503,date) }
-            let offered = (req.header("sec-websocket-protocol") ?? "").split(",")
-            let supported = false
-            for token in offered { if token.trim() == "graphql-transport-ws" { supported = true } }
-            let origin = req.header("origin") ?? ""
-            if !origin.is_empty() && !config.origins.contains(origin) {
-                http.write_response(mut tx,move http.Response.status(403),date,true,.Full)
-                return .Respond
-            }
-            if supported && !close && req.method() == .Get && (req.header("upgrade") ?? "").eq_ignore_ascii_case("websocket") &&
-                (req.header("sec-websocket-version") ?? "") == "13" &&
-                http.write_websocket_upgrade(mut tx,req.header("sec-websocket-key") ?? "",
-                    "Sec-WebSocket-Protocol: graphql-transport-ws\r\n",date) { return .UpgradeDetach }
-            http.write_response(mut tx,move http.Response.status(400),date,true,.Full)
-            return .Respond
-        }
-        Cancellation.attach(Sockets.socket(id))
+        Cancellation.attach(Sockets.socket(meta.conn_id))
         defer Cancellation.attach(-1)
-        http.write_response(mut tx,move http.App.handle(mut req),date,close,.Full)
-        .Respond
+        .Reply(http.App.handle(mut req))
     }
-    fn on_stream_close(id: http.ConnId, reason: http.StreamCloseReason) {}
-    fn on_upgrade_detach(move detached: http.DetachedConn) {
-        match opened.try_send(move detached) {
-            .Ok(_) => {},
-            .Err(.Full {item}) => item.close(),
-            .Err(.Closed {item}) => item.close(),
-        }
+    fn on_upgrade(meta: http.RequestMeta, flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        let incoming = Option.Some(move detached)
+        clients.with(|mut c: Clients| {
+            if c.peers.len()+c.streams.len() >= pool.config.max_connections { return }
+            if incoming.take() is .Some(conn) {
+                let (fd,rx) = conn.into_fd()
+                let deadline = (std.sys.Clock.now()/1000000).saturating_add(pool.config.init_ms)
+                c.peers.push_linear(move Peer {fd,rx,deadline,tx:std.bytes.Bytes.new(),
+                    fragment:std.bytes.Bytes.new(),ops:Vec.new_linear<LiveOperation>()})
+            }
+        })
+        incoming
+    }
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        clients.with(|mut c: Clients| -> http.PullStep {
+            for stream in mut c.streams {
+                if stream.id == meta.conn_id { return stream_step(mut stream,mut out) }
+            }
+            .Abort
+        })
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        clients.with(|mut c: Clients| {
+            for i in 0..c.streams.len() {
+                if c.streams[i].id != meta.conn_id { continue }
+                let stream = c.streams.swap_remove(i) ?? return
+                close_operation(move stream.op)
+                return
+            }
+        })
+    }
+    fn on_tick(now_ms: u64) -> http.TickAction {
+        let stop = Lifecycle.stopping()
+        clients.with(|mut c: Clients| {
+            let i: u64 = 0
+            while i < c.peers.len() {
+                if stop { ws_close(mut c.peers[i],1001) }
+                if ws_step(mut c.peers[i],pool.config,pool.jobs,gate,now_ms) { i += 1; continue }
+                let peer = c.peers.swap_remove(i) ?? break
+                peer.close()
+            }
+        })
+        if stop { .Stop } else { .Continue }
     }
 }
+
+pub bundle RealtimeLoop = { TrackSockets, http.WorkerLane.None, http.PipeLane.None, SocketPoll, http.SseHub.None }

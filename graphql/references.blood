@@ -12,11 +12,6 @@ pub fn generated_subgraph(schema: Schema, annotations: str) -> Subgraph fails { 
     Subgraph.parse(render_sdl(schema,tags))?
 }
 
-pub fn host_subgraph(g: Subgraph, port: u16) needs { Entities, Resolver, std.sys.Net, std.sys.Clock, std.sys.Poll }
-    fails { std.sys.IoError, http.RouteConflict } {
-    provide { Federation(g), Production, Execution.Manual(g.schema), Server } { listen(port)? }
-}
-
 pub struct ReferenceBatch<T> {
     priv decisions: Vec<dataloader.Load<T>> = []
     priv cache: dataloader.Cache<T,FieldError>

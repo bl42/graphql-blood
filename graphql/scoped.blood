@@ -25,6 +25,14 @@ pub service ReactorHandler {
 pub bundle ReactorDefaults = { Documents.Direct, Errors.Public, Diagnostics.Disabled,
     Cancellation.Disabled, ResponsePolicy.Default, Lifecycle.Default }
 
+/// Fixed services and validation settings for every request on this mount.
+pub layer ReactorHandler.Typed: ReactorHandler needs { Documents, Validation, Errors, Turns, Cancellation } {
+    fn authenticate(req: http.Request) -> std.json.Value { .Null }
+    fn run(identity: std.json.Value, schema: Schema, mut turn: ReactorTurn) -> Progress {
+        proceed(schema,mut turn)
+    }
+}
+
 /// Apply the same origin policy as Cors.Allow on the exchange listener.
 pub layer Cors.Reactor(origins: Vec<str>, credentials: bool): ResponsePolicy needs { ResponsePolicy } {
     let config: http.CorsConfig = cors_config(origins,credentials)
@@ -182,102 +190,4 @@ priv fn pump_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Park
         } else { submit_scoped(mut q,mut s,schema,requests,conn,id,move req,counter,listener) }
     }
     (!q.ready.is_empty(),q.active.is_empty())
-}
-
-// Provider interests persist across unrelated HTTP events. The legacy
-// socket visitor lends descriptors for just one wait.
-priv fn drive_listener(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lane>>, requests: Parked<ScopedRequest>,
-    fd: std.os.Fd, capacity: u64, drain_ms: u64)
-    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, http.WorkerLane, http.Exchange,
-        http.SseHub, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    let router = http.compile_exchange()?
-    std.sys.Net.set_nonblocking(fd,true)?
-    let transport = http.SocketTransport {listener:fd.borrow().raw_fd()}
-    let session = http.ExchangeSession.new()
-    defer session.close()
-    let reactor = http.Reactor.open(http.ServeOptions {}.config,transport.listener,capacity)?
-    let listener = reactor.id()
-    defer {
-        reactor.release_pipe_lane()
-        reactor.close_sockets(transport)
-        http.WorkerLane.release_reactor(listener)
-        http.SseHub.release_reactor(listener)
-    }
-    let wake = http.OffloadWake.from_waker(move reactor.waker()?)
-    ReactorHandler.attach(wake)
-    wake.release()
-    let clock = http.DateCache.new()
-    let counter = Atomic.new(0u64)
-    let until = 0u64
-    let flush = false
-    let s = Schedule {}
-    let failed = false
-    Lifecycle.signals(|fd: std.os.BorrowedFd| {
-        if (try reactor.watch_signal_fd(fd)) is .Err(_) { failed = true }
-    })
-    if failed { fail std.sys.io(.Invalid,"Cannot watch shutdown signal") }
-    if Lifecycle.stopping() { until = (std.sys.Clock.now()/1000000).saturating_add(drain_ms); flush = true }
-    while !reactor.is_drained() {
-        let watching = !s.legacy.is_empty() && !flush && !reactor.is_draining()
-        let buffered = watching && ReactorHandler.sockets(|fd: std.os.BorrowedFd| {
-            // The timer remains available if a watch cannot be installed.
-            reactor.watch_signal_fd(fd) ?? ()
-        })
-        if !reactor.is_draining() { ReactorHandler.notifications(mut s.ready) }
-        let before = std.sys.Clock.now()/1000000
-        let limit: Option<u64> = if until == 0 { Lifecycle.wait_ms() }
-            else if reactor.is_draining() { .None }
-            else { .Some(if before < until { until-before } else { 0u64 }) }
-        let wait = wait_limit(mut s,std.perf.now_ns(),limit)
-        if flush || buffered { wait = .Some(0) }
-        let result = try wait_providers(mut reactor,mut s,before,wait)
-        if watching {
-            let _ = ReactorHandler.sockets(|fd: std.os.BorrowedFd| { reactor.unwatch_signal_fd(fd) })
-        }
-        if result is .Err(e) { fail e }
-        let now = clock.now()
-        reactor.dispatch_exchange_sockets(transport,router,session,now)?
-        if reactor.is_draining() { continue }
-        collect_ready(mut s,std.perf.now_ns())
-        let (ready,idle) = queue.with_mutex(|mut q: Lane| {
-            pump_scoped(mut q,mut s,schema,requests,counter,listener,until,now.ms)
-        })
-        // Flush replies immediately, including the request that asked us to stop.
-        flush = ready
-        if until == 0 && Lifecycle.stopping() { until = now.ms.saturating_add(drain_ms) }
-        if until != 0 && idle && !ready {
-            // Parked operations and pending HTTP writes share one deadline.
-            let remaining = if now.ms < until { until - now.ms } else { 0u64 }
-            reactor.begin_drain_sockets(transport,now.ms,remaining)
-        }
-    }
-}
-
-pub fn listen_reactor_on(schema: Schema, fd: std.os.Fd, capacity: u64, drain_ms: u64 = 5000)
-    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    Lifecycle.start()
-    defer Lifecycle.stop()
-    let requests = parked<ScopedRequest>()
-    defer close_parked(move requests)
-    let queue = std.sync.Shared.new_mutex<Lane>(Lane {})
-    defer {
-        queue.with_mutex(|mut q: Lane| {
-            for id in q.abandoned { abandon_scoped(schema,requests,id) }
-            q.active.for_each(|_key: u64, job: Held| { abandon_scoped(schema,requests,job.id) })
-        })
-        queue.release_mutex()
-    }
-    provide { PollLane(capacity,queue), PollRoutes(queue,true,true), http.SseHub.None, http.PipeLane.None } {
-        drive_listener(schema,queue,requests,fd,capacity,drain_ms)?
-    }
-}
-
-pub fn listen_reactor(schema: Schema, port: u16, capacity: u64, drain_ms: u64 = 5000)
-    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    let fd = http.listen_on(http.LOOPBACK,port)?
-    defer std.sys.Net.close_quiet(move fd)
-    listen_reactor_on(schema,fd,capacity,drain_ms)?
 }

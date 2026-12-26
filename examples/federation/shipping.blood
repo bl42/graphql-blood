@@ -24,5 +24,5 @@ priv layer Live: Shipping {
 
 pub fn serve(port: u16) needs { std.sys.Clock, std.sys.Net, std.sys.Poll }
     fails { graphql.SchemaError, std.sys.IoError, http.RouteConflict } {
-    provide { Live } { Shipping.serve_subgraph(port)? }
+    provide { Live, Shipping.Resolver, Shipping.Entities } { federation.host(Shipping.subgraph()?,port)? }
 }

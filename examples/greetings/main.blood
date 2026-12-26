@@ -29,9 +29,44 @@ priv layer Greetings.Live: Greetings {
     }
 }
 
+@derive(http.Api)
+priv service Site {
+    @http.get(path:"/health")
+    fn health() -> str
+    @http.mount(path:"/api/graphql")
+    fn graph(mut r: http.At<graphql.Routes>) -> http.Response
+    @http.get(path:"/posts/{id}")
+    fn post(id: str) -> str
+}
+
+priv layer Site.Live: Site needs { graphql.HttpHandler, graphql.ResponsePolicy } {
+    fn health() -> str { "ok" }
+    fn graph(mut r: http.At<graphql.Routes>) -> http.Response { graphql.handle(mut r) }
+    fn post(id: str) -> str { "post $id" }
+}
+
+priv bundle App = { Greetings.Live, Greetings.Runner, graphql.Development, graphql.Execution.Scoped,
+    graphql.HttpHandler.Configured, graphql.ResponsePolicy.Default, Site.Live, Site.Http.App }
+
 pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
-    provide { Greetings.Live } {
-        Greetings.serve(4000)?
+    provide { App, http.Exchange.FromApp, http.WorkerLane.None, http.PipeLane.None, http.Ticker.None, http.SseHub.None } {
+        let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+        defer handle.release()
+        server.run()?
+    }
+}
+
+test "a native HTTP mount preserves neighboring routes and GraphQL request policy" {
+    provide { App } {
+        assert http.call_req(http.TestReq.get("/health")).body_text()? == "ok"
+        assert http.call_req(http.TestReq.get("/posts/42")).body_text()? == "post 42"
+        let post = http.TestReq.post("/api/graphql").body_json(r#"{"query":"{hello posts{author{name}}}"}"#)
+        assert http.call_req(post).body_text()? == r#"{"data":{"hello":"Hello, world!","posts":[{"author":{"name":"Ada"}},{"author":{"name":"Lin"}}]}}"#
+        let get = http.TestReq.get("/api/graphql?query=%7Bhello%7D")
+        assert http.call_req(get).status == 400
+        assert http.call_req(http.TestReq.get("/api/graphql?query=%7Bhello%7D").header("Apollo-Require-Preflight","true")).status == 200
+        assert http.call_req(http.TestReq.delete("/api/graphql")).status == 405
+        assert http.call_req(http.TestReq.get("/graphql")).status == 404
     }
 }
 

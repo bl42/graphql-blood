@@ -15,7 +15,7 @@ const rootValue = {
   posts: [{ title: 'First', author: { name: 'Ada' } }, { title: 'Second', author: { name: 'Lin' } }],
 }
 async function send(query, variables) {
-  const response = await fetch('http://127.0.0.1:4000/graphql', {
+  const response = await fetch('http://127.0.0.1:4000/api/graphql', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(5000),
   })

@@ -35,7 +35,7 @@ The HTTP measurements below use the default release build.
   buffers and client memory are outside application RSS.
 * The Blood worker control uses 16 workers and a queue limit of 12,000.
   At 5 ms the theoretical ceiling is 3,200 requests/s. The single reactor
-  and manual shards use a manual schema. Typed shards run `Timed.serve_on`
+  and manual shards use a manual schema. Typed shards use `Timed.Turns`
   with `@derive(graphql.ReactorApi)` and an owned author ID and deadline.
   Both listeners use a 1 ms tick. Each shard owns a
   `SO_REUSEPORT` listener with capacity 12,000. Juniper 0.18.0 and
@@ -53,8 +53,8 @@ The [typed run](saturation-typed.csv) used `1e5bcfa` and 16 cores.
 Each client had a dedicated connection. The driver checked 21,288,272
 timed responses and 790,622 warmups over 24 five-second samples with
 zero timed dials. The Blood rows use the same release binary. Each
-typed shard calls the generated `Timed.serve_on` with a separate listener.
-These numbers require multiple listeners. `Timed.serve(port)` starts one.
+typed shard runs a separate `http.BoundServer` with `reuseport:true`.
+These numbers require multiple listeners. A single bound server uses one listener.
 
 | Clients | Server | req/s | p50 ms | p95 ms | p99 ms | Peak MiB | CPUs |
 |---:|---|---:|---:|---:|---:|---:|---:|

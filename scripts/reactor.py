@@ -87,7 +87,7 @@ try:
     assert result["data"]["rows"] == [{"bad":None,"id":-1}]*2
     assert receive(send("{rows(id:0){read}}"))["data"]["rows"] == [{"read":None}]*2
     counts("10/5/18/12/4")
-    print("Typed serve: overlap, loader isolation, cancellation, ordering, mutation barriers and HTTP checks passed")
+    print("Typed exchange: overlap, loader isolation, cancellation, ordering, mutation barriers and HTTP checks passed")
 finally:
     proc.terminate()
     proc.wait(timeout=3)
@@ -111,7 +111,7 @@ try:
     limited = receive(send("{rows(id:3){a:read b:read}}"))
     assert limited["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED", limited
     counts("2/0/4/0/4")
-    print("Typed serve_on: suspended deadline and call limits cancel each unfinished read once")
+    print("Typed exchange with limits: suspended deadline and call limits cancel each unfinished read once")
 finally:
     proc.terminate()
     proc.wait(timeout=3)

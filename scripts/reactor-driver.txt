@@ -104,11 +104,18 @@ priv fn listen(state: std.sync.Mutex<Counts>, port: u16, limited: bool) needs { 
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
     provide { Blog.Live(state) } {
         assert Blog.execute(graphql.Request {query:"{counts}"}).body == r#"{"data":{"counts":"0/0/0/0/0"}}"#
-        if limited {
-            let listener = http.listen_on(http.LOOPBACK,port)?
-            defer std.sys.Net.close_quiet(move listener)
-            Blog.serve_on(listener,32,graphql.Budget {timeout_ms:100,max_resolver_calls:3})?
-        } else { Blog.serve(port)? }
+        let schema = Blog.schema()?.for_http()?
+        let pool = graphql.parked<Blog.Suspended>()
+        defer graphql.close_parked(move pool)
+        let budget = if limited { graphql.Budget {timeout_ms:100,max_resolver_calls:3} } else { graphql.Budget {} }
+        let cfg = http.ServerConfig {port,max_conns:32}
+        let (server,handle) = http.BoundServer.bind(cfg.clone())?
+        defer handle.release()
+        provide { graphql.ReactorDefaults, Blog.Turns(pool), graphql.Settings.Fixed(graphql.Settings {budget}),
+                  graphql.ReactorHandler.Typed, graphql.EmptyExchange, graphql.ReactorLoop,
+                  graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+            server.run()?
+        }
     }
 }
 

@@ -54,7 +54,7 @@ priv fn loaders(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> Vec<Fetch> fail
 priv fn binding(s: std.meta.Schema, op: std.meta.OpSig) -> Option<Binding> fails { std.meta.Refused } {
     let sig = op.sig
     let bad = std.meta.Refused { field: sig.name.clone(), reason: "Invalid @graphql.field declaration" }
-    if sig.name == "schema" || sig.name == "execute" || sig.name == "serve" || sig.name == "subscribe" {
+    if sig.name == "schema" || sig.name == "execute" || sig.name == "subscribe" {
         fail std.meta.Refused { field: sig.name.clone(), reason: "Reserved for generated GraphQL methods" }
     }
     let query_id = std.meta.declared_use(s, "graphql.query")?.id
@@ -126,9 +126,6 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
     let typed: Vec<str> = []
     let query_root = false
     for op in ops {
-        if reactor && op.sig.name == "serve_on" {
-            fail std.meta.Refused {field:"serve_on",reason:"Reserved for the generated listener"}
-        }
         let source = ""
         let follow = ""
         for attr in op.attrs {

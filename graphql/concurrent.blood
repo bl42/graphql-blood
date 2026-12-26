@@ -1,43 +1,65 @@
 namespace graphql
 
-// Generated schemas only populate these collections. Keep them validated
-// between requests without sharing Schema's function-valued scalar codecs.
-priv struct GeneratedSchema {
-    fields: Vec<Definition>
-    types: Vec<TypeDefinition>
-    batches: Vec<str>
-    loaders: Vec<str>
-    asynchronous: Vec<str>
-    typed: bool
+// Blood 0.0.23 cannot lower a TCP BoundServer whose service environment
+// contains function-valued scalar codecs. Keep validated data between
+// turns, and install any codecs in the request scope.
+pub struct HttpSchema {
+    priv incremental: bool
+    priv annotations: Vec<Annotation>
+    priv description: str
+    priv query_root: str
+    priv mutation_root: str
+    priv subscription_root: str
+    priv explicit_roots: bool
+    priv fields: Vec<Definition>
+    priv types: Vec<TypeDefinition>
+    priv directives: Vec<DirectiveDefinition>
+    priv batches: Vec<str>
+    priv loaders: Vec<str>
+    priv asynchronous: Vec<str>
+    priv typed: bool
 }
 
-priv fn store_schema(move s: Schema) -> GeneratedSchema {
-    GeneratedSchema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders,
-                     asynchronous:move s.asynchronous, typed:s.typed}
+pub fn Schema.for_http(move s: Schema) -> HttpSchema fails { SchemaError } {
+    if !s.codecs.is_empty() { fail SchemaError {message:"Install scalar codecs inside the HTTP request handler"} }
+    store_schema(move s)
 }
 
-priv fn schema_slot() -> std.sync.Mutex<Option<GeneratedSchema>> needs { internal.Runner } fails { SchemaError } {
-    std.sync.Mutex.new<Option<GeneratedSchema>>(.Some(store_schema(internal.Runner.schema()?)))
+priv fn store_schema(move s: Schema) -> HttpSchema {
+    let Schema {incremental,annotations,description,query_root,mutation_root,subscription_root,
+        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed,..} = move s
+    HttpSchema {incremental,annotations,description,query_root,mutation_root,subscription_root,
+        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed}
 }
 
-priv fn drop_schema_slot(move slot: std.sync.Mutex<Option<GeneratedSchema>>) { let _ = slot.into_inner() }
+pub fn HttpSchema.into_schema(move s: HttpSchema) -> Schema {
+    let HttpSchema {incremental,annotations,description,query_root,mutation_root,subscription_root,
+        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed} = move s
+    Schema {incremental,annotations,description,query_root,mutation_root,subscription_root,
+        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed}
+}
+
+priv fn schema_slot() -> std.sync.Mutex<Option<HttpSchema>> needs { internal.Runner } fails { SchemaError } {
+    std.sync.Mutex.new<Option<HttpSchema>>(.Some(store_schema(internal.Runner.schema()?)))
+}
+
+priv fn drop_schema_slot(move slot: std.sync.Mutex<Option<HttpSchema>>) { let _ = slot.into_inner() }
 
 // Never hold the lock over validation or user code. Overlapping requests
 // can independently construct a schema when the reusable one is in use.
-priv fn take_schema(slot: std.sync.Mutex<Option<GeneratedSchema>>) -> Schema needs { internal.Runner } fails { SchemaError } {
-    let saved = slot.with(|mut item: Option<GeneratedSchema>| { item.take() })
+priv fn take_schema(slot: std.sync.Mutex<Option<HttpSchema>>) -> Schema needs { internal.Runner } fails { SchemaError } {
+    let saved = slot.with(|mut item: Option<HttpSchema>| { item.take() })
     let .Some(s) = move saved else { return internal.Runner.schema()? }
-    Schema {fields:move s.fields, types:move s.types, batches:move s.batches, loaders:move s.loaders,
-            asynchronous:move s.asynchronous, typed:s.typed}
+    s.into_schema()
 }
 
-priv fn put_schema(slot: std.sync.Mutex<Option<GeneratedSchema>>, move schema: Schema) {
+priv fn put_schema(slot: std.sync.Mutex<Option<HttpSchema>>, move schema: Schema) {
     let saved = Option.Some(store_schema(move schema))
-    slot.with(|mut item: Option<GeneratedSchema>| { item = saved.take() })
+    slot.with(|mut item: Option<HttpSchema>| { item = saved.take() })
 }
 
 pub layer Execution.Scoped: Execution needs { internal.Runner } fails { SchemaError } {
-    let slot: std.sync.Mutex<Option<GeneratedSchema>> = schema_slot()?
+    let slot: std.sync.Mutex<Option<HttpSchema>> = schema_slot()?
     defer drop_schema_slot(move slot)
     fn run(request: Request) -> Response {
         let schema = take_schema(slot) ?? return internal.invalid_schema()

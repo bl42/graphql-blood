@@ -56,11 +56,14 @@ priv layer Lookup(shipping_only: bool): graphql.Entities {
     }
 }
 
-priv fn serve(g: graphql.Subgraph, port: u16, shipping_only: bool)
-    needs { std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict } {
-    provide { Products, Lookup(shipping_only), graphql.Federation(g), graphql.Production,
-              graphql.Execution.Manual(g.schema), graphql.Server } {
-        graphql.listen(port)?
+pub fn host(move g: graphql.Subgraph, port: u16)
+    needs { graphql.Resolver, graphql.Entities, std.sys.Clock, std.sys.Net, std.sys.Poll }
+    fails { graphql.SchemaError, std.sys.IoError, http.RouteConflict } {
+    provide { graphql.Production, graphql.Execution.Federated(move g),
+              graphql.Server, graphql.AppExchange } {
+        let (server,handle) = http.BoundServer.bind(http.ServerConfig {port})?
+        defer handle.release()
+        server.run()?
     }
 }
 
@@ -75,6 +78,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Clock, std.sys.Net, std.sys.Pol
         return 0
     }
     let g = graphql.Subgraph.parse(if shipping_only { shipping() } else { catalog() })?
-    serve(g,port.to_u16(),shipping_only)?
+    provide { Products, Lookup(shipping_only) } { host(move g,port.to_u16())? }
     0
 }

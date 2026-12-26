@@ -750,15 +750,16 @@ test "aliased scalar projections keep type names, order and nullable boundaries"
     }
 }
 
-test "manual listener refuses a computed graph before binding" {
-    provide { std.sys.Host, Context.Empty, Trace.Test, Journal.Test, Journal.Resolver } {
+test "manual HTTP binding refuses a computed graph before dispatch" {
+    provide { Context.Empty, Trace.Test, Journal.Test, Journal.Resolver } {
         let schema = Journal.schema()?
         let rejected = try {
-            serve(schema, 0)?
+            provide { HttpHandler.Manual(move schema), HttpHandler.App } {
+                let _ = http.call_req(http.TestReq.post("/graphql").body_json(r#"{"query":"{strict{summary{rating}}}"}"#))
+            }
             false
         } catch {
             SchemaError { .. } => true,
-            e => fail e,
         }
         assert rejected
     }

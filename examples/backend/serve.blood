@@ -99,8 +99,14 @@ priv layer LiveReads(config: pg.Config, url: str, slots: std.sync.Mutex<Backends
 priv fn listen_reads(port: u16, config: pg.Config, url: str, slots: std.sync.Mutex<Backends>) -> u8
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let schema = graphql.Schema.parse("type Query { slow:String! fast:String! delayed:String released:Int! }") ?? return 50
+    let stored = schema.for_http() ?? return 50
     provide { graphql.Disconnect.Never, LiveReads(config,url,slots) } {
-        graphql.serve_polled(port,schema,32) ?? return 51
+        let cfg = http.ServerConfig {port,max_conns:32,tick_ms:.Some(1)}
+        provide { graphql.EmptyApp, graphql.Polled(move stored,cfg.max_conns,"/graphql"), http.SseHub.None, http.PipeLane.None } {
+            let (server,handle) = http.BoundServer.bind(move cfg) ?? return 51
+            defer handle.release()
+            server.run() ?? return 51
+        }
     }
     0
 }

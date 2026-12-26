@@ -1,7 +1,6 @@
 namespace graphql
 
-priv struct OpenStream { id: http.ConnId, session: std.json.Value, request: Request, mime: bool }
-priv struct StreamClient { id: http.ConnId, op: LiveOperation, mime: bool, finishing: bool = false }
+priv struct StreamClient { id: http.ConnId, op: LiveOperation, mime: bool, first: bool = true, heartbeat: u64 }
 
 priv fn multipart_range(item: str, at: u64, mut mime: Preference) {
     let params = item.split(";")
@@ -24,87 +23,54 @@ priv fn multipart_range(item: str, at: u64, mut mime: Preference) {
     consider(mut mime,Preference {specificity:if versioned { 4 } else { 3 },weight,position:at})
 }
 
-priv fn stream_reject(mut tx: std.bytes.Bytes, status: u16, date: [u8]) -> http.StreamAction {
-    http.write_response(mut tx,move http.Response.status(status),date,true,.Full)
-    .Respond
-}
-
-priv fn begin_stream(req: http.Request, id: http.ConnId, pending: std.sync.Channel<OpenStream>, config: RealtimeConfig,
-                  date: [u8], mut tx: std.bytes.Bytes, mime: bool) -> http.StreamAction needs { Realtime } {
+priv fn begin_stream(req: http.Request, id: http.ConnId, mut streams: Vec<StreamClient>, pool: LivePool,
+    gate: http.OffloadGate, mime: bool) -> http.Outcome needs { Realtime } {
     let origin = req.header("origin") ?? ""
-    if !origin.is_empty() && !config.origins.contains(origin) { return stream_reject(mut tx,403,date) }
-    let .Some(session) = Realtime.authenticate_http(req) else { return stream_reject(mut tx,403,date) }
-    if req.body_bytes().len > config.max_message_bytes { return stream_reject(mut tx,413,date) }
+    if !origin.is_empty() && !pool.config.origins.contains(origin) { return .Reply(http.Response.status(403)) }
+    let .Some(session) = Realtime.authenticate_http(req) else { return .Reply(http.Response.status(403)) }
+    if req.body_bytes().len > pool.config.max_message_bytes { return .Reply(http.Response.status(413)) }
     let request = decode_post(req.header("content-type") ?? "",req.body_bytes()) catch {
-        e => return stream_reject(mut tx,e.status,date),
+        e => return .Reply(http.Response.status(e.status)),
     }
-    if mime && (request.operation_kind() ?? return stream_reject(mut tx,400,date)) != .Query {
-        return stream_reject(mut tx,400,date)
+    if mime && (request.operation_kind() ?? return .Reply(http.Response.status(400))) != .Query {
+        return .Reply(http.Response.status(400))
     }
-    if pending.try_send(move OpenStream {id,session,request,mime}).is_err() { return stream_reject(mut tx,503,date) }
-    let head = http.begin_response(mut tx,200,date)
-    let _ = http.push_header(mut tx,head,"Vary","Accept, Origin")
-    if !origin.is_empty() {
-        let _ = http.push_header(mut tx,head,"Access-Control-Allow-Origin",origin)
-    }
+    let head = http.ResponseHead.sse()
+    head.headers.set("Vary","Accept, Origin") ?? return .Abort
+    if !origin.is_empty() { head.headers.set("Access-Control-Allow-Origin",origin) ?? return .Abort }
     if mime {
-        let _ = http.push_header(mut tx,head,"Content-Type","multipart/mixed; boundary=graphql; incrementalSpec=v0.2")
-        let _ = http.push_header(mut tx,head,"Cache-Control","no-store")
-        let _ = http.push_header(mut tx,head,"Connection","close")
-        http.finish_headers(mut tx,move head)
-        tx.push_str("\r\n--graphql")
-        return .StartSse {config:http.SseConfig {max_queue_bytes:config.max_queue_bytes,heartbeat_ms:0,write_timeout_ms:config.idle_ms}}
+        head.headers.set("Content-Type","multipart/mixed; boundary=graphql; incrementalSpec=v0.2") ?? return .Abort
+        head.headers.set("Cache-Control","no-store") ?? return .Abort
+    } else { head.headers.set("X-Accel-Buffering","no") ?? return .Abort }
+    let op = start_live(pool.jobs,gate,pool.config,session,move request,"")
+    streams.push_linear(move StreamClient {id,op,mime,heartbeat:std.perf.now_ns()+15000000000})
+    .Pull {head}
+}
+
+priv fn stream_next(mut out: std.bytes.Bytes, mime: bool, data: str) {
+    if mime {
+        out.push_str("\r\nContent-Type: application/json\r\n\r\n$data\r\n--graphql")
+    } else {
+        out.push_str("event: next\n")
+        for line in data.lines() { out.push_str("data: $line\n") }
+        out.push_str("\n")
     }
-    http.SseWriter.from_response(mut tx,move head).finish()
-    .StartSse {config:http.SseConfig {max_queue_bytes:config.max_queue_bytes,heartbeat_ms:15000,write_timeout_ms:config.idle_ms}}
 }
 
-priv fn stream_next(mut reactor: http.Reactor, transport: http.SocketTransport, client: StreamClient,
-                  event: str, data: str, now: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
-    let result = if client.mime {
-        // The following boundary lets clients consume this part before the
-        // next resolver finishes. Only its suffix depends on completion.
-        let part = if event == "complete" { "--\r\n" } else { "\r\nContent-Type: application/json\r\n\r\n$data\r\n--graphql" }
-        reactor.push_sse_raw_sockets(transport,client.id,part,now)
-    } else { reactor.push_sse_sockets(transport,client.id,event,"",data,now) }
-    result is .Sent || result is .Queued
-}
-
-priv fn stream_step(mut reactor: http.Reactor, transport: http.SocketTransport, mut client: StreamClient,
-                    now: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
-    let id = client.id
-    if !reactor.is_stream_alive(id) || reactor.is_draining() { return false }
-    if client.finishing { return (reactor.stream_queued(id) ?? 0) > 0 }
+priv fn stream_step(mut client: StreamClient, mut out: std.bytes.Bytes) -> http.PullStep {
     let mail = take_mail(client.op.output)
-    if mail.overflow { return false }
-    for reply in mail.replies {
-        if !stream_next(mut reactor,transport,client,"next",reply.body,now) { return false }
+    if mail.overflow { return .Abort }
+    if client.first && client.mime { out.push_str("\r\n--graphql") }
+    client.first = false
+    for reply in mail.replies { stream_next(mut out,client.mime,reply.body) }
+    if mail.done {
+        if mail.failure is .Some(err) { stream_next(mut out,client.mime,err.body) }
+        out.push_str(if client.mime { "--\r\n" } else { "event: complete\ndata:\n\n" })
+        return .Done
     }
-    if !mail.done { return true }
-    if mail.failure is .Some(err) {
-        if !stream_next(mut reactor,transport,client,"next",err.body,now) { return false }
+    if !client.mime && std.perf.now_ns() >= client.heartbeat {
+        out.push_str(": keep-alive\n\n")
+        client.heartbeat = std.perf.now_ns()+15000000000
     }
-    client.finishing = true
-    stream_next(mut reactor,transport,client,"complete","",now) && (reactor.stream_queued(id) ?? 0) > 0
-}
-
-priv fn pump_streams(mut reactor: http.Reactor, transport: http.SocketTransport, now: u64,
-    mut clients: Vec<StreamClient>, pending: std.sync.Channel<OpenStream>, jobs: std.sync.Channel<LiveJob>,
-    gate: http.OffloadGate, config: RealtimeConfig, peers: u64) needs { std.sys.Net, std.sys.Poll } {
-    while pending.try_recv() is .Ok(open) {
-        if !reactor.is_stream_alive(open.id) { continue }
-        if clients.len() + peers >= config.max_connections || reactor.is_draining() {
-            let _ = reactor.close_stream_sockets(transport,open.id)
-            continue
-        }
-        let op = start_live(jobs,gate,config,open.session,move open.request,"")
-        clients.push_linear(move StreamClient {id:open.id,op,mime:open.mime})
-    }
-    let i: u64 = 0
-    while i < clients.len() {
-        if stream_step(mut reactor,transport,mut clients[i],now) { i += 1; continue }
-        let ended = clients.swap_remove(i) ?? break
-        let _ = reactor.close_stream_sockets(transport,ended.id)
-        close_operation(move ended.op)
-    }
+    if out.is_empty() { .Wait } else { .More }
 }

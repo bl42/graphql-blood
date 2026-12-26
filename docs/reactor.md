@@ -3,8 +3,8 @@
 The library targets Blood 0.0.23. All server code uses
 Blood services, layers, tasks and networking. Tokio only runs the two
 Rust competitors in [the benchmarks](../benchmarks/concurrency.md).
-Keep these experiments on loopback. They do not change how applications
-call `Blog.execute(request)` or `Blog.serve(4000)?`.
+Keep these experiments on loopback. Applications call `Blog.execute(request)` directly or mount GraphQL on an
+[application-owned Blood server](../README.md#one-http-server).
 
 For latency-sensitive applications, compare `--release` and
 `--release --lto full` on your workload. [Paired tests](../benchmarks/concurrency.md#ordinary-execution)
@@ -14,11 +14,11 @@ found timing changes even in builds that omit the reactor.
 
 | Need | Entry point | What happens during a wait |
 |---|---|---|
-| A blocking library | `graphql.serve_workers` | A worker stays occupied. Set worker count and admission separately from `http.ServeOptions.max_conns`. |
-| Overlapping typed HTTP requests | `@derive(graphql.ReactorApi)` and `Blog.serve(port)` | A pending field yields to other requests. The listener retains private typed state for each operation. |
-| Authenticated typed requests and asynchronous DataLoader | `graphql.listen_reactor` with `Blog.Turns` | Reinstall the request's layers on each turn. Independent loader sources share the pending limit. |
+| A blocking library | `http.WorkerPool` and `graphql.Worker.Dispatch` | A worker stays occupied. Set worker count and admission separately from `http.ServerConfig.max_conns`. |
+| Overlapping typed HTTP requests | `@derive(graphql.ReactorApi)` and `graphql.ReactorHandler.Typed` | A pending field yields to other requests. The listener retains private typed state for each operation. |
+| Authenticated typed requests and asynchronous DataLoader | `graphql.Reactor` with `Blog.Turns` | Reinstall the request's layers on each turn. Independent loader sources share the pending limit. |
 | Overlapping typed reads in one operation | `@derive(graphql.Api)` with `Async<T,u64>` | The provider selects a ticket; `finish_<field>` can still block the caller. |
-| Release the listener to work on other requests | `graphql.serve_polled` with `PollResolver` | A manual-schema operation parks at one resolver boundary. Other requests can progress on the same thread. |
+| Release the listener to work on other requests | `graphql.Polled` with `PollResolver` | A manual-schema operation parks at one resolver boundary. Other requests can progress on the same thread. |
 | Group ordinary service reads across parents | [Isolated reader frontend](../design/loader-lowering/README.md) | Generated typed code groups the selected keys. Each dispatch remains a synchronous service call. |
 
 Arbitrary typed functions cannot suspend their
@@ -44,8 +44,7 @@ priv service Blog {
 ```
 
 `title` can return `.Key(parent.id.clone())` or `.Ready(value)`. Direct
-`Blog.execute(request)` calls `titles` for misses. `Blog.serve` and
-`Blog.Turns` use `poll_titles` when present. Sources without the pair
+`Blog.execute(request)` calls `titles` for misses. `Blog.Turns` uses `poll_titles` when present. Sources without the pair
 keep their synchronous dispatch. For an explicit `@dataloader.using`
 source with `dataloader.Batch<K,T,E,L>`, the second parameter of `poll_`
 is the same mutable batch as in its synchronous source. The application
@@ -92,7 +91,7 @@ priv layer Scoped(pool: graphql.Parked<Blog.Suspended>): graphql.ReactorHandler
 ```
 
 Install your identity verifier, `graphql.ReactorDefaults` and `Scoped(pool)`
-around `graphql.listen_reactor(Blog.schema()?,4000,128)?`. Replace the
+around `server.run()` as shown below, substituting `Scoped(pool)` for `Public(pool)`. Replace the
 example's test header with real authentication. `authenticate` runs once
 after HTTP decoding. A rejection carries a public `ValidationError.response`.
 `run` must call `proceed` once per entry, including cleanup. Reinstall
@@ -107,9 +106,27 @@ The optional layers go around the listener, in this order:
 provide { graphql.ReactorDefaults, graphql.PersistedQueries.Memory(128),
           graphql.PersistedQueries.Automatic, graphql.DocumentCache.Reactor(128),
           graphql.Cors.Reactor(["https://example.org"],true), Public(pool) } {
-    graphql.listen_reactor(Blog.schema()?,4001,128)?
+    let schema = Blog.schema()?.for_http()?
+    let cfg = http.ServerConfig {port:4001,max_conns:128}
+    let (server,handle) = http.BoundServer.bind(cfg.clone())?
+    defer handle.release()
+    provide { Site.Live, Site.Http.App, http.Exchange.FromApp,
+              http.SseHub.None, http.Ticker.None, http.WorkerLane.None, http.PipeLane.None,
+              graphql.ReactorLoop,
+              graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+        server.run()?
+    }
 }
 ```
+
+`Site` here is an ordinary `@derive(http.Api)` service for routes such as
+`/health` and `/posts/{id}`. `http.Exchange.FromApp` adapts the site to the
+native exchange interface. You can also install your own `http.Exchange`.
+The reactor registers GET, POST and OPTIONS at the selected path. Blood
+reports conflicting registrations at startup. Existing routes keep their
+IDs, including sparse IDs from hand-written routers. When GraphQL is the
+only route, `graphql.EmptyExchange` supplies the empty app, adapter and
+four `None` layers. Pass the same configuration to the server and reactor.
 
 Install `DocumentCache.Reactor` last among document layers. Its bounded
 cache separates listeners, operations, HTTP method restrictions, discovery,
@@ -123,19 +140,27 @@ The listener runs document preparation, validation policy and planning
 once, retains sampling and execution budgets across suspensions, and
 registers persisted documents on completion. `Errors`, `Diagnostics`,
 `ResponsePolicy` and `Lifecycle` can be installed explicitly. The typed
-turns provide execution; synchronous `Handler` or `Execution` wrappers
-and `http.App` middleware do not wrap this transport. Use `listen_reactor_on`
-for a caller-owned listener. On shutdown, new work is refused, accepted
+turns provide execution. Exchange hooks such as `check_head` and `on_send`
+cover the whole site. `http.App` middleware and synchronous `Handler` and
+`Execution` wrappers only run on the routes they handle. Apply GraphQL
+authorization inside `ReactorHandler`. `http.BoundServer.from_listener` takes
+ownership of a pre-bound socket. Release every handle share. Use
+`handle.shutdown()` for native server shutdown. When `Lifecycle.stopping()`
+requests a drain, new GraphQL work is refused, accepted
 work gets up to `drain_ms` to complete, then outstanding work is cancelled.
-Parked work and the final HTTP socket drain share that deadline. A blocking
+Parked work and the final HTTP socket drain share that deadline. When
+the combined deadline expires during socket drain, the host may handle
+`std.sys.IoError {kind:.TimedOut,path} if graphql.drain_expired(path)` as
+normal shutdown, as in [configured.main](../examples/configured/main.blood).
+Propagate other failures. A blocking
 callback or application cleanup can still delay process exit.
 
 ### Native HTTPS
 
-For a trusted local reverse proxy, keep `graphql.listen_reactor(schema,4000,128)?`.
-For an experimental HTTPS endpoint, pass a configured `tls.TlsServer` to
-`listen_reactor_tls` inside the same provider scope. Both bind to IPv4
-loopback. Select the listener at startup. There is no plaintext fallback.
+Behind a trusted reverse proxy use `server.run()` on a private address.
+For native HTTPS, configure `tls.TlsServer` in the application and call
+`server.run_tls(move secure)` in the same provider scope. The default bind
+address is IPv4 loopback. There is no plaintext fallback.
 Blood 0.0.23's TLS and cryptography are unaudited; keep native TLS out of
 production.
 
@@ -157,23 +182,26 @@ priv fn localhost(cert_path: str, key_path: str) -> tls.TlsServer
 ```
 
 ```blood
-let schema = Blog.schema()?
-let server = localhost("cert.pem","key.pem")?
-graphql.listen_reactor_tls(schema,4000,128,move server)?
+// Inside the exchange scope above, in place of server.run():
+let secure = localhost("cert.pem","key.pem") catch { e => { server.close(); fail e } }
+server.run_tls(move secure)?
 ```
 
 Use a certificate valid for the name the client verifies. The example
-offers one identity, including for clients without SNI. Blood consumes
-the server, even on bind failure. The optional trailing arguments are
-`drain_ms` (5,000) and `handshake_timeout_ms` (10,000; zero restores
-Blood's default). This endpoint supports HTTP/1.1 over TLS 1.3. It does
-not serve HTTP/2, upgrades or unrelated reverse-proxy routes.
+offers one identity, including for clients without SNI. Set `drain_ms`
+and `handshake_timeout_ms` on `http.ServerConfig`. Blood owns all handshakes,
+transport timeouts, connections and writes. This endpoint supports HTTP/1.1
+over TLS 1.3. Blood 0.0.23 rejects detached TLS upgrades with 501.
 
-Blood's `BoundServer.run_tls` owns handshakes, transport timeouts,
-connections and writes. Plain HTTP uses Blood's `Reactor` so callers can
-lend a listening socket. Both dispatch through the same `WorkerLane` queue
-and run the same scheduler after disconnect handling. HTTPS uses
-`PipeLane.step` for that turn. The listener owns those lanes exclusively.
+Both transports use the same `WorkerLane` queue and `PipeLane.step` hook
+after disconnect handling. For blocking REST work, install
+`http.WorkerLane.FromPool(pool)` in place of `http.WorkerLane.None` before
+`graphql.Reactor`. The [mixed-route example](../scripts/scoped-driver.txt)
+serves `/report` on a Blood worker while a GraphQL query is suspended.
+Keep that pool open until the server returns: closing a native worker lane
+closes outstanding offloaded requests. Its response-size limit also applies
+to GraphQL. Keep inline handlers short, since blocking the event loop delays
+every request on the listener.
 A `std.sys.Poll` layer adds
 backend interests to the server's wait and consumes their public timer
 tokens before HTTP dispatch. This relies on Blood 0.0.23 using ordinary
@@ -224,7 +252,7 @@ fn tick() { reads.with(|mut state: Reads| { state.db.tick() }) }
   application. Only these operations are checked on every turn. The
   previous `sockets` visitor and serial `blocked` check remain available
   on this path. A failed upstream watch also gets a bounded retry.
-  The separate standalone typed and manual listeners retain their tickers.
+  `graphql.Polled` uses the host’s ticker for manual tickets.
 
 Background providers can implement `ReactorHandler.attach(wake: http.OffloadWake)`.
 The listener lends the handle once on startup. Store `wake.share()` per
@@ -275,7 +303,8 @@ priv layer Blog.Live: Blog needs { Posts, Directory } {
 }
 ```
 
-Install your application layers and `Blog.Live` around `Blog.serve(4000)?`.
+Install `Blog.Live`, `Blog.Turns(pool)`, `graphql.Settings.Fixed(settings)` and
+`graphql.ReactorHandler.Typed` with `graphql.ReactorDefaults` for fixed dependencies.
 Clients see `Post.author: Author!`. Only annotated operations appear in
 the schema. The [complete external consumer](../scripts/reactor-driver.txt)
 mixes synchronous fields, typed handles, built-in and custom loaders and mutations.
@@ -299,22 +328,14 @@ mixes synchronous fields, typed handles, built-in and custom loaders and mutatio
   call `finish_<field>` immediately, so that method must also be able to
   wait for completion in direct use. Arrange scope cleanup for abandoned
   direct reads. `ready_index` is a separate `Api` feature.
-* `Blog.serve` uses a single loopback listener with the standalone GET
-  and POST contract. For multiple native shards, bind one listener with
-  `http.listen_reuseport` per task and call
-  `Blog.serve_on(listener,capacity,graphql.Budget {timeout_ms:2000})?`.
-  The caller closes each listener. Give each shard independent provider
-  state. See the [typed and manual benchmark](../benchmarks/native/main.blood).
-* Each lane scans pending operations on a 1 ms ticker. The scan is linear
-  in the number of waiting requests. The standalone listener uses default
-  settings, including an unbounded pending window. Limit resolver calls,
-  list items, keys, response bytes and execution time through `serve_on`.
-  Bound underlying provider queues separately. Synchronous work on a
-  lane delays all requests on it.
-* `Blog.serve` binds one service layer per listener. Use the
-  [configured listener](#configured-listener) for per-request identities.
-  Do not keep a current viewer in shared mutable state.
-  Subscriptions, incremental delivery and uploads use their own transports.
+* For multiple native shards, set `reuseport:true` on each task’s
+  `http.ServerConfig`. Give each shard independent provider state. See
+  the [typed and manual benchmark](../benchmarks/native/main.blood).
+* Use `Settings.budget` to limit resolver calls, list items, loader keys,
+  response bytes and execution time. Bound provider queues separately.
+  The fixed handler uses fallback polling while work is pending. Install
+  a [custom handler](#waking-a-configured-operation) for targeted wakeups
+  and [per-request identities](#configured-listener).
 
 ## Typed readiness
 
@@ -355,9 +376,11 @@ checks completed responses against direct execution. The scheduler can
 visit list fields across parents before descendants; avoid side effects
 in query fields. Top-level mutations retain their subtree barrier.
 
-For HTTP, provide `graphql.PollResolver` and call
-`graphql.serve_polled(port,schema,capacity)?`. It accepts JSON POSTs at
-`/graphql`. The listener borrows one schema and retains a separate frame
+For HTTP, convert the schema with `let stored = schema.for_http()?` and
+install `graphql.Polled(move stored,cfg.max_conns,"/graphql")` with
+`graphql.PollResolver`, your `http.App`, `http.SseHub.None` and
+`http.PipeLane.None`. Supply `tick_ms:.Some(1)` in `http.ServerConfig`.
+This exchange accepts JSON POSTs and retains a separate frame
 per pending operation. Use `begin(id,req)` to establish request-local
 settings and identity; bind tickets to that ID. Never share private rows
 across operations. `resolve` returns an immediate result, failure or
@@ -371,9 +394,8 @@ The transport scans pending tickets on a 1 ms ticker. The scan costs
 linear time and scheduling can delay the next tick. It does not provide
 a per-descriptor wakeup or a hard 1 ms latency guarantee. For multiple
 cores the [fixture](../benchmarks/native/main.blood) uses scoped tasks,
-`http.listen_reuseport` and `serve_polled_on` with one private lane per
-listener. Give each shard independent provider state and close the
-caller-owned listener. Configured plugins, subscriptions, incremental
+`http.ServerConfig {port,reuseport:true}` and one private lane per
+listener. Give each shard independent provider state. Configured plugins, subscriptions, incremental
 delivery, uploads and GET requests use existing transports.
 
 ## Backend adapters

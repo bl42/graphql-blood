@@ -51,7 +51,7 @@ priv fn reactor_cleanup(s: std.meta.Schema, mut b: std.meta.Builder, plan: React
 // Emit a concrete record for exactly the generated runner's locals. Only a
 // parked operation moves them out of the stack. No resolver is replayed.
 priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Vec<std.meta.Item>,
-    plan: ReactorPlan, schema: std.meta.Expr, needs: Vec<std.meta.Ty>, cancellation: std.meta.Ty) fails { std.meta.Refused } {
+    plan: ReactorPlan, target: std.meta.Ty, cancellation: std.meta.Ty) fails { std.meta.Refused } {
     let name = std.meta.def_info(s,s.target).name
     let index = items.len()
     let def = std.meta.emitted_def(index)
@@ -129,33 +129,9 @@ priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Ve
     let unit = std.meta.unit(mut b)
     let missing = std.meta.arm(mut b,any,unit)
     let abandon = std.meta.match_expr(mut b,remove,[found,missing])
-    let layer = std.meta.emitted_def(items.len())
-    items.push(.Layer {name:"$name.Turns",params:[reactor_arg("pool",storage)],needs:[needs[0],cancellation],
+    items.push(.Layer {name:"$name.Turns",params:[reactor_arg("pool",storage)],needs:[target,cancellation],
         target:.Some(std.meta.declared_use(s,"graphql.Turns")?),ops:[
             std.meta.ImplFn {name:"drive",overflow:.Default,body:drive},
             std.meta.ImplFn {name:"abandon",overflow:.Default,body:abandon}]})
 
-    let port = std.meta.push_ty(mut b,.Scalar(.U16))
-    let fd = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.os.Fd")?,args:[]})
-    let budget = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Budget")?,args:[]})
-    let count = std.meta.push_ty(mut b,.Scalar(.U64))
-    let result = std.meta.push_ty(mut b,.Unit)
-    for bound in [false,true] {
-        let params: Vec<std.meta.ParamSig> = if bound { [reactor_arg("listener",fd),reactor_arg("capacity",count),reactor_arg("budget",budget)] }
-            else { [reactor_arg("port",port)] }
-        let args: Vec<std.meta.CallArg> = [std.meta.read_arg(schema)]
-        for i in 0..params.len() { args.push(std.meta.read_arg(std.meta.param(mut b,i.to_u32()))) }
-        let call = helper(s,mut b,if bound { "serve_turns_on" } else { "serve_turns" },args)?
-        let listen = propagate(mut b,call)
-        let allocated = helper(s,mut b,"parked",[],[ty])?
-        let close = helper(s,mut b,"close_parked",[std.meta.CallArg {convention:.Move,value:pool}],[ty])?
-        let provider = invoke(mut b,layer,[std.meta.read_arg(pool)])
-        let hosted = std.meta.push_expr(mut b,.ProvideItems {items:[.Wiring {item:std.meta.read_arg(provider)}],body:listen})
-        let disabled = std.meta.declared_use(s,"graphql.Cancellation.Disabled")?
-        let scope_body = std.meta.push_expr(mut b,.Provide {services:[disabled],body:hosted})
-        let guarded = std.meta.push_expr(mut b,.Defer {action:close,body:scope_body})
-        let body = std.meta.let_expr(mut b,"pool",storage,allocated,guarded)
-        items.push(.Fn {name:if bound { "$name.serve_on" } else { "$name.serve" },
-            params,return_type:result,needs:needs.clone(),overflow:.Default,body})
-    }
 }

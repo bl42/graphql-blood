@@ -127,7 +127,9 @@ blood run greetings.main
 In another terminal:
 
 ```sh
-curl http://127.0.0.1:4000/graphql \
+curl http://127.0.0.1:4000/health
+curl http://127.0.0.1:4000/posts/42
+curl http://127.0.0.1:4000/api/graphql \
   -H 'Content-Type: application/json' \
   -d '{"query":"query Hello($who: String!) { msg: hello(name: $who) }","variables":{"who":"Blood"}}'
 ```
@@ -140,16 +142,53 @@ GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` or `X
 
 The endpoint returns `application/json` by default and supports `Accept: application/graphql-response+json`. If neither representation is acceptable, it returns 406 before calling the application. GraphQL responses use `Cache-Control: no-store`. See [the Apollo Server comparison](docs/apollo-server.md) for remaining gaps.
 
+### One HTTP server
+
+Your application binds one `http.BoundServer`. Blood owns the sockets, TLS, connection limits and shutdown. GraphQL supplies a route table and a handler. The [greetings example](examples/greetings/main.blood) mounts GraphQL between two ordinary routes:
+
+```blood
+@derive(http.Api)
+priv service Site {
+    @http.get(path:"/health")
+    fn health() -> str
+    @http.mount(path:"/api/graphql")
+    fn graph(mut r: http.At<graphql.Routes>) -> http.Response
+    @http.get(path:"/posts/{id}")
+    fn post(id: str) -> str
+}
+
+priv layer Site.Live: Site needs { graphql.HttpHandler, graphql.ResponsePolicy } {
+    fn health() -> str { "ok" }
+    fn graph(mut r: http.At<graphql.Routes>) -> http.Response { graphql.handle(mut r) }
+    fn post(id: str) -> str { "post $id" }
+}
+
+pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    provide { Greetings.Live, Greetings.Runner, graphql.Development, graphql.Execution.Scoped,
+              graphql.HttpHandler.Configured, graphql.ResponsePolicy.Default, Site.Live, Site.Http.App,
+              http.Exchange.FromApp, http.WorkerLane.None, http.PipeLane.None, http.Ticker.None, http.SseHub.None } {
+        let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+        defer handle.release()
+        server.run()?
+    }
+}
+```
+
+Use the [direct HTTP dependencies](#request-scoped-http) and the [Greetings service](#typed-services), replacing its `main` with the one above. `Greetings.execute(request)` remains available without a socket. The derives no longer generate listener methods. To let other requests run while a loader waits, [install the reactor exchange](docs/reactor.md#configured-listener) over your existing `http.Exchange`. The host still calls `server.run()` behind a trusted reverse proxy, or [`server.run_tls(move secure)`](docs/reactor.md#native-https) for native HTTPS.
+
 ### Settings and plugins
 
-`Blog.serve(4000)?` and `Blog.execute(request)` keep their defaults. To configure a derived API, install its generated `Runner` alongside a settings bundle and `TypedServer`:
+For an app with just `/graphql`, `TypedServer` supplies the `http.App` and `AppExchange` installs Blood's exchange and lifecycle providers:
 
 ```blood
 provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
           graphql.Cors.Allow(["https://app.example"], true),
           graphql.PersistedQueries.Memory(128), graphql.PersistedQueries.Automatic,
-          graphql.Metrics.Prometheus } {
-    graphql.listen(4000)?
+          graphql.Metrics.Prometheus, graphql.AppExchange } {
+    let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+    defer handle.release()
+    server.run()?
 }
 ```
 
@@ -157,7 +196,7 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 
 Add `graphql.Limits.Execution(graphql.Budget { max_list_items: 1000, timeout_ms: 500 })` to bound work after validation. [Execution budgets](docs/plugins.md#execution-budgets) can also cap resolver calls, unique loader keys and response bytes. All five limits are opt-in.
 
-Add `graphql.Cancellation.OnDisconnect([.Query])` to stop scheduling query work after a client disconnects. This is opt-in. [Disconnect handling](docs/plugins.md#client-disconnects) explains the local socket checks, transaction implications and subscription hook.
+Use `graphql.Cancellation.OnDisconnect([.Query])` with `WatchSockets` and `WatchedExchange` to stop scheduling query work after a client disconnects. [Disconnect handling](docs/plugins.md#client-disconnects) explains the local socket checks, transaction implications and subscription hook.
 
 Add `graphql.DocumentCache.Memory(128)` to [reuse validated documents](docs/plugins.md#document-cache) across requests. Variables, permission checks, resolver results and loader rows stay local to each request.
 
@@ -240,7 +279,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 `str`, `bool`, `i32`, `f64` and `graphql.ID` map to `String!`, `Boolean!`, `Int!`, `Float!` and `ID!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Results may include `@derive(graphql.Output)` structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood output field names and empty values independently of `std.Json` policies.
 
-Mark roots with `@graphql.query`, `@graphql.mutation` or [`@graphql.subscription`](#subscription-streams). Include at least one query. Unmarked helpers stay hidden. `schema`, `execute`, `subscribe` and `serve` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](graphql/api_tests.blood).
+Mark roots with `@graphql.query`, `@graphql.mutation` or [`@graphql.subscription`](#subscription-streams). Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `subscribe` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](graphql/api_tests.blood).
 
 ### Input objects, enums and unions
 
@@ -421,12 +460,11 @@ fn authors(parents: Vec<Post>) -> Vec<Result<Author, graphql.FieldError>> fails 
 
 Return one result per input in order, preserving duplicates. A selected field batches across nested lists under the same root. Separate aliases get separate calls. A wrong result count fails the entire group. See the [field contract](docs/typed-fields.md) and [tests](graphql/fields_tests.blood).
 
-Use `Blog.execute` or `Blog.serve` for computed graphs. `Blog.schema()` supports inspection; the JSON-only `graphql.execute` and `graphql.serve` reject computed schemas. Direct `graphql.serve` callers must now handle `graphql.SchemaError`.
+Use `Blog.execute` or the generated `Blog.Runner` for computed graphs. `Blog.schema()` supports inspection; JSON-only execution rejects computed schemas.
 
 ### Serving typed requests while a field waits
 
-Choose `@derive(graphql.ReactorApi)` to keep `Blog.serve(4000)?` and
-`Blog.execute(request)` while [DataLoader sources overlap](docs/reactor.md#typed-dataloader-on-the-reactor).
+Choose `@derive(graphql.ReactorApi)` to [overlap DataLoader sources](docs/reactor.md#typed-dataloader-on-the-reactor) on your HTTP server.
 The field returns a key or `dataloader.Load<T>` synchronously. Supply
 `poll_<source>` and `cancel_<source>` on the provider. The reactor retains
 private parents, response positions and caches while it serves other requests.
@@ -444,7 +482,7 @@ mailboxes, cursor pagination, pooled PostgreSQL reads and graceful shutdown.
 
 ### Request-scoped HTTP
 
-For a fixed implementation, [the standalone example](examples/greetings/main.blood) uses `Greetings.serve(4000)?` to bind the resolver and validate the schema once at startup. `Greetings.execute` builds a fresh schema per call. For services without computed fields, you can also obtain `Greetings.schema()?` once and provide `Greetings.Resolver` around `graphql.execute`.
+For fixed dependencies the [mounted example](examples/greetings/main.blood) uses `Execution.Scoped` to validate the schema once at startup. `Greetings.execute` builds a fresh schema per call. For services without computed fields, you can also obtain `Greetings.schema()?` once and provide `Greetings.Resolver` around `graphql.execute`.
 
 To use `http` directly, **replace** the `deps` and `grants` above with this set. Blood requires a single grant path per dependency.
 
@@ -488,11 +526,11 @@ pub layer Profiles: graphql.HttpHandler {
 }
 ```
 
-Provide `Profiles, graphql.HttpHandler.App` to `http.serve(4000)?`. Use `graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")` to reject a request. [HTTP tests](graphql/http_tests.blood) demonstrate isolation across requests.
+Use `Profiles` as the `HttpHandler` in the [mounted app](#one-http-server). Use `graphql.Response.error(401, "Sign in", "UNAUTHENTICATED")` to reject a request. [HTTP tests](graphql/http_tests.blood) demonstrate isolation across requests.
 
 ### Manual schemas and effects
 
-- `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or `graphql.serve(schema, port)`.
+- `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or install `graphql.HttpHandler.Manual(move schema)` with your `Resolver` on one HTTP loop. For function-valued scalar codecs, construct the schema and register the codecs inside `HttpHandler.run` before calling `graphql.execute`. Blood 0.0.23 cannot capture those functions in `BoundServer.run`'s service environment.
 - Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name`, `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](graphql/execute_tests.blood) show nested fields, lists, errors and variables.
 - Return a JSON value or fail with `graphql.FieldError { message: "Access denied", code: "FORBIDDEN" }`. Both strings are public. Keep diagnostics and credentials out of errors.
 

@@ -3,7 +3,7 @@
 ## Typed DataLoader providers
 
 The [typed example](../examples/backend/batches.blood) uses
-`graphql.listen_reactor`, a custom HTTP title loader and a built-in
+`graphql.Reactor` on an application-owned `http.BoundServer`, a custom HTTP title loader and a built-in
 PostgreSQL author loader. Its test-only header selects a delay. The direct
 source methods deliberately return errors in this reactor-only fixture.
 Applications supporting direct execution should provide synchronous

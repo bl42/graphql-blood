@@ -212,9 +212,47 @@ priv fn localhost() -> tls.TlsServer needs { std.sys.Fs, std.sys.Env } fails { s
     tls.TlsServer.from_config(tls.ServerConfig {identities:[identity],fallback:.Some(0),alpn:["http/1.1"]})?
 }
 
+@derive(http.Api)
+priv service Site {
+    @http.get(path:"/health")
+    fn health() -> str
+    @http.get(path:"/posts/{id}")
+    fn post(id: str) -> str
+}
+priv layer Site.Live: Site {
+    fn health() -> str { "ok" }
+    fn post(id: str) -> str { "post $id" }
+}
+
+priv layer OtherRoutes: http.App needs { http.App } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        b.add(.Put,"/graphql",4)?
+        b.add_with_plan(.Get,"/report",42,.Worker {})?
+    }
+    fn handle(mut req: http.Request) -> http.Response {
+        if req.route_id() == 4 { return http.Response.ok("updated") }
+        http.App.handle(mut req)
+    }
+}
+
+priv layer Reports: http.WorkerHandler {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        assert req.route_id() == 42
+        .Reply(http.Response.ok("report"))
+    }
+}
+
+priv layer SiteHeaders: http.Exchange needs { http.Exchange } {
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        head.headers.set("X-Site","shared") ?? return
+    }
+    ..
+}
+
 priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspended>,
     cancelled: Atomic<u64>, successful: Atomic<u64>, hits: Atomic<u64>)
-    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.Random, std.sys.Fs }
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.Random, std.sys.Fs, http.WorkerLane }
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, tls.ServerConfigError } {
     provide { graphql.Context.Empty, Blog.Live(state) } {
         let reply = Blog.execute(graphql.Request {query:"{posts{title}}"})
@@ -224,24 +262,44 @@ priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blo
         graphql.PersistedQueries.Memory(8), graphql.PersistedQueries.Automatic,
         graphql.DocumentCache.Reactor(32), Audit(cancelled,successful,hits), Headers,
         graphql.Cors.Reactor(["https://app.example"],true), Stop(state), Scoped(state,pool) } {
-        let schema = Blog.schema()?
-        if std.sys.Env.arg(1) == .Some("tls") {
-            graphql.listen_reactor_tls(schema,port,32,move localhost()?,500,250)?
-        } else if std.sys.Env.arg(1) == .Some("borrowed") {
+        let schema = Blog.schema()?.for_http()?
+        let cfg = http.ServerConfig {port,max_conns:32,drain_ms:500,handshake_timeout_ms:250}
+        let (server,handle) = if std.sys.Env.arg(1) == .Some("prebound") {
             let fd = http.listen_on(http.LOOPBACK,port)?
-            defer std.sys.Net.close_quiet(move fd)
-            graphql.listen_reactor_on(schema,fd,32,500)?
-        } else { graphql.listen_reactor(schema,port,32,500)? }
+            http.BoundServer.from_listener(move fd,.Tcp {addr:http.LOOPBACK,port},cfg.clone())
+        } else { http.BoundServer.bind(cfg.clone())? }
+        defer handle.release()
+        provide { Site.Live, Site.Http.App, OtherRoutes, http.Exchange.FromApp, SiteHeaders,
+                  http.PipeLane.None, http.SseHub.None, http.Ticker.None,
+                  graphql.ReactorLoop, graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+            if std.sys.Env.arg(1) == .Some("tls") {
+                let secure = localhost() catch { e => { server.close(); fail e } }
+                server.run_tls(move secure)?
+            } else { server.run()? }
+        } catch {
+            std.sys.IoError {kind:.TimedOut,path} if graphql.drain_expired(path) => {},
+            e => fail e,
+        }
     }
     assert cancelled.load(.Relaxed) == 2 && successful.load(.Relaxed) == 3 && hits.load(.Relaxed) == 2
 }
 
 pub fn main() needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.Random, std.sys.Fs }
-    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, tls.ServerConfigError } {
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, tls.ServerConfigError, http.WorkerLimitExceeded } {
     let state = std.sync.Mutex.new(State {})
     defer { let _ = state.into_inner() }
     let pool = graphql.parked<Blog.Suspended>()
     defer graphql.close_parked(move pool)
     let port = std.num.parse_u64(std.os.args()[0]) ?? return
-    listen(port.to_u16(),state,pool,Atomic.new(0u64),Atomic.new(0u64),Atomic.new(0u64))?
+    provide { std.tasks.PoolTasks, Reports, http.SseHub.None } {
+        let jobs = http.WorkerPool.new(http.WorkerConfig {workers:1})?
+        defer jobs.release()
+        scope {
+            let workers = fork { jobs.run() }
+            defer { jobs.close(); workers.join_ok() }
+            provide { http.WorkerLane.FromPool(jobs) } {
+                listen(port.to_u16(),state,pool,Atomic.new(0u64),Atomic.new(0u64),Atomic.new(0u64))?
+            }
+        }
+    }
 }

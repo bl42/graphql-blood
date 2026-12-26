@@ -86,6 +86,10 @@ test "$result" = '{"data":{"hello":"Hello, Blood!"}}'
 # Add HTTP directly for the scoped README example.
 manifest 2
 mv main.blood original.txt
+sed '/^pub fn main()/,$d' original.txt > main.blood
+sed -n '/^### One HTTP server/,/^### Settings and plugins/p' "$root/README.md" |
+    sed -n '/^@derive(http.Api)/,/^```$/p' | sed '/^```/d' >> main.blood
+blood build consumer.main --release -o mounted-site
 cp "$root/scripts/reactor-driver.txt" main.blood
 blood build consumer.main --release -o typed-reactor
 python3 -B "$root/scripts/reactor.py" ./typed-reactor
@@ -95,7 +99,7 @@ sed -i '/Dep { name: "http"/a\    Dep { name: "tls", source: .Blood, caps: [.Fs]
 blood pkg lock
 blood build consumer.main --release -o scoped-reactor
 python3 -B "$root/scripts/scoped.py" ./scoped-reactor
-python3 -B "$root/scripts/scoped.py" ./scoped-reactor borrowed
+python3 -B "$root/scripts/scoped.py" ./scoped-reactor prebound
 python3 -B "$root/scripts/scoped.py" ./scoped-reactor tls
 manifest 2
 mv original.txt main.blood
@@ -143,7 +147,7 @@ reject $'@graphql.query\n    @graphql.mutation\n    fn save() -> bool' 'Choose e
 reject $'@graphql.subscription\n    fn created() -> Row' 'Expected @graphql.subscription to return graphql.Stream<T>'
 reject $'@graphql.subscription\n    @graphql.query\n    fn created() -> graphql.Stream<Row>' 'Choose one GraphQL field or operation marker'
 reject $'@graphql.subscription(typo: true)\n    fn created() -> graphql.Stream<Row>' 'Subscription takes no arguments'
-for name in schema execute serve subscribe; do
+for name in schema execute subscribe; do
     reject "priv fn $name() -> bool" "collides with service operation \`Example.$name\`"
 done
 reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'
@@ -161,7 +165,6 @@ reactor_field=$'@graphql.query\n    fn author() -> graphql.Async<Row,str>\n    f
 reject "$reactor_field" 'Expected nonblocking fn ready_author' '' ReactorApi
 reject "${reactor_field}fn ready_author(key:str) -> i32" 'Readiness must return bool' '' ReactorApi
 reject "${reactor_field}fn ready_author(key:str) -> bool"$'\n    fn cancel_author(key:str) -> bool' 'Cancellation must return unit' '' ReactorApi
-reject 'fn serve_on()' 'collides with service operation `Example.serve_on`' '' ReactorApi
 reactor_loader=$'@graphql.query\n    fn title() -> dataloader.Load<str>\n    fn titles(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>\n    '
 reject "${reactor_loader}fn poll_titles(job:graphql.BatchRequest, mut cache:dataloader.Cache<str,graphql.FieldError>) -> bool" 'requires both poll_titles and cancel_titles' '' ReactorApi
 reject "${reactor_loader}fn poll_titles(job:str) -> bool" 'Expected hidden poll_titles' '' ReactorApi

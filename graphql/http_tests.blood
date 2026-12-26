@@ -4,10 +4,46 @@ priv layer HttpTestResolver: Resolver {
     fn resolve(call: Call) -> std.json.Value fails { FieldError } { .Null }
 }
 
+test "manual HTTP reuses explicit roots and directive definitions on each request" {
+    let schema = Schema.parse("schema {query: Read} directive @allowed on FIELD type Read { name: String }")?
+    provide { HttpTestResolver, HttpHandler.Manual(move schema), HttpHandler.App } {
+        for _ in 0..2 {
+            let request = http.TestReq.post("/graphql").body_json(r#"{"query":"{__typename name @allowed}"}"#)
+            assert http.call_req(request).body_text()? == r#"{"data":{"__typename":"Read","name":null}}"#
+        }
+    }
+}
+
+test "portable HTTP schemas refuse custom codecs instead of changing scalar validation" {
+    let schema = Schema.parse("scalar Email type Query { echo(text: Email!): Email! }")?
+    schema.scalar("Email",email_value,email_value)?
+    assert (try schema.for_http()).is_err()
+}
+
+@derive(ReactorApi)
+priv service Court {
+    @query
+    fn serve() -> str
+    @query
+    fn serve_on() -> str
+}
+
+priv layer Court.Live: Court {
+    fn serve() -> str { "ace" }
+    fn serve_on() -> str { "clay" }
+}
+
+test "derived operations may use former listener names" {
+    provide { Court.Live } {
+        let reply = Court.execute(Request {query:"{serve serve_on}"})
+        assert reply.body == r#"{"data":{"serve":"ace","serve_on":"clay"}}"#
+    }
+}
+
 test "HTTP endpoint only allows GET and POST on /graphql" {
     provide { HttpTestResolver } {
         let schema = Schema.new([Definition { name: "name", type_name: "String" }])?
-        provide { HttpHandler.Standalone(schema), HttpHandler.App } {
+        provide { HttpHandler.Manual(move schema), HttpHandler.App } {
             assert http.call_req(http.TestReq.get("/other")).status == 404
             let rejected = http.call_req(http.TestReq.delete("/graphql"))
             assert rejected.status == 405

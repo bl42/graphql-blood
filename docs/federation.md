@@ -10,7 +10,7 @@ let g = graphql.Subgraph.parse(r#"type Product @key(fields:"id") {
 }"#)?
 ```
 
-Pass the parsed subgraph by borrow to the listener. Provide your `graphql.Resolver` and `graphql.Entities` layers, then `graphql.Federation(g)`, `graphql.Production`, `graphql.Execution.Manual(g.schema)` and `graphql.Server`. `graphql.listen(port)?` serves the resulting subgraph. The runtime adds `_service` even to a subgraph without application query fields. `_service.sdl` preserves your source and adds a Federation v2.7 `@link` unless already supplied. Execution-only definitions stay out of composition.
+Provide `graphql.Resolver` and `graphql.Entities`, then `graphql.Production`, `graphql.Execution.Federated(move g)`, `graphql.Server` and `graphql.AppExchange` around the application's `http.BoundServer`. This reuses the validated SDL and reinstalls `_Any` for each request. For additional scalar codecs construct the subgraph inside the request scope with `graphql.Federation(g)` and `graphql.Execution.Manual(g.schema)`. The runtime adds `_service` even to a subgraph without application query fields. `_service.sdl` preserves your source and adds a Federation v2.7 `@link` unless already supplied. Execution-only definitions stay out of composition.
 
 `_entities` is present only for resolvable object keys. `Entities.resolve` gets one ordered batch of up to 4,096 representations with `__typename` and a matching key. Return the same number of rows, preserving order, duplicates and types. Include `__typename` on each object and use null for a missing row. Keys may be repeated, compound or nested. `resolvable:false` keys cannot trigger a lookup. Use `Entities.None` for a subgraph with no lookups.
 
@@ -34,7 +34,7 @@ priv service Store {
 }
 ```
 
-Use `@derive(graphql.Output)` on `Product`. Provide your service layer and call `Store.serve_subgraph(port)?`. For a custom host, pair `Store.subgraph()?`, `Store.Resolver` and `Store.Entities` with the federation layer above. `Store.execute` and `Store.serve` keep federation endpoints hidden.
+Use `@derive(graphql.Output)` on `Product`. Provide your service layer and pair `Store.subgraph()?`, `Store.Resolver` and `Store.Entities` with the federation layer above. `Store.execute` keeps federation endpoints hidden.
 
 `@graphql.reference` can also return `Option<Product>` directly. A reference and its source can fail with `graphql.FieldError`. A missing entity returns `.None`; a failed batch fails `_entities`. Each entity type has one reference and one space-separated key of public scalar fields. Parameter names and types must match the key and any required external inputs. Loader batches deduplicate per type and restore representation order, including duplicates. Return a row for each requested key.
 

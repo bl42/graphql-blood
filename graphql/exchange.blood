@@ -1,0 +1,234 @@
+namespace graphql
+
+priv struct LoopState {
+    schedule: Schedule = Schedule {}
+    signals: Vec<i32> = []
+    due_ns: Option<u64> = .None
+    until: u64 = 0
+    draining: bool = false
+}
+
+priv fn Listener.attach(l: Listener, wake: http.OffloadWake) needs { Lifecycle, ReactorHandler, std.sys.Clock } {
+    ReactorHandler.attach(wake)
+    let signals: Vec<i32> = []
+    Lifecycle.signals(|fd: std.os.BorrowedFd| { signals.push(fd.raw_fd()) })
+    l.state.with_mutex(|mut state: LoopState| {
+        state.signals = std.mem.replace(mut signals,[])
+        if Lifecycle.stopping() {
+            state.until = (std.sys.Clock.now()/1000000).saturating_add(l.drain_ms)
+            state.due_ns = .Some(0)
+        } else { prepare_wait(mut state) }
+    })
+}
+
+priv fn prepare_wait(mut state: LoopState) needs { ReactorHandler, Lifecycle } {
+    ReactorHandler.notifications(mut state.schedule.ready)
+    if !state.schedule.legacy.is_empty() {
+        let maintenance = std.mem.replace(mut state.schedule.ready.maintenance,ReactorWait {})
+        let buffered = ReactorHandler.sockets(|fd: std.os.BorrowedFd| {
+            maintenance.watch(fd,std.sys.Interest.of(.Readable))
+        })
+        if buffered { maintenance.at(0) }
+        state.schedule.ready.maintenance = move maintenance
+    }
+    let cap: Option<u64> = if state.until == 0 { Lifecycle.wait_ms() } else { .None }
+    let now = std.perf.now_ns()
+    state.due_ns = wait_limit(mut state.schedule,now,cap).map(|move ms: u64| { now.saturating_add(ms.saturating_mul(1000000)) })
+}
+
+priv linear struct Listener {
+    capacity: u64
+    drain_ms: u64
+    handle: http.ServerHandle
+    queue: std.sync.Shared<std.sync.Mutex<Lane>> = std.sync.Shared.new_mutex<Lane>(Lane {})
+    requests: Parked<ScopedRequest> = parked<ScopedRequest>()
+    state: std.sync.Shared<std.sync.Mutex<LoopState>>
+    schema: std.sync.Mutex<Option<HttpSchema>>
+    counter: Atomic<u64> = Atomic.new(0u64)
+}
+
+priv fn Listener.open(move schema: HttpSchema, handle: http.ServerHandle, config: http.ServerConfig) -> Listener
+    needs { Lifecycle, LoopAccess } {
+    Lifecycle.start()
+    Listener {capacity:config.max_conns,drain_ms:config.drain_ms,handle:handle.share(),state:LoopAccess.share_state(),
+        schema:std.sync.Mutex.new<Option<HttpSchema>>(.Some(move schema))}
+}
+
+priv fn Listener.finish(move l: Listener) needs { ReactorHandler, Diagnostics, Lifecycle } {
+    let Listener {queue,requests,state,handle,schema:slot,..} = move l
+    handle.release()
+    state.release_mutex()
+    let .Some(stored) = slot.into_inner() else {
+        queue.release_mutex()
+        close_parked(move requests)
+        Lifecycle.stop()
+        assert false
+        return
+    }
+    let schema = stored.into_schema()
+    queue.with_mutex(|mut q: Lane| {
+        for id in q.abandoned { abandon_scoped(schema,requests,id) }
+        q.active.for_each(|_key: u64, job: Held| { abandon_scoped(schema,requests,job.id) })
+    })
+    queue.release_mutex()
+    close_parked(move requests)
+    Lifecycle.stop()
+}
+
+priv service Steps {
+    fn advance_http(id: u64, ns: u64) -> bool
+}
+
+/// Add GraphQL to a Blood exchange. Its routes, middleware and native
+/// worker pool remain active while GraphQL reads are parked.
+pub layer Reactor(move schema: HttpSchema, handle: http.ServerHandle, config: http.ServerConfig, path: str):
+    http.Exchange, http.WorkerLane, Steps
+    needs { http.Exchange, http.WorkerLane, LoopAccess, ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Clock } {
+    let l: Listener = Listener.open(move schema,handle,config)
+    defer Listener.finish(move l)
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.Exchange.routes(mut b)?
+        worker_routes(mut b,path,true,true)?
+    }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        http.Exchange.check_head(meta,req)
+    }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) { http.Exchange.on_send(meta,mut head) }
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        http.Exchange.pull(meta,flight,mut out)
+    }
+    fn pipe_chunk(meta: http.RequestMeta, flight: http.FlightId, chunk: [u8], done: bool, mut out: std.bytes.Bytes) -> http.PullStep {
+        http.Exchange.pipe_chunk(meta,flight,chunk,done,mut out)
+    }
+    fn on_upgrade(meta: http.RequestMeta, flight: http.FlightId, move conn: http.DetachedConn) -> Option<http.DetachedConn> {
+        http.Exchange.on_upgrade(meta,flight,move conn)
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if req.match_status == 405 && std.bytes.eq(req.path(),path) {
+            return .Reply(ResponsePolicy.apply(req,move http.Response.wrong_method("GET, POST")))
+        }
+        http.Exchange.handle(meta,mut req,body)
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        close_request(l.queue,meta.conn_id)
+        http.Exchange.on_close(meta,reason)
+    }
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { http.WorkerLane.is_closed() }
+    fn max_response_bytes() -> u64 { http.WorkerLane.max_response_bytes() }
+    fn release_reactor(id: u64) { http.WorkerLane.release_reactor(id) }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool {
+        defer wake.release()
+        if http.WorkerLane.is_active() && !http.WorkerLane.claim_reactor(id,wake.share()) { return false }
+        l.attach(wake)
+        true
+    }
+    fn in_flight() -> u64 { queue_size(l.queue) + http.WorkerLane.in_flight() }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(),(http.Overloaded,http.Request)> {
+        if req.route_pattern() == .Some(path) && (req.method() == .Get || req.method() == .Post ||
+            req.method() == .Options || req.method() == .Head) {
+            return enqueue_request(l.queue,l.capacity,path,conn,meta.request_id,move req)
+        }
+        http.WorkerLane.try_submit(id,conn,meta,move req,move body)
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+        let n = http.WorkerLane.drain_into(id,mut out)
+        n + drain_replies(l.queue,mut out)
+    }
+    fn advance_http(id: u64, ns: u64) -> bool {
+        let now = ns/1000000
+        let (flush,stop) = l.state.with_mutex(|mut state: LoopState| {
+            if state.draining { return (false,false) }
+            // Complete the legacy one-wait loan before resuming providers.
+            if !state.schedule.legacy.is_empty() { let _ = ReactorHandler.sockets(|_fd: std.os.BorrowedFd| {}) }
+            collect_ready(mut state.schedule,std.perf.now_ns())
+            let (ready,idle) = l.queue.with_mutex(|mut q: Lane| {
+                let .Some(stored) = l.schema.with(|mut s: Option<HttpSchema>| { s.take() }) else { assert false; return (false,true) }
+                let schema = stored.into_schema()
+                defer put_schema(l.schema,move schema)
+                pump_scoped(mut q,mut state.schedule,schema,l.requests,l.counter,id,state.until,now)
+            })
+            if state.until == 0 && Lifecycle.stopping() { state.until = now.saturating_add(l.drain_ms) }
+            state.draining = state.until != 0 && idle && !ready
+            if !state.draining { prepare_wait(mut state) }
+            (ready,state.draining)
+        })
+        if stop { l.handle.shutdown() }
+        flush
+    }
+}
+
+// Blood dispatches disconnects and harvests worker replies before this hook.
+priv layer GraphOperations: http.PipeLane needs { http.PipeLane, Steps } {
+    fn is_active() -> bool { true }
+    fn step(id: u64, mut poll: std.sys.Poller, events: [std.sys.PollEvent], ns: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let more = http.PipeLane.step(id,mut poll,events,ns,mut out)
+        Steps.advance_http(id,ns) || more
+    }
+    ..
+}
+
+priv fn drain_timeout() -> std.sys.IoError { std.sys.io(.TimedOut,"GraphQL listener drain") }
+
+/// A lifecycle stop exhausted the shared operation and socket drain deadline.
+pub fn drain_expired(path: str) -> bool { path == "GraphQL listener drain" }
+
+priv fn wait_backend(mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, limit: Option<u64>,
+    changes: std.sync.Mutex<Changes>) -> u64 needs { std.sys.Poll } fails { std.sys.IoError } {
+    provide { ProviderPoll(changes) } { std.sys.Poll.wait(mut poll,mut events,limit)? }
+}
+
+// Scope this layer to Blood's server only. Provider callbacks retain the Poll
+// layer they were given, including when they drive their own HTTP clients.
+priv shareable service LoopAccess {
+    fn share_state() -> std.sync.Shared<std.sync.Mutex<LoopState>>
+}
+priv fn loop_state() -> std.sync.Shared<std.sync.Mutex<LoopState>> { std.sync.Shared.new_mutex<LoopState>(LoopState {}) }
+priv fn shared_state() -> std.sync.Shared<std.sync.Mutex<LoopState>> needs { LoopAccess } { LoopAccess.share_state() }
+priv fn drop_state(move cell: std.sync.Shared<std.sync.Mutex<LoopState>>) { cell.release_mutex() }
+priv layer LoopAccess.Live: LoopAccess {
+    let cell: std.sync.Shared<std.sync.Mutex<LoopState>> = loop_state()
+    defer drop_state(move cell)
+    fn share_state() -> std.sync.Shared<std.sync.Mutex<LoopState>> { cell.share() }
+}
+priv layer ListenerPoll: std.sys.Poll needs { std.sys.Poll, std.sys.Clock, LoopAccess } {
+    let cell: std.sync.Shared<std.sync.Mutex<LoopState>> = shared_state()
+    defer drop_state(move cell)
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        let (signals,until,draining,due,changes) = cell.with_mutex(|mut state: LoopState| {
+            (std.mem.replace(mut state.signals,[]),state.until,state.draining,state.due_ns,
+                std.mem.replace(mut state.schedule.changes,Changes {}))
+        })
+        for fd in signals {
+            std.sys.Poll.register(mut p,fd,std.sys.timer_token(fd.to_u64()),std.sys.Interest.of(.Readable))?
+        }
+        let limit = timeout_ns
+        if until != 0 {
+            let end = until.saturating_mul(1000000)
+            let now = std.sys.Clock.now()
+            // BoundServer's drain interval starts at shutdown(). Cap it
+            // by the time already spent finishing suspended operations.
+            if draining && now >= end { fail drain_timeout() }
+            limit = cap_wait(limit,end.saturating_sub(now))
+        }
+        if !draining && due is .Some(ns) { limit = cap_wait(limit,ns.saturating_sub(std.perf.now_ns())) }
+        let pending = std.sync.Mutex.new(move changes)
+        defer {
+            let next = pending.into_inner()
+            cell.with_mutex(|mut state: LoopState| { state.schedule.changes = std.mem.replace(mut next,Changes {}) })
+        }
+        wait_backend(mut p,mut out,limit,pending)?
+    }
+    fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
+    ..
+}
+
+pub layer EmptyApp: http.App {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {}
+    fn handle(mut req: http.Request) -> http.Response { http.unmatched_response(req) ?? http.Response.status(404) }
+}
+
+pub bundle EmptyExchange = { EmptyApp, http.Exchange.FromApp, http.WorkerLane.None, http.PipeLane.None, http.SseHub.None, http.Ticker.None }
+pub bundle ReactorLoop = { LoopAccess.Live, ListenerPoll, GraphOperations }

@@ -27,10 +27,10 @@ The 512 parsed selections include spreads. Collection also limits each operation
 
 Following GraphQL.js, introspection rejects a third nested selection of `fields`, `interfaces`, `possibleTypes` or `inputFields` along one path. Aliases and fragment boundaries preserve this count. Standard introspection queries can still traverse type wrappers via `ofType`.
 
-On `main` after 0.0.1, [typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. HTTP request arrays remain unsupported. Manual `graphql.serve` adds `SchemaError` to its failure row.
+On `main` after 0.0.1, [typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. HTTP request arrays remain unsupported. Server startup is a breaking change: the application now owns `http.BoundServer`. Generated listener methods and GraphQL binding functions have been removed. Use the [native HTTP mount](README.md#one-http-server) or the [reactor exchange](docs/reactor.md#configured-listener).
 
 The optional [typed HTTP reactor](docs/reactor.md#typed-http-reactor) serves
-GET and POST queries and POST mutations on the standalone listener. It
+GET and POST queries and POST mutations on the host listener. It
 retains `Async<T,S>` handles between turns. Its direct `execute` and
 configured `Runner` use synchronous completion. The [external consumer
 test](scripts/reactor.py) verifies interleaved requests on one thread,
@@ -38,7 +38,7 @@ deadline cleanup, method restrictions and ordered mutation subtrees.
 The [configured reactor](docs/reactor.md#configured-listener) supports
 request-specific identities, persisted queries, validation, error formatting,
 diagnostics, lifecycle and response policy. Its [HTTP test](scripts/scoped.py)
-checks isolation, targeted resumption, fallback polling and graceful shutdown.
+checks isolation, targeted resumption, fallback polling, neighboring REST routes and graceful shutdown on plain, pre-bound and TLS sockets.
 The reactor supports asynchronous built-in and custom DataLoader sources.
 [Configured providers](docs/reactor.md#waking-a-configured-operation) can
 register socket interests, deadlines and completion IDs. Only unsignalled

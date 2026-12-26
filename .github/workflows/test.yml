@@ -105,17 +105,19 @@ jobs:
         run: |
           blood build diagnostics.main --release -o "$RUNNER_TEMP/diagnostics"
           node "$RUNNER_TEMP/diagnostics.mjs" "$RUNNER_TEMP/diagnostics"
-      - name: Exercise the generated HTTP listener
+      - name: Exercise GraphQL and REST on one Blood HTTP server
         run: |
           "$RUNNER_TEMP/greetings" &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           body=$(curl -fsS --retry 3 --retry-connrefused --max-time 5 \
             -H 'Content-Type: application/json' -d '{"query":"{hello}"}' \
-            http://127.0.0.1:4000/graphql)
+            http://127.0.0.1:4000/api/graphql)
+          test "$(curl -fsS --max-time 5 http://127.0.0.1:4000/health)" = 'ok'
+          test "$(curl -fsS --max-time 5 http://127.0.0.1:4000/posts/42)" = 'post 42'
           test "$body" = '{"data":{"hello":"Hello, world!"}}'
           nested=$(curl -fsS --max-time 5 -H 'Content-Type: application/json' \
-            -d '{"query":"{posts{author{name}}}"}' http://127.0.0.1:4000/graphql)
+            -d '{"query":"{posts{author{name}}}"}' http://127.0.0.1:4000/api/graphql)
           test "$nested" = '{"data":{"posts":[{"author":{"name":"Ada"}},{"author":{"name":"Lin"}}]}}'
           node "$RUNNER_TEMP/reference.mjs"
           node "$RUNNER_TEMP/apollo-http.mjs"

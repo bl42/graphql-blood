@@ -144,23 +144,53 @@ priv fn shards(port: u16, count: u64, typed: bool) needs { std.tasks.Tasks, Repo
 }
 
 priv fn shard(port: u16, typed: bool) needs { Repository, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let cfg = http.ServerConfig {port,reuseport:true,max_conns:12000}
+    let result: Option<()> = try run_shard(move cfg,typed)
+    assert result.is_some()
+}
+
+priv fn run_shard(move cfg: http.ServerConfig, typed: bool)
+    needs { Repository, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
     if typed {
-        let listener = http.listen_reuseport(port) catch { _ => { assert false; return } }
-        provide { Timed.Live } {
-            let result: Option<()> = try Timed.serve_on(listener,12000,graphql.Budget {})
-            std.sys.Net.close_quiet(move listener)
-            assert result.is_some()
+        let schema = Timed.schema()?.for_http()?
+        let pool = graphql.parked<Timed.Suspended>()
+        defer graphql.close_parked(move pool)
+        let (server,handle) = http.BoundServer.bind(cfg.clone())?
+        defer handle.release()
+        provide { Timed.Live, graphql.ReactorDefaults, Timed.Turns(pool), graphql.Settings.Fixed(graphql.Settings {}),
+                  graphql.ReactorHandler.Typed, graphql.EmptyExchange, graphql.ReactorLoop,
+                  graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+            server.run()?
         }
-        return
-    }
-    let schema = graphql.Schema.parse("type Query{posts:[Post!]!} type Post{title:String! author:Author!} type Author{name:String!}") catch { _ => { assert false; return } }
-    let listener = http.listen_reuseport(port) catch { _ => { assert false; return } }
-    provide { Polled } {
-        let result: Option<()> = try graphql.serve_polled_on(listener,schema,12000)
-        std.sys.Net.close_quiet(move listener)
-        assert result.is_some()
+    } else {
+        let schema = graphql.Schema.parse("type Query{posts:[Post!]!} type Post{title:String! author:Author!} type Author{name:String!}")?.for_http()?
+        cfg.tick_ms = .Some(1)
+        provide { Polled, graphql.EmptyApp, graphql.Polled(move schema,cfg.max_conns,"/graphql"), http.SseHub.None, http.PipeLane.None } {
+            let (server,handle) = http.BoundServer.bind(move cfg)?
+            defer handle.release()
+            server.run()?
+        }
     }
 }
+
+priv fn host(port: u16, watch: bool = false)
+    needs { http.App, graphql.Cancellation, graphql.Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let cfg = http.ServerConfig {port}
+    let (server,handle) = http.BoundServer.bind(cfg.clone())?
+    defer handle.release()
+    if watch {
+        provide { graphql.WatchSockets(cfg.max_conns), graphql.WatchedExchange } { server.run()? }
+    } else {
+        provide { graphql.AppExchange } { server.run()? }
+    }
+}
+
+priv layer DirectHandler: graphql.HttpHandler needs { graphql.Execution } {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response { graphql.Execution.run(operation) }
+}
+priv bundle DirectApp = { graphql.Cancellation.Disabled, graphql.Execution.Scoped, DirectHandler, graphql.HttpHandler.App, graphql.Lifecycle.Default }
 
 // Profile in process with the schema installed and the optional cache warm.
 priv fn measure(query: str, rounds: u64) -> u8 needs { graphql.Execution, std.sys.Stdio } fails { std.sys.IoError } {
@@ -243,48 +273,57 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
                 if count < 1 || count > 16 { return 6 }
                 shards(port.to_u16(),count,args[1] == "typed-shards")
             },
-            "reactor" if io && size == 1 && distinct == 1 => provide { Polled } {
-                let schema = graphql.Schema.parse("type Query{posts:[Post!]!} type Post{title:String! author:Author!} type Author{name:String!}")?
-                graphql.serve_polled(port.to_u16(),schema,12000)?
-            },
+            "reactor" if io && size == 1 && distinct == 1 => run_shard(http.ServerConfig {port:port.to_u16(),max_conns:12000},false)?,
             "workers" | "workers-loader" if io => provide { std.tasks.PoolTasks, Workers(args[1] == "workers-loader") } {
                 let limit: u64 = if saturation { 12000 } else { 32 }
-                let options = if saturation { http.ServeOptions {max_conns:12000} } else { http.ServeOptions {} }
-                graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:limit}},options)?
+                let cfg = http.ServerConfig {port:port.to_u16()}
+                if saturation { cfg.max_conns = 12000 }
+                let pool = http.WorkerPool.new(http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:limit}})?
+                defer pool.release()
+                provide { graphql.Worker.Dispatch("/graphql"), http.SseHub.None } {
+                    scope {
+                        let workers = fork { pool.run() }
+                        defer { pool.close(); workers.join_ok() }
+                        provide { graphql.EmptyApp, graphql.Worker.Routes("/graphql"), http.Ticker.None,
+                                  http.WorkerLane.FromPool(pool), http.PipeLane.None } {
+                            let (server,handle) = http.BoundServer.bind(move cfg)?
+                            defer handle.release()
+                            server.run()?
+                        }
+                    }
+                }
             },
-            "blood" if io => provide { Timed.Live, graphql.Cancellation.Disabled, Timed.Runner } {
-                graphql.serve_typed(Timed.schema()?,port.to_u16())?
-            },
-            "blood" => provide { Direct.Live } { Direct.serve(port.to_u16())? },
-            "blood-loader" => provide { Loaded.Live } { Loaded.serve(port.to_u16())? },
+            "blood" if io => provide { Timed.Live, Timed.Runner, DirectApp } { host(port.to_u16())? },
+            "blood" => provide { Direct.Live, Direct.Runner, DirectApp } { host(port.to_u16())? },
+            "blood-loader" => provide { Loaded.Live, Loaded.Runner, DirectApp } { host(port.to_u16())? },
             "configured" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer } {
-                graphql.listen(port.to_u16())?
+                host(port.to_u16())?
             },
             "configured-loader" => provide { Loaded.Live, Loaded.Runner, graphql.Production, graphql.TypedServer } {
-                graphql.listen(port.to_u16())?
+                host(port.to_u16())?
             },
             "cache" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer,
                                  graphql.DocumentCache.Memory(128) } {
-                graphql.listen(port.to_u16())?
+                host(port.to_u16())?
             },
             "cache-loader" => provide { Loaded.Live, Loaded.Runner, graphql.Production, graphql.TypedServer,
                                         graphql.DocumentCache.Memory(128) } {
-                graphql.listen(port.to_u16())?
+                host(port.to_u16())?
             },
             "budget" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer,
                                   graphql.Limits.Execution(graphql.Budget {
                                       max_resolver_calls: 500, max_list_items: 1000, max_loader_keys: 100,
                                       max_response_bytes: 1_000_000, timeout_ms: 500,
                                   }) } {
-                graphql.listen(port.to_u16())?
+                host(port.to_u16())?
             },
             "disconnect" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer,
                                       graphql.Cancellation.OnDisconnect([.Query]) } {
-                graphql.listen(port.to_u16())?
+                host(port.to_u16(),true)?
             },
             "disconnect-loader" => provide { Loaded.Live, Loaded.Runner, graphql.Production, graphql.TypedServer,
                                              graphql.Cancellation.OnDisconnect([.Query]) } {
-                graphql.listen(port.to_u16())?
+                host(port.to_u16(),true)?
             },
             _ => return 7,
         }

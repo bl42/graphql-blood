@@ -86,51 +86,35 @@ priv fn poll_turns(mut lane: Lane, schema: Schema) needs { PollResolver, Cancell
     }
 }
 
-priv layer PollRoutes(queue: std.sync.Shared<std.sync.Mutex<Lane>>, queries: bool, options: bool): http.Exchange {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add_with_plan(.Post,"/graphql",0,.Worker {})?
-        if queries { b.add_with_plan(.Get,"/graphql",1,.Worker {})? }
-        if options { b.add_with_plan(.Options,"/graphql",2,.Worker {})? }
-    }
-    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
-        if queries && req.match_status == 405 { return .Reply(http.Response.wrong_method("GET, POST")) }
-        if http.unmatched_response(req) is .Some(reply) { return .Reply(reply) }
-        if queries { return .Reply(http.Response.wrong_method("GET, POST")) }
-        .Reply(http.Response.wrong_method("POST"))
-    }
-    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
-        queue.with_mutex(|mut q: Lane| {
-            if q.active.remove(meta.conn_id.raw()) is .Some(job) { q.abandoned.push(job.id) }
-            let _ = q.incoming.remove(meta.conn_id.raw())
-        })
-    }
+priv fn close_request(queue: std.sync.Shared<std.sync.Mutex<Lane>>, conn: http.ConnId) {
+    queue.with_mutex(|mut q: Lane| {
+        if q.active.remove(conn.raw()) is .Some(job) { q.abandoned.push(job.id) }
+        let _ = q.incoming.remove(conn.raw())
+    })
 }
 
-priv layer PollLane(capacity: u64, queue: std.sync.Shared<std.sync.Mutex<Lane>>): http.WorkerLane {
-    @inline fn is_active() -> bool { true }
-    @inline fn is_closed() -> bool { false }
-    @inline fn max_response_bytes() -> u64 { http.DEFAULT_WORKER_MAX_RESPONSE_BYTES }
-    fn claim_reactor(reactor_id: u64, move wake: http.OffloadWake) -> bool { wake.release(); true }
-    fn release_reactor(reactor_id: u64) {}
-    fn in_flight() -> u64 { queue.with_mutex(|mut q: Lane| { q.active.len()+q.ready.len()+q.incoming.len() }) }
-    fn try_submit(reactor_id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
-        -> Result<(),(http.Overloaded,http.Request)> {
-        let n = queue.with_mutex(|mut q: Lane| { q.active.len()+q.ready.len()+q.incoming.len() })
-        if n >= capacity { return .Err((http.Overloaded {in_flight:n,max_in_flight:capacity,retry_after_secs:.Some(1)},move req)) }
-        let pending = Option.Some(move req)
-        queue.with_mutex(|mut q: Lane| {
-            if std.mem.replace(mut pending,.None) is .Some(request) {
-                q.incoming.insert(conn.raw(),(conn,meta.request_id,move request))
-            }
-        })
-        .Ok(())
+priv fn queue_size(queue: std.sync.Shared<std.sync.Mutex<Lane>>) -> u64 {
+    queue.with_mutex(|mut q: Lane| { q.active.len()+q.ready.len()+q.incoming.len() })
+}
+
+priv fn enqueue_request(queue: std.sync.Shared<std.sync.Mutex<Lane>>, capacity: u64, path: str,
+    conn: http.ConnId, id: u64, move req: http.Request) -> Result<(),(http.Overloaded,http.Request)> {
+    let n = queue_size(queue)
+    if n >= capacity || req.route_pattern() != .Some(path) {
+        return .Err((http.Overloaded {in_flight:n,max_in_flight:capacity,retry_after_secs:.Some(1)},move req))
     }
-    fn drain_into(reactor_id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
-        let done = queue.with_mutex(|mut q: Lane| { std.mem.take(mut q.ready) })
-        let n = done.len()
-        out.append_move(move done)
-        n
-    }
+    let pending = Option.Some(move req)
+    queue.with_mutex(|mut q: Lane| {
+        if pending.take() is .Some(request) { q.incoming.insert(conn.raw(),(conn,id,move request)) }
+    })
+    .Ok(())
+}
+
+priv fn drain_replies(queue: std.sync.Shared<std.sync.Mutex<Lane>>, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 {
+    let done = queue.with_mutex(|mut q: Lane| { std.mem.take(mut q.ready) })
+    let n = done.len()
+    out.append_move(move done)
+    n
 }
 
 priv layer LocalQueue(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lane>>): http.Ticker
@@ -151,27 +135,48 @@ priv layer LocalQueue(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lane
     }
 }
 
-/// Loopback POST transport with one private lane per listener. The 1 ms
-/// tick bounds idle waits. Keep CPU-intensive and blocking work off this lane.
-pub fn serve_polled(port: u16, schema: Schema, capacity: u64)
-    needs { PollResolver, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
-    let listener = http.listen_on(http.LOOPBACK,port)?
-    defer std.sys.Net.close_quiet(move listener)
-    serve_polled_on(listener,schema,capacity)?
+priv fn http_schema_slot(move schema: HttpSchema) -> std.sync.Mutex<Option<HttpSchema>> { std.sync.Mutex.new<Option<HttpSchema>>(.Some(move schema)) }
+
+priv fn new_queue() -> std.sync.Shared<std.sync.Mutex<Lane>> { std.sync.Shared.new_mutex<Lane>(Lane {}) }
+priv fn drop_queue(move queue: std.sync.Shared<std.sync.Mutex<Lane>>) needs { PollResolver } {
+    queue.with_mutex(|mut q: Lane| {
+        for id in q.abandoned { PollResolver.release(id) }
+        q.active.for_each(|_key: u64, job: Held| { PollResolver.release(job.id) })
+    })
+    queue.release_mutex()
 }
 
-/// Caller owns the listener. Install a separate provider on each shard.
-pub fn serve_polled_on(listener: std.os.Fd, schema: Schema, capacity: u64)
-    needs { PollResolver, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
-    let queue = std.sync.Shared.new_mutex<Lane>(Lane {})
-    defer {
-        queue.with_mutex(|mut remaining: Lane| {
-            for id in remaining.abandoned { PollResolver.release(id) }
-            remaining.active.for_each(|_key: u64, job: Held| { PollResolver.release(job.id) })
-        })
-        queue.release_mutex()
+/// Manual-schema POST exchange. The host supplies a finite tick interval.
+pub layer Polled(move schema: HttpSchema, capacity: u64, path: str): http.Exchange, http.WorkerLane, http.Ticker
+    needs { PollResolver, http.App } {
+    let slot: std.sync.Mutex<Option<HttpSchema>> = http_schema_slot(move schema)
+    defer drop_schema_slot(move slot)
+    let queue: std.sync.Shared<std.sync.Mutex<Lane>> = new_queue()
+    defer drop_queue(move queue)
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        worker_routes(mut b,path,false,false)?
     }
-    provide { Cancellation.Disabled, LocalQueue(schema,queue), PollLane(capacity,queue), PollRoutes(queue,false,false), http.SseHub.None, http.PipeLane.None } {
-        http.serve_exchange_on(listener,http.ServeOptions {max_conns:capacity,tick_ms:.Some(1)})?
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if req.match_status == 405 && std.bytes.eq(req.path(),path) { return .Reply(http.Response.wrong_method("POST")) }
+        .Reply(http.App.handle(mut req))
     }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) { close_request(queue,meta.conn_id) }
+    fn on_tick(now_ms: u64) -> http.TickAction {
+        let .Some(saved) = slot.with(|mut item: Option<HttpSchema>| { item.take() }) else { return .Stop }
+        let current = saved.into_schema()
+        defer put_schema(slot,move current)
+        provide { Cancellation.Disabled, LocalQueue(current,queue) } { http.Ticker.on_tick(now_ms) }
+    }
+    fn is_active() -> bool { true }
+    fn is_closed() -> bool { false }
+    fn max_response_bytes() -> u64 { http.DEFAULT_WORKER_MAX_RESPONSE_BYTES }
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool { wake.release(); true }
+    fn release_reactor(id: u64) {}
+    fn in_flight() -> u64 { queue_size(queue) }
+    fn try_submit(id: u64, conn: http.ConnId, meta: http.RequestMeta, move req: http.Request, move body: http.CompletedBody)
+        -> Result<(),(http.Overloaded,http.Request)> {
+        enqueue_request(queue,capacity,path,conn,meta.request_id,move req)
+    }
+    fn drain_into(id: u64, mut out: Vec<http.OffloadResult<http.Outcome>>) -> u64 { drain_replies(queue,mut out) }
 }

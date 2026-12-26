@@ -114,7 +114,7 @@ was used. These numbers measure scheduling under a fixed wait.
 
 All servers were pinned to one logical CPU. On Blood, `serve` waits inline
 on the listener, so 16 clients queue behind each other. The optional
-[`serve_workers`](../docs/plugins.md#concurrent-http-requests) variant
+[HTTP worker pool](../docs/plugins.md#concurrent-http-requests) variant
 uses 16 native HTTP workers, 32 admitted requests and `BLOOD_THREADS=24`
 on that same CPU. It calls the generated `execute` on each request. This
 uses more threads than the JS and Rust event loops. The test does not

@@ -10,15 +10,15 @@ pub trait inaccessible {}
 pub trait override {}
 
 @deriver(derive_federated, attr_owner: interface,
-    outputs:["fn {T}.schema","layer {T}.Resolver","layer {T}.Runner","fn {T}.execute","fn {T}.serve",
-        "fn {T}.subscribe","layer {T}.Incremental","fn {T}.subgraph","layer {T}.Entities","fn {T}.serve_subgraph"],
+    outputs:["fn {T}.schema","layer {T}.Resolver","layer {T}.Runner","fn {T}.execute",
+        "fn {T}.subscribe","layer {T}.Incremental","fn {T}.subgraph","layer {T}.Entities"],
     uses:[query,mutation,field,subscription,key,reference,external,r#requires,provides,r#shareable,inaccessible,override,
-        Subgraph,Entities,generated_subgraph,host_subgraph,ReferenceBatch,references_new,reference_rows,reference_matches,
+        Subgraph,Entities,generated_subgraph,ReferenceBatch,references_new,reference_rows,reference_matches,
         reference_ready,reference_load,reference_keys,reference_pending,reference_fill,reference_finish,
         dataloader.Load,dataloader.Row,internal.decode_value,Schema,Resolver,Request,Response,execute_prepared,run_direct,
         Cancellation,Cancellation.Disabled,internal.empty,internal.field,internal.Draft,internal.finish,internal.invalid_schema,
-        std.sys.Net,std.sys.Poll,std.sys.Clock,internal.argument,internal.decode,internal.encode,internal.key,internal.property,
-        internal.reject,internal.declare,internal.enum_value,internal.input_field,internal.Runner,serve_typed,
+        internal.argument,internal.decode,internal.encode,internal.key,internal.property,
+        internal.reject,internal.declare,internal.enum_value,internal.input_field,internal.Runner,
         Subscriber,Prepared,Recording,prepare_stream,stream_name,stream_argument,stream_error,invalid_stream,
         next_event,event_recording,start_event,send_event,Stream.close,Incremental,advance_patch,run_patches,
         std.Vec,std.Option,std.json.Value,FieldError])
@@ -197,12 +197,11 @@ priv fn reference_group(s: std.meta.Schema, mut b: std.meta.Builder, entry: Refe
 }
 
 priv fn federation_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Vec<std.meta.Item>, refs: References,
-    schema: std.meta.Expr, target: std.meta.Ty, port: std.meta.Ty, unit: std.meta.Ty) fails { std.meta.Refused } {
+    schema: std.meta.Expr, target: std.meta.Ty) fails { std.meta.Refused } {
     let name = std.meta.def_info(s,s.target).name
     let subgraph = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Subgraph")?,args:[]})
     let text = std.meta.str_lit(mut b,refs.annotations)
     let built = helper(s,mut b,"generated_subgraph",[std.meta.read_arg(schema),std.meta.read_arg(text)])?
-    let index = items.len()
     items.push(.Fn {name:"$name.subgraph",params:[],return_type:subgraph,needs:[],overflow:.Default,body:propagate(mut b,built)})
     let json = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.json.Value")?,args:[]})
     let list = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.Vec")?,args:[json]})
@@ -215,15 +214,4 @@ priv fn federation_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items:
     let dispatch = std.meta.let_expr(mut b,"output",list,init,result)
     items.push(.Layer {name:"$name.Entities",params:[],needs:[target],target:.Some(std.meta.declared_use(s,"graphql.Entities")?),
         ops:[std.meta.ImplFn {name:"resolve",overflow:.Default,body:dispatch}]})
-    let graph = propagate(mut b,invoke(mut b,std.meta.emitted_def(index),[]))
-    let host = helper(s,mut b,"host_subgraph",[std.meta.read_arg(graph),std.meta.read_arg(input)])?
-    let entities = std.meta.push_expr(mut b,.Provide {services:[std.meta.emitted_def(index+1)],body:propagate(mut b,host)})
-    let listen = std.meta.push_expr(mut b,.Provide {services:[std.meta.emitted_def(1)],body:entities})
-    let effects: Vec<std.meta.Ty> = [target]
-    for dep in ["std.sys.Net","std.sys.Poll","std.sys.Clock"] {
-        effects.push(std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,dep)?,args:[]}))
-    }
-    items.push(.Fn {name:"$name.serve_subgraph",params:[
-        std.meta.ParamSig {name:"port",ty:port,convention:.Read,attrs:[],refined:.None}
-    ],return_type:unit,needs:effects,overflow:.Default,body:listen})
 }

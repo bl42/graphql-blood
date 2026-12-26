@@ -71,7 +71,7 @@ fixture against `1e25598` and `e448729` with Blood 0.0.23. Each executable
 was byte-identical across the two revisions. The synchronous binaries
 were 847,120 bytes in release and 867,960 with full LTO. The PostgreSQL
 binaries were 3,477,752 and 3,381,440 bytes respectively. These checks
-cover applications that do not reference `listen_reactor_tls`. The
+cover applications that do not reference the native TLS entry point in those revisions. The
 comparison server in this directory includes both modes in one executable.
 
 ## Where TLS ends

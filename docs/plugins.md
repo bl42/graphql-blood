@@ -51,12 +51,16 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { graphql.SchemaError, http.RouteConflict, std.sys.IoError } {
     provide { Application, graphql.PersistedQueries.Memory(128),
               graphql.Cors.Allow(["https://app.example"], true) } {
-        graphql.listen(4000)?
+        provide { graphql.AppExchange } {
+            let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+            defer handle.release()
+            server.run()?
+        }
     }
 }
 ```
 
-`TypedServer` combines `Execution.Typed` with `Server`. Manual applications use `Server` alongside `Execution.Manual(schema)`. The preset provides `Handler.Configured` and defaults for `Documents`, `Diagnostics` and `Errors`. A custom application can install its own `Validation` alongside `Plugins` instead of using a preset.
+`TypedServer` combines `Execution.Scoped` with `Server`. It installs an `http.App` for `/graphql`. For a mixed app use the [native mount](../README.md#one-http-server) and apply CORS at the app boundary. `Cors.Allow` targets the default `/graphql` path. For manual schemas use `HttpHandler.Manual(move schema)` or bind `Execution.Manual(schema)` inside a request handler. The preset provides `Handler.Configured` and defaults for `Documents`, `Diagnostics` and `Errors`. A custom application can install its own `Validation` alongside `Plugins` instead of using a preset.
 
 `provide` resolves service dependencies. A layer that provides and needs the same service wraps the previous implementation. With `Around("inner"), Around("outer")`, the outer layer receives the request first and the reply last. Blood orders bare wrappers independently of their spelling order. Use parameterized wrappers when order matters. Bundles group bare layers; pass parameters in `provide`.
 
@@ -70,7 +74,7 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 | `Execution` | Parse, validate, coerce and resolve. |
 | `Errors` | Format the GraphQL response, including early document and policy errors. |
 | `ResponsePolicy` | Modify HTTP replies, including decoding and negotiation errors. CORS preflight returns directly from the outer middleware. |
-| `Lifecycle` | `listen` calls `start` before binding and defers `stop` even on bind failure. `stopping()` requests a graceful drain on a 100 ms tick. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
+| `Lifecycle` | `AppExchange` installs `Lifecycle.Ticker`, which calls `start` on entry and `stop` on exit. Set `tick_ms:.Some(100)` on the host to check `stopping()` every 100 ms. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
 
 ### Overlap pending reads
 
@@ -105,7 +109,7 @@ method unannotated. Use the Blood method name after `finish_`, even for a
 renamed GraphQL field. See the [working channel example](../scripts/worker-driver.txt)
 and the [timer fixture](../benchmarks/native/main.blood).
 
-- `execute`, `serve` and the configured runner use this behavior automatically.
+- `execute` and the configured runner use this behavior automatically.
   No thread is created per field. The default has no practical pending cap.
   Set `Settings {max_pending:16}` to share 16 pending handles across an
   operation. Zero or one runs starts and waits inline. At capacity, the runner
@@ -125,7 +129,7 @@ and the [timer fixture](../benchmarks/native/main.blood).
 
 ### Concurrent HTTP requests
 
-The standalone `serve` listener executes a request on its I/O loop. A blocking
+`http.Exchange.FromApp` executes a request on its I/O loop. A blocking
 `finish_…` or loader call there delays other connections. For that workload
 use a bounded HTTP worker pool. Provide a `graphql.Worker` layer and install
 the request's own resolver dependencies inside `run`:
@@ -140,9 +144,22 @@ priv layer Requests: graphql.Worker {
 pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
     provide { std.tasks.PoolTasks, Requests } {
-        graphql.serve_workers(4000, http.WorkerConfig {
+        let pool = http.WorkerPool.new(http.WorkerConfig {
             workers:4, offload:http.OffloadOptions {max_in_flight:32},
         })?
+        defer pool.release()
+        provide { graphql.Worker.Dispatch("/graphql"), http.SseHub.None } {
+            scope {
+                let workers = fork { pool.run() }
+                defer { pool.close(); workers.join_ok() }
+                provide { graphql.EmptyApp, graphql.Worker.Routes("/graphql"),
+                          http.WorkerLane.FromPool(pool), http.PipeLane.None, http.Ticker.None } {
+                    let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+                    defer handle.release()
+                    server.run()?
+                }
+            }
+        }
     }
 }
 ```
@@ -156,7 +173,7 @@ Authentication and request-specific policy belong in `run`.
 
 ### Configured HTTP workers
 
-Use [`graphql.listen_workers`](../examples/workers/main.blood) for configured
+Use [`WorkerApp.Routes` and `WorkerApp.Dispatch`](../examples/workers/main.blood) for configured
 GET, POST and OPTIONS. Provide `std.tasks.PoolTasks`, `Lifecycle` and a shareable
 `WorkerApp`. Inside `handle`, install the same `Production`, `TypedServer`,
 CORS and plugin layers as the synchronous listener and call `http.App.handle`.
@@ -200,12 +217,16 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
     fails { graphql.SchemaError, http.RouteConflict, std.sys.IoError } {
     provide { std.tasks.PoolTasks, Dashboard.Live, Dashboard.Concurrent(2),
               graphql.Execution.Scoped, graphql.Production, graphql.Server } {
-        graphql.listen(4000)?
+        provide { graphql.AppExchange } {
+            let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+            defer handle.release()
+            server.run()?
+        }
     }
 }
 ```
 
-Use `Execution.Scoped` with `Server` here. The layer reuses validated generated schema metadata and keeps the full schema local to the calling thread. `Dashboard.Runner`, `Dashboard.execute(request)` and `Dashboard.serve(4000)?` retain serial execution. The ordinary `@derive(graphql.Api)` requires no task pool.
+Use `Execution.Scoped` with `Server` here. The layer reuses validated generated schema metadata and keeps the full schema local to the calling thread. `Dashboard.Runner` and `Dashboard.execute(request)` retain serial execution. The ordinary `@derive(graphql.Api)` requires no task pool.
 
 - Width is a per-operation upper bound. Merged query roots run in document-order groups of up to that width. The pool joins a group before starting the next. Width zero or one, a single selected root, or a single-worker pool uses the serial runner.
 - Each worker completes one root subtree with its own typed stores. Nested fields inside that subtree use the existing selection and batching rules. [Top-level mutation fields](https://spec.graphql.org/September2026/#sec-Normal-and-Serial-Execution) finish their entire subtrees in order, including loader dispatch, before the next write.
@@ -228,7 +249,11 @@ let budget = graphql.Budget {
 }
 provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
           graphql.Limits.Execution(budget) } {
-    graphql.listen(4000)?
+    provide { graphql.AppExchange } {
+        let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+        defer handle.release()
+        server.run()?
+    }
 }
 ```
 
@@ -255,13 +280,18 @@ Each subscription event receives a fresh budget. For [typed subscriptions](../RE
 ```blood
 provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
           graphql.Cancellation.OnDisconnect([.Query]) } {
-    graphql.listen(4000)?
+    let cfg = http.ServerConfig {port:4000}
+    provide { graphql.WatchSockets(cfg.max_conns), graphql.WatchedExchange } {
+        let (server,handle) = http.BoundServer.bind(move cfg)?
+        defer handle.release()
+        server.run()?
+    }
 }
 ```
 
 The layer takes a list of `graphql.OperationKind` values: `.Query`, `.Mutation`, `.Subscription`. Omitting the layer or passing `[]` leaves cancellation off. A named operation uses the selected operation's kind, including after a persisted-query lookup. Both presets leave cancellation off.
 
-`graphql.listen` uses Blood's HTTP/1.1 poll reactor when a query or mutation is watched. Disconnects and deadlines share execution boundaries: root fields, typed selection groups, batch dispatch and response completion. A running group can finish across all its parents. For example, a disconnect while collecting keys can let the remaining keys accumulate, but detection before the batch prevents the read. Manual execution can finish the current root subtree.
+`WatchedExchange` uses Blood's HTTP/1.1 poll reactor when a query or mutation is watched. Disconnects and deadlines share execution boundaries: root fields, typed selection groups, batch dispatch and response completion. A running group can finish across all its parents. For example, a disconnect while collecting keys can let the remaining keys accumulate, but detection before the batch prevents the read. Manual execution can finish the current root subtree.
 
 The listener reserves eight bytes per connection slot (80,000 bytes at Blood's default limit). The first local socket probe can run after one millisecond. Later probes are at least one millisecond apart. Short operations may finish before the first probe. On Linux the first probe opens an epoll descriptor and registers the client socket. Each probe checks readiness with a zero timeout. The handler closes the descriptor when the request ends, even on a keep-alive connection. This sends no heartbeats and adds no round trips to outgoing HTTP or database calls. See the [disconnect benchmark](../benchmarks/README.md#disconnect-detection).
 
@@ -273,7 +303,7 @@ The built-in HTTP listener serves queries and mutations. For `Blog.subscribe`, p
 
 For manual subscriptions, call `stream.on_disconnect()` on `Subscription` or `ResponseStream` when the host detects a disconnect. With `.Subscription` selected, the stream stops and an owned source closes once. The host still owns cleanup when it keeps a stream alive. Explicit `stream.cancel()` on a `ResponseStream` always closes it.
 
-`Plugins`, `Production` and `Development` provide `Cancellation.Disabled` as the base. When installing `Blog.Runner`, `Execution.Manual` or `listen` outside these bundles, supply `graphql.Cancellation.Disabled` explicitly. Install the opt-in layer in the same scope as the listener and executor so both use the same connection state. Use one installation per synchronous listener. Direct `Blog.execute` and `Blog.serve` keep their original behavior.
+`Plugins`, `Production` and `Development` provide `Cancellation.Disabled` as the base. When installing `Blog.Runner` or `Execution.Manual` outside these bundles, supply `graphql.Cancellation.Disabled` explicitly. Install the opt-in layer in the same scope as the listener and executor so both use the same connection state. Use one installation per synchronous listener. Direct `Blog.execute` disables disconnect checks.
 
 ### Per-request permissions
 
@@ -304,7 +334,11 @@ Share `Execution` only when the resolver implementation is independent of the vi
 ```blood
 provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
           graphql.DocumentCache.Memory(128) } {
-    graphql.listen(4000)?
+    provide { graphql.AppExchange } {
+        let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+        defer handle.release()
+        server.run()?
+    }
 }
 ```
 
@@ -316,7 +350,7 @@ The capacity counts entries, not bytes. Plans can take more space than their sou
 
 ## Automatic persisted queries
 
-Send `extensions.persistedQuery` with `version: 1` and `sha256Hash` equal to the lowercase SHA-256 hex digest of the exact UTF-8 query text. Omit `query` on lookup. A miss returns HTTP 200 with `PERSISTED_QUERY_NOT_FOUND`. Retry with the same extension and the full query. A mismatch returns 400. A configured server without the APQ layer returns `PERSISTED_QUERY_NOT_SUPPORTED`. The original `Blog.serve` listener still requires query text.
+Send `extensions.persistedQuery` with `version: 1` and `sha256Hash` equal to the lowercase SHA-256 hex digest of the exact UTF-8 query text. Omit `query` on lookup. A miss returns HTTP 200 with `PERSISTED_QUERY_NOT_FOUND`. Retry with the same extension and the full query. A mismatch returns 400. A configured server without the APQ layer returns `PERSISTED_QUERY_NOT_SUPPORTED`.
 
 The store holds only query text. Every hit verifies the digest and runs the current policy, schema, variable coercion and GET restrictions. APQ allows new registrations; use separate authorization for a trusted operation allowlist. Query text can contain sensitive literals. Protect the store and use variables for private values.
 
@@ -331,7 +365,7 @@ The counters and span error flag use response status. HTTP 200 with partial data
 
 ## Execution diagnostics
 
-`Production` and `Development` include `Diagnostics.Disabled`. Direct `Blog.execute`, `Blog.serve`, `Execution.run`, the lower-level `Handler.Live` and subscription streams do not collect diagnostics. Install exporters in the same `provide` as the configured handler:
+`Production` and `Development` include `Diagnostics.Disabled`. Direct `Blog.execute`, `Execution.run`, the lower-level `Handler.Live` and subscription streams do not collect diagnostics. Install exporters in the same `provide` as the configured handler:
 
 ```blood
 let spans = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("blog"))
@@ -343,7 +377,11 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
           graphql_otel.Diagnostics.OpenTelemetry(move tracer, spans, 100),
           graphql_studio.Diagnostics.Studio(reports, 10),
           graphql_console.Diagnostics.Console(1000) } {
-    graphql.listen(4000)?
+    provide { graphql.AppExchange } {
+        let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+        defer handle.release()
+        server.run()?
+    }
 }
 ```
 

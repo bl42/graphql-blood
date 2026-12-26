@@ -96,22 +96,6 @@ priv struct Schedule {
     ready: ReactorReady = ReactorReady {}
 }
 
-priv fn wait_watched(mut reactor: http.Reactor, changes: std.sync.Mutex<Changes>, now: u64, wait: Option<u64>)
-    needs { std.sys.Poll } fails { std.sys.IoError } {
-    provide { ProviderPoll(changes) } { reactor.wait_until(now,wait)? }
-}
-
-priv fn wait_providers(mut reactor: http.Reactor, mut s: Schedule, now: u64, wait: Option<u64>)
-    needs { std.sys.Poll } fails { std.sys.IoError } {
-    if s.owners.is_empty() && s.changes.remove.is_empty() {
-        reactor.wait_until(now,wait)?
-        return
-    }
-    let changes = std.sync.Mutex.new(std.mem.replace(mut s.changes,Changes {}))
-    defer { s.changes = changes.into_inner() }
-    wait_watched(mut reactor,changes,now,wait)?
-}
-
 priv fn watch_operation(mut s: Schedule, id: u64, move watches: Vec<Watch>) {
     if watches.is_empty() { return }
     for w in watches {

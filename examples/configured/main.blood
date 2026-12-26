@@ -57,7 +57,16 @@ priv fn reactor(port: u16, milliseconds: u64)
     provide { graphql.ReactorDefaults, graphql.PersistedQueries.Memory(128), graphql.PersistedQueries.Automatic,
               graphql.DocumentCache.Reactor(128), graphql.Cors.Reactor(["https://example.org"],true),
               StopAfter(std.sys.Clock.now(),milliseconds), Public(pool) } {
-        graphql.listen_reactor(Blog.schema()?,port,128)?
+        let schema = Blog.schema()?.for_http()?
+        let cfg = http.ServerConfig {port,max_conns:128}
+        let (server,handle) = http.BoundServer.bind(cfg.clone())?
+        defer handle.release()
+        provide { graphql.EmptyExchange, graphql.ReactorLoop, graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+            server.run()?
+        } catch {
+            std.sys.IoError {kind:.TimedOut,path} if graphql.drain_expired(path) => return,
+            e => fail e,
+        }
     }
 }
 
@@ -71,7 +80,12 @@ priv fn serve(port: u16, milliseconds: u64)
     provide { Application, StopAfter(std.sys.Clock.now(), milliseconds), graphql.Cors.Allow(["https://app.example"], true),
               graphql.Cancellation.OnDisconnect([.Query]),
               graphql_otel.Tracing.OpenTelemetry(move tracer, queue) } {
-        graphql.listen(port)?
+        let cfg = http.ServerConfig {port,tick_ms:.Some(100)}
+        provide { graphql.WatchSockets(cfg.max_conns), graphql.WatchedExchange } {
+            let (server,handle) = http.BoundServer.bind(move cfg)?
+            defer handle.release()
+            server.run()?
+        }
         std.sys.Stdio.write_out(graphql.Metrics.render())?
     }
     let spans = queue.drain_all()

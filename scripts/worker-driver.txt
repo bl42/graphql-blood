@@ -34,7 +34,21 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
     let ack = std.sync.Channel.new<i32>(1)
     defer { sent.release(); ack.release() }
     provide { std.tasks.PoolTasks, Requests(sent,ack) } {
-        graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:2})?
+        let cfg = http.ServerConfig {port:port.to_u16()}
+        let pool = http.WorkerPool.new(http.WorkerConfig {workers:2})?
+        defer pool.release()
+        provide { graphql.Worker.Dispatch("/graphql"), http.SseHub.None } {
+            scope {
+                let workers = fork { pool.run() }
+                defer { pool.close(); workers.join_ok() }
+                provide { graphql.EmptyApp, graphql.Worker.Routes("/graphql"), http.Ticker.None,
+                          http.WorkerLane.FromPool(pool), http.PipeLane.None } {
+                    let (server,handle) = http.BoundServer.bind(move cfg)?
+                    defer handle.release()
+                    server.run()?
+                }
+            }
+        }
     }
     0
 }

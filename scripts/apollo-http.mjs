@@ -24,6 +24,7 @@ const read = (headers, path = get) => ['GET', path, headers]
 const persisted = { version: 1, sha256Hash: createHash('sha256').update(query).digest('hex') }
 
 async function send(base, [method, path, headers, body]) {
+  if (base === blood && !configured) path = '/api' + path
   const response = await new Promise((resolve, reject) => {
     request(new URL(path, base), { method, headers, signal: AbortSignal.timeout(5000) }, resolve)
       .on('error', reject).end(body)

@@ -172,13 +172,23 @@ priv layer Shutdown(signals: std.sys.SignalWatcher): graphql.Lifecycle needs { s
 
 priv fn serve(port: u16, north: str, south: str, config: pg.Config, state: std.sync.Mutex<State>,
     pool: graphql.Parked<Inbox.Suspended>, signals: std.sys.SignalWatcher) -> u8
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals }
+    fails { std.sys.IoError, http.RouteConflict } {
     provide { graphql.Documents.Direct, graphql.Errors.Public, graphql.Diagnostics.Disabled,
               graphql.Cancellation.Disabled, graphql.ResponsePolicy.Default, graphql.PersistedQueries.Memory(128),
               graphql.PersistedQueries.Automatic, graphql.DocumentCache.Reactor(128),
               Shutdown(signals), Requests(north,south,config,state,pool) } {
         let schema = Inbox.schema() ?? return 2
-        graphql.listen_reactor(schema,port,64) ?? return 3
+        let schema = schema.for_http() ?? return 2
+        let cfg = http.ServerConfig {port,max_conns:64}
+        let (server,handle) = http.BoundServer.bind(cfg.clone())?
+        defer handle.release()
+        provide { graphql.EmptyExchange, graphql.ReactorLoop, graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+            server.run()?
+        } catch {
+            std.sys.IoError {kind:.TimedOut,path} if graphql.drain_expired(path) => return 0,
+            e => fail e,
+        }
     }
     0
 }
@@ -202,6 +212,6 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
             let State {reads,..} = state.into_inner()
             reads.close()
         }
-        serve(port.to_u16(),north,south,config,state,pool,signals)
+        serve(port.to_u16(),north,south,config,state,pool,signals) ?? 3
     }
 }

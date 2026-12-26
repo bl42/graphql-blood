@@ -26,10 +26,10 @@ The [live comparison](../scripts/apollo-http.mjs) sends the same request to both
 | Query accepting only `application/graphql-response+json` | 200, requested type | 200, requested type |
 | Query accepting only `text/plain` | 406 | 406 |
 | Array of operations with default settings | 400 | 400 |
-| **Unknown persisted query, hash only** | 400 `BAD_REQUEST` | 200 `PERSISTED_QUERY_NOT_FOUND` |
+| **Unknown persisted query, hash only** | 200 `PERSISTED_QUERY_NOT_SUPPORTED` | 200 `PERSISTED_QUERY_NOT_FOUND` |
 | **Browser OPTIONS preflight** | 405 | 204 |
 
-The table uses the zero-configuration greetings listener. With `PersistedQueries.Automatic` and `Cors.Allow` installed, [the configured listener test](../scripts/configured.py) verifies HTTP 200 `PERSISTED_QUERY_NOT_FOUND` and HTTP 204 for an allowed preflight. Those checks run separately from the 29-case comparison.
+The table uses the greetings mount at `/api/graphql`. With `PersistedQueries.Automatic` and `Cors.Allow` installed, [the configured listener test](../scripts/configured.py) verifies HTTP 200 `PERSISTED_QUERY_NOT_FOUND` and HTTP 204 for an allowed preflight. Those checks run separately from the 29-case comparison.
 
 Blood checks `Accept` **before** handing a request to application code. The [native tests](../graphql/http_tests.blood) verify that a rejected mutation cannot write. Apollo [negotiates a single response after execution](https://github.com/apollographql/apollo-server/blob/e0f069fb47dfdcfd440bee63bbc97011b788f6d4/packages/server/src/runHttpQuery.ts#L250-L275). Matching query statuses therefore does not imply the same effect ordering. The comparison also excludes error prose, stack traces, arbitrary response headers and differences in schema construction.
 
