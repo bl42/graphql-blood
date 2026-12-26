@@ -29,6 +29,13 @@ Following GraphQL.js, introspection rejects a third nested selection of `fields`
 
 On `main` after 0.0.1, [typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. HTTP request arrays remain unsupported. Manual `graphql.serve` adds `SchemaError` to its failure row.
 
+The optional [typed HTTP reactor](docs/reactor.md#typed-http-reactor) serves
+GET and POST queries and POST mutations on the standalone listener. It
+retains `Async<T,S>` handles between turns. Its direct `execute` and
+configured `Runner` use synchronous completion. The [external consumer
+test](scripts/reactor.py) verifies interleaved requests on one thread,
+deadline cleanup, method restrictions and ordered mutation subtrees.
+
 ### Apollo Server test correspondence
 
 The [Apollo Server 6.0.1 review](docs/apollo-server.md) compares both live listeners across 29 HTTP cases and 500 `Accept` combinations, and records two differences separately. These checks cover a different surface from the native tests below.

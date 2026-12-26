@@ -54,27 +54,38 @@ try:
     receive(send("{counts}", "GET"), 400)
     receive(send("mutation{allow}", Accept="text/plain"), 406)
     receive(send("{unknown}"), 400)
-    pending = send("{rows(id:1){id name read again:name}}")
+    custom = send("{rows(id:1){label read copy:label}}")
     counts("1/1/2/0/0")
+    other = receive(send("{rows(id:2){label read copy:label}}"))
+    assert other == {"data":{"rows":[{"label":"label-2","read":"key-2","copy":"label-2"}]*2}}, other
+    counts("2/2/4/2/0")
+    custom.close()
+    counts("2/2/4/2/2")
+    custom = send("{rows(id:1){label read copy:label}}")
+    counts("3/3/6/2/2")
+    pending = send("{rows(id:1){id name read again:name}}")
+    counts("4/4/8/2/2")
     fast = receive(send("{rows(id:2){id name read again:name}}", "GET", **preflight))
     assert fast == {"data":{"rows":[{"id":2,"name":"key-2","read":"key-2","again":"key-2"}]*2}}, fast
     abandoned = send("{rows(id:3){read}}")
-    counts("3/2/6/2/0")
+    counts("6/5/12/4/2")
     abandoned.close()
-    counts("3/2/6/2/2")
+    counts("6/5/12/4/4")
     writes = send("mutation{first:write(id:1){read} second:write(id:2){read}}")
-    counts("4/2/7/2/2")
+    counts("7/5/13/4/4")
     assert receive(send("mutation{allow}")) == {"data":{"allow":True}}
     slow = receive(pending)
+    resumed = receive(custom)
+    assert resumed == {"data":{"rows":[{"label":"label-1","read":"key-1","copy":"label-1"}]*2}}, resumed
     assert slow == {"data":{"rows":[{"id":1,"name":"key-1","read":"key-1","again":"key-1"}]*2}}, slow
     assert list(slow["data"]["rows"][0]) == ["id","name","read","again"]
     assert receive(writes) == {"data":{"first":{"read":"key-1"},"second":{"read":"key-2"}}}
-    counts("5/2/8/6/2")
+    counts("8/5/14/10/4")
     result = receive(send("{rows(id:-1){bad:read id}}"))
     assert [e["path"] for e in result["errors"]] == [["rows",0,"bad"],["rows",1,"bad"]], result
     assert result["data"]["rows"] == [{"bad":None,"id":-1}]*2
     assert receive(send("{rows(id:0){read}}"))["data"]["rows"] == [{"read":None}]*2
-    counts("7/2/12/8/2")
+    counts("10/5/18/12/4")
     print("Typed serve: overlap, loader isolation, cancellation, ordering, mutation barriers and HTTP checks passed")
 finally:
     proc.terminate()

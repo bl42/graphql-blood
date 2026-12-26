@@ -1,6 +1,6 @@
-# Concurrency experiments in native Blood
+# Concurrency in native Blood
 
-`experiment/reactor-roadmap` targets Blood 0.0.19. All server code uses
+The library targets Blood 0.0.19. All server code uses
 Blood services, layers, tasks and networking. Tokio only runs the two
 Rust competitors in [the benchmarks](../benchmarks/concurrency.md).
 Keep these experiments on loopback. They do not change how applications
@@ -10,23 +10,100 @@ For latency-sensitive applications, use
 `blood build app.main --release --lto full` with your entry point. In
 [paired tests](../benchmarks/concurrency.md#ordinary-execution), the
 default release build slowed ordinary requests even with the optional
-features off. Full link-time optimization removed that measured slowdown
-on both test CPUs. Check both builds on your workload.
+features off. Full link-time optimization narrowed the timing changes to
+−1.05% through +0.50% against the previous main. Check both builds on
+your workload.
 
 ## Choose the execution path
 
 | Need | Entry point | What happens during a wait |
 |---|---|---|
 | A blocking library | `graphql.serve_workers` | A worker stays occupied. Set worker count and admission separately from `http.ServeOptions.max_conns`. |
+| Overlapping typed HTTP requests | `@derive(graphql.ReactorApi)` and `Blog.serve(port)` | A pending field yields to other requests. The listener retains private typed state for each operation. |
 | Overlapping typed reads in one operation | `@derive(graphql.Api)` with `Async<T,u64>` | The provider selects a ticket; `finish_<field>` can still block the caller. |
 | Release the listener to work on other requests | `graphql.serve_polled` with `PollResolver` | A manual-schema operation parks at one resolver boundary. Other requests can progress on the same thread. |
 | Group ordinary service reads across parents | [Isolated reader frontend](../design/loader-lowering/README.md) | Generated typed code groups the selected keys. Each dispatch remains a synchronous service call. |
 
-These paths are separate. Arbitrary typed functions cannot suspend their
+Arbitrary typed functions cannot suspend their
 native stacks. A blocking loader, CPU-intensive callback or synchronous
 name lookup can still stall a reactor. Keep this work off its thread.
 
-### Typed readiness
+## Typed HTTP reactor
+
+Use the reactor when a field starts work and returns a handle immediately.
+The server owns the scheduling loop. For example, `Directory.start` can
+enqueue an author read and return an opaque ID. `Directory.ready` checks
+the completion queue without waiting, and `Directory.take` consumes the
+result. The service and layer look like this:
+
+```blood
+@derive(graphql.ReactorApi)
+priv service Blog {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    fn author(parent: Post) -> graphql.Async<Author,u64>
+    fn ready_author(id: u64) -> bool
+    fn finish_author(id: u64) -> Author fails { graphql.FieldError }
+    fn cancel_author(id: u64)
+}
+
+priv layer Blog.Live: Blog needs { Posts, Directory } {
+    fn posts() -> Vec<Post> { Posts.list() }
+    fn author(parent: Post) -> graphql.Async<Author,u64> {
+        .Pending(Directory.start(parent.author_id))
+    }
+    fn ready_author(id: u64) -> bool { Directory.ready(id) }
+    fn finish_author(id: u64) -> Author fails { graphql.FieldError } {
+        Directory.take(id)?
+    }
+    fn cancel_author(id: u64) { Directory.cancel(id) }
+}
+```
+
+Install your application layers and `Blog.Live` around `Blog.serve(4000)?`.
+Clients see `Post.author: Author!`. Only annotated operations appear in
+the schema. The [complete external consumer](../scripts/reactor-driver.txt)
+mixes synchronous fields, typed handles, built-in and custom loaders and mutations.
+
+* Return `.Ready(value)` or `.Failed(error)` for immediate outcomes.
+  On `.Pending(handle)`, the listener checks `ready_<field>` and parks
+  the operation if necessary. The check may run repeatedly. It must return
+  promptly and leave the result available for `finish_<field>`. Use
+  distinct handles for concurrent work. `S` can be a private owned struct.
+* The runner gathers independent sibling and list reads before completing
+  them in response order. A suspended field retains its cursor, typed
+  parents, caches and budgets. The runner resumes without repeating
+  the start or charging another resolver call. Each root mutation finishes
+  its descendants before starting the next write.
+* Supply `cancel_<field>` whenever a handle owns external work. The HTTP
+  runner invokes it for pending handles left behind by disconnect,
+  deadline, budget failure or null propagation. A completed handle belongs
+  to `finish_<field>`, including when that method returns an error.
+  Cleanup must be nonblocking. A process kill can interrupt cleanup.
+* `Blog.execute(request)` and `Blog.Runner` keep the direct path. They can
+  call `finish_<field>` immediately, so that method must also be able to
+  wait for completion in direct use. Arrange scope cleanup for abandoned
+  direct reads. `ready_index` is a separate `Api` feature.
+* `Blog.serve` uses a single loopback listener with the standalone GET
+  and POST contract. For multiple native shards, bind one listener with
+  `http.listen_reuseport` per task and call
+  `Blog.serve_on(listener,capacity,graphql.Budget {timeout_ms:2000})?`.
+  The caller closes each listener. Give each shard independent provider
+  state. See the [typed and manual benchmark](../benchmarks/native/main.blood).
+* Each lane scans pending operations on a 1 ms ticker. The scan is linear
+  in the number of waiting requests. The standalone listener uses default
+  settings, including an unbounded pending window. Limit resolver calls,
+  list items, keys, response bytes and execution time through `serve_on`.
+  Bound underlying provider queues separately. Synchronous work on a
+  lane delays all requests on it.
+* This listener binds one service layer per listener. It keeps operation
+  data separate but does not install per-request identities or configured
+  plugins. Do not keep a current viewer in shared mutable state. Use the
+  configured HTTP handler when authentication depends on request headers.
+  Subscriptions, incremental delivery and uploads use their own transports.
+
+## Typed readiness
 
 ```blood
 @derive(graphql.Api)
@@ -55,7 +132,7 @@ The selector receives a fresh snapshot each time. A large unbounded
 window can take quadratic work to drain. Prefer a bounded window.
 Services without the selector keep their existing generated path.
 
-### Resumable requests and HTTP
+## Manual resumable requests and HTTP
 
 `graphql.suspendable(move schema,request)` yields `Turn.Resolve {call,state}`
 or `Turn.Done(response)`. The linear continuation must be consumed exactly
@@ -86,7 +163,7 @@ listener. Give each shard independent provider state and close the
 caller-owned listener. Configured plugins, subscriptions, incremental
 delivery, uploads and GET requests use existing transports.
 
-### Backend adapters
+## Backend adapters
 
 See [the complete integration fixture](../examples/backend/serve.blood).
 Both adapters own linear resources. Keep polling until success or failure;
@@ -126,6 +203,8 @@ invalid, disconnected and expired requests.
 
 | Behavior | Evidence |
 |---|---|
+| Interleave typed operations with owned handles, retain call budgets across retries and cancel remaining handles after a fatal sibling error | [Typed reactor tests](../graphql/reactor_tests.blood) |
+| Unlock a suspended request from another operation on the same thread, preserve loader isolation, cancel on disconnect or deadline and serialize mutation subtrees | [External HTTP consumer](../scripts/reactor.py), run with `bash scripts/consumer.sh` |
 | Admit the next alias when a later ticket finishes, retain the original error path, drain an unbounded window, reject an invalid index | [RaceReads tests](../graphql/async_tests.blood) |
 | Finish a split response while another peer stalls, reject oversized bodies, stop on disconnect | [Outbound tests](../graphql/outbound_tests.blood) |
 | Resume in reverse order, respect mutation barriers, validation, cancellation and budgets, preserve scalar coercion and indexed runtime-type failures | [Continuation tests](../graphql/resumable_tests.blood) |

@@ -1,8 +1,9 @@
 # Group service reads at compile time
 
-This follow-up runs on the `experiment/reactor-roadmap` branch. The
-[library on main](https://github.com/bl42/graphql-blood/blob/main/docs/custom-loaders.md)
-accepts explicit typed keys. Only this branch includes the extra compiler step.
+The [library](../../docs/custom-loaders.md) accepts explicit typed keys.
+This isolated compiler experiment infers them from a restricted set of
+ordinary resolver bodies. Run it explicitly with `run.py`. Installing or
+building `graphql` leaves the compiler and application source untouched.
 
 ```blood
 priv fn reviewer(parent: Post) -> User needs { Users } fails { UserError } {

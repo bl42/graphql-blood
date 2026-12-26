@@ -4,6 +4,26 @@ namespace consumer
 priv struct Row { pub id: i32, priv secret: str }
 priv struct Ticket { id: i32, stamp: str }
 
+priv struct Labels { ids: Vec<i32> = [], values: Vec<str> = [] }
+impl std.Default for Labels {
+    fn default() -> Self { Labels {} }
+}
+impl dataloader.Loader<i32,str,graphql.FieldError> for Labels {
+    fn admit(mut state: Self, key: i32, allow_new: bool) -> (u64,bool) fails { NotFound } {
+        for i in 0..state.ids.len() {
+            if state.ids[i] == key { return (i,false) }
+        }
+        if !allow_new { fail NotFound {} }
+        state.ids.push(key)
+        (state.ids.len()-1,true)
+    }
+    fn pending_count(state: Self) -> u64 { state.ids.len()-state.values.len() }
+    fn read(state: Self, slot: u64) -> Result<view str,view graphql.FieldError> fails { dataloader.Invalid } {
+        if slot >= state.values.len() { fail .Missing }
+        .Ok(state.values[slot])
+    }
+}
+
 @derive(graphql.ReactorApi)
 priv service Blog {
     @graphql.query
@@ -11,6 +31,10 @@ priv service Blog {
     @graphql.field
     fn name(parent: Row) -> dataloader.Load<str>
     fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>
+    @graphql.field
+    @dataloader.using(source:"labels")
+    fn label(parent: Row) -> i32
+    fn labels(mut batch: dataloader.Batch<i32,str,graphql.FieldError,Labels>)
     @graphql.field
     fn read(parent: Row) -> graphql.Async<Option<str>,Ticket>
     fn ready_read(ticket: Ticket) -> bool
@@ -44,6 +68,12 @@ priv layer Blog.Live(state: std.sync.Mutex<Counts>): Blog {
         assert keys.len() == 1
         state.with(|mut c: Counts| { c.batches += 1 })
         [dataloader.Row<str,graphql.FieldError> {key:keys[0].clone(),result:.Ok(keys[0].clone())}]
+    }
+    fn label(parent: Row) -> i32 { parent.id }
+    fn labels(mut batch: dataloader.Batch<i32,str,graphql.FieldError,Labels>) {
+        assert batch.loader.ids.len() == 1 && batch.loader.values.is_empty()
+        state.with(|mut c: Counts| { c.batches += 1 })
+        batch.loader.values.push("label-${batch.loader.ids[0]}")
     }
     fn read(parent: Row) -> graphql.Async<Option<str>,Ticket> {
         state.with(|mut c: Counts| { c.starts += 1 })

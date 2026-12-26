@@ -8,7 +8,7 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 
 [Interruptible HTTP and PostgreSQL reads](docs/backend.md) · [PostgreSQL pipelines](docs/backend.md#scheduling-independent-postgresql-reads) · [Compiled operations](docs/compiled.md) · [Multipart HTTP](docs/multipart.md) · [Code-first Federation](docs/federation.md#code-first-services).
 
-**On `experiment/reactor-roadmap`:** [Native concurrency APIs and limits](docs/reactor.md) · [Saturation, tail latency and disabled-feature checks](benchmarks/concurrency.md) · [Two dependent service reads](design/loader-lowering/README.md). These experiments are separate from `main` and the published release.
+[Typed HTTP reactor](docs/reactor.md#typed-http-reactor) · [Saturation, tail latency and disabled-feature checks](benchmarks/concurrency.md) · [Two dependent service reads](design/loader-lowering/README.md).
 
 ## Performance
 
@@ -343,9 +343,9 @@ pub layer Blog.Live: Blog needs { Posts, Authors } {
 
 ### Automatic loader batching
 
-**Experimental branch:** [compile ordinary terminal reads](design/loader-lowering/README.md)
-with a custom loader or the built-in cache. This source frontend is isolated
-from the published library.
+**Optional compiler experiment:** [compile ordinary terminal reads](design/loader-lowering/README.md)
+with a custom loader or the built-in cache. The source frontend runs separately
+from ordinary package builds.
 
 To [bring your own DataLoader](docs/custom-loaders.md), let a field return a typed key
 and point `@dataloader.using` at a hidden `dataloader.Batch<K,T,E,L>` operation.
@@ -407,6 +407,16 @@ fn authors(parents: Vec<Post>) -> Vec<Result<Author, graphql.FieldError>> fails 
 Return one result per input in order, preserving duplicates. A selected field batches across nested lists under the same root. Separate aliases get separate calls. A wrong result count fails the entire group. See the [field contract](docs/typed-fields.md) and [tests](graphql/fields_tests.blood).
 
 Use `Blog.execute` or `Blog.serve` for computed graphs. `Blog.schema()` supports inspection; the JSON-only `graphql.execute` and `graphql.serve` reject computed schemas. Direct `graphql.serve` callers must now handle `graphql.SchemaError`.
+
+### Serving typed requests while a field waits
+
+Choose `@derive(graphql.ReactorApi)` for a service whose `graphql.Async<T,S>`
+fields can tell when their work is ready. Keep `Blog.serve(4000)?` and
+`Blog.execute(request)`. The generated listener holds the operation's typed
+values, private parent data and DataLoader caches while it handles other
+requests. A provider supplies `ready_<field>` and `finish_<field>` and
+can release abandoned work through `cancel_<field>`. Synchronous fields
+must return promptly. See the [contract and example](docs/reactor.md#typed-http-reactor).
 
 ### Request-scoped HTTP
 
