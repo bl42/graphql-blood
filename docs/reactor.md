@@ -1,0 +1,129 @@
+# Concurrency experiments in native Blood
+
+`experiment/reactor-roadmap` targets Blood 0.0.19. All server code uses
+Blood services, layers, tasks and networking. Tokio only runs the two
+Rust competitors in [the benchmarks](../benchmarks/concurrency.md).
+Keep these experiments on loopback. They do not change how applications
+call `Blog.execute(request)` or `Blog.serve(4000)?`.
+
+## Choose the execution path
+
+| Need | Entry point | What happens during a wait |
+|---|---|---|
+| A blocking library | `graphql.serve_workers` | A worker stays occupied. Set worker count and admission separately from `http.ServeOptions.max_conns`. |
+| Overlapping typed reads in one operation | `@derive(graphql.Api)` with `Async<T,u64>` | The provider selects a ticket; `finish_<field>` can still block the caller. |
+| Release the listener to work on other requests | `graphql.serve_polled` with `PollResolver` | A manual-schema operation parks at one resolver boundary. Other requests can progress on the same thread. |
+| Group ordinary service reads across parents | [Isolated reader frontend](../design/loader-lowering/README.md) | Generated typed code groups the selected keys. Each dispatch remains a synchronous service call. |
+
+These paths are separate. Arbitrary typed functions cannot suspend their
+native stacks. A blocking loader, CPU-intensive callback or synchronous
+name lookup can still stall a reactor. Keep this work off its thread.
+
+### Typed readiness
+
+```blood
+@derive(graphql.Api)
+priv service Dashboard {
+    @graphql.query
+    fn read(id: i32) -> graphql.Async<Option<i32>,u64>
+    fn finish_read(ticket: u64) -> Option<i32> fails { graphql.FieldError }
+    fn ready_index(tickets: Vec<u64>) -> u64
+}
+```
+
+The hidden `ready_index` method opts the service into selection. Use
+`u64` handles across its async fields. Start the work before returning
+`.Pending(ticket)`. Return the **zero-based index in the current vector**,
+which may change after any completion. A provider can wait on timers or
+descriptors with `std.sync.wait_any` as in the [tests](../graphql/async_tests.blood).
+Bound that wait by the request deadline and handle provider cleanup on
+scope exit: abandoned tickets may never receive a finish call. An invalid
+index aborts execution. Immediate values and failures bypass selection.
+
+`Settings.max_pending` limits admitted work across fields. At capacity
+and during final completion the runner can finish a later ticket first,
+save its typed result and apply errors and null propagation in response
+order. Serial execution and isolated reads can call `finish` directly.
+The selector receives a fresh snapshot each time. A large unbounded
+window can take quadratic work to drain. Prefer a bounded window.
+Services without the selector keep their existing generated path.
+
+### Resumable requests and HTTP
+
+`graphql.suspendable(move schema,request)` yields `Turn.Resolve {call,state}`
+or `Turn.Done(response)`. The linear continuation must be consumed exactly
+once with `state.resume(move result)` or `state.abandon()`. Only ordinary
+manual query and mutation schemas are accepted. The [reference driver](../scripts/validation-driver.txt)
+checks completed responses against direct execution. The scheduler can
+visit list fields across parents before descendants; avoid side effects
+in query fields. Top-level mutations retain their subtree barrier.
+
+For HTTP, provide `graphql.PollResolver` and call
+`graphql.serve_polled(port,schema,capacity)?`. It accepts JSON POSTs at
+`/graphql`. The listener borrows one schema and retains a separate frame
+per pending operation. Use `begin(id,req)` to establish request-local
+settings and identity; bind tickets to that ID. Never share private rows
+across operations. `resolve` returns an immediate result, failure or
+ticket. `poll` returns `.None` while waiting. `release` ends the provider
+scope after success, validation failure, timeout or disconnect. `tick`
+can advance cancellation after the client has left. A process exit can
+interrupt cleanup. The integration example limits itself to one HTTP and
+one database slot and rejects conflicting reads as busy.
+
+The transport scans pending tickets on a 1 ms ticker. The scan costs
+linear time and scheduling can delay the next tick. It does not provide
+a per-descriptor wakeup or a hard 1 ms latency guarantee. For multiple
+cores the [fixture](../benchmarks/native/main.blood) uses scoped tasks,
+`http.listen_reuseport` and `serve_polled_on` with one private lane per
+listener. Give each shard independent provider state and close the
+caller-owned listener. Configured plugins, subscriptions, incremental
+delivery, uploads and GET requests use existing transports.
+
+### Backend adapters
+
+See [the complete integration fixture](../examples/backend/serve.blood).
+Both adapters own linear resources. Keep polling until success or failure;
+close exactly once, including on cancellation. Repeated terminal polls fail.
+
+* `graphql.Outbound.submit` accepts a prepared request with pre-resolved
+  addresses, an `InFlight` budget and a response byte limit. Each exchange
+  owns an `http.ClientReactorCore`. `poll` uses a zero-timeout turn and
+  returns a bounded UTF-8 body on a 2xx response. `close` releases handles
+  and shuts down the core. Restrict destinations in the calling layer.
+  The example enables plain HTTP and private IPs solely for local testing.
+* `graphql_pg.PollRead.local` accepts explicit `127.0.0.1`, TLS disabled,
+  SCRAM authentication and one parameterized extended query returning
+  rows. It uses the stock `pg` client authentication and wire codecs.
+  A poll decodes at most one message. The exchange allows 8 MiB of incoming
+  wire bytes and 65,536 rows. Each read opens a fresh connection; SCRAM
+  computation still runs on the caller. No pool, retries or transaction
+  management. Restrict the database role to reads and set a server-side
+  statement timeout. The API accepts SQL and does not enforce read-only
+  statements. For abandonment, call `cancel()`, continue polling for the
+  best-effort CancelRequest (25 ms allowance), then close. Closing a socket
+  by itself can leave a query running.
+
+Run the live test with PostgreSQL tools on `PATH`:
+
+```sh
+blood build backend.main --release -o /tmp/backend
+python3 -B scripts/backend.py /tmp/backend
+```
+
+The harness creates a private database, observes running queries in
+`pg_stat_activity`, checks cancellation, holds an HTTP response open
+while PostgreSQL completes, and counts releases across successful,
+invalid, disconnected and expired requests.
+
+## Correctness checks
+
+| Behavior | Evidence |
+|---|---|
+| Admit the next alias when a later ticket finishes, retain the original error path, drain an unbounded window, reject an invalid index | [RaceReads tests](../graphql/async_tests.blood) |
+| Finish a split response while another peer stalls, reject oversized bodies, stop on disconnect | [Outbound tests](../graphql/outbound_tests.blood) |
+| Resume in reverse order, respect mutation barriers, validation, cancellation and budgets, preserve scalar coercion and indexed runtime-type failures | [Continuation tests](../graphql/resumable_tests.blood) |
+| Match direct, cached, compiled and resumed responses, including covariant nested fields without `__typename` | [Reference driver](../scripts/validation-driver.txt) and [pinned cases](../scripts/validation.mjs) |
+| Parameterized results, SQL NULLs, failed and repeated terminal polls, live cancellation and exact release counts | [Database fixture](../examples/backend/poll.blood) and [loopback harness](../scripts/backend.py) |
+| Reject unsupported resolver bodies and mismatched domain errors | [Compiler fixtures](../design/loader-lowering/lower_tests.blood) |
+| Deduplicate both stages with aliases, preserve per-key failures, authorize once, stop between stages, reset both caches across writes and operations | [Generated application tests](../design/loader-lowering/app.blood) with both providers |
+| Verify per-request backend calls, HTTP results, listener counts and persistent connections | [Saturation collector](../benchmarks/saturation.py) and [client](../benchmarks/client.go) |

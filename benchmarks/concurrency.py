@@ -1,0 +1,94 @@
+"""Verify the concurrency archives offline or reproduce the readiness experiment."""
+import argparse
+import csv
+import os
+from pathlib import Path
+import shutil
+from statistics import median
+import subprocess as sp
+import tempfile
+
+import roadmap
+import run
+import saturation
+
+HERE = Path(__file__).resolve().parent
+BASE = "648f8144839f8d248dfe434b70a4680ce76c8b4f"
+REACTOR = "54d0037550416a4d49d9ca67c5295eeda775d2aa"
+
+
+def collect(path, cpu):
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        fixture = work / "fixture"
+        fixture.mkdir()
+        shutil.copyfile(HERE / "readiness.blood", fixture / "main.blood")
+        shutil.copyfile(HERE / "native/package.blood", fixture / "package.blood")
+        run.build_native(work, fixture=fixture)
+        with path.open("x") as out:
+            sp.run(["taskset", "-c", str(cpu), "./server"], cwd=work, stdout=out, check=True)
+
+
+def readiness(path):
+    with path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    if len(rows) != 200:
+        raise ValueError("expected 100 readiness pairs")
+    times = [[], []]
+    for i, row in enumerate(rows):
+        trial = i // 2 + 1
+        ready = (trial + i % 2) % 2
+        elapsed = int(row["elapsed_ns"])
+        if (int(row["round"]) != trial or row["ready"] != ("false", "true")[ready]
+                or elapsed < 10_000_000):
+            raise ValueError(row)
+        times[ready].append(elapsed / 1e6)
+    for label, samples in zip(("ordered", "ready"), times):
+        print(f"{label}: median {median(samples):.3f} ms, p99 {sorted(samples)[98]:.3f} ms")
+    print("Ready faster in", sum(b < a for a, b in zip(*times)), "of 100 pairs")
+
+
+def smoke():
+    """Check the release fixtures on a small runner without a saturation threshold."""
+    cpus = sorted(os.sched_getaffinity(0))[:2]
+    affinity = ",".join(map(str, cpus))
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        os.environ.update(BENCH_SHARDS=str(len(cpus)), BENCH_SATURATION="1")
+        run.build_native(work)
+        body, expected = run.messages(1, 1)
+        for mode in ("workers", "reactor", "shards"):
+            run.preflight(work, affinity, mode, 1, 1, 5000, body, expected, True)
+            print(mode, "two requests, one backend read each")
+        output = work / "ready.csv"
+        collect(output, cpus[0])
+        readiness(output)
+
+
+def verify():
+    readiness(HERE / "readiness-final.csv")
+    readiness(HERE / "readiness.csv")
+    for cpu in (28, 15):
+        roadmap.native(HERE / f"ordinary-{cpu}.csv", REACTOR, cpu, BASE)
+    for name, modes, rounds in (("base", ("workers",), 1), ("final", saturation.MODES, 3),
+                                ("reactor", ("reactor",), 3), ("shards", ("shards",), 3),
+                                ("matched", saturation.MATCHED, 3)):
+        print(name)
+        saturation.report(HERE / f"saturation-{name}.csv", modes, rounds)
+    print("sustained")
+    saturation.report(HERE / "saturation-sustained.csv", saturation.MATCHED, 3, (16,), (1024, 10000), 5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--collect-readiness", type=Path)
+    parser.add_argument("--smoke", action="store_true", help="build and exercise native listener and readiness fixtures")
+    parser.add_argument("--cpu", type=int, default=28)
+    args = parser.parse_args()
+    if args.smoke:
+        smoke()
+    elif args.collect_readiness:
+        collect(args.collect_readiness, args.cpu)
+        readiness(args.collect_readiness)
+    else:
+        verify()

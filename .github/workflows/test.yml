@@ -46,6 +46,9 @@ jobs:
           python3 -B benchmarks/pipelines.py --report benchmarks/pipelines.csv
           python3 -B benchmarks/roadmap.py
           python3 -B benchmarks/loaders/verify.py
+          python3 -B benchmarks/concurrency.py
+      - name: Check native worker, reactor, sharded and readiness fixtures
+        run: python3 -B benchmarks/concurrency.py --smoke
       - name: Exercise configured server and plugin lifecycle
         run: |
           blood build configured.main --release -o "$RUNNER_TEMP/configured"

@@ -1,0 +1,2 @@
+reactor 1 10000 0 0 CalledProcessError
+reactor 4 10000 1 0 CalledProcessError

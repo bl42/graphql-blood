@@ -1,0 +1,252 @@
+# Native Blood concurrency: evidence and limits
+
+The [API guide](../docs/reactor.md) explains which parts work together.
+These are experimental results from one Linux host. The benchmark times a
+GraphQL operation with **one simulated 5 ms wait**. For actual network I/O
+see [live backend checks](#live-backend-checks). All GraphQL server and
+adapter code on the Blood side is native Blood.
+
+## What the comparison measures
+
+* Blood 0.0.19 (`5e13f0cd`), Rust 1.99.1 and Go 1.27.4 on an
+  AMD Ryzen AI Max+ 395, 16 physical cores, SMT on. Server affinity
+  `0..N-1`, Go client on `24-31`. At 16 cores the driver shares physical
+  cores with the server. A core count is an affinity limit; it does not
+  assert that every core was busy.
+* Each closed-loop HTTP/1.1 client sends `{posts{title author{name}}}`
+  over loopback. One post, one known user, one wait. The polled fixture
+  uses the fixed ID `user-0`. A trace preflight checks the resolver count
+  twice. The [driver](client.go) checks every response, including warmup,
+  for HTTP 200 and the exact expected JSON after trimming outer whitespace.
+* A fresh process per sample, a 300 ms warmup target, then 1 s of new
+  requests (5 s in the sustained run) plus time to drain them. Large cohorts stagger connection
+  startup, extending warmup. Throughput uses the actual elapsed time.
+  A table entry is the median of three rounds. p99 is the median of
+  per-round nearest-rank percentiles. No percentile pooling.
+* Application CPU is process CPU seconds per wall second. CPU and context
+  switch measurements include warmup and client teardown; switches use
+  warmup plus measured requests. Peak RSS is the process high-water mark.
+  Driver CPU is measured separately in the timed interval. Kernel socket
+  buffers and client memory are outside application RSS.
+* The Blood worker control uses 16 workers and a queue limit of 12,000.
+  At 5 ms the theoretical ceiling is 3,200 requests/s. The single reactor
+  and shards use the manual schema and 1 ms tick. Each shard owns a
+  `SO_REUSEPORT` listener with capacity 12,000. Juniper 0.18.0 and
+  async-graphql 7.2.1 use Axum and Tokio 1.55.0; `-mt` sets the runtime
+  worker count to the CPU limit. The other Rust modes run on one thread.
+  Each runtime has different timer precision and HTTP processing.
+* Short rounds, a shared machine, local development builds during portions
+  of collection and the client CPU limit constrain interpretation. There
+  is no inference here about production throughput, arbitrary queries,
+  database saturation or a general winner between runtimes.
+
+## Five-second confirmation
+
+The [longer run](saturation-sustained.csv) rebuilt `54d0037` and repeated
+the two highest loads on 16 cores, with a private prewarmed connection
+per client. All 24 samples completed with zero timed dials, checking
+15,982,768 responses. Medians of three rounds:
+
+| Clients | Server | req/s | p50 ms | p95 ms | p99 ms | Peak MiB | CPUs | Switches/request |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1,024 | Blood workers | 3,155 | 324.32 | 325.00 | 325.21 | 11.7 | 0.08 | 2.686 |
+| 1,024 | Blood shards | 135,138 | 7.66 | 8.68 | 9.66 | 18.6 | 1.20 | 0.213 |
+| 1,024 | Juniper MT | 139,579 | 7.04 | 9.81 | 11.63 | 73.9 | 5.15 | 3.303 |
+| 1,024 | async-graphql MT | 143,481 | 6.85 | 9.52 | 11.32 | 66.3 | 4.48 | 1.985 |
+| 10,000 | Blood workers | 3,155 | 3,167.20 | 3,168.91 | 3,169.80 | 61.9 | 0.09 | 2.355 |
+| 10,000 | Blood shards | 238,036 | 35.93 | 57.70 | 60.93 | 40.2 | 2.65 | 0.577 |
+| 10,000 | Juniper MT | 197,714 | 44.53 | 76.74 | 100.39 | 344.6 | 7.20 | 3.209 |
+| 10,000 | async-graphql MT | 204,036 | 43.26 | 70.88 | 88.20 | 302.4 | 6.63 | 2.110 |
+
+The ranking held. Shards trailed async-graphql throughput by 5.8% at
+1,024 clients and led by 16.7% at 10,000. At 10,000, Blood shards
+delivered 233,318–241,903 req/s across three rounds. The driver used
+about seven logical CPUs for all three nonblocking servers at that load.
+Across all six archived HTTP experiments, 704 successful samples account
+for 44,867,479 timed responses and 7,355,017 warmup responses.
+
+## Matched persistent connections
+
+The [matched run](saturation-matched.csv) assigned a private, warmed HTTP
+transport to every client. The driver rejected any extra connection during
+warmup or measurement and any client with zero completed requests. It
+checked 11,900,455 timed requests and 2,586,754 warmups, with zero timed
+dials across 240 samples. Each cell below is requests/s, rounded.
+
+| CPUs | Clients | Blood workers | Blood shards | Juniper MT | async-graphql MT |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 16 | 3,111 | 2,140 | 2,552 | 2,543 |
+| 1 | 64 | 3,141 | 8,577 | 9,961 | 10,184 |
+| 1 | 256 | 3,147 | 29,718 | 36,194 | 36,183 |
+| 1 | 1,024 | 3,155 | 90,773 | 50,723 | 51,428 |
+| 1 | 10,000 | 3,155 | 77,506 | 40,186 | 41,101 |
+| 4 | 16 | 3,066 | 2,161 | 2,587 | 2,579 |
+| 4 | 64 | 3,158 | 8,663 | 10,128 | 10,261 |
+| 4 | 256 | 3,150 | 34,263 | 38,344 | 38,995 |
+| 4 | 1,024 | 3,154 | 124,008 | 139,187 | 142,059 |
+| 4 | 10,000 | 3,158 | 229,011 | 101,817 | 119,398 |
+| 8 | 16 | 3,105 | 2,160 | 2,577 | 2,578 |
+| 8 | 64 | 3,151 | 8,632 | 10,143 | 10,293 |
+| 8 | 256 | 3,149 | 34,231 | 37,722 | 39,838 |
+| 8 | 1,024 | 3,154 | 132,041 | 145,214 | 146,747 |
+| 8 | 10,000 | 3,144 | 215,196 | 170,133 | 185,029 |
+| 16 | 16 | 3,059 | 2,148 | 2,569 | 2,546 |
+| 16 | 64 | 3,141 | 8,498 | 9,917 | 9,896 |
+| 16 | 256 | 3,132 | 33,977 | 39,450 | 39,230 |
+| 16 | 1,024 | 3,117 | 134,482 | 136,325 | 139,954 |
+| 16 | 10,000 | 3,153 | 234,195 | 190,228 | 204,953 |
+
+| 16 cores, 10,000 clients | p99 ms | CPUs | Peak MiB | Switches/request | Driver CPUs |
+|---|---:|---:|---:|---:|---:|
+| Blood workers | 3,170.34 | 0.10 | 61.9 | 1.988 | 0.12 |
+| Blood shards | 58.58 | 1.98 | 33.9 | 0.591 | 6.79 |
+| Juniper MT | 111.67 | 4.09 | 308.4 | 2.938 | 6.76 |
+| async-graphql MT | 100.40 | 3.30 | 292.6 | 1.870 | 7.01 |
+
+The worker pool led at 16 clients. Both multithreaded Rust servers led
+shards at 64 and 256 clients on every CPU setting. Shards led at 10,000
+clients, but the four-CPU and 16-CPU medians differed by just 2.3%.
+The driver used close to seven of eight logical CPUs. Do not extrapolate
+linear scaling. The 16-core, 10,000-client ranges were 226,343–243,990
+for shards, 162,506–194,469 for Juniper and 108,157–207,830 for
+async-graphql. The three rounds do not establish a capacity limit.
+
+## Earlier runs with a shared HTTP connection pool
+
+The [worker pilot](saturation-base.csv) checked 108,225 timed responses.
+The [five-mode run](saturation-final.csv), [single reactor](saturation-reactor.csv)
+and [shards](saturation-shards.csv) together checked 16,876,031 timed
+responses over 420 samples. Modes were collected in separate groups.
+All 1,024-client samples had zero timed dials. At 10,000 clients, the
+shared connection pool made up to 6,610 timed dials. Nominal clients
+did not imply that many open connections at the start of timing.
+
+| 16-core affinity | 1,024 req/s | p99 ms | 10,000 req/s | p99 ms | CPUs at 10k | Peak MiB | Switches/request |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Blood workers | 3,152 | 331.0 | 3,154 | 3,169.2 | 0.09 | 60.9 | 2.063 |
+| Blood single reactor | 89,913 | 16.2 | 53,213 | 282.9 | 0.50 | 17.3 | 0.019 |
+| Blood shards | 128,787 | 14.8 | 188,375 | 121.6 | 1.74 | 31.5 | 0.675 |
+| Juniper | 47,960 | 26.1 | 30,212 | 331.0 | 0.67 | 193.8 | 0.006 |
+| async-graphql | 47,838 | 26.2 | 22,300 | 332.5 | 0.55 | 177.0 | 0.007 |
+| Juniper MT | 101,561 | 15.7 | 152,354 | 167.8 | 4.91 | 259.1 | 2.947 |
+| async-graphql MT | 102,648 | 14.7 | 154,343 | 136.6 | 4.35 | 222.4 | 2.316 |
+
+At 16 clients, workers did 3,115 requests/s versus 2,162 on shards.
+At 256 clients, multithreaded async-graphql did 40,169 versus 34,190 on
+shards. At 1,024 clients with one CPU the single Blood reactor did
+84,715 versus 52,731 for single-threaded async-graphql. The single
+reactor was unstable at 10,000 clients: the one-CPU median fell to
+9,960 and p99 reached 1,852 ms. It also [timed out twice](saturation-reactor.failures)
+at 10,000 clients. Earlier attempts saw a timeout with async-graphql
+and a connection reset with Juniper. Successful retries are included
+in the medians; failed attempts are excluded. These runs do not give
+an error-rate estimate. Use the dedicated-connection comparison for
+high-concurrency decisions.
+
+## Typed readiness
+
+The [release fixture](readiness.blood) launches a 10 ms timer followed
+by eight 1 ms timers with a shared limit of two. Both generated services
+check exactly the same ordered JSON. One waits in admission order; the
+other selects the earliest ticket. With a single warmup pair and 100
+alternating measured pairs on CPU 28, the [committed implementation](readiness-final.csv)
+reduced the median from 14.332 to 10.068 ms (29.8%) and p99 from 14.350
+to 10.090 ms. The ready selector won 100/100 pairs. An [earlier build](readiness.csv)
+measured 14.327 and 10.075 ms. The benefit depends on skew and the
+admission limit. This experiment isolates scheduling inside one typed
+operation. The server saturation experiment measures a separate API.
+
+## Dependent reads
+
+For 100 posts, two ordinary service calls per post became two provider
+dispatches total. In [2,496,000 checked operations](../design/loader-lowering/README.md#two-dependent-reads),
+grouping cut elapsed time by 59.91–67.96% with ten user keys and
+48.65–53.06% with 100 user keys. Both workloads resolved two distinct
+companies. Grouping won all 96 hundred-parent pairs. With one post,
+grouping cost 3.57–4.65% more time and no extra allocations. This is
+the cost of **enabling** the two-reader transformation. The fixture
+uses in-memory providers.
+
+## Ordinary execution
+
+We built the unmodified `648f814` fixture against that revision and
+`54d0037`. The runner comparison found four direct, four loader and two
+ordinary async LLVM definitions in each build. All ten matched after
+normalizing long hexadecimal identifiers. This check covers the generated
+runner bodies only. The complete benchmark binaries differ; the fixture
+also includes the configurable worker listener. The candidate's `.text`
+section grew from 1,686,784 to 1,690,416 bytes.
+
+The 100-iteration heap profiles were identical across revisions:
+
+| Operation | Allocations | Bytes | Buffer copies |
+|---|---:|---:|---:|
+| 100 titles | 16 | 39,520 | 0 |
+| Ten authors, direct | 18 | 61,040 | 0 |
+| Ten authors, loader | 30 | 66,968 | 0 |
+| 100 authors, loader | 48 | 117,792 | 0 |
+| Greeting | 7 | 5,701 | 0 |
+
+The first timing comparison found a repeatable slowdown in the combined
+benchmark binary despite the matching profiles. The two revisions
+alternated 32 times per workload per CPU, checking 17,152,000 responses.
+
+| Operation | [CPU 28](ordinary-28.csv) ns/op | Change | [CPU 15](ordinary-15.csv) ns/op | Change |
+|---|---:|---:|---:|---:|
+| 100 titles | 4,365 → 4,728 | +8.33% | 4,365 → 4,697 | +7.60% |
+| Ten authors, direct | 7,812 → 8,139 | +4.18% | 7,790 → 8,055 | +3.40% |
+| Ten authors, loader | 8,203 → 8,685 | +5.87% | 8,229 → 8,612 | +4.66% |
+| 100 authors, loader | 11,221 → 11,728 | +4.51% | 11,218 → 11,677 | +4.08% |
+| Greeting | 589 → 606 | +2.89% | 580 → 604 | +4.23% |
+
+## Live backend checks
+
+One local run on PostgreSQL 18.7 with 100,000 posts and 10,000 authors:
+the one-shot parameterized read including a SQL NULL finished in
+9.405 ms and the concurrent 200 ms delay in 209.665 ms. On a single
+Blood listener, a database-backed GraphQL operation finished in
+39.95 ms while a second operation was still waiting for HTTP bytes.
+The test gates the HTTP response on receiving the database result.
+These are observations from correctness checks, not latency distributions.
+
+The harness also observed the two- and three-second queries running
+and disappearing after deadline and disconnect. All six provider scopes
+were released once. Existing pipelined reads at depths 1/8/32 completed
+10,000 reads each in 94.512/24.174/17.219 ms. That pipeline uses a
+different adapter from the one-shot polled reader.
+
+## Reproduce
+
+The offline check needs Python only. CI verifies matrix membership,
+rounds, timing consistency, prewarmed connection counts and revisions.
+The raw CSVs record timings and counters. Live collectors verify the
+actual response bodies.
+
+```sh
+python3 -B benchmarks/concurrency.py
+python3 -B design/loader-lowering/verify.py
+```
+
+`python3 -B benchmarks/concurrency.py --smoke` builds the native servers,
+checks the worker, single-reactor and sharded responses and runs the
+typed readiness example on an available CPU. CI does not require a speedup.
+
+On Linux with the stated CPU IDs, enough file descriptors, Blood 0.0.19,
+Go and Rust installed, choose unused filenames. Each collection is separate.
+
+```sh
+python3 -B benchmarks/saturation.py matched.csv --matched --collect
+python3 -B benchmarks/saturation.py sustained.csv --sustained --collect
+python3 -B benchmarks/saturation.py five.csv --collect
+python3 -B benchmarks/saturation.py single.csv --reactor --collect
+python3 -B benchmarks/saturation.py shards.csv --shards --collect
+python3 -B benchmarks/concurrency.py --collect-readiness ready.csv --cpu 28
+python3 -B benchmarks/compare_native.py 648f814 54d0037 --inspect-runners --cpu 28 --rounds 32 --csv ordinary28.csv
+python3 -B benchmarks/compare_native.py 648f814 54d0037 --cpu 15 --rounds 32 --csv ordinary15.csv
+```
+
+Omit `--collect` on `saturation.py` to print a single archive. Use
+`--blood-only --rounds 1` for the pilot. The pilot predates the revised
+warmup. The one-second HTTP matrices and dependent timings were collected during
+development, before the final conformance and cleanup fixes. The ordinary
+comparison pins both commits and builds the same base fixture against each.

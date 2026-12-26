@@ -4,6 +4,7 @@ import csv
 import io
 import os
 from pathlib import Path
+import re
 from statistics import median
 import subprocess as sp
 import tarfile
@@ -20,7 +21,7 @@ CASES = [("titles","blood",13000), ("repeated","blood",8000),
 def build(rev, directory, fixture=None):
     sha = sp.check_output(["git","rev-parse","--verify","--end-of-options",rev+"^{commit}"], text=True).strip()
     source = directory.with_suffix(".src")
-    archive = sp.check_output(["git","archive",sha,"graphql","dataloader","plugins","examples","workspace.blood","package.lock"])
+    archive = sp.check_output(["git","archive",sha,"graphql","dataloader","plugins","examples","workspace.blood","package.lock"], cwd=run.ROOT)
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
         files.extractall(source, filter="data")
     original = run.ROOT
@@ -32,6 +33,17 @@ def build(rev, directory, fixture=None):
     return sha
 
 
+def runners(directory):
+    """Inspect compiler output for the common fixture; this is a diagnostic, not a timing gate."""
+    sp.run(["blood","build","bench.main","--release","--emit","ir","-o","ir"], cwd=directory,check=True)
+    bodies = {"Direct": [], "Loaded": [], "Timed": []}
+    pattern = re.compile(r"^define [^\n]*?@blood\$bench_bench\.(Direct|Loaded|Timed)\.Runner_[^\n]+\n.*?^\}", re.M|re.S)
+    for shard in (directory/"ir").glob("*.ll"):
+        for match in pattern.finditer(shard.read_text()):
+            bodies[match[1]].append(re.sub(r"[a-f0-9]{16,}", "HASH", match[0]))
+    return bodies
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base")
@@ -39,6 +51,7 @@ def main():
     parser.add_argument("--cpu",type=int,default=max(os.sched_getaffinity(0)))
     parser.add_argument("--rounds",type=int,default=24)
     parser.add_argument("--csv",type=Path,required=True)
+    parser.add_argument("--inspect-runners",action="store_true",help="compare generated LLVM runner definitions ignoring long hexadecimal identifiers")
     args = parser.parse_args()
     if args.rounds < 2 or args.rounds % 2:
         parser.error("use a positive even number of rounds")
@@ -46,16 +59,25 @@ def main():
         dirs = [Path(work)/name for name in ("base","candidate")]
         # Use identical benchmark code that only requires the base API.
         base = sp.check_output(["git","rev-parse","--verify","--end-of-options",args.base+"^{commit}"], text=True).strip()
-        archive = sp.check_output(["git","archive",base,"benchmarks/native"])
+        archive = sp.check_output(["git","archive",base,"benchmarks/native"], cwd=run.ROOT)
         with tarfile.open(fileobj=io.BytesIO(archive)) as files:
             files.extractall(work, filter="data")
         fixture = Path(work)/"benchmarks/native"
         revisions = [build(rev,d,fixture) for rev,d in zip([args.base,args.candidate],dirs)]
+        if args.inspect_runners:
+            left, right = map(runners, dirs)
+            for name, bodies in left.items():
+                print(name, len(bodies), len(right[name]), "matching normalized runner definitions:",
+                      bool(bodies) and sorted(bodies) == sorted(right[name]))
         writer = csv.writer(output,lineterminator="\n")
         writer.writerow(["revision","case","mode","round","cpu","iterations","elapsed_ns"])
         for case,mode,count in CASES:
             size,distinct,cost,*_ = engines.CASES[case]
             query,expected = engines.fixture(case)
+            profile = ["./server","profile","loader" if mode.endswith("-loader") else "direct",
+                       str(size),str(distinct),"100",query]
+            for d in dirs:
+                print(case,mode,d.name,sp.check_output(profile,cwd=d,text=True).strip())
             cmd,env = run.command(args.cpu,mode,size,distinct,cost,False,"engine",False)
             samples = [[],[]]
             for i in range(args.rounds):

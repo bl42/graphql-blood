@@ -8,9 +8,11 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 
 [Interruptible HTTP and PostgreSQL reads](docs/backend.md) · [PostgreSQL pipelines](docs/backend.md#scheduling-independent-postgresql-reads) · [Compiled operations](docs/compiled.md) · [Multipart HTTP](docs/multipart.md) · [Code-first Federation](docs/federation.md#code-first-services).
 
+**On `experiment/reactor-roadmap`:** [Native concurrency APIs and limits](docs/reactor.md) · [Saturation, tail latency and disabled-feature checks](benchmarks/concurrency.md) · [Two dependent service reads](design/loader-lowering/README.md). These experiments are separate from `main` and the published release.
+
 ## Performance
 
-The [latest comparison](benchmarks/roadmap/README.md) includes compiled operations, the ordinary query path with optional features disabled, four-server engine and HTTP results, PostgreSQL reads, and instructions for verifying the raw samples.
+The [earlier comparison](benchmarks/roadmap/README.md) includes compiled operations, the ordinary query path with optional features disabled, four-server engine and HTTP results, PostgreSQL reads, and instructions for verifying the raw samples.
 
 [Realtime and Federation measurements](benchmarks/realtime.md) include 32 alternating rounds of ordinary query execution with those features disabled, allocation counts and checked loopback results for all six additions.
 

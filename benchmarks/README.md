@@ -1,5 +1,7 @@
 # GraphQL benchmarks
 
+**[Concurrency and saturation](concurrency.md)** covers a fixed worker pool, single and sharded native Blood listeners, single- and multithreaded Tokio comparisons, typed readiness selection, dependent reads and ordinary execution.
+
 **[Realtime, workers and Federation 2](realtime.md)** covers the six optional features, checks ordinary execution against the previous revision and links the [raw timing samples](realtime.csv).
 
 **[PostgreSQL pipelining: Blood and Rust](pipelines.md)** compares direct queries, two pipeline depths and request-local loaders on Blood, Juniper and async-graphql. [Run the comparison](pipelines.py) or [inspect the samples](pipelines.csv).
