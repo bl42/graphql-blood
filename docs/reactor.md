@@ -172,8 +172,9 @@ not serve HTTP/2, upgrades or unrelated reverse-proxy routes.
 Blood's `BoundServer.run_tls` owns handshakes, transport timeouts,
 connections and writes. Plain HTTP uses Blood's `Reactor` so callers can
 lend a listening socket. Both dispatch through the same `WorkerLane` queue
-and run the GraphQL scheduler in `PipeLane.step` after disconnect handling.
-The listener owns those lanes exclusively. A `std.sys.Poll` layer adds
+and run the same scheduler after disconnect handling. HTTPS uses
+`PipeLane.step` for that turn. The listener owns those lanes exclusively.
+A `std.sys.Poll` layer adds
 backend interests to the server's wait and consumes their public timer
 tokens before HTTP dispatch. This relies on Blood 0.0.23 using ordinary
 `Poll.wait` for the listener; recheck token use when upgrading Blood.

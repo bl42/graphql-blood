@@ -39,7 +39,7 @@ priv fn prepare_wait(mut state: LoopState) needs { ReactorHandler, Lifecycle } {
 priv linear struct Listener {
     capacity: u64
     drain_ms: u64
-    handle: Option<http.ServerHandle>
+    handle: http.ServerHandle
     queue: std.sync.Shared<std.sync.Mutex<Lane>> = std.sync.Shared.new_mutex<Lane>(Lane {})
     requests: Parked<ScopedRequest> = parked<ScopedRequest>()
     state: std.sync.Mutex<LoopState> = std.sync.Mutex.new(LoopState {})
@@ -48,7 +48,7 @@ priv linear struct Listener {
 
 priv fn Listener.finish(move l: Listener, schema: Schema) needs { ReactorHandler, Diagnostics, Lifecycle } {
     let Listener {queue,requests,state,handle,..} = move l
-    if move handle is .Some(h) { h.release() }
+    handle.release()
     let _ = state.into_inner()
     queue.with_mutex(|mut q: Lane| {
         for id in q.abandoned { abandon_scoped(schema,requests,id) }
@@ -89,13 +89,18 @@ priv layer GraphOperations(l: Listener, schema: Schema): http.PipeLane
             if !state.draining { prepare_wait(mut state) }
             (ready,state.draining)
         })
-        if stop && l.handle is .Some(h) { h.shutdown() }
+        if stop { l.handle.shutdown() }
         flush
     }
     ..
 }
 
 priv fn drain_timeout() -> std.sys.IoError { std.sys.io(.TimedOut,"GraphQL listener drain") }
+
+priv fn wait_secure(mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, limit: Option<u64>,
+    changes: std.sync.Mutex<Changes>) -> u64 needs { std.sys.Poll } fails { std.sys.IoError } {
+    provide { ProviderPoll(changes) } { std.sys.Poll.wait(mut poll,mut events,limit)? }
+}
 
 // Scope this layer to Blood's server only. Provider callbacks retain the Poll
 // layer they were given, including when they drive their own HTTP clients.
@@ -118,20 +123,15 @@ priv layer ListenerPoll(cell: std.sync.Mutex<LoopState>): std.sys.Poll needs { s
             limit = cap_wait(limit,end.saturating_sub(now))
         }
         if !draining && due is .Some(ns) { limit = cap_wait(limit,ns.saturating_sub(std.perf.now_ns())) }
-        wait_batch(mut p,mut out,limit,mut changes)?
-        cell.with(|mut state: LoopState| { state.schedule.changes = std.mem.replace(mut changes,Changes {}) })
-        out.len()
+        let pending = std.sync.Mutex.new(move changes)
+        defer {
+            let next = pending.into_inner()
+            cell.with(|mut state: LoopState| { state.schedule.changes = std.mem.replace(mut next,Changes {}) })
+        }
+        wait_secure(mut p,mut out,limit,pending)?
     }
     fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
     ..
-}
-
-pub fn listen_reactor(schema: Schema, port: u16, capacity: u64, drain_ms: u64 = 5000)
-    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    let fd = http.listen_on(http.LOOPBACK,port)?
-    defer std.sys.Net.close_quiet(move fd)
-    listen_reactor_on(schema,fd,capacity,drain_ms)?
 }
 
 priv fn serve_secure(l: Listener, schema: Schema, move server: http.BoundServer, move identity: tls.TlsServer)
@@ -154,50 +154,8 @@ pub fn listen_reactor_tls(schema: Schema, port: u16, capacity: u64, move identit
     fails { std.sys.IoError, http.RouteConflict } {
     let config = http.ServerConfig {port,max_conns:capacity,drain_ms,handshake_timeout_ms}
     let (server,h) = http.BoundServer.bind(move config) catch { e => { identity.close(); fail e } }
-    let l = Listener {capacity,drain_ms,handle:.Some(move h)}
+    let l = Listener {capacity,drain_ms,handle:move h}
     Lifecycle.start()
     defer l.finish(schema)
     serve_secure(l,schema,move server,move identity)?
-}
-
-// BoundServer takes ownership of its descriptor. Keep the borrowed API on
-// Blood's manual reactor with the same scheduler and exchange providers.
-priv fn serve_borrowed(l: Listener, schema: Schema, fd: std.os.Fd)
-    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    provide { PollLane(l.capacity,l.queue), PollRoutes(l.queue,true,true), http.SseHub.None,
-              http.PipeLane.None, GraphOperations(l,schema), ListenerPoll(l.state) } {
-        let router = http.compile_exchange()?
-        std.sys.Net.set_nonblocking(fd,true)?
-        let transport = http.SocketTransport {listener:fd.borrow().raw_fd()}
-        let session = http.ExchangeSession.new()
-        defer session.close()
-        let r = http.Reactor.open(http.ServeOptions {}.config,transport.listener,l.capacity)?
-        defer {
-            r.release_pipe_lane()
-            r.close_sockets(transport)
-            http.WorkerLane.release_reactor(r.id())
-            http.SseHub.release_reactor(r.id())
-        }
-        let wake = http.OffloadWake.from_waker(move r.waker()?)
-        l.attach(wake)
-        wake.release()
-        let clock = http.DateCache.new()
-        while !r.is_drained() {
-            r.wait(std.sys.Clock.now()/1000000) catch { e => { if e == drain_timeout() { return }; fail e } }
-            let now = clock.now()
-            r.dispatch_exchange_sockets(transport,router,session,now)?
-            let until = l.state.with(|mut state: LoopState| { if state.draining { state.until } else { 0u64 } })
-            if until != 0 && !r.is_draining() { r.begin_drain_sockets(transport,now.ms,until.saturating_sub(now.ms)) }
-        }
-    }
-}
-
-pub fn listen_reactor_on(schema: Schema, fd: std.os.Fd, capacity: u64, drain_ms: u64 = 5000)
-    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
-    fails { std.sys.IoError, http.RouteConflict } {
-    let l = Listener {capacity,drain_ms,handle:.None}
-    Lifecycle.start()
-    defer l.finish(schema)
-    serve_borrowed(l,schema,fd)?
 }

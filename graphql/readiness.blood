@@ -45,35 +45,44 @@ priv struct Changes {
     failed: Set<i32> = Set.new()
 }
 
-// HTTP 0.0.23 uses ordinary Poll.wait (no timer tokens). Consume our
-// reserved timer tokens before handing the other events back to HTTP.
-priv fn wait_batch(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>, mut c: Changes)
-    needs { std.sys.Poll } fails { std.sys.IoError } {
-    // A provider may have closed and reused the same descriptor.
-    for fd in c.remove {
-        if !c.failed.remove(fd) { std.sys.Poll.deregister(mut p,fd) ?? () }
-    }
-    c.remove.clear()
-    for w in c.add {
-        if (try std.sys.Poll.register(mut p,w.fd,std.sys.timer_token(w.fd.to_u64()),w.interest)) is .Err(_) {
-            // Retry only this owner. Never remove another lane's watch.
-            let _ = c.failed.insert(w.fd)
+// HTTP 0.0.23 uses ordinary Poll.wait (no timer tokens). Tag provider
+// descriptors in that reserved range and consume them before HTTP dispatch.
+// Scope this layer to wait_until only: nested client pollers stay independent.
+priv layer ProviderPoll(changes: std.sync.Mutex<Changes>): std.sys.Poll needs { std.sys.Poll } {
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        let c = changes.with(|mut state: Changes| { std.mem.replace(mut state,Changes {}) })
+        // Closing a socket can already have removed it. Apply removals
+        // before additions, including when a provider recycled an fd.
+        for fd in c.remove {
+            if !c.failed.remove(fd) { std.sys.Poll.deregister(mut p,fd) ?? () }
         }
-    }
-    c.add.clear()
-    let timeout = if c.failed.is_empty() { timeout_ns } else { cap_wait(timeout_ns,1000000) }
-    let _ = std.sys.Poll.wait(mut p,mut out,timeout)?
-    for fd in c.failed.items_view() { c.fired.push(fd) }
-    let kept = 0u64
-    for i in 0..out.len() {
-        let event = out[i]
-        if event.token.timer_slot() is .Some(fd) { c.fired.push(fd.to_i32()) }
-        else {
-            if kept != i { out[kept] = event }
-            kept += 1
+        c.remove.clear()
+        for w in c.add {
+            if (try std.sys.Poll.register(mut p,w.fd,std.sys.timer_token(w.fd.to_u64()),w.interest)) is .Err(_) {
+                // Retry only this owner. Never deregister a watch we did
+                // not install, or shut down unrelated clients on failure.
+                let _ = c.failed.insert(w.fd)
+            }
         }
+        c.add.clear()
+        let timeout = if c.failed.is_empty() { timeout_ns } else { cap_wait(timeout_ns,1000000) }
+        let _ = std.sys.Poll.wait(mut p,mut out,timeout)?
+        for fd in c.failed.items_view() { c.fired.push(fd) }
+        let kept = 0u64
+        for i in 0..out.len() {
+            let event = out[i]
+            if event.token.timer_slot() is .Some(fd) { c.fired.push(fd.to_i32()) }
+            else {
+                if kept != i { out[kept] = event }
+                kept += 1
+            }
+        }
+        while out.len() > kept { let _ = out.pop() ?? break }
+        changes.with(|mut state: Changes| { state = std.mem.replace(mut c,Changes {}) })
+        out.len()
     }
-    out.truncate(kept)
+    fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
+    ..
 }
 
 priv struct Schedule {
@@ -85,6 +94,22 @@ priv struct Schedule {
     watched: Map<u64,Vec<Watch>> = Map.new()
     changes: Changes = Changes {}
     ready: ReactorReady = ReactorReady {}
+}
+
+priv fn wait_watched(mut reactor: http.Reactor, changes: std.sync.Mutex<Changes>, now: u64, wait: Option<u64>)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    provide { ProviderPoll(changes) } { reactor.wait_until(now,wait)? }
+}
+
+priv fn wait_providers(mut reactor: http.Reactor, mut s: Schedule, now: u64, wait: Option<u64>)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    if s.owners.is_empty() && s.changes.remove.is_empty() {
+        reactor.wait_until(now,wait)?
+        return
+    }
+    let changes = std.sync.Mutex.new(std.mem.replace(mut s.changes,Changes {}))
+    defer { s.changes = changes.into_inner() }
+    wait_watched(mut reactor,changes,now,wait)?
 }
 
 priv fn watch_operation(mut s: Schedule, id: u64, move watches: Vec<Watch>) {

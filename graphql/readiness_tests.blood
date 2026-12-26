@@ -27,6 +27,15 @@ test "a reused connection slot cannot inherit a cancelled deadline" {
     assert s.ready.operations.len() == 1 && s.ready.operations.contains(2)
 }
 
+priv fn wait_test_batch(mut poll: std.sys.Poller, changes: std.sync.Mutex<Changes>) -> Vec<std.sys.PollEvent>
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    provide { ProviderPoll(changes) } {
+        let _ = std.sys.Poll.wait(mut poll,mut events,.None)?
+    }
+    events
+}
+
 test "a writable upstream wakes its owner and leaves client traffic and unrelated reads alone" {
     provide { std.sys.Poll.Test } {
         let p = std.sys.Poll.open()?
@@ -37,13 +46,14 @@ test "a writable upstream wakes its owner and leaves client traffic and unrelate
         let write = Watch {fd:12,interest:std.sys.Interest.of(.Writable)}
         suspend_operation(mut s,1,http.ConnId {slot:0,gen:1},Meter {},ReactorWait {watches:[read]})
         suspend_operation(mut s,2,http.ConnId {slot:1,gen:1},Meter {},ReactorWait {watches:[write]})
-        let events: Vec<std.sys.PollEvent> = []
-        wait_batch(mut p,mut events,.None,mut s.changes)?
-        assert events.is_empty()
+        let changes = std.sync.Mutex.new(std.mem.replace(mut s.changes,Changes {}))
+        defer { let _ = changes.into_inner() }
+        assert wait_test_batch(mut p,changes)?.is_empty()
         std.sys.test_poll_ready(mut p,12,std.sys.ReadySet.of(.Writable))?
         std.sys.test_poll_ready(mut p,10,std.sys.ReadySet.of(.Readable))?
-        wait_batch(mut p,mut events,.None,mut s.changes)?
+        let events = wait_test_batch(mut p,changes)?
         assert events.len() == 1 && events[0].token.raw == 42
+        s.changes = changes.with(|mut c: Changes| { std.mem.replace(mut c,Changes {}) })
         collect_ready(mut s,0)
         assert s.ready.operations.len() == 1 && s.ready.operations.contains(2)
     }
@@ -67,16 +77,17 @@ test "a failed upstream registration retries its owner without stealing the exis
         defer { std.sys.Poll.close(mut p) ?? () }
         let interest = std.sys.Interest.of(.Readable)
         std.sys.Poll.register(mut p,11,std.sys.Token {raw:42},interest)?
-        let changes = Changes {add:[Watch {fd:11,interest}]}
-        let events: Vec<std.sys.PollEvent> = []
-        wait_batch(mut p,mut events,.None,mut changes)?
-        assert events.is_empty()
+        let changes = std.sync.Mutex.new(Changes {add:[Watch {fd:11,interest}]})
+        defer { let _ = changes.into_inner() }
+        assert wait_test_batch(mut p,changes)?.is_empty()
         assert std.sys.test_poll_last_timeout(p) == .Some(1000000)
-        assert changes.fired.len() == 1 && changes.fired[0] == 11
-        changes.remove.push(11)
-        changes.fired.clear()
+        changes.with(|mut c: Changes| {
+            assert c.fired.len() == 1 && c.fired[0] == 11
+            c.remove.push(11)
+            c.fired.clear()
+        })
         std.sys.test_poll_ready(mut p,11,std.sys.ReadySet.of(.Readable))?
-        wait_batch(mut p,mut events,.None,mut changes)?
+        let events = wait_test_batch(mut p,changes)?
         assert events.len() == 1 && events[0].token.raw == 42
         assert std.sys.test_poll_last_timeout(p).is_none()
     }
