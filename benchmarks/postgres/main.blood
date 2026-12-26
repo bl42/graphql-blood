@@ -10,9 +10,11 @@ priv struct Author { pub name: str }
 priv struct Reply { priv slot: u64, priv rows: Vec<(str,str)> }
 priv linear struct Job {
     priv stmt: u64, priv key: str, priv slot: u64, priv sink: std.sync.Sink<Reply>
+    priv wake: http.OffloadWake = .None
 }
 priv fn discard(move job: Job) {
-    let Job {stmt,key,slot,sink} = move job
+    let Job {sink,wake,..} = move job
+    wake.release()
     sink.release()
 }
 priv fn cell(bytes: Option<Vec<u8>>) -> str {
@@ -46,7 +48,8 @@ priv fn pipeline_reads(mut conn: pg.Conn, jobs: std.sync.Channel<Job>, move firs
     let results = conn.run_pipeline(move pipeline) ?? []
     let i = 0u64
     for job in move waiting {
-        let Job {stmt,key,slot,sink} = move job
+        let Job {slot,sink,wake,..} = move job
+        wake.release()
         let rows: Vec<(str,str)> = []
         if i < results.len() && results[i] is .Query(result) {
             rows = [(cell(row[0]),cell(row[1])) for row in result.rows]
@@ -67,9 +70,11 @@ priv fn worker(config: pg.Config, jobs: std.sync.Channel<Job>, ready: std.sync.C
             pipeline_reads(mut conn,jobs,move job,depth)
             continue
         }
-        let Job {stmt,key,slot,sink} = move job
+        let Job {stmt,key,slot,sink,wake} = move job
         let rows = select(mut conn, stmt, key)
         let _ = sink.send(Reply {slot,rows:move rows})
+        wake.signal()
+        wake.release()
         sink.release()
     }
 }

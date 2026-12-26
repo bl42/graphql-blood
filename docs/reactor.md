@@ -125,8 +125,20 @@ turns provide execution; synchronous `Handler` or `Execution` wrappers
 and `http.App` middleware do not wrap this transport. Use `listen_reactor_on`
 for a caller-owned listener. On shutdown, new work is refused, accepted
 work gets up to `drain_ms` to complete, then outstanding work is cancelled.
-The underlying HTTP server also has a socket drain interval. Both typed
-listeners use a 1 ms ticker and a linear scan of parked requests.
+The underlying HTTP server also has a socket drain interval.
+
+The configured listener advances parked work after socket events and
+provider signals. A 1 ms maximum poll wait covers timers and providers
+without signals. Each turn still scans all parked requests. The standalone
+typed listener below uses a 1 ms ticker.
+
+Background providers can implement `ReactorHandler.attach(wake: http.OffloadWake)`.
+The listener lends the handle once on startup. Store `wake.share()` per
+listener, publish a result before calling `signal()`, and release each
+owned share, including queued jobs discarded on shutdown. Signal and
+release outside tracked mutexes. Signals can coalesce: the provider must
+retain completed results until consumed or cancelled. See the [pooled
+database example](../benchmarks/postgres/reactor.blood).
 
 ## Typed HTTP reactor
 
