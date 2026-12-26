@@ -6,12 +6,10 @@ GraphQL operation with **one simulated 5 ms wait**. For actual network I/O
 see [live backend checks](#live-backend-checks). All GraphQL server and
 adapter code on the Blood side is native Blood.
 
-**Build recommendation:** try `--release --lto full` for latency-sensitive
-applications. In the [comparison against the previous main](#ordinary-execution)
-the typed revision took 0.64–2.32% longer on ordinary operations under
-default release flags. With full link-time optimization the changes
-ranged from −1.05% to +0.50%. The HTTP measurements below use the default
-release build.
+**Build recommendation:** compare `--release` with `--release --lto full`
+on your application. The [ordinary execution tests](#ordinary-execution)
+found different timing changes across revisions and optimization modes.
+The HTTP measurements below use the default release build.
 
 ## What the comparison measures
 
@@ -208,6 +206,32 @@ the cost of **enabling** the two-reader transformation. The fixture
 uses in-memory providers.
 
 ## Ordinary execution
+
+### Configured reactor and asynchronous sources
+
+`compare_native.py e1df7e9 7a75a01 --ordinary-only` removes worker and
+reactor entry points from the common base fixture. We ran 32 alternating
+pairs per workload and build, 17,152,000 timed operations in total. Use
+`--cpu 28 --inspect-runners --csv release.csv` for the first comparison
+and `--cpu 29 --lto full --csv full.csv` for the second. The comparisons
+ran concurrently on distinct physical cores; compare within each column.
+
+| Operation | [Release](configured-release-28.csv) ns/op | Change | [Full LTO](configured-full-29.csv) ns/op | Change |
+|---|---:|---:|---:|---:|
+| 100 titles | 4,495.9 → 4,447.2 | −1.08% | 3,370.1 → 3,364.7 | −0.16% |
+| Ten authors, direct | 7,596.3 → 7,614.3 | +0.24% | 6,430.4 → 6,482.6 | +0.81% |
+| Ten authors, loader | 8,467.4 → 8,537.3 | +0.83% | 6,997.6 → 7,155.9 | +2.26% |
+| 100 authors, loader | 11,432.5 → 11,508.7 | +0.67% | 8,987.4 → 9,152.1 | +1.83% |
+| Greeting | 589.8 → 590.8 | +0.17% | 475.4 → 494.3 | +3.97% |
+
+The four normalized runner definitions matched. Allocations, bytes,
+copies, SQL-free fixture read counts and JSON matched. Executables differed
+(841,896 → 844,200 bytes for release; 857,504 → 857,440 for full LTO).
+Adding even an unused private function in a separate file to the baseline
+changed its release binary. Code layout is a possible contributor. Zero
+disabled-feature cost remains unproven: the candidate was slower in all
+32 full-LTO pairs for 100 distinct authors. An earlier mixed executable
+including the reactor (`9f88626`) showed up to +9.44% for the greeting.
 
 ### Previous main versus typed reactor revision
 

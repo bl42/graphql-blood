@@ -132,19 +132,19 @@ priv fn message(mut r: PollRead, move msg: pg.BackendMsg) needs { std.sys.Random
     }
 }
 
-// The whole exchange, including headers, is capped. Decode at most one
-// message per turn so a long row stream cannot monopolize the caller.
-priv fn progress(mut r: PollRead) needs { std.sys.Net, std.sys.Poll, std.sys.Random }
+// One nonblocking step. Return false when the socket needs a later turn.
+priv fn progress(mut r: PollRead) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random }
     fails { std.sys.IoError, pg.Error } {
     if r.connecting {
-        if !connected(r.fd)? { return }
+        if !connected(r.fd)? { return false }
         r.connecting = false
     }
     if r.sent < r.tx.len() {
-        r.sent += std.sys.Net.send_from(r.fd,r.tx,r.sent)?
-        return
+        let sent = std.sys.Net.send_from(r.fd,r.tx,r.sent)?
+        r.sent += sent
+        return sent != 0
     }
-    if r.stopping.is_some() { r.phase = .Done; return }
+    if r.stopping.is_some() { r.phase = .Done; return false }
     let remaining = r.rx.len() - r.offset
     if remaining >= 5 {
         let data = r.rx.view_of()
@@ -154,11 +154,12 @@ priv fn progress(mut r: PollRead) needs { std.sys.Net, std.sys.Poll, std.sys.Ran
             let msg = pg.decode_backend(data[r.offset],data[r.offset+5..r.offset+1+size])?
             r.offset += 1+size
             message(mut r,move msg)?
-            return
+            return true
         }
     }
     let limit = std.num.min(8192u64,8388608u64-r.rx.len())
     if limit == 0 || std.sys.Net.recv_upto(r.fd,mut r.rx,limit)? == 0 { fail pg.Error.Protocol("Incomplete response") }
+    true
 }
 
 // PostgreSQL v3 CancelRequest uses a new connection and the authenticated
@@ -195,7 +196,14 @@ pub fn PollRead.poll(mut r: PollRead) -> Option<pg.QueryResult>
     errdefer { r.phase = .Done }
     if r.stopping.is_none() && r.work.reason() is .Some(reason) { cancel_read(mut r,reason)? }
     if r.stopping is .Some(reason) && std.perf.now_ns()-r.stopped_at >= 25000000 { fail reason.error() }
-    try { progress(mut r)? } catch {
+    // Drain buffered rows together. Yield on WouldBlock or after bounded
+    // work so large results cannot monopolize the listener.
+    try {
+        let started = std.perf.now_ns()
+        for _ in 0..64 {
+            if !progress(mut r)? || r.phase == .Done || std.perf.now_ns()-started >= 250000 { break }
+        }
+    } catch {
         std.sys.IoError {kind,..} => {
             if kind is .WouldBlock { return .None }
             if r.stopping is .Some(reason) { fail reason.error() }

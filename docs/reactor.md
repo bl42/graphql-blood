@@ -277,7 +277,9 @@ close exactly once, including on cancellation. Repeated terminal polls fail.
 * `graphql_pg.PollRead.local` accepts explicit `127.0.0.1`, TLS disabled,
   SCRAM authentication and one parameterized extended query returning
   rows. It uses the stock `pg` client authentication and wire codecs.
-  A poll decodes at most one message. The exchange allows 8 MiB of incoming
+  Each poll runs up to 64 nonblocking steps, yielding on a blocked socket
+  or after a step crosses 250 µs. A single step (such as SCRAM) can take
+  longer. The exchange allows 8 MiB of incoming
   wire bytes and 65,536 rows. Each read opens a fresh connection; SCRAM
   computation still runs on the caller. No pool, retries or transaction
   management. Restrict the database role to reads and set a server-side

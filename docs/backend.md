@@ -30,7 +30,13 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   `python3 -B scripts/backend.py /tmp/backend --batches-only` runs the
   live test with one Blood thread and a private PostgreSQL cluster. It
   checks overlapping reads, duplicate keys, reordered SQL rows, overload,
-  selective disconnect, timeout and subsequent admission.
+  selective disconnect, timeout, subsequent admission and graceful shutdown
+  with both backends active. The fixture's `shutdown` mutation and viewer
+  header are test controls; keep them out of deployed schemas.
+  Set `BATCH_ABORTS=1000` for a longer disconnect run. On PostgreSQL 18.7,
+  a query for 1,024 distinct authors exceeded its 500 ms deadline with
+  one message per turn. Bounded draining completed the same query in
+  26 ms in one local release run, including connection setup.
 
 ## Worker cancellation
 

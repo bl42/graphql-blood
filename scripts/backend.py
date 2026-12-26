@@ -71,11 +71,13 @@ def overlap(server, env):
 def batches(server, env):
     port = free_port()
     proc = sp.Popen([sys.argv[1], 'batches', port], env={**env, 'BLOOD_THREADS':'1'})
-    def send(fields, who="reader"):
+    def request(query, who):
         conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=4)
-        conn.request("POST", "/graphql", json.dumps({"query":"{posts{"+fields+"}}"}),
+        conn.request("POST", "/graphql", json.dumps({"query":query}),
                      {"Content-Type":"application/json","X-Viewer":who})
         return conn
+    def send(fields, who="reader"):
+        return request("{posts{"+fields+"}}",who)
     def read(conn):
         with conn.getresponse() as r:
             body = json.load(r)
@@ -85,7 +87,12 @@ def batches(server, env):
     def peer():
         sock = server.accept()[0]
         sock.settimeout(2)
-        assert b'GET /titles?ids=user-1,user-0 ' in sock.recv(4096)
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = sock.recv(4096)
+            assert chunk and len(data) < 16384
+            data += chunk
+        assert data.startswith(b'GET /titles?ids=user-1,user-0 ')
         return sock
     def sessions(n):
         deadline = time.monotonic()+1.5
@@ -124,10 +131,41 @@ def batches(server, env):
             assert pending.recv(1) == b''
             sessions(0)
         assert read(send("author copy:author")) == {"data":{"posts":rows}}
-        print("Typed DataLoader: live HTTP + PostgreSQL, duplicate keys, overlap, overload, selective cancellation and timeout passed")
+        full = [send("author","slow") for _ in range(4)]
+        sessions(4)
+        assert read(send("author"))["errors"][0]["extensions"]["code"] == "OVERLOADED"
+        full[1].close()
+        sessions(3)
+        assert read(send("author copy:author")) == {"data":{"posts":rows}}
+        for conn in full:
+            conn.close()
+        sessions(0)
+        for _ in range(int(os.environ.get("BATCH_ABORTS", "8"))):
+            dropped = send("title")
+            with peer() as abandoned:
+                dropped.close()
+                assert abandoned.recv(1) == b''
+        oversized = send("title")
+        with peer() as upstream:
+            upstream.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4097\r\n\r\n"+b"x"*4097)
+            assert read(oversized)["errors"][0]["message"] == "Upstream body too large"
+        start = time.monotonic()
+        bulk = read(request("{bulk{author}}","reader"))
+        assert bulk == {"data":{"bulk":[{"author":f"Name user-{i}"} for i in range(1024)]}}, str(bulk)[:300]
+        print("1,024 distinct authors:",round((time.monotonic()-start)*1000,2),"ms")
+        held = send("author title","slow")
+        with peer() as upstream:
+            sessions(1)
+            assert read(request("mutation{shutdown}", "operator")) == {"data":{"shutdown":True}}
+            assert proc.wait(timeout=2) == 0
+            assert upstream.recv(1) == b''
+            sessions(0)
+        held.close()
+        print("Typed DataLoader: live HTTP + PostgreSQL, duplicate keys, overlap, overload, selective cancellation, timeout and shutdown passed")
     finally:
-        proc.terminate()
-        proc.wait(timeout=4)
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=4)
 
 def stalled(server):
     with server.accept()[0] as peer:

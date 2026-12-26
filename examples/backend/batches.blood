@@ -29,6 +29,10 @@ impl dataloader.Loader<str,str,graphql.FieldError> for Titles {
 priv service Feed {
     @graphql.query
     fn posts() -> Vec<Post>
+    @graphql.query
+    fn bulk() -> Vec<Post>
+    @graphql.mutation
+    fn shutdown() -> bool
     @graphql.field
     @dataloader.using(source:"titles")
     fn title(parent: Post) -> str
@@ -45,6 +49,7 @@ priv service Feed {
 priv linear struct Reads {
     http_reads: graphql.HttpBatches = graphql.HttpBatches.new(2,4096)
     db: graphql_pg.ReadBatches = graphql_pg.ReadBatches.new(4)
+    stopping: bool = false
 }
 
 priv fn read_titles(mut pool: graphql.HttpBatches, job: graphql.BatchRequest, url: str, mut t: Titles) -> bool
@@ -85,9 +90,16 @@ priv fn read_authors(mut pool: graphql_pg.ReadBatches, job: graphql.BatchRequest
     true
 }
 
-priv layer Feed.Live(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, slow: bool): Feed
+priv layer Feed.Live(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, viewer: str): Feed
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     fn posts() -> Vec<Post> { [Post {id:"user-1"},Post {id:"user-0"},Post {id:"user-1"}] }
+    fn bulk() -> Vec<Post> { [Post {id:"user-$i"} for i in 0..1024] }
+    fn shutdown() -> bool {
+        // Test fixture only. X-Viewer is supplied by the loopback driver.
+        if viewer != "operator" { return false }
+        reads.with(|mut state: Reads| { state.stopping = true })
+        true
+    }
     fn title(parent: Post) -> str { parent.id.clone() }
     fn author(parent: Post) -> dataloader.Load<str> { .Key(parent.id.clone()) }
     fn titles(mut batch: dataloader.Batch<str,str,graphql.FieldError,Titles>) {
@@ -104,7 +116,9 @@ priv layer Feed.Live(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, 
     fn cancel_titles(id: u64) { reads.with(|mut state: Reads| { state.http_reads.cancel(id) }) }
     fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool {
         reads.with(|mut state: Reads| {
-            read_authors(mut state.db,job,config,slow,mut cache) catch { e => { cache.reject(e); true } }
+            read_authors(mut state.db,job,config,viewer == "slow" || viewer == "timeout",mut cache) catch {
+                e => { cache.reject(e); true }
+            }
         })
     }
     fn cancel_authors(id: u64) { reads.with(|mut state: Reads| { state.db.cancel(id) }) }
@@ -119,20 +133,25 @@ priv layer Requests(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, p
     }
     fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
         let name = identity.as_str() ?? ""
-        let timeout = if name == "timeout" { 500u64 } else { 4000u64 }
-        let settings = graphql.Settings {max_pending:2,budget:graphql.Budget {timeout_ms:timeout,max_loader_keys:4}}
-        provide { graphql.Settings.Fixed(settings), Feed.Live(config,url,reads,name != "reader"), Feed.Turns(pool) } {
+        let timeout = if name == "slow" { 4000u64 } else { 500u64 }
+        let settings = graphql.Settings {max_pending:2,budget:graphql.Budget {timeout_ms:timeout,max_loader_keys:1024}}
+        provide { graphql.Settings.Fixed(settings), Feed.Live(config,url,reads,name), Feed.Turns(pool) } {
             graphql.proceed(schema,mut turn)
         }
     }
     fn tick() { reads.with(|mut state: Reads| { state.db.tick() }) }
 }
 
+priv layer Shutdown(reads: std.sync.Mutex<Reads>): graphql.Lifecycle needs { graphql.Lifecycle } {
+    fn stopping() -> bool { reads.with(|mut state: Reads| { state.stopping }) }
+    ..
+}
+
 priv fn listen_batches(port: u16, config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, pool: graphql.Parked<Feed.Suspended>) -> u8
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let schema = Feed.schema() ?? return 52
-    provide { graphql.ReactorDefaults, Requests(config,url,reads,pool) } {
-        graphql.listen_reactor(schema,port,32) ?? return 53
+    provide { graphql.ReactorDefaults, Shutdown(reads), Requests(config,url,reads,pool) } {
+        graphql.listen_reactor(schema,port,32,100) ?? return 53
     }
     0
 }
@@ -144,7 +163,7 @@ priv fn serve_batches(port: u16, config: pg.Config, url: str) -> u8
     provide { graphql.Disconnect.Never } {
         let reads = std.sync.Mutex.new<Reads>(Reads {})
         let code = listen_batches(port,config,url,reads,pool)
-        let Reads {http_reads,db} = reads.into_inner()
+        let Reads {http_reads,db,..} = reads.into_inner()
         http_reads.close()
         db.close()
         code
