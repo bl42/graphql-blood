@@ -112,7 +112,7 @@ work gets up to `drain_ms` to complete, then outstanding work is cancelled.
 The underlying HTTP server also has a socket drain interval. Both typed
 listeners use a 1 ms ticker and a linear scan of parked requests.
 
-## Typed HTTP reactor with explicit handles
+## Typed HTTP reactor
 
 Use the reactor when a field starts work and returns a handle immediately.
 The server owns the scheduling loop. For example, `Directory.start` can

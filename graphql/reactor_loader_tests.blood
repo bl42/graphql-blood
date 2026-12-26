@@ -187,18 +187,21 @@ test "null propagation releases a mutation's unread batches before the next writ
     provide { AccountTrace } { nested_loads(pool,Atomic.new(false),true)? }
 }
 
-priv fn mixed_window(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>) needs { Trace } fails { SchemaError } {
+priv fn mixed_window(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>, reverse: bool = false, width: u32 = 2) needs { Trace } fails { SchemaError } {
     provide { LaneFeed.Live(open), Cancellation.Disabled, LaneFeed.Turns(pool) } {
         let schema = LaneFeed.schema()?
-        let req = Request {query:"{rows{slow legacy}}",settings:Settings {max_pending:2,budget:Budget {max_resolver_calls:5}}}
+        let query = if reverse { "{rows{legacy slow}}" } else { "{rows{slow legacy}}" }
+        let req = Request {query,settings:Settings {max_pending:width,budget:Budget {max_resolver_calls:5}}}
         let plan = validate_request(schema,req) ?? { assert false; return }
         let r = Recording {}
         let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
         let .Hold(first) = Turns.drive(schema,move frame,mut r,4) else { assert false; return }
-        assert Trace.list().len() <= 2 && Trace.list().contains("labels")
+        assert Trace.list().len() <= width.to_u64() && Trace.list().contains("labels")
         open.store(true,.Release)
         let .Done(reply) = Turns.drive(schema,move first,mut r,4) else { assert false; return }
-        assert reply.body == r#"{"data":{"rows":[{"slow":"label","legacy":"a"},{"slow":"label","legacy":"a"}]}}"#
+        if reverse {
+            assert reply.body == r#"{"data":{"rows":[{"legacy":"a","slow":"label"},{"legacy":"a","slow":"label"}]}}"#
+        } else { assert reply.body == r#"{"data":{"rows":[{"slow":"label","legacy":"a"},{"slow":"label","legacy":"a"}]}}"# }
         assert Trace.list().len() == 3
     }
 }
@@ -207,6 +210,18 @@ test "explicit handles and loader batches respect one pending limit" {
     let pool = parked<LaneFeed.Suspended>()
     defer close_parked(move pool)
     provide { AccountTrace } { mixed_window(pool,Atomic.new(false))? }
+}
+
+test "a pending explicit handle leaves a slot for the gathered loader behind it" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { mixed_window(pool,Atomic.new(false),true)? }
+}
+
+test "default settings start gathered loaders before parking on an explicit handle" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    provide { AccountTrace } { mixed_window(pool,Atomic.new(false),true,std.u32.MAX)? }
 }
 
 priv fn shared_dependency(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>) needs { Trace } fails { SchemaError } {

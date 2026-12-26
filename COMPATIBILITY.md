@@ -35,6 +35,12 @@ retains `Async<T,S>` handles between turns. Its direct `execute` and
 configured `Runner` use synchronous completion. The [external consumer
 test](scripts/reactor.py) verifies interleaved requests on one thread,
 deadline cleanup, method restrictions and ordered mutation subtrees.
+The [configured reactor](docs/reactor.md#configured-listener) supports
+request-specific identities, persisted queries, validation, error formatting,
+diagnostics, lifecycle and response policy. Its [HTTP test](scripts/scoped.py)
+checks isolation and graceful shutdown. The reactor supports asynchronous
+built-in and custom DataLoader sources. Direct execution, subscriptions and
+incremental delivery use their synchronous source methods.
 
 ### Apollo Server test correspondence
 

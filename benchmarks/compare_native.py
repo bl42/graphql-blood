@@ -1,6 +1,7 @@
 """Alternate two revisions on one Linux CPU, checking every sample's exact JSON."""
 import argparse
 import csv
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -44,6 +45,19 @@ def runners(directory):
     return bodies
 
 
+def ordinary_fixture(fixture):
+    """Keep identical engine/profile code but remove every reference to reactor and worker entry points."""
+    source = fixture / "main.blood"
+    text = source.read_text()
+    text = text[:text.index("priv struct Read {")] + text[text.index("@derive(graphql.Api)"):]
+    text = text[:text.index("priv layer Workers(")] + text[text.index("// Profile in process"):]
+    text = text[:text.index("        if args.len() != 6 { return 1 }")] + "    }\n    1\n}\n"
+    text = "".join(line for line in text.splitlines(keepends=True) if "Timed.Live" not in line)
+    if "ReactorApi" in text or "Timed." in text or "serve_" in text:
+        raise ValueError("expected the synchronous benchmark fixture")
+    source.write_text(text)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base")
@@ -53,6 +67,7 @@ def main():
     parser.add_argument("--lto", choices=("off", "thin", "full"), help="apply the same link-time optimization mode to both builds")
     parser.add_argument("--csv",type=Path,required=True)
     parser.add_argument("--inspect-runners",action="store_true",help="compare generated LLVM runner definitions ignoring long hexadecimal identifiers")
+    parser.add_argument("--ordinary-only",action="store_true",help="exclude reactor and worker entry points from both executables")
     args = parser.parse_args()
     if args.lto and args.inspect_runners:
         parser.error("runner inspection compares pre-link IR; run it separately without --lto")
@@ -66,10 +81,19 @@ def main():
         with tarfile.open(fileobj=io.BytesIO(archive)) as files:
             files.extractall(work, filter="data")
         fixture = Path(work)/"benchmarks/native"
+        if args.ordinary_only:
+            ordinary_fixture(fixture)
         revisions = [build(rev,d,fixture,args.lto) for rev,d in zip([args.base,args.candidate],dirs)]
+        for d in dirs:
+            binary = (d/"server").read_bytes()
+            print(d.name, len(binary), "bytes, sha256:", hashlib.sha256(binary).hexdigest())
         if args.inspect_runners:
             left, right = map(runners, dirs)
             for name, bodies in left.items():
+                if args.ordinary_only and name == "Timed":
+                    if bodies or right[name]:
+                        raise ValueError("unexpected reactor runner")
+                    continue
                 print(name, len(bodies), len(right[name]), "matching normalized runner definitions:",
                       bool(bodies) and sorted(bodies) == sorted(right[name]))
         writer = csv.writer(output,lineterminator="\n")

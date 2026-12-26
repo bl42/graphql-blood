@@ -410,13 +410,17 @@ Use `Blog.execute` or `Blog.serve` for computed graphs. `Blog.schema()` supports
 
 ### Serving typed requests while a field waits
 
-Choose `@derive(graphql.ReactorApi)` for a service whose `graphql.Async<T,S>`
-fields can tell when their work is ready. Keep `Blog.serve(4000)?` and
-`Blog.execute(request)`. The generated listener holds the operation's typed
-values, private parent data and DataLoader caches while it handles other
-requests. A provider supplies `ready_<field>` and `finish_<field>` and
-can release abandoned work through `cancel_<field>`. Synchronous fields
-must return promptly. See the [contract and example](docs/reactor.md#typed-http-reactor).
+Choose `@derive(graphql.ReactorApi)` to keep `Blog.serve(4000)?` and
+`Blog.execute(request)` while [DataLoader sources overlap](docs/reactor.md#typed-dataloader-on-the-reactor).
+The field returns a key or `dataloader.Load<T>` synchronously. Supply
+`poll_<source>` and `cancel_<source>` on the provider. The reactor retains
+private parents, response positions and caches while it serves other requests.
+Direct execution still uses the synchronous source. See the [live HTTP and
+PostgreSQL example](examples/backend/batches.blood) and the separate
+[explicit handle API](docs/reactor.md#typed-http-reactor).
+
+For per-request authentication, use the [configured reactor](docs/reactor.md#configured-listener)
+with `Blog.Turns`. Install the authenticated services together on each turn.
 
 ### Request-scoped HTTP
 
