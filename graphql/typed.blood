@@ -109,6 +109,9 @@ priv fn path_key(key: str) -> str { key[1..key.len() - 1].clone() }
 priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents, gather: bool = true) {
     if parents.count == 0 { return }
     let first = f.stack.len()
+    // A lone query root has no siblings to gather or earlier work to finish.
+    // Start it in place. Descendants still use the ordinary task stack.
+    let root = parents.first == 0 && fields.len() == 1 && parent == "Query"
     let single_member = fields.len() == 1 && parents.first != 0 && !schema.incremental
     while !fields.is_empty() {
         let field = fields.pop() catch { NotFound { .. } => return }
@@ -124,8 +127,10 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
         let scalar = field.scalar
         let required = field.output.ends_with("!")
         let group = if fields.is_empty() { std.mem.replace(mut parents, Parents {}) } else { parents.clone() }
-        f.stack.push(Task { parent: parent.clone(), field, parents: group,
-            key, coordinate, leaf_key, batch, scalar, single_member, required })
+        let task = Task { parent: parent.clone(), field, parents: group,
+            key, coordinate, leaf_key, batch, scalar, single_member, required }
+        if root { f.current = .Some(move task); return }
+        f.stack.push(move task)
     }
     if gather && parent != "Mutation" { gather_fields(mut f, schema, first) }
 }
