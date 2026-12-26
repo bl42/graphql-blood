@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import re
+import shutil
 from statistics import median
 import subprocess as sp
 import tarfile
@@ -19,12 +20,32 @@ CASES = [("titles","blood",13000), ("repeated","blood",8000),
          ("hello","blood",100000)]
 
 
-def build(rev, directory, fixture=None, lto=None):
+def build(rev, directory, fixture=None, lto=None, *, standalone=False):
     sha = sp.check_output(["git","rev-parse","--verify","--end-of-options",rev+"^{commit}"], text=True).strip()
     source = directory.with_suffix(".src")
-    archive = sp.check_output(["git","archive",sha,"graphql","dataloader","plugins","examples","workspace.blood","package.lock"], cwd=run.ROOT)
+    paths = ["graphql","dataloader"]
+    if not standalone:
+        paths += ["plugins","examples","workspace.blood","package.lock"]
+    archive = sp.check_output(["git","archive",sha,*paths], cwd=run.ROOT)
     with tarfile.open(fileobj=io.BytesIO(archive)) as files:
-        files.extractall(source, filter="data")
+        files.extractall(directory if standalone else source, filter="data")
+    if standalone:
+        # .Blood pins follow the compiler. Leave unrelated plugins and examples
+        # out of both builds when comparing revisions across toolchain releases.
+        shutil.copytree(fixture,directory/"bench")
+        (directory/"workspace.blood").write_text("""Workspace {
+    members: ["graphql","dataloader","bench"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+""")
+        sp.run(["blood","pkg","lock"],cwd=directory,check=True)
+        flags = ["--lto",lto] if lto else []
+        sp.run(["blood","build","bench.main","--release",*flags,"-o","server"],cwd=directory,check=True)
+        return sha
     original = run.ROOT
     try:
         run.ROOT = source
@@ -68,7 +89,10 @@ def main():
     parser.add_argument("--csv",type=Path,required=True)
     parser.add_argument("--inspect-runners",action="store_true",help="compare generated LLVM runner definitions ignoring long hexadecimal identifiers")
     parser.add_argument("--ordinary-only",action="store_true",help="exclude reactor and worker entry points from both executables")
+    parser.add_argument("--standalone",action="store_true",help="build only graphql, dataloader and the base fixture with the running compiler's packages")
     args = parser.parse_args()
+    if args.standalone and not args.ordinary_only:
+        parser.error("--standalone requires --ordinary-only")
     if args.lto and args.inspect_runners:
         parser.error("runner inspection compares pre-link IR; run it separately without --lto")
     if args.rounds < 2 or args.rounds % 2:
@@ -83,7 +107,9 @@ def main():
         fixture = Path(work)/"benchmarks/native"
         if args.ordinary_only:
             ordinary_fixture(fixture)
-        revisions = [build(rev,d,fixture,args.lto) for rev,d in zip([args.base,args.candidate],dirs)]
+        revisions = [build(rev,d,fixture,args.lto,standalone=args.standalone) for rev,d in zip([base,args.candidate],dirs)]
+        if args.standalone and (dirs[0]/"package.lock").read_bytes() != (dirs[1]/"package.lock").read_bytes():
+            raise ValueError("different standalone dependencies")
         for d in dirs:
             binary = (d/"server").read_bytes()
             print(d.name, len(binary), "bytes, sha256:", hashlib.sha256(binary).hexdigest())

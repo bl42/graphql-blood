@@ -23,6 +23,10 @@ CONFIGURED = "7a75a0136f7cfec2e7b6e0cc4ff97d945fbae121"
 WAKE = "c191ca7f9053ccc0c887b66a6efd8670e034c141"
 ADMISSION = "a0fe148f2926e8eb396e310b7dcb860f34780bc9"
 LINKED = "1e61649fc7129064477d225e5d375ae19742d09d"
+BEFORE_LINK = "80194f24b4ac032c654390200e496ee66f9bd954"
+VERIFIED = "340891bb2c38157f671c088724a81bbb8dc4ab4f"
+SINGLE_ROOT = "aad553402a21026976fd94de9774a263cb491583"
+POOL_SHUTDOWN = "34507c7cfa70bed1f8e6bf5cbd34356a401be586"
 
 
 def collect(path, cpu):
@@ -89,6 +93,18 @@ def verify():
     roadmap.native(HERE / "admission-full-30.csv", ADMISSION, 30, BEFORE_CONFIGURED, lto="full")
     roadmap.native(HERE / "linked-release-28.csv", LINKED, 28, BEFORE_CONFIGURED)
     roadmap.native(HERE / "linked-full-30.csv", LINKED, 30, BEFORE_CONFIGURED, lto="full")
+    for name, candidate, release, full in (
+        ("gb19-core", VERIFIED, 31, 29),
+        ("gb23-prelink", BEFORE_LINK, 28, 30),
+        ("gb23-core", VERIFIED, 28, 30),
+        ("gb23-root", SINGLE_ROOT, 28, 30),
+        ("gb23-repeat", SINGLE_ROOT, 29, 31),
+        ("gb23-serial", POOL_SHUTDOWN, 30, 30),
+    ):
+        print(name)
+        folder = HERE / "blood-023"
+        roadmap.native(folder / f"{name}-release.csv", candidate, release, BEFORE_CONFIGURED)
+        roadmap.native(folder / f"{name}-full.csv", candidate, full, BEFORE_CONFIGURED, lto="full")
     for name in ("postgres-reactor", "postgres-wake"):
         path = HERE / f"{name}.csv"
         roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),

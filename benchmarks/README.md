@@ -1,5 +1,7 @@
 # GraphQL benchmarks
 
+**[Blood 0.0.23](blood-023/README.md)** covers worker-pool memory, compiler output and paired ordinary execution with the configured reactor disabled.
+
 **[Concurrency and saturation](concurrency.md)** covers a fixed worker pool, single and sharded native Blood listeners, single- and multithreaded Tokio comparisons, typed readiness selection, dependent reads and ordinary execution.
 
 **[Realtime, workers and Federation 2](realtime.md)** covers the six optional features, checks ordinary execution against the previous revision and links the [raw timing samples](realtime.csv).
@@ -120,7 +122,7 @@ Recalculate the tables from the published measurements with Python alone:
 python3 -B benchmarks/report.py benchmarks/results.csv
 ```
 
-For a new run, use Linux with `taskset`, Blood 0.0.19 and its Clang toolchain, Node 22.18+ on the 22.x line or Node 24, npm, Go and Python 3.10+. The runner builds in a temporary directory and installs the locked JavaScript dependencies there. Pick separate available cores with `lscpu -e=CPU,CORE`. The published run used:
+For a new run, use Linux with `taskset`, Blood 0.0.23 and its Clang toolchain, Node 22.18+ on the 22.x line or Node 24, npm, Go and Python 3.10+. The runner builds in a temporary directory and installs the locked JavaScript dependencies there. Pick separate available cores with `lscpu -e=CPU,CORE`. The published run used:
 
 ```sh
 python3 -B benchmarks/run.py --cpu 13 --load-cpus 8-12,14-15 --rounds 7 --seconds 3 --out local.csv

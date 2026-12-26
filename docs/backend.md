@@ -18,9 +18,10 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
 * `graphql_pg.ReadBatches.new(capacity)` accepts `pool.poll(job,config,sql,bind)`.
   Build parameters in `bind` once, using the pending keys. By default each
   batch opens a new connection. Use `ReadBatches.new(capacity,true)` to
-  reuse connections on a single listener. Both modes require direct loopback
-  TCP without TLS and a read-only PostgreSQL role. Set a server-side
-  statement timeout and use trusted, parameterized reads.
+  reuse connections on a single listener. `new` and `queued` accept only
+  `127.0.0.1` with `.Disable`. For [verified TLS](#verified-postgresql-tls)
+  use `ReadBatches.verified`. In all modes, use a read-only PostgreSQL role,
+  a server-side statement timeout and trusted, parameterized reads.
 * Reuse pins the first connection's host, port, database, user, password
   and TLS policy. Use separate pools for different database identities.
   Close and recreate the pool to rotate credentials. A successful read
@@ -60,6 +61,45 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   a query for 1,024 distinct authors exceeded its 500 ms deadline with
   one message per turn. Bounded draining completed the same query in
   26 ms in one local release run, including connection setup.
+
+## Verified PostgreSQL TLS
+
+Before starting the listener, resolve a trusted database address and read the
+PEM CA bundle. Use the certificate's DNS name for `config.host`, even when
+dialing a local address. For example, given a `pg.Config` with credentials,
+a `std.sys.SocketAddr` named `addr` and a byte slice `ca_pem`:
+
+```blood
+config.host = "db.example.org"
+config.sslmode = .VerifyFull
+let db = graphql_pg.ReadBatches.verified(config,addr,ca_pem,4,16)?
+```
+
+This creates up to four reusable sessions and allows sixteen waiting batches
+(default zero). The port must equal `config.port`. The pool pins the address,
+DNS name, trust roots and connection identity. Recreate it to rotate any of
+them. `ReadBatches.poll`, `tick` and `close` now require `std.sys.Clock`
+along with the network, poll, randomness and disconnect layers, including
+for local pools. `PollRead.local` and its standalone `poll` retain their
+previous effect requirements. The resolver declarations are unchanged.
+
+The server must accept PostgreSQL's SSLRequest. Startup and cancellation
+both wait for a verified TLS handshake, with no plaintext fallback. Each
+cancel uses a new connection to the same endpoint and keeps the old socket
+until the packet is sent or cleanup fails. Allow up to 250 ms for best-effort
+TLS cancellation (25 ms on local TCP). Closing the original connection alone
+can leave SQL running. Certificate verification and SCRAM use the listener
+thread. Blood's native TLS and cryptography are unaudited; this feature is
+for alpha testing. It covers the database connection only. The example's
+HTTP listener still uses plain loopback HTTP.
+
+With OpenSSL and PostgreSQL tools on `PATH`, run
+`python3 -B scripts/backend.py /tmp/backend --tls`. The driver generates
+temporary certificates, verifies TLS 1.3 through `pg_stat_ssl`, rejects a
+refused upgrade, wrong DNS name and unrelated issuer, and checks that a
+stalled handshake allows other requests to finish before timing out. It
+also exercises the same reuse, reset, cancellation and shutdown cases as
+local TCP, including shutdown with four active queries.
 
 ## Worker cancellation
 

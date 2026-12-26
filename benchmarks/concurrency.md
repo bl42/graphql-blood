@@ -207,6 +207,17 @@ uses in-memory providers.
 
 ## Ordinary execution
 
+### Blood 0.0.23
+
+The [toolchain comparison](blood-023/README.md) isolates the ordinary
+libraries from the example applications and PostgreSQL adapter. Starting
+a single query root directly in the execution frame saved one allocation
+and 2,056 bytes on `{hello}`. Against `e1df7e9`, three 32-pair runs per
+build mode improved the greeting by 2.91–6.53% in default release
+and 6.39–10.10% with full LTO. The largest observed slowdown across
+the five workloads was 0.91% on direct repeated authors in the release
+replication. Results below document earlier builds on Blood 0.0.19.
+
 ### Configured reactor and asynchronous sources
 
 At `1e61649` synchronous document cache keys again omit listener identity.
@@ -476,8 +487,10 @@ python3 -B design/loader-lowering/verify.py
 checks the worker, single-reactor, manual and typed sharded responses and runs the
 typed readiness example on an available CPU. CI does not require a speedup.
 
-On Linux with the stated CPU IDs, enough file descriptors, Blood 0.0.19,
-Go and Rust installed, choose unused filenames. Each collection is separate.
+On Linux with the stated CPU IDs, enough file descriptors, Go and Rust
+installed, choose unused filenames. Use Blood 0.0.23 for the current
+workspace and 0.0.19 for the historical comparisons below that build
+older lockfiles. Each collection is separate.
 
 ```sh
 python3 -B benchmarks/saturation.py matched.csv --matched --collect

@@ -45,12 +45,14 @@ The [standalone inbox](examples/inbox/README.md) exercises a bearer-token
 identity, paginated SQL reads, request-local joins, per-mailbox mutations
 and SIGTERM while a read is blocked. The [backend integration](scripts/backend.py)
 also checks queued deadlines and disconnects, capacity limits, session
-reuse and recovery with live PostgreSQL and HTTP servers.
+reuse and recovery with live PostgreSQL and HTTP servers. The optional
+[verified PostgreSQL transport](docs/backend.md#verified-postgresql-tls)
+checks the server's certificate and DNS name. Blood TLS is unaudited.
 
 ### Reproduce the configured execution checks
 
 From a committed checkout with Blood 0.0.23, run the following on Linux
-with Node, npm, Python, `taskset`, Git and PostgreSQL development tools
+with Node, npm, Python, `taskset`, Git, OpenSSL and PostgreSQL development tools
 including `pg_stat_statements`. The database checks require a non-root user.
 The external consumer scripts resolve dependencies from the local Git commit.
 
@@ -64,6 +66,7 @@ export PATH="$(pg_config --bindir):$PATH"
 bash scripts/inbox.sh
 blood build backend.main --release --asan -o .blood/backend-asan
 BATCH_ABORTS=1000 BATCH_SAMPLES=250 python3 -B scripts/backend.py .blood/backend-asan --batches-only
+BATCH_ABORTS=1000 BATCH_SAMPLES=250 python3 -B scripts/backend.py .blood/backend-asan --tls
 bash scripts/validation.sh
 python3 -B benchmarks/concurrency.py
 ```
@@ -81,6 +84,9 @@ With Blood 0.0.23 the full suite passed 342/342 with leak detection enabled.
 lifetime. LeakSanitizer could not see their references inside the mapped
 pool page. Native Blood now maps the queues directly from the OS as well.
 Their memory still counts toward process memory usage.
+The [standalone pool probe](benchmarks/blood-023/README.md#worker-pool-memory)
+reproduced reports without GraphQL on 0.0.19. Both versions reached stable
+resident memory over two million scopes; 0.0.23 passed the sanitizer runs.
 
 On 0.0.19 the focused suite passed 97/97 at `1e61649`. The full run passed 332/342,
 with ten LeakSanitizer failures. On the same two CPUs `e1df7e9` passed
@@ -114,7 +120,7 @@ The comparisons cover observable behavior. JavaScript AST input, `rootValue` cal
 
 The [Apollo integration testing guide](https://www.apollographql.com/docs/apollo-server/testing/testing) exercises operations through the request pipeline. Here `execute` returns the wire status and JSON body, so assertions can cover the public result without a socket. HTTP tests additionally use Blood's `http.call_req` to exercise routing and content types. See [Apollo error handling](https://www.apollographql.com/docs/apollo-server/data/errors) for the reference error categories. Error wording, status choices and validation order may differ.
 
-The parser and schema routines have no host effects. `validate_request` checks the document before any mutation resolver runs. `Resolver` is a Blood service, and `Properties` is one possible implementation. On the development branch, resolvers can depend on `Context` directly. The HTTP handler binds request-specific providers before execution. The effect boundary allows test layers and production layers to share the same execution path. See Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.19/docs/blood-style.md), [HTTP package](https://github.com/anomalyco/blood/tree/v0.0.19/pkg/http), `blood guide effects`, `blood guide packages`, and `blood guide testing`.
+The parser and schema routines have no host effects. `validate_request` checks the document before any mutation resolver runs. `Resolver` is a Blood service, and `Properties` is one possible implementation. On the development branch, resolvers can depend on `Context` directly. The HTTP handler binds request-specific providers before execution. The effect boundary allows test layers and production layers to share the same execution path. See Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/blood-style.md), [HTTP package](https://github.com/anomalyco/blood/tree/v0.0.23/pkg/http), `blood guide effects`, `blood guide packages`, and `blood guide testing`.
 
 ## Reproduce the checks
 

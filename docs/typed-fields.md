@@ -1,6 +1,6 @@
 # Typed field resolvers
 
-Development branch, Blood 0.0.19. Scope: typed computed fields for the existing query/mutation subset, including lists and request-scoped effects. See the [working example](../examples/greetings/main.blood).
+Development branch, Blood 0.0.23. Scope: typed computed fields for the existing query/mutation subset, including lists and request-scoped effects. See the [working example](../examples/greetings/main.blood).
 
 ## Start with the application
 

@@ -1,6 +1,6 @@
 """Cancel live upstream waits. A PostgreSQL disconnect alone leaves pg_sleep running."""
 from pathlib import Path
-import http.client, json, os, socket, subprocess as sp, sys, tempfile, time
+import http.client, json, os, select, socket, subprocess as sp, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
@@ -124,6 +124,7 @@ def batches(server, env, reject_tls=False, stalled_tls=None):
                         assert len(record) == 5 and record[0] == 22
                         assert wire.read(int.from_bytes(record[3:],"big"))[0] == 1  # ClientHello
                         assert read(send("id")) == {"data":{"posts":[{"id":"user-"+i} for i in ("1","0","1")]}}
+                        assert not select.select([first.sock], [], [], 0)[0], "stalled read blocked an independent request"
                         assert read(first)["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED"
                         assert wire.read(1) == b"", "handshake leaked past deadline"
             else:

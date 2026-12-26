@@ -122,7 +122,7 @@ establish scalability to thousands of clients or equal memory usage.
 
 ## Reproduce
 
-Use Linux, `taskset`, Python 3, Blood 0.0.19, Clang, Node.js 22 with npm,
+Use Linux, `taskset`, Python 3, Blood 0.0.23, Clang, Node.js 22 with npm,
 Rust/Cargo (tested with rustc 1.99.1), and Go for the HTTP driver.
 Rust and JS dependencies are locked. From the repository root:
 

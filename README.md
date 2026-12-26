@@ -6,7 +6,7 @@ A native [Blood](https://github.com/anomalyco/blood) GraphQL server inspired by 
 
 On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime.md) · [Configured HTTP workers](docs/plugins.md#configured-http-workers) · [Apollo Federation 2 subgraphs](docs/federation.md).
 
-[Interruptible HTTP and PostgreSQL reads](docs/backend.md) · [PostgreSQL pipelines](docs/backend.md#scheduling-independent-postgresql-reads) · [Compiled operations](docs/compiled.md) · [Multipart HTTP](docs/multipart.md) · [Code-first Federation](docs/federation.md#code-first-services).
+[Interruptible HTTP and PostgreSQL reads](docs/backend.md) · [Verified PostgreSQL TLS](docs/backend.md#verified-postgresql-tls) · [PostgreSQL pipelines](docs/backend.md#scheduling-independent-postgresql-reads) · [Compiled operations](docs/compiled.md) · [Multipart HTTP](docs/multipart.md) · [Code-first Federation](docs/federation.md#code-first-services).
 
 [Configured reactor and asynchronous DataLoader](docs/reactor.md#configured-listener) · [Typed HTTP reactor](docs/reactor.md#typed-http-reactor) · [Saturation, tail latency and disabled-feature checks](benchmarks/concurrency.md) · [Two dependent service reads](design/loader-lowering/README.md).
 

@@ -1,0 +1,19 @@
+namespace probe
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let count = std.num.parse_u64(std.os.args()[0]) ?? return 2
+        for i in 0..count {
+            let answer = scope {
+                let a = fork { i + 1 }
+                let b = fork { i + 2 }
+                a.join_ok() + b.join_ok()
+            }
+            if answer != i*2 + 3 { return 1 }
+            if i == 999 || (i+1)%100000 == 0 || i+1 == count {
+                std.sys.Stdio.write_out("${i+1}\n") ?? return 3
+            }
+        }
+        0
+    }
+}
