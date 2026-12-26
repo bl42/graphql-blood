@@ -332,6 +332,33 @@ the default release regression.
 
 ## Live backend checks
 
+### Configured listener and pooled reads
+
+The [PostgreSQL comparison](postgres.md#configured-reactor-and-p99) measures
+the task-backed pool. We also timed the separate `graphql_pg.ReadBatches`
+socket adapter on PostgreSQL 18.7. One persistent Python client requested
+three posts with two distinct authors and a repeated author alias. The
+driver checked every response, one backend PID throughout, 2,000 author
+queries and 2,000 `DISCARD ALL` resets. Client, server and PostgreSQL
+shared CPU 13. Each row is one local release run.
+
+| Pooled adapter | p50 ms | p95 ms | p99 ms | Separate 1,024-author query |
+|---|---:|---:|---:|---:|
+| Timer fallback (`2c518c7`) | 1.195 | 1.202 | 1.213 | 19.70 ms |
+| Readable sockets and buffered work | 0.544 | 0.658 | 0.697 | 2.36 ms |
+
+```sh
+blood build backend.main --release -o /tmp/backend
+BATCH_SAMPLES=2000 taskset -c 13 python3 -B scripts/backend.py /tmp/backend --batches-only
+```
+
+The timer still covers pending connects and writes. The driver also tests
+session isolation, cancellation, database errors and overload. These short
+single-client timings are sensitive to host load. They use a different
+query and driver from the four-server comparison.
+
+### Earlier one-shot checks
+
 One local run on PostgreSQL 18.7 with 100,000 posts and 10,000 authors:
 the one-shot parameterized read including a SQL NULL finished in
 9.405 ms and the concurrent 200 ms delay in 209.665 ms. On a single

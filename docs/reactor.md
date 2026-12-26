@@ -140,6 +140,15 @@ release outside tracked mutexes. Signals can coalesce: the provider must
 retain completed results until consumed or cancelled. See the [pooled
 database example](../benchmarks/postgres/reactor.blood).
 
+For a nonblocking socket provider, implement `ReactorHandler.sockets`
+on the listener layer. Visit only the listener's own upstream read
+descriptors. The server visits the same set before and after a wait,
+removes the watches, then runs the next turn. Keep the descriptors open
+and the set stable across that wait. Return `true` only when buffered
+data or unfinished local work warrants another turn immediately. The
+PostgreSQL provider implements this in `ReadBatches.sockets(visit)`.
+Connection establishment and blocked writes still use the timer fallback.
+
 ## Typed HTTP reactor
 
 Use the reactor when a field starts work and returns a handle immediately.

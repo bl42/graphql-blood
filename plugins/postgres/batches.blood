@@ -47,6 +47,16 @@ pub fn ReadBatches.cancel(mut pool: ReadBatches, id: u64) needs { std.sys.Net } 
     }
 }
 
+/// Expose only the current lease's readable socket for a single native wait.
+pub fn ReadBatches.sockets(pool: ReadBatches, visit: |std.os.BorrowedFd| -> ()) -> bool {
+    let buffered = false
+    pool.slots.visit(|r: PollRead| {
+        if r.yielded { buffered = true }
+        else if !r.connecting && r.sent == r.tx.len() { visit(r.fd.borrow()) }
+    })
+    buffered
+}
+
 pub fn ReadBatches.tick(mut pool: ReadBatches)
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
     let i = pool.retiring.len_linear()

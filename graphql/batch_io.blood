@@ -14,6 +14,14 @@ pub fn BatchSlots.new<T: ?Discard>(capacity: u64) -> BatchSlots<T> {
 
 pub fn BatchSlots.len<T: ?Discard>(slots: BatchSlots<T>) -> u64 { slots.index.len() }
 
+/// Visit borrowed exchanges without moving them out of their slots.
+pub fn BatchSlots.visit<T: ?Discard>(slots: BatchSlots<T>, visit: |T| -> ()) {
+    for entry in slots.entries.view_linear() {
+        let (_,read) = entry
+        visit(read)
+    }
+}
+
 pub fn BatchSlots.take<T: ?Discard>(mut slots: BatchSlots<T>, id: u64) -> Option<T> {
     let .Some(i) = slots.index.remove(id) else { return .None }
     let (_,read) = slots.entries.swap_remove(i) ?? return .None

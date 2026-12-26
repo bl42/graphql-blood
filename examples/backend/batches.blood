@@ -150,6 +150,9 @@ priv layer Requests(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, p
         }
     }
     fn tick() { reads.with(|mut state: Reads| { state.db.tick() }) }
+    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool {
+        reads.with(|mut state: Reads| { state.db.sockets(visit) })
+    }
 }
 
 priv layer Shutdown(reads: std.sync.Mutex<Reads>): graphql.Lifecycle needs { graphql.Lifecycle } {

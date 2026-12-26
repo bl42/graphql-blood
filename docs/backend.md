@@ -35,6 +35,9 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   uses a second socket: call `pool.tick()` in `ReactorHandler.tick()` so
   cleanup continues after the client leaves. Retiring reads count against
   capacity. The typed scheduler owns operation deadlines and disconnects.
+  Forward `ReactorHandler.sockets(visit)` to `pool.sockets(visit)` to wake
+  on incoming PostgreSQL data and yield between groups of buffered rows.
+  The [fixture](../examples/backend/batches.blood) shows both methods.
 * `blood build backend.main --release -o /tmp/backend` followed by
   `python3 -B scripts/backend.py /tmp/backend --batches-only` runs the
   live test with one Blood thread and a private PostgreSQL cluster. It
