@@ -9,6 +9,9 @@ pub service ReactorHandler {
     /// Visit listener-owned read descriptors before and after the same
     /// wait. Return true if buffered work can progress without waiting.
     fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool { false }
+    /// A serial operation can sleep while its only batch waits for capacity.
+    /// Only report waits that can end without re-entering this operation.
+    fn blocked(operation: u64) -> bool { false }
     fn authenticate(req: http.Request) -> std.json.Value fails { ValidationError }
     fn run(identity: std.json.Value, schema: Schema, mut turn: ReactorTurn) -> Progress
     /// Progress backend cancellation after a request has left the queue.
@@ -149,6 +152,9 @@ priv fn pump_scoped(mut q: Lane, schema: Schema, requests: Parked<ScopedRequest>
     if until != 0 && now_ms >= until { return (false,true) }
     let keys = [key for key in q.active.keys_view()]
     for key in keys {
+        // Never suppress a sibling, cancellation, or a deadline check.
+        if q.active.get_view(key) is .Some(held) && held.frame.settings.max_pending <= 1 &&
+            !expired(held.frame.usage) && ReactorHandler.blocked(held.id) { continue }
         let .Some(job) = q.active.remove(key) else { continue }
         let .Some(saved) = restore(requests,job.id) else { assert false; continue }
         saved.turn.input = .Resume(move job.frame)

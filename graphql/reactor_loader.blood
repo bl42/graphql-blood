@@ -3,7 +3,13 @@ namespace graphql
 /// A distinct ID for each dispatch, including repeated dispatches of the
 /// same source within one operation. Only the first call may submit I/O.
 @derive(Copy)
-pub struct BatchRequest { pub id: u64, pub first: bool, priv checked: u64 = 0 }
+pub struct BatchRequest {
+    pub id: u64
+    pub first: bool
+    /// Listener-local operation ID. Several batches can share this value.
+    pub operation: u64 = 0
+    priv checked: u64 = 0
+}
 
 pub fn idle_batch() -> BatchRequest { BatchRequest {id:0,first:false} }
 pub fn batch_active(job: BatchRequest) -> bool { job.id != 0 }
@@ -74,7 +80,7 @@ pub fn queue_load<T,L: LoadState>(mut f: Frame, mut turn: LoadTurn, name: str, s
     turn.second = second
 }
 
-pub fn begin_batch(mut job: BatchRequest, mut turn: LoadTurn, name: str, f: Frame, mut r: Recording) -> bool {
+pub fn begin_batch(mut job: BatchRequest, mut turn: LoadTurn, name: str, f: Frame, mut r: Recording, operation: u64) -> bool {
     if job.checked == turn.round || !turn.pending.contains(name) { return false }
     job.first = !batch_active(job)
     if job.first {
@@ -83,6 +89,7 @@ pub fn begin_batch(mut job: BatchRequest, mut turn: LoadTurn, name: str, f: Fram
         if turn.waiting.is_empty() && !turn.before_handle { return false }
         let reserve = !turn.waiting.is_empty() && name != turn.waiting && !turn.active.contains(turn.waiting)
         if turn.active.len() + turn.handles + (if reserve { 1u64 } else { 0u64 }) >= bound { return false }
+        job.operation = operation
         job.id = std.sync.next_unique_id()
         if job.id == 0 { job.id = std.sync.next_unique_id() }
         let _ = turn.active.insert(name.clone())
@@ -243,8 +250,9 @@ priv fn poll_batches(s: std.meta.Schema, mut b: std.meta.Builder, plan: ReactorP
         let label = std.meta.str_lit(mut b,name)
         let batch = std.meta.field_expr(mut b,cache,"cache")
         let job = std.meta.local(mut b,"job_$name")
+        let operation = std.meta.param(mut b,3)
         let begin = helper(s,mut b,"begin_batch",[std.meta.inout_arg(job),std.meta.inout_arg(phase),
-            std.meta.read_arg(label),std.meta.read_arg(frame),std.meta.inout_arg(recording)])?
+            std.meta.read_arg(label),std.meta.read_arg(frame),std.meta.inout_arg(recording),std.meta.read_arg(operation)])?
         let poll = invoke(mut b,s.target,[std.meta.read_arg(job),std.meta.inout_arg(batch)],[],"poll_$name")
         let ready = std.meta.local(mut b,"ready")
         let end = helper(s,mut b,"settle_batch",[std.meta.inout_arg(job),std.meta.inout_arg(phase),std.meta.read_arg(label),std.meta.read_arg(ready)])?

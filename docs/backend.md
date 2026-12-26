@@ -36,6 +36,9 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   poll. `bind` runs once when a lease becomes available. Cancelling a waiting
   batch removes its ID without opening a socket or sending a query. The queue
   uses ordered removal, so keep the limit small.
+  For operations that use `max_pending:1`, forward `ReactorHandler.blocked(operation)`
+  to `pool.blocked(operation)` alongside `tick` and `sockets`. This avoids
+  re-entering the execution layer while an earlier batch owns the next lease.
 * Map errors to
   the affected keys, call `pool.cancel(id)` from the source's cancellation
   method and close the pools after the listener stops. PostgreSQL cancellation

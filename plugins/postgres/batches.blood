@@ -10,7 +10,8 @@ pub linear struct ReadBatches {
     priv bound: Option<pg.Config> = .None
     priv capacity: u64
     priv max_waiting: u64
-    priv waiting: Set<u64> = Set.new()
+    priv waiting: Map<u64,u64> = Map.new()
+    priv operations: Set<u64> = Set.new()
 }
 
 /// Reuse pins the first connection identity for this listener's lifetime.
@@ -27,6 +28,17 @@ priv fn available(pool: ReadBatches) -> bool {
     pool.slots.len()+pool.retiring.len_linear() < pool.capacity
 }
 
+/// Called only for serial operations, which own at most one outstanding batch.
+pub fn ReadBatches.blocked(pool: ReadBatches, operation: u64) -> bool {
+    pool.operations.contains(operation) && (!available(pool) || pool.waiting.values_view()[0] != operation)
+}
+
+priv fn dequeue(mut pool: ReadBatches, id: u64) -> bool {
+    let .Some(operation) = pool.waiting.shift_remove(id) else { return false }
+    let _ = pool.operations.remove(operation)
+    true
+}
+
 pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config: pg.Config,
     sql: str, bind: || -> Vec<pg.Param>) -> Option<pg.QueryResult>
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
@@ -35,12 +47,13 @@ pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config
         if pool.capacity == 0 || pool.waiting.len() >= pool.max_waiting {
             fail graphql.FieldError {message:"Database capacity exceeded",code:"OVERLOADED"}
         }
-        let _ = pool.waiting.insert(job.id)
+        pool.waiting.insert(job.id,job.operation)
+        let _ = pool.operations.insert(job.operation)
         return .None
     }
     if !job.first && pool.waiting.contains(job.id) {
-        if !available(pool) || pool.waiting.items_view()[0] != job.id { return .None }
-        let _ = pool.waiting.shift_remove(job.id)
+        if !available(pool) || pool.waiting.keys_view()[0] != job.id { return .None }
+        let _ = dequeue(mut pool,job.id)
         start = true
     }
     let read = if start {
@@ -62,7 +75,7 @@ pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config
 }
 
 pub fn ReadBatches.cancel(mut pool: ReadBatches, id: u64) needs { std.sys.Net } {
-    if pool.waiting.shift_remove(id) { return }
+    if dequeue(mut pool,id) { return }
     if pool.slots.take(id) is .Some(read) {
         read.cancel()
         pool.retiring.push_linear(move read)

@@ -132,8 +132,16 @@ callback or application cleanup can still delay process exit.
 
 The configured listener advances parked work after socket events and
 provider signals. A 1 ms maximum poll wait covers timers and providers
-without signals. Each turn still scans all parked requests. The standalone
-typed listener below uses a 1 ms ticker.
+without signals. Each turn still scans all parked requests. A provider can
+implement `ReactorHandler.blocked(operation: u64) -> bool` for serial
+operations (`max_pending` zero or one). Return true only while a queued
+batch cannot get a lease and other work can release capacity without
+resuming this request. Use `job.operation` to identify that request on this
+listener and `job.id` to identify the individual batch. The listener checks
+disconnects and deadlines even for blocked requests. It always resumes
+operations with a wider window so an independent source can progress.
+See the [PostgreSQL queue](backend.md#typed-dataloader-providers).
+The standalone typed listener below uses a 1 ms ticker.
 
 Background providers can implement `ReactorHandler.attach(wake: http.OffloadWake)`.
 The listener lends the handle once on startup. Store `wake.share()` per

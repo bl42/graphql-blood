@@ -183,6 +183,17 @@ def batches(server, env):
                     for title,row in zip(["one","zero","one"],rows)]}}, result
         assert sql("""SELECT sum(calls) FROM pg_stat_statements
                       WHERE userid='reader'::regrole AND query LIKE '%FROM authors%'""") == "1"
+        # A single-source operation queued behind four occupied leases must
+        # still time out, disconnect, and resume after the head is cancelled.
+        last = send("author","slow")
+        sessions(4)
+        assert read(send("author","serial"))["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED"
+        head = send("author","serial")
+        tail = send("author copy:author","serial")
+        assert read(send("author","serial"))["errors"][0]["extensions"]["code"] == "OVERLOADED"
+        head.close()
+        last.close()
+        assert read(tail) == {"data":{"posts":rows}}
         for conn in full:
             conn.close()
         sessions(0)

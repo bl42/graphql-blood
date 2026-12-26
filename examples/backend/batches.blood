@@ -144,12 +144,14 @@ priv layer Requests(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, p
     fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
         let name = identity.as_str() ?? ""
         let timeout = if name == "slow" { 4000u64 } else { 500u64 }
-        let settings = graphql.Settings {max_pending:2,budget:graphql.Budget {timeout_ms:timeout,max_loader_keys:1024}}
+        let width = if name == "serial" { 1u32 } else { 2u32 }
+        let settings = graphql.Settings {max_pending:width,budget:graphql.Budget {timeout_ms:timeout,max_loader_keys:1024}}
         provide { graphql.Settings.Fixed(settings), Feed.Live(config,url,reads,name), Feed.Turns(pool) } {
             graphql.proceed(schema,mut turn)
         }
     }
     fn tick() { reads.with(|mut state: Reads| { state.db.tick() }) }
+    fn blocked(operation: u64) -> bool { reads.with(|mut state: Reads| { state.db.blocked(operation) }) }
     fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool {
         reads.with(|mut state: Reads| { state.db.sockets(visit) })
     }

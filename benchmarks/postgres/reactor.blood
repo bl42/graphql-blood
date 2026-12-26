@@ -43,6 +43,7 @@ priv fn receive(mut pending: Replies, jobs: std.sync.Channel<Job>, job: graphql.
 }
 
 priv service Source {
+    fn blocked(operation: u64) -> bool { false }
     fn attach(wake: http.OffloadWake) {}
     fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool { false }
     fn tick() {}
@@ -67,6 +68,9 @@ priv layer Tasks(jobs: std.sync.Channel<Job>, replies: std.sync.Mutex<Replies>):
 
 priv layer Sockets(config: pg.Config, reads: std.sync.Mutex<graphql_pg.ReadBatches>): Source
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    fn blocked(operation: u64) -> bool {
+        reads.with(|mut pool: graphql_pg.ReadBatches| { pool.blocked(operation) })
+    }
     fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool {
         reads.with(|mut pool: graphql_pg.ReadBatches| { pool.sockets(visit) })
     }
@@ -127,11 +131,13 @@ priv layer Feed.Live(cohort: str): Feed needs { Source } {
 priv layer Public(pool: graphql.Parked<Feed.Suspended>): graphql.ReactorHandler
     needs { Feed, Source, graphql.Documents, graphql.Errors, graphql.Cancellation } {
     fn attach(wake: http.OffloadWake) { Source.attach(wake) }
+    fn blocked(operation: u64) -> bool { Source.blocked(operation) }
     fn tick() { Source.tick() }
     fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool { Source.sockets(visit) }
     fn authenticate(req: http.Request) -> std.json.Value { .Null }
     fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
-        provide { graphql.Settings.Production, Feed.Turns(pool) } { graphql.proceed(schema,mut turn) }
+        let policy = graphql.Settings {introspection:false,mask_internal_errors:true,max_depth:20,max_complexity:256,max_pending:1}
+        provide { graphql.Settings.Fixed(policy), Feed.Turns(pool) } { graphql.proceed(schema,mut turn) }
     }
 }
 
