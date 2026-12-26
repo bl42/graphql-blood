@@ -1,0 +1,142 @@
+namespace graphql
+
+/// The generated layer keeps typed stores, caches and pending handles private
+/// to the listener. The transport owns the frame and connection generation.
+pub service Turns {
+    fn drive(schema: Schema, move input: Frame, mut recording: Recording, id: u64) -> Progress
+    fn abandon(id: u64)
+}
+
+pub enum Progress { Hold(Frame), Done(Response) }
+pub fn hold_frame(move f: Frame) -> Progress { .Hold(move f) }
+pub fn done_frame(move reply: Response) -> Progress { .Done(move reply) }
+
+// A single lane owns the map. Transfer ownership across the service's
+// read-only boundary without copying, borrowing or sharing resolver state.
+pub struct Parked<T> { priv entries: std.sync.Channel<Map<u64,T>> }
+pub fn parked<T: std.Portable>() -> Parked<T> {
+    Parked {entries:std.sync.Channel.new<Map<u64,T>>(1)}
+}
+pub fn close_parked<T: std.Portable>(move p: Parked<T>) { p.entries.release() }
+pub fn restore<T: std.Storable + std.Portable>(p: Parked<T>, id: u64) -> Option<T> {
+    let .Ok(m) = p.entries.try_recv() else { return .None }
+    let result = m.remove(id)
+    let sent = p.entries.try_send(move m)
+    assert sent.is_ok()
+    result
+}
+pub fn park<T: std.Storable + std.Portable>(p: Parked<T>, id: u64, move value: T) {
+    let m = match p.entries.try_recv() { .Ok(existing) => existing, .Err(_) => Map.new<u64,T>() }
+    m.insert(id,move value)
+    let sent = p.entries.try_send(move m)
+    assert sent.is_ok()
+}
+
+/// The start has already spent its resolver call. Keep the same position
+/// until the handle can finish, including inline fields and mutation roots.
+pub fn defer_read<T,S>(f: Frame, mut q: Pending<T,S>, move handle: S, mut paused: bool) {
+    q.items.insert(pending_slot(f),move Async.Pending(handle))
+    paused = true
+}
+
+pub fn abandoned_reads<T,S>(mut q: Pending<T,S>) -> Vec<S> {
+    let handles: Vec<S> = []
+    let keys = [k for k in q.items.keys_view()]
+    for key in keys {
+        if q.items.remove(key) is .Some(.Pending(handle)) { handles.push(move handle) }
+    }
+    handles
+}
+
+priv fn respond(mut lane: Lane, conn: http.ConnId, move reply: http.Response) {
+    lane.ready.push(http.OffloadResult {conn,value:.Reply(move reply)})
+}
+
+priv fn drive_typed(mut lane: Lane, schema: Schema, conn: http.ConnId, id: u64, media: str, move f: Frame)
+    needs { Turns } {
+    let recording = Recording {}
+    match Turns.drive(schema,move f,mut recording,id) {
+        .Hold(frame) => lane.active.insert(conn.raw(),Held {conn,id,media:media.clone(),ticket:0,frame}),
+        .Done(response) => respond(mut lane,conn,move http_reply(move response,media)),
+    }
+}
+
+priv fn submit_typed(mut lane: Lane, schema: Schema, conn: http.ConnId, id: u64, req: http.Request, budget: Budget)
+    needs { Turns, Cancellation } {
+    if req.method() != .Get && req.method() != .Post {
+        respond(mut lane,conn,move http.Response.wrong_method("GET, POST"))
+        return
+    }
+    let .Some(media) = response_media(req) else {
+        let error = Response.error(406,"Accept must allow application/json or application/graphql-response+json","BAD_REQUEST")
+        respond(mut lane,conn,move http_reply(move error,"application/json"))
+        return
+    }
+    let request = match decode_http(req,false) {
+        .Err(e) => {
+            respond(mut lane,conn,move http_reply(move Response.error(e.status,e.message,"BAD_REQUEST"),media))
+            return
+        },
+        .Ok(value) => value,
+    }
+    request.settings.budget = budget
+    let plan = validate_request(schema,request) catch {
+        e => { respond(mut lane,conn,move http_reply(move request_error(e),media)); return },
+    }
+    let r = Recording {}
+    let f = start(schema,move Prepared {settings:request.settings,plan},mut r)
+    drive_typed(mut lane,schema,conn,id,media,move f)
+}
+
+priv layer TypedQueue(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lane>>, budget: Budget): http.Ticker
+    needs { Turns, Cancellation } {
+    fn on_tick(now_ms: u64) -> http.TickAction {
+        queue.with_mutex(|mut q: Lane| {
+            for id in q.abandoned { Turns.abandon(id) }
+            q.abandoned.clear()
+            let keys = [key for key in q.active.keys_view()]
+            for key in keys {
+                let .Some(job) = q.active.remove(key) else { continue }
+                // A nested field can stay on the same parent for many ticks.
+                // advance checks its deadline at the end of the selection.
+                if expired(job.frame.usage) {
+                    Turns.abandon(job.id)
+                    stop_frame(mut job.frame,"time")
+                    let r = Recording {}
+                    let response = finish_frame(job.frame,mut r)
+                    respond(mut q,job.conn,move http_reply(move response,job.media))
+                    continue
+                }
+                drive_typed(mut q,schema,job.conn,job.id,job.media,move job.frame)
+            }
+            let input = std.mem.replace(mut q.incoming,Map.new())
+            input.for_each(|_key: u64, item: (http.ConnId,u64,http.Request)| {
+                let (conn,id,req) = item
+                submit_typed(mut q,schema,conn,id,req,budget)
+            })
+        })
+        .Continue
+    }
+}
+
+pub fn serve_turns_on(schema: Schema, listener: std.os.Fd, capacity: u64, budget: Budget)
+    needs { Turns, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    let queue = std.sync.Shared.new_mutex<Lane>(Lane {})
+    defer {
+        queue.with_mutex(|mut remaining: Lane| {
+            for id in remaining.abandoned { Turns.abandon(id) }
+            remaining.active.for_each(|_key: u64, job: Held| { Turns.abandon(job.id) })
+        })
+        queue.release_mutex()
+    }
+    provide { Cancellation.Disabled, TypedQueue(schema,queue,budget), PollLane(capacity,queue), PollRoutes(queue,true), http.SseHub.None, http.PipeLane.None } {
+        http.serve_exchange_on(listener,http.ServeOptions {max_conns:capacity,tick_ms:.Some(1)})?
+    }
+}
+
+pub fn serve_turns(schema: Schema, port: u16)
+    needs { Turns, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, http.RouteConflict } {
+    let listener = http.listen_on(http.LOOPBACK,port)?
+    defer std.sys.Net.close_quiet(move listener)
+    serve_turns_on(schema,listener,http.ServeOptions {}.max_conns,Budget {})?
+}

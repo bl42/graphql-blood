@@ -14,6 +14,7 @@ CORES = (1, 4, 8, 16)
 CLIENTS = (16, 64, 256, 1024, 10000)
 MODES = ("workers", "juniper", "juniper-mt", "async-graphql", "async-graphql-mt")
 MATCHED = ("workers", "juniper-mt", "shards", "async-graphql-mt")
+TYPED = ("typed-shards", "shards", "async-graphql-mt", "juniper-mt")
 HEADER = ("engine,cores,clients,round,requests,elapsed_ns,p50_ns,p95_ns,dials,driver_cpu_ns,"
           "p99_ns,warmups,wall_ns,server_cpu_ns,peak_kib,voluntary,involuntary,threads")
 
@@ -44,7 +45,7 @@ def measure(work, engine, cores, clients, trial, dedicated=False, duration=1):
     (work / "expected").write_bytes(expected)
     server, port = run.start(work, cpu, mode, 1, 1, 5000, False, True)
     try:
-        if engine == "shards":
+        if engine in ("shards","typed-shards"):
             listeners = sum(line.split()[1] == f"0100007F:{port:04X}" and line.split()[3] == "0A"
                             for line in Path("/proc/net/tcp").read_text().splitlines()[1:])
             if listeners != cores:
@@ -77,12 +78,12 @@ def report(path, modes, rounds, cores=CORES, clients=CLIENTS, duration=1):
         # Guard against measuring the default single-thread runtime by mistake.
         if m.endswith("-mt") and r["threads"] < r["cores"] + 1:
             raise ValueError(("missing runtime workers", m, row))
-        if m == "shards" and r["threads"] < r["cores"]:
+        if m in ("shards","typed-shards") and r["threads"] < r["cores"]:
             raise ValueError(("missing shard threads", row))
         if m in ("juniper", "async-graphql", "reactor") and r["threads"] != 1:
             raise ValueError(("unexpected background threads", m, row))
         if (min(r.values()) < 0 or r["requests"] < r["clients"] or r["elapsed_ns"] < duration*10**9
-                or (modes == MATCHED and (r["dials"] or r["warmups"] < r["clients"]))
+                or (modes in (MATCHED,TYPED) and (r["dials"] or r["warmups"] < r["clients"]))
                 or not 0 < r["p50_ns"] <= r["p95_ns"] <= r["p99_ns"] <= r["elapsed_ns"] <= r["wall_ns"]
                 or min(r["server_cpu_ns"], r["peak_kib"], r["threads"]) <= 0):
             raise ValueError(row)
@@ -105,6 +106,7 @@ if __name__ == "__main__":
     p.add_argument("--shards", action="store_true")
     p.add_argument("--matched", action="store_true", help="compare workers, shards and multithreaded Tokio with prewarmed connections")
     p.add_argument("--sustained", action="store_true", help="repeat the highest two matched loads for five seconds on 16 cores")
+    p.add_argument("--typed", action="store_true", help="compare typed and manual shards with both Tokio servers on 16 cores")
     p.add_argument("--collect", action="store_true")
     p.add_argument("--resume", action="store_true", help="continue a partial collection with the same builds")
     p.add_argument("--built", type=Path)
@@ -115,7 +117,9 @@ if __name__ == "__main__":
         modes = ("shards",)
     if args.matched or args.sustained:
         modes = MATCHED
-    cores, clients, duration = ((16,), (1024,10000), 5) if args.sustained else (CORES, CLIENTS, 1)
+    if args.typed:
+        modes = TYPED
+    cores, clients, duration = ((16,), (1024,10000), 5) if args.sustained or args.typed else (CORES, CLIENTS, 1)
     if args.collect:
         os.environ["BENCH_SATURATION"] = "1"
         completed = set()
@@ -139,7 +143,7 @@ if __name__ == "__main__":
                             print(mode, c, n, trial, flush=True)
                             for attempt in range(3):
                                 try:
-                                    sample = measure(work, mode, c, n, trial, modes == MATCHED, duration)
+                                    sample = measure(work, mode, c, n, trial, modes in (MATCHED,TYPED), duration)
                                     break
                                 except (sp.CalledProcessError, sp.TimeoutExpired) as err:
                                     with args.file.with_suffix(".failures").open("a") as failures:

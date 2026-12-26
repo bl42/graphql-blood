@@ -86,12 +86,15 @@ priv fn poll_turns(mut lane: Lane, schema: Schema) needs { PollResolver, Cancell
     }
 }
 
-priv layer PollRoutes(queue: std.sync.Shared<std.sync.Mutex<Lane>>): http.Exchange {
+priv layer PollRoutes(queue: std.sync.Shared<std.sync.Mutex<Lane>>, queries: bool): http.Exchange {
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add_with_plan(.Post,"/graphql",0,.Worker {})?
+        if queries { b.add_with_plan(.Get,"/graphql",1,.Worker {})? }
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if queries && req.match_status == 405 { return .Reply(http.Response.wrong_method("GET, POST")) }
         if http.unmatched_response(req) is .Some(reply) { return .Reply(reply) }
+        if queries { return .Reply(http.Response.wrong_method("GET, POST")) }
         .Reply(http.Response.wrong_method("POST"))
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
@@ -167,7 +170,7 @@ pub fn serve_polled_on(listener: std.os.Fd, schema: Schema, capacity: u64)
         })
         queue.release_mutex()
     }
-    provide { Cancellation.Disabled, LocalQueue(schema,queue), PollLane(capacity,queue), PollRoutes(queue), http.SseHub.None, http.PipeLane.None } {
+    provide { Cancellation.Disabled, LocalQueue(schema,queue), PollLane(capacity,queue), PollRoutes(queue,false), http.SseHub.None, http.PipeLane.None } {
         http.serve_exchange_on(listener,http.ServeOptions {max_conns:capacity,tick_ms:.Some(1)})?
     }
 }

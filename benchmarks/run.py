@@ -101,7 +101,7 @@ def command(cpu, mode, size, distinct, cost, trace, port, io):
     cmd = ["taskset", "-c", str(cpu), *exe, str(port), mode, str(size), str(distinct),
            str(cost), output]
     env = dict(os.environ, NODE_ENV="production", BLOOD_THREADS="24" if name == "workers" else "1")
-    if name == "shards":
+    if name in ("shards","typed-shards"):
         env["BLOOD_THREADS"] = str(int(env["BENCH_SHARDS"]) + 1)
     for name in list(env):
         if name.startswith("APOLLO_") or name in ("NODE_OPTIONS", "BLOOD_RT_NOCACHE", "BLOOD_RT_SCRUB"):

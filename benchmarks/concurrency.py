@@ -57,7 +57,7 @@ def smoke():
         os.environ.update(BENCH_SHARDS=str(len(cpus)), BENCH_SATURATION="1")
         run.build_native(work)
         body, expected = run.messages(1, 1)
-        for mode in ("workers", "reactor", "shards"):
+        for mode in ("workers", "reactor", "shards", "typed-shards"):
             run.preflight(work, affinity, mode, 1, 1, 5000, body, expected, True)
             print(mode, "two requests, one backend read each")
         output = work / "ready.csv"

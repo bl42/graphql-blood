@@ -85,6 +85,11 @@ test "$result" = '{"data":{"hello":"Hello, Blood!"}}'
 
 # Add HTTP directly for the scoped README example.
 manifest 2
+mv main.blood original.txt
+cp "$root/scripts/reactor-driver.txt" main.blood
+blood build consumer.main --release -o typed-reactor
+python3 -B "$root/scripts/reactor.py" ./typed-reactor
+mv original.txt main.blood
 sed -n '/^### Typed unions and interfaces/,/^### Nested field resolvers/p' "$root/README.md" |
     sed -n '/^```blood$/,/^```$/p' | sed '/^```/d' >> main.blood
 sed -n '/^### Request-scoped HTTP/,/^### Manual schemas/p' "$root/README.md" |
@@ -143,6 +148,11 @@ reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>' 'Missing loade
 reject $'@graphql.query\n    @dataloader.using(source:"absent")\n    fn author() -> str' 'Expected a matching dataloader.Batch source'
 reject $'@graphql.query\n    @dataloader.using(source:"source")\n    fn author() -> str\n    fn source(batch: dataloader.Batch<str,Row,graphql.FieldError,dataloader.Cache<Row,graphql.FieldError>>)' 'Expected a hidden fn source'
 reject $'@graphql.query\n    fn author() -> graphql.Async<Row,str>' 'hidden fn finish_author'
+reactor_field=$'@graphql.query\n    fn author() -> graphql.Async<Row,str>\n    fn finish_author(key:str) -> Row fails {graphql.FieldError}\n    '
+reject "$reactor_field" 'Expected nonblocking fn ready_author' '' ReactorApi
+reject "${reactor_field}fn ready_author(key:str) -> i32" 'Readiness must return bool' '' ReactorApi
+reject "${reactor_field}fn ready_author(key:str) -> bool"$'\n    fn cancel_author(key:str) -> bool' 'Cancellation must return unit' '' ReactorApi
+reject 'fn serve_on()' 'Reserved for the generated listener' '' ReactorApi
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn rows(keys: str) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Expected a hidden source'
 reject $'@graphql.query\n    fn author() -> dataloader.Load<Row>\n    fn a(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>\n    fn b(keys: Vec<str>) -> Vec<dataloader.Row<Row,graphql.FieldError>>' 'Ambiguous loader'
 bad_field() {

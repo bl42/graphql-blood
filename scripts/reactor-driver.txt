@@ -1,0 +1,91 @@
+namespace consumer
+
+@derive(graphql.Output)
+priv struct Row { pub id: i32, priv secret: str }
+priv struct Ticket { id: i32, stamp: str }
+
+@derive(graphql.ReactorApi)
+priv service Blog {
+    @graphql.query
+    fn rows(id: i32) -> Vec<Row>
+    @graphql.field
+    fn name(parent: Row) -> dataloader.Load<str>
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>
+    @graphql.field
+    fn read(parent: Row) -> graphql.Async<Option<str>,Ticket>
+    fn ready_read(ticket: Ticket) -> bool
+    fn finish_read(ticket: Ticket) -> Option<str> fails { graphql.FieldError }
+    fn cancel_read(ticket: Ticket)
+    @graphql.query
+    fn counts() -> str
+    @graphql.mutation
+    fn allow() -> bool
+    @graphql.mutation
+    fn write(id: i32) -> Row
+}
+
+@derive(Copy)
+priv struct Counts {
+    allowed: bool = false
+    roots: u64 = 0
+    batches: u64 = 0
+    starts: u64 = 0
+    finishes: u64 = 0
+    cancels: u64 = 0
+}
+
+priv layer Blog.Live(state: std.sync.Mutex<Counts>): Blog {
+    fn rows(id: i32) -> Vec<Row> {
+        state.with(|mut c: Counts| { c.roots += 1 })
+        [Row {id,secret:"key-$id"},Row {id,secret:"key-$id"}]
+    }
+    fn name(parent: Row) -> dataloader.Load<str> { .Key(parent.secret.clone()) }
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>> {
+        assert keys.len() == 1
+        state.with(|mut c: Counts| { c.batches += 1 })
+        [dataloader.Row<str,graphql.FieldError> {key:keys[0].clone(),result:.Ok(keys[0].clone())}]
+    }
+    fn read(parent: Row) -> graphql.Async<Option<str>,Ticket> {
+        state.with(|mut c: Counts| { c.starts += 1 })
+        if parent.id == 0 { return .Ready(.None) }
+        .Pending(Ticket {id:parent.id,stamp:parent.secret.clone()})
+    }
+    fn ready_read(ticket: Ticket) -> bool {
+        ticket.id != 1 && ticket.id != 3 || state.with(|mut c: Counts| { c.allowed })
+    }
+    fn finish_read(ticket: Ticket) -> Option<str> fails { graphql.FieldError } {
+        state.with(|mut c: Counts| { c.finishes += 1 })
+        if ticket.id < 0 { fail graphql.FieldError {message:"denied"} }
+        .Some(ticket.stamp.clone())
+    }
+    fn cancel_read(ticket: Ticket) { state.with(|mut c: Counts| { c.cancels += 1 }) }
+    fn counts() -> str {
+        let c = state.with(|mut current: Counts| { current })
+        "${c.roots}/${c.batches}/${c.starts}/${c.finishes}/${c.cancels}"
+    }
+    fn allow() -> bool { state.with(|mut c: Counts| { c.allowed = true }); true }
+    fn write(id: i32) -> Row {
+        state.with(|mut c: Counts| { c.roots += 1 })
+        Row {id,secret:"key-$id"}
+    }
+}
+
+priv fn listen(state: std.sync.Mutex<Counts>, port: u16, limited: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    provide { Blog.Live(state) } {
+        assert Blog.execute(graphql.Request {query:"{counts}"}).body == r#"{"data":{"counts":"0/0/0/0/0"}}"#
+        if limited {
+            let listener = http.listen_on(http.LOOPBACK,port)?
+            defer std.sys.Net.close_quiet(move listener)
+            Blog.serve_on(listener,32,graphql.Budget {timeout_ms:100,max_resolver_calls:3})?
+        } else { Blog.serve(port)? }
+    }
+}
+
+pub fn main() needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    let port = std.num.parse_u64(std.os.args()[0]) ?? return
+    let state = std.sync.Mutex.new(Counts {})
+    defer { let _ = state.into_inner() }
+    listen(state,port.to_u16(),std.os.args().len() > 1)?
+}

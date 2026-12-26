@@ -44,12 +44,13 @@ priv fn lookup(id: str) -> Author { Author { name: "Name $id" } }
 
 priv struct Read { priv id: str, priv at: u64 }
 
-@derive(graphql.Api)
+@derive(graphql.ReactorApi)
 priv service Timed {
     @graphql.query
     fn posts() -> Vec<Post>
     @graphql.field
     fn author(parent: Post) -> graphql.Async<Author,Read>
+    fn ready_author(state: Read) -> bool
     fn finish_author(state: Read) -> Author fails { graphql.FieldError }
 }
 
@@ -58,6 +59,7 @@ priv layer Timed.Live: Timed needs { Repository } {
     fn author(parent: Post) -> graphql.Async<Author,Read> {
         .Pending(Read {id:parent.author_id.clone(), at:Repository.start_read()})
     }
+    fn ready_author(state: Read) -> bool { std.perf.now_ns() >= state.at }
     fn finish_author(state: Read) -> Author fails { graphql.FieldError } {
         Repository.finish_read(state.at)
         lookup(state.id)
@@ -129,19 +131,28 @@ priv layer Polled: graphql.PollResolver needs { Repository } {
     fn release(id: u64) {}
 }
 
-priv fn shards(port: u16, count: u64) needs { std.tasks.Tasks, Repository, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn shards(port: u16, count: u64, typed: bool) needs { std.tasks.Tasks, Repository, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     scope {
         let workers = Vec.new_linear<std.tasks.Task<(),std.tasks.NoError>>()
         for _ in 1..count {
-            let task: std.tasks.Task<(),std.tasks.NoError> = fork { shard(port) }
+            let task: std.tasks.Task<(),std.tasks.NoError> = fork { shard(port,typed) }
             workers.push_linear(move task)
         }
-        shard(port)
+        shard(port,typed)
         for task in move workers { task.join_ok() }
     }
 }
 
-priv fn shard(port: u16) needs { Repository, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn shard(port: u16, typed: bool) needs { Repository, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if typed {
+        let listener = http.listen_reuseport(port) catch { _ => { assert false; return } }
+        provide { Timed.Live } {
+            let result: Option<()> = try Timed.serve_on(listener,12000,graphql.Budget {})
+            std.sys.Net.close_quiet(move listener)
+            assert result.is_some()
+        }
+        return
+    }
     let schema = graphql.Schema.parse("type Query{posts:[Post!]!} type Post{title:String! author:Author!} type Author{name:String!}") catch { _ => { assert false; return } }
     let listener = http.listen_reuseport(port) catch { _ => { assert false; return } }
     provide { Polled } {
@@ -227,10 +238,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
         if args.len() != 6 { return 1 }
         let saturation = std.sys.Env.var("BENCH_SATURATION").is_some()
         match args[1] {
-            "shards" if io && size == 1 && distinct == 1 => provide { std.tasks.PoolTasks } {
+            "shards" | "typed-shards" if io && size == 1 && distinct == 1 => provide { std.tasks.PoolTasks } {
                 let count = std.num.parse_u64(std.sys.Env.var("BENCH_SHARDS") ?? "1") ?? return 6
                 if count < 1 || count > 16 { return 6 }
-                shards(port.to_u16(),count)
+                shards(port.to_u16(),count,args[1] == "typed-shards")
             },
             "reactor" if io && size == 1 && distinct == 1 => provide { Polled } {
                 let schema = graphql.Schema.parse("type Query{posts:[Post!]!} type Post{title:String! author:Author!} type Author{name:String!}")?
@@ -241,7 +252,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Cloc
                 let options = if saturation { http.ServeOptions {max_conns:12000} } else { http.ServeOptions {} }
                 graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:limit}},options)?
             },
-            "blood" if io => provide { Timed.Live } { Timed.serve(port.to_u16())? },
+            "blood" if io => provide { Timed.Live, graphql.Cancellation.Disabled, Timed.Runner } {
+                graphql.serve_typed(Timed.schema()?,port.to_u16())?
+            },
             "blood" => provide { Direct.Live } { Direct.serve(port.to_u16())? },
             "blood-loader" => provide { Loaded.Live } { Loaded.serve(port.to_u16())? },
             "configured" => provide { Direct.Live, Direct.Runner, graphql.Production, graphql.TypedServer } {

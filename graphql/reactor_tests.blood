@@ -1,0 +1,75 @@
+namespace graphql
+
+@derive(ReactorApi)
+priv service Bulletin {
+    @query
+    fn text(id: i32) -> Async<str,str>
+    fn ready_text(key: str) -> bool
+    fn finish_text(key: str) -> str fails { FieldError }
+    fn cancel_text(key: str)
+    @query
+    fn total() -> Async<i32,u64>
+    fn ready_total(key: u64) -> bool
+    fn finish_total(key: u64) -> i32 fails { FieldError }
+}
+
+priv layer Bulletin.Live(gate: Atomic<bool>, cancelled: Atomic<u64>): Bulletin {
+    fn text(id: i32) -> Async<str,str> {
+        if id < 0 { return .Failed(FieldError {message:"no access"}) }
+        .Pending("a deliberately long owned value $id")
+    }
+    fn ready_text(key: str) -> bool { gate.load(.Acquire) }
+    fn finish_text(key: str) -> str fails { FieldError } { key.clone() }
+    fn cancel_text(key: str) { let _ = cancelled.fetch_add(1,.AcqRel) }
+    fn total() -> Async<i32,u64> { .Pending(17) }
+    fn ready_total(key: u64) -> bool { true }
+    fn finish_total(key: u64) -> i32 fails { FieldError } { key.to_i32() }
+}
+
+priv fn bulletin_turn(schema: Schema, query: str, id: u64) -> Progress needs { Turns,Cancellation } {
+    let req = Request {query:query.clone(),settings:Settings {budget:Budget {max_resolver_calls:2}}}
+    let plan = validate_request(schema,req) catch { e => return .Done(request_error(e)) }
+    let r = Recording {}
+    let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
+    Turns.drive(schema,move frame,mut r,id)
+}
+
+test "typed suspension retains owned values and different handle types without charging for retries" {
+    let pool = parked<Bulletin.Suspended>()
+    defer close_parked(move pool)
+    exercise_turns(Atomic.new(false),Atomic.new(0u64),pool)?
+}
+
+priv fn exercise_turns(gate: Atomic<bool>, cancelled: Atomic<u64>, pool: Parked<Bulletin.Suspended>) fails { SchemaError } {
+    provide { Cancellation.Disabled, Bulletin.Live(gate,cancelled), Bulletin.Turns(pool) } {
+        let schema = Bulletin.schema()?
+        let query = "{first:text(id:42) total}"
+        let .Hold(first) = bulletin_turn(schema,query,1) else { assert false; return }
+        let r = Recording {}
+        let .Hold(retry) = Turns.drive(schema,move first,mut r,1) else { assert false; return }
+        let .Hold(other) = bulletin_turn(schema,"{text(id:99)}",2) else { assert false; return }
+        gate.store(true,.Release)
+        let .Done(b) = Turns.drive(schema,move other,mut r,2) else { assert false; return }
+        let .Done(a) = Turns.drive(schema,move retry,mut r,1) else { assert false; return }
+        assert b.body == r#"{"data":{"text":"a deliberately long owned value 99"}}"#
+        assert a.body == r#"{"data":{"first":"a deliberately long owned value 42","total":17}}"#
+        assert a.body == Bulletin.execute(Request {query:query.clone()}).body
+        assert cancelled.load(.Acquire) == 0
+    }
+}
+
+test "a fatal sibling error cancels each unconsumed typed read once" {
+    let pool = parked<Bulletin.Suspended>()
+    defer close_parked(move pool)
+    exercise_cleanup(Atomic.new(false),Atomic.new(0u64),pool)?
+}
+
+priv fn exercise_cleanup(gate: Atomic<bool>, cancelled: Atomic<u64>, pool: Parked<Bulletin.Suspended>) fails { SchemaError } {
+    provide { Cancellation.Disabled, Bulletin.Live(gate,cancelled), Bulletin.Turns(pool) } {
+        let schema = Bulletin.schema()?
+        let .Done(r) = bulletin_turn(schema,"{bad:text(id:-1) later:text(id:2)}",1) else { assert false; return }
+        assert r.body.contains(r#""data":null"#) && r.body.contains(r#""path":["bad"]"#)
+        Turns.abandon(1)
+        assert cancelled.load(.Acquire) == 1
+    }
+}

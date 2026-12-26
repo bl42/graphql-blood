@@ -120,15 +120,22 @@ priv fn handle_graphql(req: http.Request, configured: bool = false) -> http.Resp
         let error = Response.error(406, "Accept must allow application/json or application/graphql-response+json", "BAD_REQUEST")
         return http_json(error.status, move error.body, "application/json")
     }
-    let decoded = match req.method() {
+    let response = match decode_http(req,configured) {
+        .Err(err) => Response.error(err.status, err.message, "BAD_REQUEST"),
+        .Ok(request) => HttpHandler.run_owned(req, move request),
+    }
+    http_reply(move response,media)
+}
+
+priv fn decode_http(req: http.Request, configured: bool) -> Result<Request,HttpError> {
+    match req.method() {
         .Post => try decode_post(req.header("content-type") ?? "", req.body_bytes(), configured),
         _ => try decode_get(req.header("apollo-require-preflight") ?? "", std.bytes.to_str(req.query()) ?? "",
                             req.header("x-apollo-operation-name") ?? "", req.header("content-type"), configured),
     }
-    let response = match move decoded {
-        .Err(err) => Response.error(err.status, err.message, "BAD_REQUEST"),
-        .Ok(request) => HttpHandler.run_owned(req, move request),
-    }
+}
+
+priv fn http_reply(move response: Response, media: str) -> http.Response {
     if response.status == 405 {
         return http_json(405, move response.body, media).with_header("Allow", "POST")
     }

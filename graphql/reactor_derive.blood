@@ -1,0 +1,131 @@
+namespace graphql
+
+priv struct ReactorPlan {
+    locals: Vec<std.meta.Step>
+    bindings: Vec<Binding>
+    frame_ty: std.meta.Ty
+    step: std.meta.Expr
+    more: std.meta.Expr
+    finish: std.meta.Expr
+}
+
+priv fn reactor_arg(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
+    std.meta.ParamSig {name:name.clone(),ty,convention:.Read,attrs:[],refined:.None}
+}
+
+priv fn reactor_cleanup(s: std.meta.Schema, mut b: std.meta.Builder, plan: ReactorPlan,
+    stored: bool) -> std.meta.Expr fails { std.meta.Refused } {
+    let actions: Vec<std.meta.Expr> = []
+    for item in plan.bindings {
+        let .Some(state) = item.state else { continue }
+        if !item.cancel { continue }
+        let name = "pending_${item.sig.name}"
+        let q = if stored {
+            let saved = std.meta.local(mut b,"saved")
+            std.meta.field_expr(mut b,saved,name)
+        } else { std.meta.local(mut b,name) }
+        let handles = helper(s,mut b,"abandoned_reads",[std.meta.inout_arg(q)],[item.result,state])?
+        let handle = std.meta.local(mut b,"abandoned")
+        let cancel = invoke(mut b,s.target,[std.meta.read_arg(handle)],[],"cancel_${item.sig.name}")
+        actions.push(each(mut b,state,handles,"abandoned",cancel,true))
+    }
+    let unit = std.meta.unit(mut b)
+    std.meta.block_tail(mut b,actions,unit)
+}
+
+// Emit a concrete record for exactly the generated runner's locals. Only a
+// parked operation moves them out of the stack. No resolver is replayed.
+priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Vec<std.meta.Item>,
+    plan: ReactorPlan, schema: std.meta.Expr, needs: Vec<std.meta.Ty>, cancellation: std.meta.Ty) fails { std.meta.Refused } {
+    let name = std.meta.def_info(s,s.target).name
+    let index = items.len()
+    let def = std.meta.emitted_def(index)
+    let ty = std.meta.push_ty(mut b,.Emitted {item:index})
+    let storage = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Parked")?,args:[ty]})
+    let declarations: Vec<std.meta.StructField> = []
+    let initial: Vec<std.meta.FieldInit> = []
+    let saving: Vec<std.meta.FieldInit> = []
+    let bindings: Vec<std.meta.Step> = []
+    let saved = std.meta.local(mut b,"saved")
+    let pool = std.meta.local(mut b,"pool")
+    let id = std.meta.param(mut b,3)
+    let input = std.meta.param(mut b,1)
+    let frame = std.meta.local(mut b,"frame")
+    let flag = std.meta.push_ty(mut b,.Bool)
+    let paused = std.meta.local(mut b,"paused")
+    let no = std.meta.bool_lit(mut b,false)
+    for local in plan.locals {
+        let .Let {name:key,ty:kind,value} = local else { fail std.meta.Refused {field:"",reason:"Unexpected runner initializer"} }
+        declarations.push(std.meta.StructField {name:key.clone(),ty:kind,private:true})
+        initial.push(std.meta.FieldInit {name:key.clone(),value})
+        let source = std.meta.field_expr(mut b,saved,key)
+        bindings.push(.Let {name:key.clone(),ty:kind,value:std.meta.push_expr(mut b,.Move {value:source})})
+        let current = std.meta.local(mut b,key)
+        saving.push(std.meta.FieldInit {name:key.clone(),value:std.meta.push_expr(mut b,.Move {value:current})})
+    }
+    items.push(.Struct {name:"$name.Suspended",fields:declarations})
+    let opt = std.meta.declared_use(s,"std.Option")?
+    let take = helper(s,mut b,"restore",[std.meta.read_arg(pool),std.meta.read_arg(id)],[ty])?
+    let restored = std.meta.local(mut b,"restored")
+    let existing = variant(mut b,opt,"Some","value","restored",restored)
+    let fresh = std.meta.push_expr(mut b,.StructInit {ty:def,type_args:[],fields:initial})
+    let any = std.meta.wild_pat(mut b)
+    let first = std.meta.arm(mut b,any,fresh)
+    let load = std.meta.match_expr(mut b,take,[existing,first])
+    let state = std.meta.push_expr(mut b,.StructInit {ty:def,type_args:[],fields:saving})
+    let store = helper(s,mut b,"park",[std.meta.read_arg(pool),std.meta.read_arg(id),
+        std.meta.CallArg {convention:.Move,value:state}],[ty])?
+    let held = helper(s,mut b,"hold_frame",[std.meta.CallArg {convention:.Move,value:frame}])?
+    let yield_turn = std.meta.block_tail(mut b,[store],held)
+    let pause = std.meta.push_expr(mut b,.Break {value:yield_turn})
+    let again = std.meta.push_expr(mut b,.Recur {args:[]})
+    let proceed = std.meta.if_expr(mut b,paused,pause,again)
+    let step = std.meta.block_tail(mut b,[plan.step],proceed)
+    let clear = reactor_cleanup(s,mut b,plan,false)?
+    let done = helper(s,mut b,"done_frame",[std.meta.CallArg {convention:.Move,value:plan.finish}])?
+    let end = std.meta.block_tail(mut b,[clear],done)
+    let stop = std.meta.push_expr(mut b,.Break {value:end})
+    let branch = std.meta.if_expr(mut b,plan.more,step,stop)
+    let run = std.meta.push_expr(mut b,.TailLoop {inits:[],body:branch})
+    bindings.push(.Let {name:"paused",ty:flag,value:no})
+    bindings.push(.Let {name:"frame",ty:plan.frame_ty,value:std.meta.push_expr(mut b,.Move {value:input})})
+    let execute = std.meta.seq(mut b,bindings,run)
+    let drive = std.meta.let_expr(mut b,"saved",ty,load,execute)
+
+    let request_id = std.meta.param(mut b,0)
+    let remove = helper(s,mut b,"restore",[std.meta.read_arg(pool),std.meta.read_arg(request_id)],[ty])?
+    let release = reactor_cleanup(s,mut b,plan,true)?
+    let found = variant(mut b,opt,"Some","value","saved",release)
+    let unit = std.meta.unit(mut b)
+    let missing = std.meta.arm(mut b,any,unit)
+    let abandon = std.meta.match_expr(mut b,remove,[found,missing])
+    let layer = std.meta.emitted_def(items.len())
+    items.push(.Layer {name:"$name.Turns",params:[reactor_arg("pool",storage)],needs:[needs[0],cancellation],
+        target:.Some(std.meta.declared_use(s,"graphql.Turns")?),ops:[
+            std.meta.ImplFn {name:"drive",overflow:.Default,body:drive},
+            std.meta.ImplFn {name:"abandon",overflow:.Default,body:abandon}]})
+
+    let port = std.meta.push_ty(mut b,.Scalar(.U16))
+    let fd = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.os.Fd")?,args:[]})
+    let budget = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Budget")?,args:[]})
+    let count = std.meta.push_ty(mut b,.Scalar(.U64))
+    let result = std.meta.push_ty(mut b,.Unit)
+    for bound in [false,true] {
+        let params: Vec<std.meta.ParamSig> = if bound { [reactor_arg("listener",fd),reactor_arg("capacity",count),reactor_arg("budget",budget)] }
+            else { [reactor_arg("port",port)] }
+        let args: Vec<std.meta.CallArg> = [std.meta.read_arg(schema)]
+        for i in 0..params.len() { args.push(std.meta.read_arg(std.meta.param(mut b,i.to_u32()))) }
+        let call = helper(s,mut b,if bound { "serve_turns_on" } else { "serve_turns" },args)?
+        let listen = propagate(mut b,call)
+        let allocated = helper(s,mut b,"parked",[],[ty])?
+        let close = helper(s,mut b,"close_parked",[std.meta.CallArg {convention:.Move,value:pool}],[ty])?
+        let provider = invoke(mut b,layer,[std.meta.read_arg(pool)])
+        let hosted = std.meta.push_expr(mut b,.ProvideItems {items:[.Wiring {item:std.meta.read_arg(provider)}],body:listen})
+        let disabled = std.meta.declared_use(s,"graphql.Cancellation.Disabled")?
+        let scope_body = std.meta.push_expr(mut b,.Provide {services:[disabled],body:hosted})
+        let guarded = std.meta.push_expr(mut b,.Defer {action:close,body:scope_body})
+        let body = std.meta.let_expr(mut b,"pool",storage,allocated,guarded)
+        items.push(.Fn {name:if bound { "$name.serve_on" } else { "$name.serve" },
+            params,return_type:result,needs:needs.clone(),overflow:.Default,body})
+    }
+}

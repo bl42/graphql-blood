@@ -10,6 +10,7 @@ priv struct Binding {
     fetch: Option<Fetch> = .None
     dependent: Option<Fetch> = .None
     state: Option<std.meta.Ty> = .None
+    cancel: bool = false
 }
 
 priv struct Fetch {
@@ -113,7 +114,7 @@ priv fn binding(s: std.meta.Schema, op: std.meta.OpSig) -> Option<Binding> fails
     .Some(item)
 }
 
-priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: bool = false) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: bool = false, reactor: bool = false) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let fetches = loaders(s, ops)?
     let bindings: Vec<Binding> = []
     let keys: Vec<str> = []
@@ -121,6 +122,9 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
     let typed: Vec<str> = []
     let query_root = false
     for op in ops {
+        if reactor && op.sig.name == "serve_on" {
+            fail std.meta.Refused {field:"serve_on",reason:"Reserved for the generated listener"}
+        }
         let source = ""
         let follow = ""
         for attr in op.attrs {
@@ -164,6 +168,29 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             }
             item.result = args[0]
             item.state = .Some(args[1])
+            if reactor {
+                let ready = false
+                for hook in ops {
+                    let name = hook.sig.name
+                    if name != "ready_${item.sig.name}" && name != "cancel_${item.sig.name}" { continue }
+                    if binding(s,hook)?.is_some() || hook.sig.params.len() != 1 ||
+                        !std.meta.is_read(hook.sig.params[0].convention) || !hook.sig.fails.is_empty() {
+                        fail std.meta.Refused {field:name.clone(),reason:"Expected a hidden infallible hook taking one borrowed handle"}
+                    }
+                    if name == "ready_${item.sig.name}" {
+                        if !(std.meta.ty_node(s,hook.sig.return_type) is .Bool) {
+                            fail std.meta.Refused {field:name.clone(),reason:"Readiness must return bool"}
+                        }
+                        ready = true
+                    } else {
+                        if !(std.meta.ty_node(s,hook.sig.return_type) is .Unit) {
+                            fail std.meta.Refused {field:name.clone(),reason:"Cancellation must return unit"}
+                        }
+                        item.cancel = true
+                    }
+                }
+                if !ready { fail std.meta.Refused {field:item.name.clone(),reason:"Expected nonblocking fn ready_${item.sig.name}(state: S) -> bool"} }
+            }
         } else if item.parent != "Subscription" && !item.batch && std.meta.instance_item(s, item.result, "dataloader.Load") is .Some(inner) {
             let types: Vec<std.meta.Def> = []
             let output = api_type(s, inner, false, mut types, 0)?
@@ -248,13 +275,14 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
     let reactive = false
     for op in ops {
         if op.sig.name == "ready_index" && binding(s,op)?.is_none() {
+            if reactor { fail std.meta.Refused {field:"ready_index",reason:"Use nonblocking ready_<field> hooks with ReactorApi"} }
             if op.sig.params.len() != 1 || !std.meta.is_read(op.sig.params[0].convention) || !op.sig.fails.is_empty() {
                 fail std.meta.Refused {field:"ready_index",reason:"Expected fn ready_index(tickets: Vec<u64>) -> u64"}
             }
             reactive = true
         }
     }
-    generate_fields(s, bindings, objects, typed, fetches, concurrent, reactive)?
+    generate_fields(s, bindings, objects, typed, fetches, concurrent, reactive, reactor)?
 }
 
 priv fn leaf_def(s: std.meta.Schema, ty: std.meta.Ty) -> Option<std.meta.Def> {
@@ -621,7 +649,7 @@ priv fn async_capacity(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Ve
 // A start returns an owned value or a typed handle, never a borrowed parent.
 // Only pending handles invoke the service's finish operation.
 priv fn async_body(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, state: std.meta.Ty,
-    value: std.meta.Expr, completed: std.meta.Expr, field_error: std.meta.Ty, capacity: std.meta.Expr, reactive: bool, mut locals: Vec<std.meta.Step>) -> std.meta.Expr fails { std.meta.Refused } {
+    value: std.meta.Expr, completed: std.meta.Expr, field_error: std.meta.Ty, capacity: std.meta.Expr, reactive: bool, mut locals: Vec<std.meta.Step>, reactor: bool = false) -> std.meta.Expr fails { std.meta.Refused } {
     let types: Vec<std.meta.Ty> = [item.result,state]
     let name = "pending_${item.sig.name}"
     let ty = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s,"graphql.Pending")?,args:types.clone()})
@@ -644,6 +672,13 @@ priv fn async_body(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, s
     let handle = std.meta.local(mut b, "handle")
     let finish = invoke(mut b, s.target, [std.meta.read_arg(handle)], [], "finish_${item.sig.name}")
     let result = std.meta.let_expr(mut b, "returned", item.result, propagate(mut b, finish), completed)
+    if reactor {
+        let available = invoke(mut b,s.target,[std.meta.read_arg(handle)],[],"ready_${item.sig.name}")
+        let paused = std.meta.local(mut b,"paused")
+        let save = helper(s,mut b,"defer_read",[std.meta.read_arg(f),std.meta.inout_arg(q),
+            std.meta.CallArg {convention:.Move,value:handle},std.meta.inout_arg(paused)],types)?
+        result = std.meta.if_expr(mut b,available,result,save)
+    }
     let wait = variant(mut b, def, "Pending", variants[1].fields[0].name, "handle", result)
     let err = std.meta.local(mut b, "error")
     let reject = helper(s, mut b, "item_error", [std.meta.inout_arg(f),std.meta.read_arg(err)], [field_error])?
@@ -687,12 +722,13 @@ priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.
     std.meta.push_expr(mut b, .TailLoop { inits: [], body: step })
 }
 
-priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>, concurrent: bool, reactive: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>, concurrent: bool, reactive: bool, reactor: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let b = std.meta.builder(s)
     let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
     let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
     let stmts: Vec<std.meta.Expr> = []
     let arms: Vec<std.meta.MatchArm> = []
+    let resumable: Vec<(u64,std.meta.MatchArm)> = []
     let locals: Vec<std.meta.Step> = []
     let known = objects.clone()
     let inputs: Vec<std.meta.Def> = []
@@ -763,6 +799,17 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
         } else { complete_value(s, mut b, typed, item.result, returned, true)? }
         if item.state is .Some(state) {
             stmts.push(describe(mut b, std.meta.declared_use(s, "graphql.internal.async_field")?, [key.clone()]))
+            if reactor {
+                // HTTP uses the default unbounded window. Advance one async
+                // parent per turn of the execution loop so a yield preserves
+                // the current cursor, including the single-parent case.
+                let unused: Vec<std.meta.Step> = []
+                let yes = std.meta.bool_lit(mut b,true)
+                let turn = async_body(s,mut b,item,state,value,completed,field_error,yes,false,mut unused,true)?
+                let branch = std.meta.seq(mut b,steps,turn)
+                let tag = std.meta.str_pat(mut b,key)
+                resumable.push((arms.len(),std.meta.arm(mut b,tag,branch)))
+            }
             let body = async_body(s, mut b, item, state, value, completed, field_error, capacity, reactive, mut locals)?
             if item.owner.is_some() { body = for_parents(s, mut b, body)? }
             let tail = std.meta.seq(mut b, steps, body)
@@ -830,6 +877,13 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let params: Vec<std.meta.CallArg> = [std.meta.read_arg(schema), std.meta.CallArg {convention:.Move,value:request}, recording]
     let init = helper(s, mut b, "start", params)?
     let frame_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Frame")?, args: [] })
+    let turns: Option<ReactorPlan> = .None
+    if reactor {
+        for (index,arm) in resumable { arms[index] = arm }
+        let route = std.meta.match_expr(mut b,key,arms)
+        let step = on_error(s,mut b,route,field_error)?
+        turns = .Some(ReactorPlan {locals:locals.clone(),bindings:bindings.clone(),frame_ty,step,more,finish})
+    }
     let worker: Option<std.meta.Expr> = .None
     if concurrent {
         let start = helper(s, mut b, "start_worker", params)?
@@ -849,7 +903,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let runner = execution_loop(mut b, move locals, frame_ty, init, more, next, finish)
     let unsupported = helper(s, mut b, "wrong_resolver", [])?
     let refuse = propagate(mut b, unsupported)
-    api_items(s, move b, stmts, refuse, runner, true, worker, streams, .Some(patches))?
+    api_items(s, move b, stmts, refuse, runner, true, worker, streams, .Some(patches), .None, turns)?
 }
 
 priv fn execution_loop(mut b: std.meta.Builder, move locals: Vec<std.meta.Step>, frame_ty: std.meta.Ty,
