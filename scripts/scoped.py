@@ -6,11 +6,26 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
+from contextlib import closing
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
+import https_fixture
+
+mode = sys.argv[2] if len(sys.argv) > 2 else "http"
+context = None
+
+
+def connect():
+    if context:
+        return http.client.HTTPSConnection("127.0.0.1", port, timeout=4, context=context)
+    return http.client.HTTPConnection("127.0.0.1", port, timeout=4)
 
 
 def send(viewer, query, extensions=None, accept="application/json", variables=None):
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    conn = connect()
     headers = {"Content-Type": "application/json", "Accept": accept, "Origin": "https://app.example"}
     if viewer:
         headers["X-Viewer"] = viewer
@@ -43,7 +58,13 @@ def expect(stats):
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-proc = subprocess.Popen([sys.argv[1], str(port)], env=dict(os.environ, BLOOD_THREADS="1"))
+tmp = tempfile.TemporaryDirectory()
+cmd = [sys.argv[1], str(port), mode]
+if mode == "tls":
+    cert, key = https_fixture.identity(tmp.name)
+    context = https_fixture.client(cert)
+    cmd.extend([cert, key])
+proc = subprocess.Popen(cmd, env=dict(os.environ, BLOOD_THREADS="1"))
 try:
     deadline = time.monotonic() + 4
     while True:
@@ -53,8 +74,28 @@ try:
         except ConnectionRefusedError:
             assert proc.poll() is None and time.monotonic() < deadline
             time.sleep(.01)
+    if context:
+        # An incomplete handshake must not prevent another client from connecting.
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as stalled:
+            with closing(connect()) as client:
+                client.connect()
+                assert client.sock.version() == "TLSv1.3"
+                assert client.sock.selected_alpn_protocol() == "http/1.1"
+                connection = client.sock
+                for viewer in ("first", "second"):
+                    client.request("POST", "/graphql", '{"query":"{echo(value:\\"tls\\")}"}',
+                                   {"Content-Type":"application/json", "X-Viewer":viewer})
+                    assert json.load(client.getresponse()) == {"data":{"echo":viewer+":tls"}}
+                    assert client.sock is connection
+            assert stalled.recv(1) == b"", "incomplete handshake survived its deadline"
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as plain:
+            plain.sendall(b"GET /graphql?query=%7Bstats%7D HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            try:
+                assert not plain.recv(128).startswith(b"HTTP/")
+            except ConnectionResetError:
+                pass
     for origin in ("https://app.example", "https://other.example"):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+        conn = connect()
         conn.request("OPTIONS", "/graphql", headers={"Origin":origin, "Access-Control-Request-Method":"POST"})
         with conn.getresponse() as response:
             assert response.getheader("X-Scoped") == "yes"
@@ -109,7 +150,9 @@ try:
     held = send("held", "{posts{author}}")
     expect("13/10/2/27/2")
     # One stalled read and one incomplete HTTP request share the 500 ms drain.
-    with socket.create_connection(("127.0.0.1", port), timeout=2) as incomplete:
+    with closing(connect()) as partial:
+        partial.connect()
+        incomplete = partial.sock
         incomplete.sendall(b"POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Length: 50\r\n\r\n{")
         start = time.monotonic()
         assert read(send("fast", "mutation{shutdown}"))["data"]["shutdown"]
@@ -119,8 +162,9 @@ try:
         elapsed = time.monotonic() - start
         assert .45 <= elapsed < .85, ("expected a single drain deadline", elapsed)
     held.close()
-    print("Scoped reactor: CORS, identities, cached plans, APQ, masking, deduplication, cancellation, budgets, mutation barriers, tracing and shutdown passed")
+    print(f"Scoped reactor ({mode}): CORS, identities, cached plans, APQ, masking, deduplication, cancellation, budgets, mutation barriers, tracing and shutdown passed")
 finally:
     if proc.poll() is None:
         proc.terminate()
         proc.wait(timeout=4)
+    tmp.cleanup()

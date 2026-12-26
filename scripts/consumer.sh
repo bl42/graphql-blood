@@ -90,8 +90,14 @@ cp "$root/scripts/reactor-driver.txt" main.blood
 blood build consumer.main --release -o typed-reactor
 python3 -B "$root/scripts/reactor.py" ./typed-reactor
 cp "$root/scripts/scoped-driver.txt" main.blood
+sed -i '/"http", "tls"/d' package.blood
+sed -i '/Dep { name: "http"/a\    Dep { name: "tls", source: .Blood, caps: [.Fs] }' package.blood
+blood pkg lock
 blood build consumer.main --release -o scoped-reactor
 python3 -B "$root/scripts/scoped.py" ./scoped-reactor
+python3 -B "$root/scripts/scoped.py" ./scoped-reactor borrowed
+python3 -B "$root/scripts/scoped.py" ./scoped-reactor tls
+manifest 2
 mv original.txt main.blood
 sed -n '/^### Typed unions and interfaces/,/^### Nested field resolvers/p' "$root/README.md" |
     sed -n '/^```blood$/,/^```$/p' | sed '/^```/d' >> main.blood

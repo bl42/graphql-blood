@@ -1,0 +1,203 @@
+namespace graphql
+
+priv struct LoopState {
+    schedule: Schedule = Schedule {}
+    signals: Vec<i32> = []
+    due_ns: Option<u64> = .None
+    until: u64 = 0
+    draining: bool = false
+}
+
+priv fn Listener.attach(l: Listener, wake: http.OffloadWake) needs { Lifecycle, ReactorHandler, std.sys.Clock } {
+    ReactorHandler.attach(wake)
+    let signals: Vec<i32> = []
+    Lifecycle.signals(|fd: std.os.BorrowedFd| { signals.push(fd.raw_fd()) })
+    l.state.with(|mut state: LoopState| {
+        state.signals = std.mem.replace(mut signals,[])
+        if Lifecycle.stopping() {
+            state.until = (std.sys.Clock.now()/1000000).saturating_add(l.drain_ms)
+            state.due_ns = .Some(0)
+        } else { prepare_wait(mut state) }
+    })
+}
+
+priv fn prepare_wait(mut state: LoopState) needs { ReactorHandler, Lifecycle } {
+    ReactorHandler.notifications(mut state.schedule.ready)
+    if !state.schedule.legacy.is_empty() {
+        let maintenance = std.mem.replace(mut state.schedule.ready.maintenance,ReactorWait {})
+        let buffered = ReactorHandler.sockets(|fd: std.os.BorrowedFd| {
+            maintenance.watch(fd,std.sys.Interest.of(.Readable))
+        })
+        if buffered { maintenance.at(0) }
+        state.schedule.ready.maintenance = move maintenance
+    }
+    let cap: Option<u64> = if state.until == 0 { Lifecycle.wait_ms() } else { .None }
+    let now = std.perf.now_ns()
+    state.due_ns = wait_limit(mut state.schedule,now,cap).map(|move ms: u64| { now.saturating_add(ms.saturating_mul(1000000)) })
+}
+
+priv linear struct Listener {
+    capacity: u64
+    drain_ms: u64
+    handle: Option<http.ServerHandle>
+    queue: std.sync.Shared<std.sync.Mutex<Lane>> = std.sync.Shared.new_mutex<Lane>(Lane {})
+    requests: Parked<ScopedRequest> = parked<ScopedRequest>()
+    state: std.sync.Mutex<LoopState> = std.sync.Mutex.new(LoopState {})
+    counter: Atomic<u64> = Atomic.new(0u64)
+}
+
+priv fn Listener.finish(move l: Listener, schema: Schema) needs { ReactorHandler, Diagnostics, Lifecycle } {
+    let Listener {queue,requests,state,handle,..} = move l
+    if move handle is .Some(h) { h.release() }
+    let _ = state.into_inner()
+    queue.with_mutex(|mut q: Lane| {
+        for id in q.abandoned { abandon_scoped(schema,requests,id) }
+        q.active.for_each(|_key: u64, job: Held| { abandon_scoped(schema,requests,job.id) })
+    })
+    queue.release_mutex()
+    close_parked(move requests)
+    Lifecycle.stop()
+}
+
+// Blood lends its wake handle once when the bound server claims the worker lane.
+priv layer Attach(l: Listener): http.WorkerLane needs { http.WorkerLane, ReactorHandler, Lifecycle, std.sys.Clock } {
+    fn claim_reactor(id: u64, move wake: http.OffloadWake) -> bool {
+        l.attach(wake)
+        http.WorkerLane.claim_reactor(id,move wake)
+    }
+    ..
+}
+
+// Blood dispatches disconnects and harvests worker replies before this hook.
+// Returning true requests another immediate turn to flush newly queued replies.
+// GraphQL never produces Outcome.Pipe; use Blood's default handling for it.
+priv layer GraphOperations(l: Listener, schema: Schema): http.PipeLane
+    needs { http.PipeLane, ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle } {
+    fn is_active() -> bool { true }
+    fn step(id: u64, mut poll: std.sys.Poller, events: [std.sys.PollEvent], ns: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let now = ns/1000000
+        let (flush,stop) = l.state.with(|mut state: LoopState| {
+            if state.draining { return (false,false) }
+            // Complete the legacy one-wait loan before resuming providers.
+            if !state.schedule.legacy.is_empty() { let _ = ReactorHandler.sockets(|_fd: std.os.BorrowedFd| {}) }
+            collect_ready(mut state.schedule,std.perf.now_ns())
+            let (ready,idle) = l.queue.with_mutex(|mut q: Lane| {
+                pump_scoped(mut q,mut state.schedule,schema,l.requests,l.counter,id,state.until,now)
+            })
+            if state.until == 0 && Lifecycle.stopping() { state.until = now.saturating_add(l.drain_ms) }
+            state.draining = state.until != 0 && idle && !ready
+            if !state.draining { prepare_wait(mut state) }
+            (ready,state.draining)
+        })
+        if stop && l.handle is .Some(h) { h.shutdown() }
+        flush
+    }
+    ..
+}
+
+priv fn drain_timeout() -> std.sys.IoError { std.sys.io(.TimedOut,"GraphQL listener drain") }
+
+// Scope this layer to Blood's server only. Provider callbacks retain the Poll
+// layer they were given, including when they drive their own HTTP clients.
+priv layer ListenerPoll(cell: std.sync.Mutex<LoopState>): std.sys.Poll needs { std.sys.Poll, std.sys.Clock } {
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        let (signals,until,draining,due,changes) = cell.with(|mut state: LoopState| {
+            (std.mem.replace(mut state.signals,[]),state.until,state.draining,state.due_ns,
+                std.mem.replace(mut state.schedule.changes,Changes {}))
+        })
+        for fd in signals {
+            std.sys.Poll.register(mut p,fd,std.sys.timer_token(fd.to_u64()),std.sys.Interest.of(.Readable))?
+        }
+        let limit = timeout_ns
+        if until != 0 {
+            let end = until.saturating_mul(1000000)
+            let now = std.sys.Clock.now()
+            // BoundServer's drain interval starts at shutdown(). Cap it
+            // by the time already spent finishing suspended operations.
+            if draining && now >= end { fail drain_timeout() }
+            limit = cap_wait(limit,end.saturating_sub(now))
+        }
+        if !draining && due is .Some(ns) { limit = cap_wait(limit,ns.saturating_sub(std.perf.now_ns())) }
+        wait_batch(mut p,mut out,limit,mut changes)?
+        cell.with(|mut state: LoopState| { state.schedule.changes = std.mem.replace(mut changes,Changes {}) })
+        out.len()
+    }
+    fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
+    ..
+}
+
+pub fn listen_reactor(schema: Schema, port: u16, capacity: u64, drain_ms: u64 = 5000)
+    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let fd = http.listen_on(http.LOOPBACK,port)?
+    defer std.sys.Net.close_quiet(move fd)
+    listen_reactor_on(schema,fd,capacity,drain_ms)?
+}
+
+priv fn serve_secure(l: Listener, schema: Schema, move server: http.BoundServer, move identity: tls.TlsServer)
+    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+    fails { std.sys.IoError, http.RouteConflict } {
+    provide { PollLane(l.capacity,l.queue), Attach(l), PollRoutes(l.queue,true,true), http.SseHub.None,
+              http.Ticker.None, http.PipeLane.None, GraphOperations(l,schema), ListenerPoll(l.state) } {
+        server.run_tls(move identity) catch {
+            std.sys.IoError {kind,path} => { if std.sys.io(kind,path) != drain_timeout() { fail std.sys.io(kind,path) } },
+            e => fail e,
+        }
+    }
+}
+
+/// Serve HTTP/1.1 over TLS 1.3 on loopback. Blood owns the identity, handshakes
+/// and connection lifetimes. The caller supplies a configured TLS server.
+pub fn listen_reactor_tls(schema: Schema, port: u16, capacity: u64, move identity: tls.TlsServer,
+    drain_ms: u64 = 5000, handshake_timeout_ms: u64 = 10000)
+    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let config = http.ServerConfig {port,max_conns:capacity,drain_ms,handshake_timeout_ms}
+    let (server,h) = http.BoundServer.bind(move config) catch { e => { identity.close(); fail e } }
+    let l = Listener {capacity,drain_ms,handle:.Some(move h)}
+    Lifecycle.start()
+    defer l.finish(schema)
+    serve_secure(l,schema,move server,move identity)?
+}
+
+// BoundServer takes ownership of its descriptor. Keep the borrowed API on
+// Blood's manual reactor with the same scheduler and exchange providers.
+priv fn serve_borrowed(l: Listener, schema: Schema, fd: std.os.Fd)
+    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    provide { PollLane(l.capacity,l.queue), PollRoutes(l.queue,true,true), http.SseHub.None,
+              http.PipeLane.None, GraphOperations(l,schema), ListenerPoll(l.state) } {
+        let router = http.compile_exchange()?
+        std.sys.Net.set_nonblocking(fd,true)?
+        let transport = http.SocketTransport {listener:fd.borrow().raw_fd()}
+        let session = http.ExchangeSession.new()
+        defer session.close()
+        let r = http.Reactor.open(http.ServeOptions {}.config,transport.listener,l.capacity)?
+        defer {
+            r.release_pipe_lane()
+            r.close_sockets(transport)
+            http.WorkerLane.release_reactor(r.id())
+            http.SseHub.release_reactor(r.id())
+        }
+        let wake = http.OffloadWake.from_waker(move r.waker()?)
+        l.attach(wake)
+        wake.release()
+        let clock = http.DateCache.new()
+        while !r.is_drained() {
+            r.wait(std.sys.Clock.now()/1000000) catch { e => { if e == drain_timeout() { return }; fail e } }
+            let now = clock.now()
+            r.dispatch_exchange_sockets(transport,router,session,now)?
+            let until = l.state.with(|mut state: LoopState| { if state.draining { state.until } else { 0u64 } })
+            if until != 0 && !r.is_draining() { r.begin_drain_sockets(transport,now.ms,until.saturating_sub(now.ms)) }
+        }
+    }
+}
+
+pub fn listen_reactor_on(schema: Schema, fd: std.os.Fd, capacity: u64, drain_ms: u64 = 5000)
+    needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError, http.RouteConflict } {
+    let l = Listener {capacity,drain_ms,handle:.None}
+    Lifecycle.start()
+    defer l.finish(schema)
+    serve_borrowed(l,schema,fd)?
+}

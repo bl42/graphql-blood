@@ -82,7 +82,7 @@ priv fn pipeline(config: pg.Config) -> u8
     0
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio } {
     let port = std.num.parse_u64(std.sys.Env.var("BENCH_PORT") ?? return 1) ?? return 1
     if port > 65535 { return 1 }
     let config = pg.Config {host:"127.0.0.1",port:port.to_u16(),user:"reader",database:"postgres",

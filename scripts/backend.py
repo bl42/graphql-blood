@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmarks'))
 from postgres import cluster, free_port
+import https_fixture
 
 def overlap(server, env):
     port = free_port()
@@ -70,9 +71,14 @@ def overlap(server, env):
 
 def batches(server, env, reject_tls=False, stalled_tls=None):
     port = free_port()
+    context = https_fixture.client(env["BENCH_CERT"]) if "BENCH_CERT" in env else None
     proc = sp.Popen([sys.argv[1], 'batches', port], env={**env, 'BLOOD_THREADS':'1'})
+    def connect():
+        if context:
+            return http.client.HTTPSConnection("127.0.0.1", int(port), timeout=4, context=context)
+        return http.client.HTTPConnection("127.0.0.1", int(port), timeout=4)
     def request(query, who):
-        conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=4)
+        conn = connect()
         conn.request("POST", "/graphql", json.dumps({"query":query}),
                      {"Content-Type":"application/json","X-Viewer":who})
         return conn
@@ -240,7 +246,7 @@ def batches(server, env, reject_tls=False, stalled_tls=None):
             pid = one_idle()
             sql("SELECT pg_stat_statements_reset()")
             elapsed = []
-            conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=4)
+            conn = connect()
             body = json.dumps({"query":"{posts{author copy:author}}"})
             for _ in range(samples):
                 start = time.monotonic_ns()
@@ -329,6 +335,11 @@ with tempfile.TemporaryDirectory() as path, cluster(Path(path),str(min(os.sched_
         server.settimeout(5)
         env.pop("BENCH_TLS_NAME",None)
         env.pop("BENCH_TLS_CA",None)
+        env.pop("BENCH_CERT",None)
+        env.pop("BENCH_KEY",None)
+        if "--https" in sys.argv[2:]:
+            sys.argv.remove("--https")
+            env["BENCH_CERT"], env["BENCH_KEY"] = https_fixture.identity(path)
         env.update(UPSTREAM=str(server.getsockname()[1]),BLOOD_THREADS="4")
         if sys.argv[2:] == ["--tls"]:
             tls_batches(path,server,env)

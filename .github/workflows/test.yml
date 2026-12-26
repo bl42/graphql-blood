@@ -87,6 +87,7 @@ jobs:
           blood build backend.main --release -o "$RUNNER_TEMP/backend"
           python3 -B scripts/backend.py "$RUNNER_TEMP/backend"
           python3 -B scripts/backend.py "$RUNNER_TEMP/backend" --tls
+          python3 -B scripts/backend.py "$RUNNER_TEMP/backend" --https --tls
       - name: Verify the standalone inbox with PostgreSQL
         run: |
           export PATH="$(pg_config --bindir):$PATH"

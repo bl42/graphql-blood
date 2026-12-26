@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 
+import https_fixture
+
 
 def trace(label, binary, args, env, exercise=None):
     with tempfile.TemporaryDirectory() as tmp:
@@ -30,13 +32,16 @@ def trace(label, binary, args, env, exercise=None):
         print(f"{label}: {len(waits)} epoll calls including zero-time probes")
 
 
-def stalled(backend, env, postgres):
+def stalled(backend, env, postgres, context=None):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
 
     def send(query):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+        if context:
+            conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=3, context=context)
+        else:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
         conn.request("POST", "/graphql", json.dumps({"query": query}),
                      {"Content-Type": "application/json", "X-Viewer": "operator"})
         return conn
@@ -69,6 +74,8 @@ def stalled(backend, env, postgres):
                     assert stream.readline().startswith(b"GET /titles?")
                     while (line := stream.readline()) != b"\r\n":
                         assert line
+                if context:
+                    assert response(send("{__typename}")) == {"data": {"__typename": "Query"}}
                 result = response(pending)
                 assert result["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED", result
                 assert stream.read(1) == b""
@@ -80,7 +87,8 @@ def stalled(backend, env, postgres):
         upstream.settimeout(3)
         peer = str(upstream.getsockname()[1])
         label = "PostgreSQL startup" if postgres else "HTTP response"
-        trace(f"{label}, 500 ms deadline", backend, ["batches", str(port)],
+        transport = "HTTPS" if context else "HTTP"
+        trace(f"{transport}, {label}, 500 ms deadline", backend, ["batches", str(port)],
               dict(env, UPSTREAM=peer, BENCH_PORT=peer, BENCH_SECRET="unused"),
               exercise)
 
@@ -95,3 +103,8 @@ if __name__ == "__main__":
     trace("1 s idle", args.configured.resolve(), ["0", "1000", "reactor"], env)
     for postgres in (False, True):
         stalled(args.backend.resolve(), env, postgres)
+    with tempfile.TemporaryDirectory() as tmp:
+        cert, key = https_fixture.identity(tmp)
+        secure = dict(env, BENCH_CERT=cert, BENCH_KEY=key)
+        for postgres in (False, True):
+            stalled(args.backend.resolve(), secure, postgres, https_fixture.client(cert))

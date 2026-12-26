@@ -130,9 +130,60 @@ work gets up to `drain_ms` to complete, then outstanding work is cancelled.
 Parked work and the final HTTP socket drain share that deadline. A blocking
 callback or application cleanup can still delay process exit.
 
+### Native HTTPS
+
+For a trusted local reverse proxy, keep `graphql.listen_reactor(schema,4000,128)?`.
+For an experimental HTTPS endpoint, pass a configured `tls.TlsServer` to
+`listen_reactor_tls` inside the same provider scope. Both bind to IPv4
+loopback. Select the listener at startup. There is no plaintext fallback.
+Blood 0.0.23's TLS and cryptography are unaudited; keep native TLS out of
+production.
+
+Starting with the [direct HTTP dependencies](../README.md#request-scoped-http),
+add `Dep { name: "tls", source: .Blood, caps: [.Fs] }` and remove the
+`Grant` via `["http", "tls"]`. Keep the separate `tls.io` grant. Run
+`blood pkg lock`. Serving HTTPS additionally needs `std.sys.Random`.
+Reading a key from disk needs `std.sys.Fs` only during setup.
+
+```blood
+priv fn localhost(cert_path: str, key_path: str) -> tls.TlsServer
+    needs { std.sys.Fs } fails { std.sys.IoError, tls.ServerConfigError } {
+    let cert = std.sys.Fs.read(cert_path)?
+    let key = std.sys.Fs.read(key_path)?
+    defer { std.crypto.Wipe.wipe_in_place(mut key) }
+    let identity = tls.ServerIdentity.from_pem(cert.view_of(),key.view_of(),["localhost"])?
+    tls.TlsServer.from_config(tls.ServerConfig {identities:[identity],fallback:.Some(0),alpn:["http/1.1"]})?
+}
+```
+
+```blood
+let schema = Blog.schema()?
+let server = localhost("cert.pem","key.pem")?
+graphql.listen_reactor_tls(schema,4000,128,move server)?
+```
+
+Use a certificate valid for the name the client verifies. The example
+offers one identity, including for clients without SNI. Blood consumes
+the server, even on bind failure. The optional trailing arguments are
+`drain_ms` (5,000) and `handshake_timeout_ms` (10,000; zero restores
+Blood's default). This endpoint supports HTTP/1.1 over TLS 1.3. It does
+not serve HTTP/2, upgrades or unrelated reverse-proxy routes.
+
+Blood's `BoundServer.run_tls` owns handshakes, transport timeouts,
+connections and writes. Plain HTTP uses Blood's `Reactor` so callers can
+lend a listening socket. Both dispatch through the same `WorkerLane` queue
+and run the GraphQL scheduler in `PipeLane.step` after disconnect handling.
+The listener owns those lanes exclusively. A `std.sys.Poll` layer adds
+backend interests to the server's wait and consumes their public timer
+tokens before HTTP dispatch. This relies on Blood 0.0.23 using ordinary
+`Poll.wait` for the listener; recheck token use when upgrading Blood.
+An outbound HTTP client can still probe its private poller without blocking.
+Certificate processing, SCRAM and synchronous callbacks can occupy the
+reactor thread.
+
 ### Waking a configured operation
 
-`listen_reactor` sleeps until HTTP traffic, upstream readiness, a provider
+The configured listener sleeps until HTTP traffic, upstream readiness, a provider
 signal or the earliest deadline. Use `job.operation` for the listener-local
 request ID and `job.id` for one batch. An operation can have several active
 batches. The listener combines their notifications into one turn, removes

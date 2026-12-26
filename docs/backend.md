@@ -63,6 +63,10 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   a query for 1,024 distinct authors exceeded its 500 ms deadline with
   one message per turn. Bounded draining completed the same query in
   26 ms in one local release run, including connection setup.
+  Add `--https` to run the same checks with a verified TLS 1.3 client.
+  `python3 -B scripts/backend.py /tmp/backend --https --tls` also verifies
+  the PostgreSQL connection, including encrypted cancellation. The two
+  hops use independent test identities. See [native HTTPS](reactor.md#native-https).
 
 ## Verified PostgreSQL TLS
 
