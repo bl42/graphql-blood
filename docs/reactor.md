@@ -70,8 +70,10 @@ still controls key identity, result mapping and cache policy.
 
 ## Configured listener
 
-The [external application](../scripts/scoped-driver.txt) shows the full
-wiring. Allocate one `graphql.parked<Blog.Suspended>()` per listener,
+The [inbox application](../examples/inbox/README.md) authenticates a bearer
+token and scopes both PostgreSQL reads to its mailbox. The [test fixture](../scripts/scoped-driver.txt)
+also exercises CORS, diagnostics and custom loaders.
+Allocate one `graphql.parked<Blog.Suspended>()` per listener,
 defer `graphql.close_parked(move pool)`, and implement
 `graphql.ReactorHandler`:
 

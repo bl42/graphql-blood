@@ -84,6 +84,10 @@ jobs:
           export PATH="$pg_bin:$PATH"
           blood build backend.main --release -o "$RUNNER_TEMP/backend"
           python3 -B scripts/backend.py "$RUNNER_TEMP/backend"
+      - name: Verify the standalone inbox with PostgreSQL
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          bash scripts/inbox.sh
       - name: Compose and query two native Federation 2 subgraphs
         run: |
           mkdir -p "$RUNNER_TEMP/gateway"
