@@ -209,11 +209,32 @@ uses in-memory providers.
 
 ### Configured reactor and asynchronous sources
 
+After adding provider wakeups and PostgreSQL pooling, we repeated the
+same comparison with `c191ca7`. The four normalized runners, allocations,
+bytes, copies, reads and ordered JSON still matched. The executables
+differed (841,896 → 841,064 bytes for release, 857,504 → 860,384 for full
+LTO). The largest timing regression was **7.83%** for the repeated-author
+loader under full LTO. This remains an open release criterion.
+
+| Operation | [Release](wake-release-28.csv) ns/op | Change | [Full LTO](wake-full-29.csv) ns/op | Change |
+|---|---:|---:|---:|---:|
+| 100 titles | 4,381.8 → 4,439.4 | +1.31% | 3,392.6 → 3,407.6 | +0.44% |
+| Ten authors, direct | 7,633.1 → 7,736.2 | +1.35% | 6,464.5 → 6,736.2 | +4.20% |
+| Ten authors, loader | 8,587.7 → 8,605.7 | +0.21% | 6,922.7 → 7,465.0 | +7.83% |
+| 100 authors, loader | 11,728.7 → 11,664.6 | −0.55% | 9,097.5 → 9,410.4 | +3.44% |
+| Greeting | 594.5 → 591.6 | −0.49% | 493.3 → 498.9 | +1.12% |
+
+In a separate diagnostic we also removed the unused document cache profile
+from the common fixture. Release IR split into 46 modules on the baseline
+and 45 on the candidate. At least one `Vec.is_empty` specialization changed
+from `inlinehint` to `alwaysinline`. The effect of that change on timing
+hasn't been isolated. The original profile remains in the paired runs.
+
 `compare_native.py e1df7e9 7a75a01 --ordinary-only` removes worker and
 reactor entry points from the common base fixture. We ran 32 alternating
 pairs per workload and build, 17,152,000 timed operations in total. Use
-`--cpu 28 --inspect-runners --csv release.csv` for the first comparison
-and `--cpu 29 --lto full --csv full.csv` for the second. The comparisons
+`--rounds 32 --cpu 28 --inspect-runners --csv release.csv` for the first comparison
+and `--rounds 32 --cpu 29 --lto full --csv full.csv` for the second. The comparisons
 ran concurrently on distinct physical cores; compare within each column.
 
 | Operation | [Release](configured-release-28.csv) ns/op | Change | [Full LTO](configured-full-29.csv) ns/op | Change |
