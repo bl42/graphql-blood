@@ -1,0 +1,94 @@
+namespace graphql
+
+test "an idle listener and parked signalled reads have no periodic wakeup" {
+    let s = Schedule {}
+    assert wait_limit(mut s,0,.None).is_none()
+    for i in 0..10000 {
+        suspend_operation(mut s,i+1,http.ConnId {slot:i.to_u32(),gen:1},Meter {},ReactorWait {})
+    }
+    assert wait_limit(mut s,0,.None).is_none()
+    s.ready.resume(9900)
+    s.ready.resume(9900)
+    assert wait_limit(mut s,0,.None) == .Some(0)
+    collect_ready(mut s,1000000)
+    assert s.ready.operations.len() == 1 && s.ready.operations.contains(9900)
+}
+
+test "a reused connection slot cannot inherit a cancelled deadline" {
+    let s = Schedule {}
+    let limit = Meter {started:100,left:Budget {timeout_ms:50}}
+    suspend_operation(mut s,1,http.ConnId {slot:0,gen:1},limit,ReactorWait {})
+    suspend_operation(mut s,2,http.ConnId {slot:1,gen:1},Meter {started:0,left:Budget {timeout_ms:90}},ReactorWait {})
+    assert wait_limit(mut s,101,.None) == .Some(50)
+    forget_operation(mut s,1)
+    suspend_operation(mut s,3,http.ConnId {slot:0,gen:2},Meter {},ReactorWait {})
+    assert wait_limit(mut s,50000000,.None) == .Some(40)
+    collect_ready(mut s,90000000)
+    assert s.ready.operations.len() == 1 && s.ready.operations.contains(2)
+}
+
+priv fn wait_test_batch(mut poll: std.sys.Poller, changes: std.sync.Mutex<Changes>) -> Vec<std.sys.PollEvent>
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    provide { ProviderPoll(changes) } {
+        let _ = std.sys.Poll.wait(mut poll,mut events,.None)?
+    }
+    events
+}
+
+test "a writable upstream wakes its owner and leaves client traffic and unrelated reads alone" {
+    provide { std.sys.Poll.Test } {
+        let p = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut p) ?? () }
+        std.sys.Poll.register(mut p,10,std.sys.Token {raw:42},std.sys.Interest.of(.Readable))?
+        let s = Schedule {}
+        let read = Watch {fd:11,interest:std.sys.Interest.of(.Readable)}
+        let write = Watch {fd:12,interest:std.sys.Interest.of(.Writable)}
+        suspend_operation(mut s,1,http.ConnId {slot:0,gen:1},Meter {},ReactorWait {watches:[read]})
+        suspend_operation(mut s,2,http.ConnId {slot:1,gen:1},Meter {},ReactorWait {watches:[write]})
+        let changes = std.sync.Mutex.new(std.mem.replace(mut s.changes,Changes {}))
+        defer { let _ = changes.into_inner() }
+        assert wait_test_batch(mut p,changes)?.is_empty()
+        std.sys.test_poll_ready(mut p,12,std.sys.ReadySet.of(.Writable))?
+        std.sys.test_poll_ready(mut p,10,std.sys.ReadySet.of(.Readable))?
+        let events = wait_test_batch(mut p,changes)?
+        assert events.len() == 1 && events[0].token.raw == 42
+        s.changes = changes.with(|mut c: Changes| { std.mem.replace(mut c,Changes {}) })
+        collect_ready(mut s,0)
+        assert s.ready.operations.len() == 1 && s.ready.operations.contains(2)
+    }
+}
+
+test "only unsignalled work uses the millisecond fallback" {
+    let s = Schedule {}
+    suspend_operation(mut s,1,http.ConnId {slot:0,gen:1},Meter {},ReactorWait {legacy:true})
+    suspend_operation(mut s,2,http.ConnId {slot:1,gen:1},Meter {},ReactorWait {})
+    assert wait_limit(mut s,0,.None) == .Some(1)
+    collect_ready(mut s,1000000)
+    assert s.ready.operations.len() == 1 && s.ready.operations.contains(1)
+    s.ready.operations.clear()
+    forget_operation(mut s,1)
+    assert wait_limit(mut s,1000000,.None).is_none()
+}
+
+test "a failed upstream registration retries its owner without stealing the existing watch" {
+    provide { std.sys.Poll.Test } {
+        let p = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut p) ?? () }
+        let interest = std.sys.Interest.of(.Readable)
+        std.sys.Poll.register(mut p,11,std.sys.Token {raw:42},interest)?
+        let changes = std.sync.Mutex.new(Changes {add:[Watch {fd:11,interest}]})
+        defer { let _ = changes.into_inner() }
+        assert wait_test_batch(mut p,changes)?.is_empty()
+        assert std.sys.test_poll_last_timeout(p) == .Some(1000000)
+        changes.with(|mut c: Changes| {
+            assert c.fired.len() == 1 && c.fired[0] == 11
+            c.remove.push(11)
+            c.fired.clear()
+        })
+        std.sys.test_poll_ready(mut p,11,std.sys.ReadySet.of(.Readable))?
+        let events = wait_test_batch(mut p,changes)?
+        assert events.len() == 1 && events[0].token.raw == 42
+        assert std.sys.test_poll_last_timeout(p).is_none()
+    }
+}

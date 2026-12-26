@@ -266,8 +266,7 @@ priv fn drive_read(mut r: PollRead, endpoint: Option<Endpoint>,
     if r.phase == .Done { fail bad }
     errdefer { r.phase = .Done }
     if r.stopping.is_none() && r.work.reason() is .Some(reason) { cancel_read(mut r,reason)? }
-    let cleanup_ns = if endpoint.is_some() { 250000000u64 } else { 25000000u64 }
-    if r.stopping is .Some(reason) && std.perf.now_ns()-r.stopped_at >= cleanup_ns { fail reason.error() }
+    if r.stopping is .Some(reason) && std.perf.now_ns() >= cleanup_deadline(r,endpoint.is_some()) { fail reason.error() }
     // Drain buffered rows together. Yield on WouldBlock or after bounded
     // work so large results cannot monopolize the listener.
     try {

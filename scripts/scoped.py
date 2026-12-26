@@ -105,8 +105,9 @@ try:
     limited = read(send("limited", "{posts{author}}"))
     assert limited["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED", limited
     expect("11/9/2/23/2")
+    assert read(send("legacy", "{posts{author}}"))["data"]["posts"][0]["author"] == "legacy"
     held = send("held", "{posts{author}}")
-    expect("12/9/2/25/2")
+    expect("13/10/2/27/2")
     # One stalled read and one incomplete HTTP request share the 500 ms drain.
     with socket.create_connection(("127.0.0.1", port), timeout=2) as incomplete:
         incomplete.sendall(b"POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Length: 50\r\n\r\n{")

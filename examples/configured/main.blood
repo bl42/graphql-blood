@@ -14,6 +14,11 @@ pub layer Blog.Live: Blog {
 }
 
 priv layer StopAfter(started: u64, milliseconds: u64): graphql.Lifecycle needs { graphql.Lifecycle, std.sys.Clock, std.sys.Stdio } {
+    fn wait_ms() -> Option<u64> {
+        if milliseconds == 0 { return .None }
+        let elapsed = (std.sys.Clock.now()-started)/1000000
+        .Some(if elapsed < milliseconds { milliseconds-elapsed } else { 0u64 })
+    }
     fn start() {
         graphql.Lifecycle.start()
         std.sys.Stdio.eprintln("graphql starting")

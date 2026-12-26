@@ -20,14 +20,16 @@ priv service Feed {
 priv linear struct Replies {
     slots: graphql.BatchSlots<std.sync.Channel<Reply>>
     wake: http.OffloadWake = .None
+    completed: std.sync.Shared<std.sync.Mutex<Vec<u64>>> = std.sync.Shared.new_mutex<Vec<u64>>([])
 }
 
 priv fn receive(mut pending: Replies, jobs: std.sync.Channel<Job>, job: graphql.BatchRequest,
     stmt: u64, parameter: || -> str) -> Option<Reply> fails { graphql.FieldError } {
     let wake: view http.OffloadWake = pending.wake
+    let ids: view std.sync.Shared<std.sync.Mutex<Vec<u64>>> = pending.completed
     let channel = pending.slots.acquire(job,|| -> std.sync.Channel<Reply> {
         let reply = std.sync.Channel.new<Reply>(1)
-        let task = Job {stmt,key:parameter(),slot:0,sink:reply.sink(),wake:wake.share()}
+        let task = Job {stmt,key:parameter(),slot:job.operation,sink:reply.sink(),wake:wake.share(),completed:.Some(ids.share())}
         match jobs.try_send(move task) {
             .Ok(_) => return move reply,
             .Err(.Full {item}) | .Err(.Closed {item}) => discard(move item),
@@ -43,15 +45,23 @@ priv fn receive(mut pending: Replies, jobs: std.sync.Channel<Job>, job: graphql.
 }
 
 priv service Source {
-    fn blocked(operation: u64) -> bool { false }
     fn attach(wake: http.OffloadWake) {}
-    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool { false }
+    fn waiting(operation: u64, mut wait: graphql.ReactorWait) {}
+    fn notifications(mut ready: graphql.ReactorReady)
     fn tick() {}
     fn cancel(id: u64)
     fn poll(job: graphql.BatchRequest, stmt: u64, parameter: || -> str) -> Result<Option<Reply>,graphql.FieldError>
 }
 
 priv layer Tasks(jobs: std.sync.Channel<Job>, replies: std.sync.Mutex<Replies>): Source {
+    fn notifications(mut ready: graphql.ReactorReady) {
+        replies.with(|mut r: Replies| {
+            r.completed.with_mutex(|mut ids: Vec<u64>| {
+                for id in ids { ready.resume(id) }
+                ids.clear()
+            })
+        })
+    }
     fn attach(wake: http.OffloadWake) {
         let old = replies.with(|mut r: Replies| { std.mem.replace(mut r.wake,wake.share()) })
         old.release()
@@ -68,11 +78,11 @@ priv layer Tasks(jobs: std.sync.Channel<Job>, replies: std.sync.Mutex<Replies>):
 
 priv layer Sockets(config: pg.Config, reads: std.sync.Mutex<graphql_pg.ReadBatches>): Source
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
-    fn blocked(operation: u64) -> bool {
-        reads.with(|mut pool: graphql_pg.ReadBatches| { pool.blocked(operation) })
+    fn waiting(operation: u64, mut wait: graphql.ReactorWait) {
+        reads.with(|mut pool: graphql_pg.ReadBatches| { pool.waiting(operation,mut wait) })
     }
-    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool {
-        reads.with(|mut pool: graphql_pg.ReadBatches| { pool.sockets(visit) })
+    fn notifications(mut ready: graphql.ReactorReady) {
+        reads.with(|mut pool: graphql_pg.ReadBatches| { pool.notifications(mut ready) })
     }
     fn tick() { reads.with(|mut pool: graphql_pg.ReadBatches| { pool.tick() }) }
     fn cancel(id: u64) { reads.with(|mut pool: graphql_pg.ReadBatches| { pool.cancel(id) }) }
@@ -131,9 +141,9 @@ priv layer Feed.Live(cohort: str): Feed needs { Source } {
 priv layer Public(pool: graphql.Parked<Feed.Suspended>): graphql.ReactorHandler
     needs { Feed, Source, graphql.Documents, graphql.Errors, graphql.Cancellation } {
     fn attach(wake: http.OffloadWake) { Source.attach(wake) }
-    fn blocked(operation: u64) -> bool { Source.blocked(operation) }
+    fn waiting(operation: u64, mut wait: graphql.ReactorWait) { Source.waiting(operation,mut wait) }
+    fn notifications(mut ready: graphql.ReactorReady) { Source.notifications(mut ready) }
     fn tick() { Source.tick() }
-    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool { Source.sockets(visit) }
     fn authenticate(req: http.Request) -> std.json.Value { .Null }
     fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
         let policy = graphql.Settings {introspection:false,mask_internal_errors:true,max_depth:20,max_complexity:256,max_pending:1}
@@ -165,7 +175,8 @@ priv fn serve_reactor(port: u16, jobs: std.sync.Channel<Job>, cohort: str) -> u8
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let replies = std.sync.Mutex.new(Replies {slots:graphql.BatchSlots.new<std.sync.Channel<Reply>>(128)})
     let result = tasks_feed(port,jobs,cohort,replies)
-    let Replies {slots,wake} = replies.into_inner()
+    let Replies {slots,wake,completed} = replies.into_inner()
+    completed.release_mutex()
     wake.release()
     slots.drain(|move channel: std.sync.Channel<Reply>| { channel.release() })
     result

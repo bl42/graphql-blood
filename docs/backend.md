@@ -37,18 +37,20 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   poll. `bind` runs once when a lease becomes available. Cancelling a waiting
   batch removes its ID without opening a socket or sending a query. The queue
   uses ordered removal, so keep the limit small.
-  For operations that use `max_pending:1`, forward `ReactorHandler.blocked(operation)`
-  to `pool.blocked(operation)` alongside `tick` and `sockets`. This avoids
-  re-entering the execution layer while an earlier batch owns the next lease.
+  `pool.notifications(mut ready)` wakes queued operations in order as
+  leases become available. Other sources in the same operation can independently
+  wake it while the database batch is queued.
 * Map errors to
   the affected keys, call `pool.cancel(id)` from the source's cancellation
   method and close the pools after the listener stops. PostgreSQL cancellation
   uses a second socket: call `pool.tick()` in `ReactorHandler.tick()` so
   cleanup continues after the client leaves. Retiring reads count against
   capacity. The typed scheduler owns operation deadlines and disconnects.
-  Forward `ReactorHandler.sockets(visit)` to `pool.sockets(visit)` to wake
-  on incoming PostgreSQL data and yield between groups of buffered rows.
-  The [fixture](../examples/backend/batches.blood) shows both methods.
+  Forward `ReactorHandler.waiting(operation,mut wait)` to both pools and
+  `ReactorHandler.notifications(mut ready)` to the database pool. The
+  [fixture](../examples/backend/batches.blood) shows how to combine them.
+  Connections, TLS and query I/O use read and write readiness. Buffered
+  rows get another turn immediately. See [provider notifications](reactor.md#waking-a-configured-operation).
 * `blood build backend.main --release -o /tmp/backend` followed by
   `python3 -B scripts/backend.py /tmp/backend --batches-only` runs the
   live test with one Blood thread and a private PostgreSQL cluster. It

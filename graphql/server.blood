@@ -50,9 +50,14 @@ pub service Lifecycle {
     fn start()
     fn stopping() -> bool
     fn stop()
+    /// Maximum sleep before rechecking an external stop condition. Return
+    /// None when shutdown is driven by requests or a registered signal.
+    fn wait_ms() -> Option<u64> { .Some(50) }
+    fn signals(visit: |std.os.BorrowedFd| -> ()) {}
 }
 
 pub layer Lifecycle.Default: Lifecycle {
+    fn wait_ms() -> Option<u64> { .None }
     fn start() {}
     fn stopping() -> bool { false }
     fn stop() {}

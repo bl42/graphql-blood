@@ -1,15 +1,18 @@
 namespace graphql
 
+priv linear struct BatchEntry<T> { id: u64, operation: u64, read: T }
+
 /// Listener-owned linear reads indexed by the scheduler's dispatch IDs.
 /// Move a read out to poll it, then return it only if still pending.
 pub linear struct BatchSlots<T> {
     priv capacity: u64
     priv index: Map<u64,u64> = Map.new()
-    priv entries: Vec<(u64,T)>
+    priv entries: Vec<BatchEntry<T>>
+    priv groups: Map<u64,Vec<u64>> = Map.new()
 }
 
 pub fn BatchSlots.new<T: ?Discard>(capacity: u64) -> BatchSlots<T> {
-    BatchSlots {capacity,entries:Vec.new_linear<(u64,T)>()}
+    BatchSlots {capacity,entries:Vec.new_linear<BatchEntry<T>>()}
 }
 
 pub fn BatchSlots.len<T: ?Discard>(slots: BatchSlots<T>) -> u64 { slots.index.len() }
@@ -17,31 +20,47 @@ pub fn BatchSlots.len<T: ?Discard>(slots: BatchSlots<T>) -> u64 { slots.index.le
 /// Visit borrowed exchanges without moving them out of their slots.
 pub fn BatchSlots.visit<T: ?Discard>(slots: BatchSlots<T>, visit: |T| -> ()) {
     for entry in slots.entries.view_linear() {
-        let (_,read) = entry
-        visit(read)
+        visit(entry.read)
+    }
+}
+
+/// Visit only the sources owned by one suspended operation.
+pub fn BatchSlots.visit_operation<T: ?Discard>(slots: BatchSlots<T>, operation: u64, visit: |T| -> ()) {
+    let .Some(ids) = slots.groups.get_view(operation) else { return }
+    for id in ids.view_of() {
+        let i = slots.index.get(id) ?? continue
+        visit(slots.entries.view_linear()[i].read)
     }
 }
 
 pub fn BatchSlots.take<T: ?Discard>(mut slots: BatchSlots<T>, id: u64) -> Option<T> {
     let .Some(i) = slots.index.remove(id) else { return .None }
-    let (_,read) = slots.entries.swap_remove(i) ?? return .None
+    let BatchEntry {operation,read,..} = slots.entries.swap_remove(i) ?? return .None
+    if operation != 0 && slots.groups.remove(operation) is .Some(ids) {
+        for j in 0..ids.len() {
+            if ids[j] == id { let _ = ids.swap_remove(j) ?? break; break }
+        }
+        if !ids.is_empty() { slots.groups.insert(operation,move ids) }
+    }
     if i < slots.entries.len_linear() {
-        let (other,_) = slots.entries.view_linear()[i]
-        slots.index.insert(other,i)
+        slots.index.insert(slots.entries.view_linear()[i].id,i)
     }
     .Some(move read)
 }
 
-pub fn BatchSlots.put<T: ?Discard>(mut slots: BatchSlots<T>, id: u64, move read: T) {
+pub fn BatchSlots.put<T: ?Discard>(mut slots: BatchSlots<T>, id: u64, move read: T, operation: u64 = 0) {
     slots.index.insert(id,slots.entries.len_linear())
-    slots.entries.push_linear((id,move read))
+    if operation != 0 && !slots.groups.modify(operation,|mut ids: Vec<u64>| { ids.push(id) }) {
+        slots.groups.insert(operation,[id])
+    }
+    slots.entries.push_linear(BatchEntry {id,operation,read})
     assert slots.index.len() == slots.entries.len_linear() && slots.len() <= slots.capacity
 }
 
 pub fn BatchSlots.drain<T: ?Discard>(move slots: BatchSlots<T>, close: |move T| -> ()) {
     let BatchSlots {entries,..} = move slots
     for entry in move entries {
-        let (_,read) = move entry
+        let BatchEntry {read,..} = move entry
         close(move read)
     }
 }
@@ -55,21 +74,83 @@ pub fn BatchSlots.acquire<T: ?Discard>(mut slots: BatchSlots<T>, job: BatchReque
 
 /// One bounded set of nonblocking HTTP exchanges. The caller supplies
 /// trusted addresses and transport policy via prepare_request.
-pub linear struct HttpBatches { priv slots: BatchSlots<Outbound>, priv max_bytes: u64 }
+pub linear struct HttpBatches { priv slots: BatchSlots<HttpRead>, priv max_bytes: u64 }
 
 pub fn HttpBatches.new(capacity: u64, max_bytes: u64) -> HttpBatches {
-    HttpBatches {slots:BatchSlots.new<Outbound>(capacity),max_bytes}
+    HttpBatches {slots:BatchSlots.new<HttpRead>(capacity),max_bytes}
+}
+
+// ClientReactorCore owns the sockets and its private poller. Mirror only
+// successful registrations on that poller, preserving its own event tokens.
+priv linear struct HttpRead {
+    read: Outbound
+    interests: std.sync.Mutex<Map<i32,std.sys.Interest>>
+}
+
+priv layer ClientInterests(interests: std.sync.Mutex<Map<i32,std.sys.Interest>>): std.sys.Poll needs { std.sys.Poll } {
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        std.sys.Poll.register(mut p,fd,token,interest)?
+        interests.with(|mut m: Map<i32,std.sys.Interest>| { m.insert(fd,interest) })
+    }
+    fn modify(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        std.sys.Poll.modify(mut p,fd,token,interest)?
+        interests.with(|mut m: Map<i32,std.sys.Interest>| { m.insert(fd,interest) })
+    }
+    fn deregister(mut p: std.sys.Poller, fd: i32) fails { std.sys.IoError } {
+        interests.with(|mut m: Map<i32,std.sys.Interest>| { let _ = m.remove(fd) })
+        std.sys.Poll.deregister(mut p,fd)?
+    }
+    fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
+    ..
+}
+
+priv fn open_http(config: http.ClientReactorConfig, move request: http.PreparedOpen, limit: u64,
+    interests: std.sync.Mutex<Map<i32,std.sys.Interest>>) -> Outbound
+    needs { Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FieldError } {
+    provide { ClientInterests(interests) } {
+        Outbound.submit(config,move request,InFlight.begin(.Query,Budget {}),limit)?
+    }
+}
+
+priv fn poll_http(mut read: Outbound, interests: std.sync.Mutex<Map<i32,std.sys.Interest>>) -> Option<str>
+    needs { Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FieldError } {
+    provide { ClientInterests(interests) } { read.poll()? }
+}
+
+priv fn HttpRead.close(move pending: HttpRead)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let HttpRead {read,interests} = move pending
+    let _ = interests.into_inner()
+    read.close()
+}
+
+pub fn HttpBatches.waiting(pool: HttpBatches, operation: u64, mut wait: ReactorWait) needs { std.sys.Clock } {
+    pool.slots.visit_operation(operation,|pending: HttpRead| {
+        if pending.read.core.has_events() { wait.at(0); return }
+        if pending.read.core.next_deadline_ns() is .Some(at) {
+            let now = std.sys.Clock.now()
+            wait.at(if at <= now { 0 } else { std.perf.now_ns().saturating_add(at-now) })
+        }
+        pending.interests.with(|mut m: Map<i32,std.sys.Interest>| {
+            if m.is_empty() { wait.fallback() }
+            m.for_each(|fd: i32, interest: std.sys.Interest| { wait.watches.push(Watch {fd,interest}) })
+        })
+    })
 }
 
 pub fn HttpBatches.poll(mut pool: HttpBatches, job: BatchRequest, config: http.ClientReactorConfig,
     prepare: || -> http.PreparedOpen fails E) -> Option<str>
     needs { Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FieldError, E } {
     let limit = pool.max_bytes
-    let read = pool.slots.acquire(job,|| -> Outbound {
-        Outbound.submit(config,move prepare()?,InFlight.begin(.Query,Budget {}),limit)?
+    let read = pool.slots.acquire(job,|| -> HttpRead {
+        let request = prepare()?
+        let interests = std.sync.Mutex.new(Map.new<i32,std.sys.Interest>())
+        errdefer { let _ = interests.into_inner() }
+        let read = open_http(config,move request,limit,interests)?
+        HttpRead {read,interests}
     })?
-    let result = try read.poll()
-    if result is .Ok(.None) { pool.slots.put(job.id,move read); return .None }
+    let result = try poll_http(mut read.read,read.interests)
+    if result is .Ok(.None) { pool.slots.put(job.id,move read,job.operation); return .None }
     read.close()
     match move result { .Ok(value) => value, .Err(error) => fail error }
 }
@@ -82,5 +163,5 @@ pub fn HttpBatches.cancel(mut pool: HttpBatches, id: u64)
 pub fn HttpBatches.close(move pool: HttpBatches)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let HttpBatches {slots,..} = move pool
-    slots.drain(|move read: Outbound| { read.close() })
+    slots.drain(|move read: HttpRead| { read.close() })
 }

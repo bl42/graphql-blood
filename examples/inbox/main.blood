@@ -146,12 +146,22 @@ priv layer Requests(north: str, south: str, config: pg.Config, state: std.sync.M
         }
     }
     fn tick() { state.with(|mut s: State| { s.reads.tick() }) }
-    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool {
-        state.with(|mut s: State| { s.reads.sockets(visit) })
+    fn waiting(operation: u64, mut wait: graphql.ReactorWait) {
+        state.with(|mut s: State| { s.reads.waiting(operation,mut wait) })
+    }
+    fn notifications(mut ready: graphql.ReactorReady) {
+        state.with(|mut s: State| { s.reads.notifications(mut ready) })
     }
 }
 
 priv layer Shutdown(signals: std.sys.SignalWatcher): graphql.Lifecycle needs { std.sys.Signals } {
+    fn signals(visit: |std.os.BorrowedFd| -> ()) {
+        if std.sys.Signals.poll_fd(signals) is .Some(fd) { visit(fd) }
+    }
+    fn wait_ms() -> Option<u64> {
+        if std.sys.Signals.poll_fd(signals).is_some() { return .None }
+        .Some(50)
+    }
     fn start() {}
     fn stopping() -> bool {
         let signal = std.sys.Signals.try_recv(signals) ?? return true

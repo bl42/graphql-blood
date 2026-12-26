@@ -151,13 +151,19 @@ priv layer Requests(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, p
         }
     }
     fn tick() { reads.with(|mut state: Reads| { state.db.tick() }) }
-    fn blocked(operation: u64) -> bool { reads.with(|mut state: Reads| { state.db.blocked(operation) }) }
-    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool {
-        reads.with(|mut state: Reads| { state.db.sockets(visit) })
+    fn waiting(operation: u64, mut wait: graphql.ReactorWait) {
+        reads.with(|mut state: Reads| {
+            state.db.waiting(operation,mut wait)
+            state.http_reads.waiting(operation,mut wait)
+        })
+    }
+    fn notifications(mut ready: graphql.ReactorReady) {
+        reads.with(|mut state: Reads| { state.db.notifications(mut ready) })
     }
 }
 
 priv layer Shutdown(reads: std.sync.Mutex<Reads>): graphql.Lifecycle needs { graphql.Lifecycle } {
+    fn wait_ms() -> Option<u64> { .None }
     fn stopping() -> bool { reads.with(|mut state: Reads| { state.stopping }) }
     ..
 }

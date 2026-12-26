@@ -39,6 +39,8 @@ priv struct State {
     keys: u64 = 0
     writes: u64 = 0
     stopped: bool = false
+    sleepers: Map<u64,u64> = Map.new()
+    resumes: u64 = 0
 }
 
 priv fn viewer() -> str needs { graphql.Context } {
@@ -80,9 +82,15 @@ priv layer Blog.Live(state: std.sync.Mutex<State>): Blog needs { graphql.Context
                 assert !s.active.contains(job.id)
                 s.starts += 1
                 s.active.insert(job.id,name.clone())
+                s.sleepers.insert(job.id,job.operation)
+            } else {
+                if name == "slow" || name == "expires" || name == "held" { assert s.open && name == "slow" }
+                s.resumes += 1
             }
             assert s.active.lookup(job.id) == .Some(name.clone())
+            if name == "legacy" && job.first { return false }
             if name == "held" || ((name == "slow" || name == "expires") && !s.open) { return false }
+            let _ = s.sleepers.remove(job.id)
             let _ = s.active.remove(job.id)
             s.finishes += 1
             true
@@ -97,6 +105,7 @@ priv layer Blog.Live(state: std.sync.Mutex<State>): Blog needs { graphql.Context
         let name = viewer()
         state.with(|mut s: State| {
             assert s.active.remove(id) == .Some(name.clone())
+            let _ = s.sleepers.remove(id)
             s.cancels += 1
         })
     }
@@ -124,6 +133,21 @@ priv layer Policy: graphql.Validation needs { graphql.Context } {
 
 priv layer Scoped(state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspended>): graphql.ReactorHandler
     needs { graphql.Documents, graphql.Errors, graphql.Cancellation } {
+    fn waiting(operation: u64, mut wait: graphql.ReactorWait) {
+        state.with(|mut s: State| {
+            s.sleepers.for_each(|id: u64, op: u64| {
+                if op == operation && s.active.lookup(id) == .Some("legacy") { wait.fallback() }
+            })
+        })
+    }
+    fn notifications(mut ready: graphql.ReactorReady) {
+        state.with(|mut s: State| {
+            if !s.open { return }
+            s.sleepers.for_each(|id: u64, op: u64| {
+                if s.active.lookup(id) == .Some("slow") { ready.resume(op); ready.resume(op) }
+            })
+        })
+    }
     fn authenticate(req: http.Request) -> std.json.Value fails { graphql.ValidationError } {
         let name = req.header("x-viewer") ?? fail graphql.ValidationError {
             response:graphql.Response.error(401,"Sign in","UNAUTHENTICATED")}
@@ -145,11 +169,12 @@ priv layer Headers: graphql.ResponsePolicy {
 }
 
 priv layer Stop(state: std.sync.Mutex<State>): graphql.Lifecycle {
+    fn wait_ms() -> Option<u64> { .None }
     fn start() {}
     fn stopping() -> bool { state.with(|mut s: State| { s.stopped }) }
     fn stop() {
         state.with(|mut s: State| {
-            assert s.active.is_empty() && s.cancels == 3 && s.starts == s.finishes + s.cancels
+            assert s.active.is_empty() && s.cancels == 3 && s.starts == s.finishes + s.cancels && s.resumes == 3
         })
     }
 }

@@ -70,7 +70,7 @@ pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config
         move opened
     } else { pool.slots.take(job.id) ?? fail graphql.FieldError {message:"Missing backend read"} }
     let result = try advance_read(mut read,pool.endpoint)
-    if result is .Ok(.None) { pool.slots.put(job.id,move read); return .None }
+    if result is .Ok(.None) { pool.slots.put(job.id,move read,job.operation); return .None }
     if pool.reuse && result is .Ok(.Some(_)) { recycle(move read,mut pool.idle) }
     else { read.close() }
     match move result { .Ok(value) => value, .Err(error) => fail error }
@@ -84,7 +84,24 @@ pub fn ReadBatches.cancel(mut pool: ReadBatches, id: u64) needs { std.sys.Net } 
     }
 }
 
-/// Expose only the current lease's readable socket for a single native wait.
+/// Each request can own several concurrent sources. Queued reads have no
+/// socket and are woken by notifications when their FIFO position is free.
+pub fn ReadBatches.waiting(pool: ReadBatches, operation: u64, mut wait: graphql.ReactorWait) {
+    pool.slots.visit_operation(operation,|r: PollRead| {
+        read_interest(r,pool.endpoint.is_some(),mut wait)
+    })
+}
+
+pub fn ReadBatches.notifications(pool: ReadBatches, mut ready: graphql.ReactorReady) {
+    let free = pool.capacity - pool.slots.len() - pool.retiring.len_linear()
+    let queued = pool.waiting.values_view()
+    for i in 0..std.num.min(free,queued.len()) { ready.resume(queued[i]) }
+    for r in pool.retiring.view_linear() {
+        read_interest(r,pool.endpoint.is_some(),mut ready.maintenance)
+    }
+}
+
+/// Compatibility visitor for listeners without operation notifications.
 pub fn ReadBatches.sockets(pool: ReadBatches, visit: |std.os.BorrowedFd| -> ()) -> bool {
     let buffered = !pool.waiting.is_empty() && available(pool)
     pool.slots.visit(|r: PollRead| {

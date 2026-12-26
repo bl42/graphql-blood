@@ -45,6 +45,28 @@ priv fn close_link(move link: Link) needs { std.sys.Net } {
     }
 }
 
+priv fn cleanup_deadline(r: PollRead, secure: bool) -> u64 {
+    r.stopped_at.saturating_add(if secure { 250000000u64 } else { 25000000u64 })
+}
+
+priv fn read_interest(r: PollRead, secure: bool, mut wait: graphql.ReactorWait) {
+    if r.phase == .Done || r.yielded { wait.at(0); return }
+    if r.stopping.is_some() { wait.at(cleanup_deadline(r,secure)) }
+    if r.link.tcp is .Some(fd) {
+        let writing = r.connecting || (if secure { r.ssl_sent < 8 } else { r.sent < r.tx.len() })
+        wait.watch(fd.borrow(),std.sys.Interest.of(if writing { .Writable } else { .Readable }))
+    }
+    for state in r.link.tls_state.view_linear() {
+        match state {
+            .Handshake(hs) => wait.watch(hs.borrow_fd(),std.sys.Interest.of(if hs.wants_write() { .Writable } else { .Readable })),
+            .Open(s) => {
+                let writing = r.sent < r.tx.len() || s.wants_write()
+                wait.watch(s.borrow_fd(),std.sys.Interest.of(if writing { .Writable } else { .Readable }))
+            },
+        }
+    }
+}
+
 priv fn watch_read(r: PollRead, visit: |std.os.BorrowedFd| -> ()) {
     if r.connecting { return }
     if r.link.tcp is .Some(fd) {

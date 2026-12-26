@@ -1,0 +1,180 @@
+namespace graphql
+
+@derive(Copy)
+priv struct Watch { fd: i32, interest: std.sys.Interest }
+
+/// Describe the next reason to enter one parked operation. An empty wait
+/// sleeps until an explicit notification, cancellation or execution limit.
+pub struct ReactorWait {
+    priv watches: Vec<Watch> = []
+    priv due: Option<u64> = .None
+    priv legacy: bool = false
+}
+
+/// The provider owns the descriptor until its next turn or cancellation.
+pub fn ReactorWait.watch(mut w: ReactorWait, fd: std.os.BorrowedFd, interest: std.sys.Interest) {
+    let raw = fd.raw_fd()
+    for old in mut w.watches {
+        if old.fd == raw { old.interest = old.interest.union(interest); return }
+    }
+    w.watches.push(Watch {fd:raw,interest})
+}
+
+/// Absolute std.perf.now_ns() deadline. Zero requests another turn now.
+pub fn ReactorWait.at(mut w: ReactorWait, ns: u64) {
+    w.due = .Some(std.num.min(w.due ?? std.u64.MAX,ns))
+}
+
+pub fn ReactorWait.fallback(mut w: ReactorWait) { w.legacy = true }
+
+/// Providers drain published completions before each wait. Maintenance
+/// watches last one wait and wake tick() without resuming any request.
+pub struct ReactorReady {
+    priv operations: Set<u64> = Set.new()
+    pub maintenance: ReactorWait = ReactorWait {}
+}
+
+pub fn ReactorReady.resume(mut ready: ReactorReady, operation: u64) {
+    let _ = ready.operations.insert(operation)
+}
+
+priv struct Changes {
+    remove: Vec<i32> = []
+    add: Vec<Watch> = []
+    fired: Vec<i32> = []
+    failed: Set<i32> = Set.new()
+}
+
+// HTTP 0.0.23 uses ordinary Poll.wait (no timer tokens). Tag provider
+// descriptors in that reserved range and consume them before HTTP dispatch.
+// Scope this layer to wait_until only: nested client pollers stay independent.
+priv layer ProviderPoll(changes: std.sync.Mutex<Changes>): std.sys.Poll needs { std.sys.Poll } {
+    fn wait(mut p: std.sys.Poller, mut out: Vec<std.sys.PollEvent>, timeout_ns: Option<u64>) -> u64 fails { std.sys.IoError } {
+        let c = changes.with(|mut state: Changes| { std.mem.replace(mut state,Changes {}) })
+        // Closing a socket can already have removed it. Apply removals
+        // before additions, including when a provider recycled an fd.
+        for fd in c.remove {
+            if !c.failed.remove(fd) { std.sys.Poll.deregister(mut p,fd) ?? () }
+        }
+        c.remove.clear()
+        for w in c.add {
+            if (try std.sys.Poll.register(mut p,w.fd,std.sys.timer_token(w.fd.to_u64()),w.interest)) is .Err(_) {
+                // Retry only this owner. Never deregister a watch we did
+                // not install, or shut down unrelated clients on failure.
+                let _ = c.failed.insert(w.fd)
+            }
+        }
+        c.add.clear()
+        let timeout = if c.failed.is_empty() { timeout_ns } else { cap_wait(timeout_ns,1000000) }
+        let _ = std.sys.Poll.wait(mut p,mut out,timeout)?
+        for fd in c.failed.items_view() { c.fired.push(fd) }
+        let kept = 0u64
+        for i in 0..out.len() {
+            let event = out[i]
+            if event.token.timer_slot() is .Some(fd) { c.fired.push(fd.to_i32()) }
+            else {
+                if kept != i { out[kept] = event }
+                kept += 1
+            }
+        }
+        while out.len() > kept { let _ = out.pop() ?? break }
+        changes.with(|mut state: Changes| { state = std.mem.replace(mut c,Changes {}) })
+        out.len()
+    }
+    fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
+    ..
+}
+
+priv struct Schedule {
+    timers: std.sys.TimerHeap = std.sys.TimerHeap.new()
+    slots: Map<u64,u64> = Map.new()
+    connections: Map<u64,http.ConnId> = Map.new()
+    legacy: Set<u64> = Set.new()
+    owners: Map<i32,u64> = Map.new()
+    watched: Map<u64,Vec<Watch>> = Map.new()
+    changes: Changes = Changes {}
+    ready: ReactorReady = ReactorReady {}
+}
+
+priv fn wait_watched(mut reactor: http.Reactor, changes: std.sync.Mutex<Changes>, now: u64, wait: Option<u64>)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    provide { ProviderPoll(changes) } { reactor.wait_until(now,wait)? }
+}
+
+priv fn wait_providers(mut reactor: http.Reactor, mut s: Schedule, now: u64, wait: Option<u64>)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    if s.owners.is_empty() && s.changes.remove.is_empty() {
+        reactor.wait_until(now,wait)?
+        return
+    }
+    let changes = std.sync.Mutex.new(std.mem.replace(mut s.changes,Changes {}))
+    defer { s.changes = changes.into_inner() }
+    wait_watched(mut reactor,changes,now,wait)?
+}
+
+priv fn watch_operation(mut s: Schedule, id: u64, move watches: Vec<Watch>) {
+    if watches.is_empty() { return }
+    for w in watches {
+        s.owners.insert(w.fd,id)
+        s.changes.add.push(w)
+    }
+    s.watched.insert(id,move watches)
+}
+
+priv fn unwatch_operation(mut s: Schedule, id: u64) {
+    if s.watched.remove(id) is .Some(watches) {
+        for w in watches {
+            let _ = s.owners.remove(w.fd)
+            s.changes.remove.push(w.fd)
+        }
+    }
+}
+
+priv fn suspend_operation(mut s: Schedule, id: u64, conn: http.ConnId, m: Meter, move w: ReactorWait) {
+    let slot = conn.slot.to_u64()
+    s.connections.insert(id,conn)
+    s.slots.insert(slot,id)
+    if m.left.timeout_ms != std.u64.MAX { w.at(m.started.saturating_add(m.left.timeout_ms.saturating_mul(1000000))) }
+    if w.due.is_some() { s.timers.set(slot,w.due) }
+    if w.legacy { let _ = s.legacy.insert(id) }
+    watch_operation(mut s,id,move w.watches)
+}
+
+priv fn forget_operation(mut s: Schedule, id: u64) {
+    let .Some(conn) = s.connections.remove(id) else { return }
+    let slot = conn.slot.to_u64()
+    let _ = s.slots.remove(slot)
+    s.timers.set(slot,.None)
+    let _ = s.legacy.remove(id)
+    unwatch_operation(mut s,id)
+}
+
+priv fn collect_ready(mut s: Schedule, now: u64) {
+    for fd in s.changes.fired {
+        if s.owners.lookup(fd) is .Some(id) && id != 0 { s.ready.resume(id) }
+    }
+    s.changes.fired.clear()
+    unwatch_operation(mut s,0)
+    while s.timers.pop_due(now) is .Some(slot) {
+        if s.slots.lookup(slot) is .Some(id) { s.ready.resume(id) }
+    }
+    for id in s.legacy.items_view() { s.ready.resume(id) }
+}
+
+priv fn cap_wait(wait: Option<u64>, limit: u64) -> Option<u64> {
+    .Some(std.num.min(wait ?? std.u64.MAX,limit))
+}
+
+priv fn wait_limit(mut s: Schedule, now: u64, limit: Option<u64>) -> Option<u64> {
+    let w = std.mem.replace(mut s.ready.maintenance,ReactorWait {})
+    if s.timers.next() is .Some(due) { w.at(due) }
+    watch_operation(mut s,0,move w.watches)
+    if !s.ready.operations.is_empty() { return .Some(0) }
+    let wait = limit
+    if w.legacy || !s.legacy.is_empty() { wait = cap_wait(wait,1) }
+    if w.due is .Some(at) {
+        if at <= now { return .Some(0) }
+        wait = cap_wait(wait,1+(at-now-1)/1000000)
+    }
+    wait
+}

@@ -130,35 +130,65 @@ work gets up to `drain_ms` to complete, then outstanding work is cancelled.
 Parked work and the final HTTP socket drain share that deadline. A blocking
 callback or application cleanup can still delay process exit.
 
-The configured listener advances parked work after socket events and
-provider signals. A 1 ms maximum poll wait covers timers and providers
-without signals. Each turn still scans all parked requests. A provider can
-implement `ReactorHandler.blocked(operation: u64) -> bool` for serial
-operations (`max_pending` zero or one). Return true only while a queued
-batch cannot get a lease and other work can release capacity without
-resuming this request. Use `job.operation` to identify that request on this
-listener and `job.id` to identify the individual batch. The listener checks
-disconnects and deadlines even for blocked requests. It always resumes
-operations with a wider window so an independent source can progress.
-See the [PostgreSQL queue](backend.md#typed-dataloader-providers).
-The standalone typed listener below uses a 1 ms ticker.
+### Waking a configured operation
+
+`listen_reactor` sleeps until HTTP traffic, upstream readiness, a provider
+signal or the earliest deadline. Use `job.operation` for the listener-local
+request ID and `job.id` for one batch. An operation can have several active
+batches. The listener combines their notifications into one turn, removes
+disconnected requests first and checks execution limits before resuming.
+An indexed timer heap tracks deadlines by connection slot. A completed
+or cancelled operation releases its timer before the slot can be reused.
+
+For [PostgreSQL and HTTP](../examples/backend/batches.blood), add these
+methods to the listener's `ReactorHandler` layer:
+
+```blood
+fn waiting(operation: u64, mut wait: graphql.ReactorWait) {
+    reads.with(|mut state: Reads| {
+        state.db.waiting(operation,mut wait)
+        state.http_reads.waiting(operation,mut wait)
+    })
+}
+fn notifications(mut ready: graphql.ReactorReady) {
+    reads.with(|mut state: Reads| { state.db.notifications(mut ready) })
+}
+fn tick() { reads.with(|mut state: Reads| { state.db.tick() }) }
+```
+
+* `waiting` runs after each suspension. Describe **all** the operation's
+  pending sources. `wait.watch(fd, std.sys.Interest.of(.Writable))` covers
+  connect and blocked writes. Use `.Readable` for incoming data. Lend only
+  dedicated upstream sockets owned by this operation. Keep each descriptor
+  open until the next turn or cancellation. Use `wait.at(0)` for buffered
+  work and `wait.at(ns)` for an absolute `std.perf.now_ns()` deadline.
+* An empty `waiting` implementation parks until an explicit notification,
+  budget expiry or disconnect. `notifications` runs before each wait.
+  Call `ready.resume(operation)` for published results or released capacity.
+  Stale IDs are ignored. `ready.maintenance` accepts the same interests
+  for one wait to advance cleanup in `tick()` after the client leaves.
+* An omitted `waiting` method selects the existing 1 ms fallback. Use
+  `wait.fallback()` explicitly for an unsignalled source in a mixed
+  application. Only these operations are checked on every turn. The
+  previous `sockets` visitor and serial `blocked` check remain available
+  on this path. A failed upstream watch also gets a bounded retry.
+  The separate standalone typed and manual listeners retain their tickers.
 
 Background providers can implement `ReactorHandler.attach(wake: http.OffloadWake)`.
 The listener lends the handle once on startup. Store `wake.share()` per
-listener, publish a result before calling `signal()`, and release each
+listener, publish the result and its operation ID before calling `signal()`, and release each
 owned share, including queued jobs discarded on shutdown. Signal and
 release outside tracked mutexes. Signals can coalesce: the provider must
 retain completed results until consumed or cancelled. See the [pooled
 database example](../benchmarks/postgres/reactor.blood).
 
-For a nonblocking socket provider, implement `ReactorHandler.sockets`
-on the listener layer. Visit only the listener's own upstream read
-descriptors. The server visits the same set before and after a wait,
-removes the watches, then runs the next turn. Keep the descriptors open
-and the set stable across that wait. Return `true` only when buffered
-data or unfinished local work warrants another turn immediately. The
-PostgreSQL provider implements this in `ReadBatches.sockets(visit)`.
-Connection establishment and blocked writes still use the timer fallback.
+`Lifecycle.Default` places no cap on idle sleep. A custom lifecycle can
+register a shutdown descriptor once in `signals(visit)` and return `.None`
+from `wait_ms()` (see [inbox](../examples/inbox/main.blood)). For a timed
+stop, return the remaining milliseconds. A lifecycle implementing only
+`start`, `stopping` and `stop` gets a 50 ms check interval. When wrapping
+another lifecycle with `..`, specify `wait_ms` explicitly if the wrapper
+can stop independently.
 
 ## Typed HTTP reactor
 
