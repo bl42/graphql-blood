@@ -44,6 +44,7 @@ jobs:
           python3 -B benchmarks/report.py benchmarks/four.csv
           python3 -B benchmarks/report.py benchmarks/workers.csv
           python3 -B benchmarks/postgres.py --report benchmarks/postgres.csv
+          python3 -B benchmarks/proxy.py --report benchmarks/proxy.csv
           python3 -B benchmarks/pipelines.py --report benchmarks/pipelines.csv
           python3 -B benchmarks/roadmap.py
           python3 -B benchmarks/loaders/verify.py

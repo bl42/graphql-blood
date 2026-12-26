@@ -46,7 +46,7 @@ async function batch(keys) {
 
 const schema = makeExecutableSchema({
   typeDefs: `
-    type Query { hello: String!, posts: [Post!]! }
+    type Query { hello: String!, posts(cursor: String): [Post!]! }
     type Post { title: String!, author: Author! }
     type Author { name: String! }
   `,
@@ -56,7 +56,11 @@ const schema = makeExecutableSchema({
         if (trace) writeSync(1, '0\n')
         return 'Hello, world!'
       },
-      posts() {
+      posts(_parent, { cursor }) {
+        if (pool && cursor != null) return pool.query({
+          name: 'page', text: "SELECT title, author_id FROM posts WHERE cohort = split_part($1, ':', 1) AND position >= split_part($1, ':', 2)::int ORDER BY position LIMIT 100",
+          values: [cursor],
+        }).then(result => result.rows)
         if (pool) return pool.query({
           name: 'posts', text: 'SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100',
           values: [String(distinct)],

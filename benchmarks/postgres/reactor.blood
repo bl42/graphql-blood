@@ -6,7 +6,7 @@ namespace bench
 @derive(graphql.ReactorApi)
 priv service Feed {
     @graphql.query
-    fn posts() -> dataloader.Load<Vec<Post>>
+    fn posts(cursor: Option<str>) -> dataloader.Load<Vec<Post>>
     fn pages(keys: Vec<str>) -> Vec<dataloader.Row<Vec<Post>,graphql.FieldError>>
     fn poll_pages(job: graphql.BatchRequest, mut cache: dataloader.Cache<Vec<Post>,graphql.FieldError>) -> bool
     fn cancel_pages(id: u64)
@@ -102,14 +102,21 @@ priv layer Sockets(config: pg.Config, reads: std.sync.Mutex<graphql_pg.ReadBatch
 }
 
 priv layer Feed.Live(cohort: str): Feed needs { Source } {
-    fn posts() -> dataloader.Load<Vec<Post>> { .Key(cohort.clone()) }
+    fn posts(cursor: Option<str>) -> dataloader.Load<Vec<Post>> {
+        if cursor is .Some(key) { return .Key(key.clone()) }
+        .Key(cohort.clone())
+    }
     fn author(parent: Post) -> dataloader.Load<Author> { .Key(parent.author_id.clone()) }
     fn pages(keys: Vec<str>) -> Vec<dataloader.Row<Vec<Post>,graphql.FieldError>> { assert false; [] }
     fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>> { assert false; [] }
     fn cancel_pages(id: u64) { Source.cancel(id) }
     fn cancel_authors(id: u64) { Source.cancel(id) }
     fn poll_pages(job: graphql.BatchRequest, mut cache: dataloader.Cache<Vec<Post>,graphql.FieldError>) -> bool {
-        let result = Source.poll(job,1,|| { cohort.clone() })
+        // Each benchmark document requests exactly one page.
+        let keys = cache.pending()
+        assert keys.len() == 1
+        let stmt = if keys[0].contains(":") { 4u64 } else { 1u64 }
+        let result = Source.poll(job,stmt,|| { keys[0].clone() })
         let reply = match move result { .Ok(value) => value, .Err(e) => { cache.reject(e); return true } }
         let .Some(page) = move reply else { return false }
         let posts: Vec<Post> = []
@@ -118,7 +125,8 @@ priv layer Feed.Live(cohort: str): Feed needs { Source } {
             let slot = posts.len()
             posts.push(Post {title:title.clone(),author_id:id.clone(),slot})
         }
-        cache.resolve([dataloader.Row {key:cohort.clone(),result:.Ok(move posts)}])
+        let key = keys[0].clone()
+        cache.resolve([dataloader.Row {key,result:.Ok(move posts)}])
         true
     }
     fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<Author,graphql.FieldError>) -> bool {

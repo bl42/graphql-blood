@@ -4,6 +4,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -18,6 +21,11 @@ import (
 	"time"
 )
 
+type operation struct {
+	Body, Expected json.RawMessage
+	Class          int
+}
+
 func cpuTime() int64 {
 	var usage syscall.Rusage
 	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
@@ -30,6 +38,8 @@ func main() {
 	url := flag.String("url", "", "loopback GraphQL URL")
 	body := flag.String("body", "", "JSON request")
 	want := flag.String("expected", "", "file with expected JSON response")
+	mix := flag.String("mix", "", "JSON array of feed requests, expected responses and classes")
+	ca := flag.String("ca", "", "trust only this certificate for TLS 1.3")
 	clients := flag.Int("clients", 16, "concurrent requests")
 	warm := flag.Duration("warm", time.Second, "unmeasured warmup")
 	duration := flag.Duration("duration", 3*time.Second, "measurement window")
@@ -37,15 +47,36 @@ func main() {
 	tail := flag.Bool("tail", false, "append p99 and warmup count for saturation runs")
 	dedicated := flag.Bool("dedicated", false, "one prewarmed connection per client, no timed reconnects")
 	flag.Parse()
-	expected, err := os.ReadFile(*want)
-	if err != nil {
-		log.Fatal(err)
+	var ops []operation
+	if *mix != "" {
+		data, err := os.ReadFile(*mix)
+		if err != nil || json.Unmarshal(data, &ops) != nil || len(ops) == 0 {
+			log.Fatal("invalid feed workload")
+		}
+		for _, op := range ops {
+			if op.Class < 0 || op.Class > 2 || len(op.Body) == 0 || len(op.Expected) == 0 {
+				log.Fatal("invalid feed operation")
+			}
+		}
+	} else {
+		expected, err := os.ReadFile(*want)
+		if err != nil {
+			log.Fatal(err)
+		}
+		ops = []operation{{Body: []byte(*body), Expected: expected}}
 	}
-	payload := []byte(*body)
 	var dials atomic.Int64
 	transport := &http.Transport{
 		MaxIdleConnsPerHost: *clients, MaxConnsPerHost: *clients,
 		DisableCompression: true,
+	}
+	if *ca != "" {
+		roots := x509.NewCertPool()
+		pem, err := os.ReadFile(*ca)
+		if err != nil || !roots.AppendCertsFromPEM(pem) {
+			log.Fatal("invalid TLS trust anchor")
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13}
 	}
 	// Count connections to make reconnects visible in the raw results.
 	dial := http.DefaultTransport.(*http.Transport).DialContext
@@ -61,8 +92,8 @@ func main() {
 	if *tail {
 		client.Timeout = 30 * time.Second
 	}
-	request := func(client *http.Client) {
-		req, err := http.NewRequest("POST", *url, bytes.NewReader(payload))
+	request := func(client *http.Client, op *operation) {
+		req, err := http.NewRequest("POST", *url, bytes.NewReader(op.Body))
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -74,7 +105,10 @@ func main() {
 		}
 		data, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if err != nil || resp.StatusCode != 200 || !bytes.Equal(bytes.TrimSpace(data), expected) {
+		if *ca != "" && (resp.TLS == nil || len(resp.TLS.VerifiedChains) == 0 || resp.Proto != "HTTP/1.1") {
+			log.Fatal("expected verified HTTPS over HTTP/1.1")
+		}
+		if err != nil || resp.StatusCode != 200 || !bytes.Equal(bytes.TrimSpace(data), op.Expected) {
 			log.Fatalf("unexpected response: %v %d %.240s", err, resp.StatusCode, data)
 		}
 	}
@@ -82,6 +116,7 @@ func main() {
 	results := make([][]int64, *clients)
 	dedicatedTransports := make([]*http.Transport, *clients)
 	warmups := make([]int, *clients)
+	counts := make([][3]int, *clients)
 	var ready, done sync.WaitGroup
 	ready.Add(*clients)
 	done.Add(*clients)
@@ -102,24 +137,34 @@ func main() {
 				dedicatedTransports[index] = t
 			}
 			samples := make([]int64, 0, min(16384, 262144 / *clients))
+			next := index * 37 % len(ops)
+			send := func() {
+				op := &ops[next]
+				request(local, op)
+				counts[index][op.Class]++
+				next++
+				if next == len(ops) {
+					next = 0
+				}
+			}
 			if *tail && *clients >= 1024 {
 				// Avoid overflowing the kernel's listener backlog with simultaneous dials.
 				time.Sleep(time.Duration(index/64) * 4 * time.Millisecond)
-				request(local)
+				send()
 				warmups[index]++
 			}
 			if *dedicated && warmups[index] == 0 {
-				request(local)
+				send()
 				warmups[index]++
 			}
 			for time.Now().Before(warmEnd) {
-				request(local)
+				send()
 				warmups[index]++
 			}
 			ready.Done()
 			<-start
 			for begin := time.Now(); begin.Before(deadline); begin = time.Now() {
-				request(local)
+				send()
 				samples = append(samples, time.Since(begin).Nanoseconds())
 			}
 			results[index] = samples
@@ -165,6 +210,15 @@ func main() {
 			total += n
 		}
 		fmt.Printf(",%d", total)
+	}
+	if *mix != "" {
+		for class := range 3 {
+			total := 0
+			for _, c := range counts {
+				total += c[class]
+			}
+			fmt.Printf(",%d", total)
+		}
 	}
 	fmt.Println()
 }

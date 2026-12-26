@@ -12,6 +12,10 @@ On `main`: [WebSockets, SSE, Redis PubSub and incremental queries](docs/realtime
 
 ## Performance
 
+The [paginated feed comparison](benchmarks/proxy.md) runs Blood, Apollo Server,
+Juniper and async-graphql directly and behind the same nginx TLS endpoint.
+It mixes title-only pages with nested DataLoader reads from PostgreSQL.
+
 The [PostgreSQL p99 comparison](benchmarks/postgres.md#configured-reactor-and-p99)
 uses four connection tasks and one application CPU. With 64 clients reading
 100 posts by ten authors, the configured Blood reactor served 19,120

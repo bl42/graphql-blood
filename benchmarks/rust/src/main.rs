@@ -12,6 +12,7 @@ use std::{
 
 const POSTS: &str =
     "SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100";
+const PAGE: &str = "SELECT title, author_id FROM posts WHERE cohort = split_part($1, ':', 1) AND position >= split_part($1, ':', 2)::int ORDER BY position LIMIT 100";
 const AUTHOR: &str = "SELECT id, name FROM authors WHERE id = $1";
 
 // tokio-postgres pipelines concurrently polled queries on the same client.
@@ -76,10 +77,12 @@ impl Fixture {
         }
     }
 
-    async fn posts(&self) -> Vec<Post> {
+    async fn posts(&self, cursor: Option<String>) -> Vec<Post> {
         if let Some(db) = self.db {
             let cohort = self.distinct.to_string();
-            let rows = if let Some(pipeline) = self.pipeline {
+            let rows = if let Some(cursor) = cursor {
+                select(db, PAGE, &cursor).await
+            } else if let Some(pipeline) = self.pipeline {
                 let client = &pipeline.clients[0].0;
                 let statement = client.prepare_cached(POSTS).await.unwrap();
                 client.query(&statement, &[&cohort]).await.unwrap()
@@ -205,8 +208,8 @@ impl Query {
         self.0.begin();
         "Hello, world!"
     }
-    async fn posts(&self) -> Vec<Post> {
-        self.0.posts().await
+    async fn posts(&self, cursor: Option<String>) -> Vec<Post> {
+        self.0.posts(cursor).await
     }
 }
 
@@ -249,8 +252,8 @@ impl Query {
         "Hello, world!"
     }
     #[graphql(name = "posts")]
-    async fn list(&self) -> Vec<Post> {
-        self.0.posts().await
+    async fn list(&self, cursor: Option<String>) -> Vec<Post> {
+        self.0.posts(cursor).await
     }
 }
 
@@ -282,10 +285,18 @@ enum Engine {
 }
 
 impl Engine {
-    async fn execute(&self, f: Fixture, query: &str) -> String {
+    async fn execute(
+        &self,
+        f: Fixture,
+        query: &str,
+        variables: Option<serde_json::Value>,
+    ) -> String {
         match self {
             Self::Async(schema) => {
                 let mut request = ag::Request::new(query);
+                if let Some(vars) = variables {
+                    request = request.variables(ag::Variables::from_json(vars));
+                }
                 if f.loaded {
                     let loader = DataLoader::with_cache(f, tokio::spawn, HashMapCache::default());
                     request = request.data(loader);
@@ -297,7 +308,8 @@ impl Engine {
                     fixture: f,
                     loader: f.loaded.then(|| dataloader::cached::Loader::new(f)),
                 };
-                let request = juniper::http::GraphQLRequest::new(query.to_owned(), None, None);
+                let vars = variables.map(|v| serde_json::from_value(v).unwrap());
+                let request = juniper::http::GraphQLRequest::new(query.to_owned(), None, vars);
                 serde_json::to_string(&request.execute(schema, &context).await).unwrap()
             }
         }
@@ -352,7 +364,7 @@ async fn run() {
     };
     if args[1] == "engine" {
         let query = &args[7];
-        let expected = engine.execute(f, query).await;
+        let expected = engine.execute(f, query, None).await;
         if let Some(pipeline) = pipeline {
             assert!(
                 pipeline.reached_depth.load(Ordering::Relaxed),
@@ -362,7 +374,7 @@ async fn run() {
         for n in &args[8..] {
             let start = Instant::now();
             for _ in 0..n.parse::<usize>().unwrap() {
-                assert_eq!(engine.execute(f, query).await, expected);
+                assert_eq!(engine.execute(f, query, None).await, expected);
             }
             println!("{}", start.elapsed().as_nanos());
         }
@@ -373,10 +385,13 @@ async fn run() {
     let app = Router::new().route(
         "/graphql",
         post(
-            move |Json(body): Json<HashMap<String, String>>| async move {
+            move |Json(mut body): Json<HashMap<String, serde_json::Value>>| async move {
+                let variables = body.remove("variables");
                 (
                     [("content-type", "application/json")],
-                    engine.execute(f, &body["query"]).await,
+                    engine
+                        .execute(f, body["query"].as_str().unwrap(), variables)
+                        .await,
                 )
             },
         ),

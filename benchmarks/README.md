@@ -1,5 +1,7 @@
 # GraphQL benchmarks
 
+**[A paginated feed behind nginx](proxy.md)** compares Blood, Apollo Server, Juniper and async-graphql with mixed PostgreSQL queries over direct HTTP and verified HTTPS.
+
 **[Blood 0.0.23](blood-023/README.md)** covers worker-pool memory, compiler output and paired ordinary execution with the configured reactor disabled.
 
 **[Configured listener wakeups](concurrency.md#configured-listener-wakeups)** measures kernel waits while idle and while an upstream HTTP request stalls.
