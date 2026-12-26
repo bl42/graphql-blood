@@ -5,6 +5,48 @@
 The [follow-up pipelining comparison](pipelines.md) measures Blood and both
 Rust servers with up to eight outstanding author reads per connection.
 
+## Configured reactor and p99
+
+Two PostgreSQL 18.7 runs used 100 posts by ten authors, four connections,
+and one dedicated, prewarmed HTTP connection per client. Each cell gives
+**requests/s (p99 ms)**, medians of three one-second samples. The first row
+comes from [the timer run](postgres-reactor.csv) at `c364d10`. The remaining
+rows come from [the wakeup run](postgres-wake.csv) at `d585198`. The two
+runs were separate; small differences can be noise.
+
+| DataLoader | 1 client | 16 clients | 64 clients |
+|---|---:|---:|---:|
+| Blood configured, timer | 234 (4.509) | 3,769 (5.302) | 12,263 (10.348) |
+| Blood configured, wakeups | 8,654 (0.173) | 18,738 (1.418) | 19,120 (5.519) |
+| Blood workers | 8,463 (0.175) | 18,401 (1.303) | 20,093 (3.425) |
+| Apollo Server | 1,179 (4.166) | 863 (50.541) | 640 (134.449) |
+| Juniper | 1,592 (0.723) | 1,861 (9.253) | 1,532 (46.612) |
+| async-graphql | 797 (1.360) | 3,716 (4.947) | 3,016 (30.717) |
+
+The [configured listener](postgres/reactor.blood) parks the posts read
+and then the author batch. It uses a validated document cache and an
+anonymous identity. Both Blood modes use the same native PostgreSQL
+connection tasks, SQL and FIFO. The reactor verifies exactly two statements
+per operation, including warmup. A cancelled job drops its reply; a SELECT
+already running can finish. These numbers cover the task-backed provider.
+The separate `graphql_pg.ReadBatches` adapter uses polled sockets and has
+different costs and cancellation behavior.
+
+At one client, signaling the listener removed most of the timer delay.
+At 64 clients, Blood workers still had the best p99. Direct reads remained
+faster on async-graphql (942 requests/s versus 864 for Blood). The wakeup
+run checked 349,327 timed requests and 7,003,105 SQL executions including
+warmup. Both archives include all direct cases. Reproduce each at the
+corresponding revision using the CPU layout below:
+
+```sh
+python3 -B benchmarks/postgres.py --reactor --clients 1 16 64 \
+  --authors 10 --rounds 3 --seconds 1 --out local-reactor.csv
+python3 -B benchmarks/postgres.py --report local-reactor.csv
+```
+
+## Original PostgreSQL 17.12 comparison
+
 On 24 December 2026, **Blood led all loader cases and async-graphql led
 all direct cases**. The suite checked 422,414 timed operations plus 400,559
 warmup and reference operations across 192 samples. PostgreSQL recorded

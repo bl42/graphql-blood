@@ -8,6 +8,7 @@ from statistics import median
 import subprocess as sp
 import tempfile
 
+import postgres
 import roadmap
 import run
 import saturation
@@ -17,6 +18,8 @@ BASE = "648f8144839f8d248dfe434b70a4680ce76c8b4f"
 REACTOR = "54d0037550416a4d49d9ca67c5295eeda775d2aa"
 BEFORE_TYPED = "a5cd767a105e3dae32d8fdd82da564825a599dde"
 TYPED = "1e5bcfa5139fcfa89064845b467200a5854d6f37"
+BEFORE_CONFIGURED = "e1df7e9aff82e3b64d5e87894e870b4cf29a0325"
+CONFIGURED = "7a75a0136f7cfec2e7b6e0cc4ff97d945fbae121"
 
 
 def collect(path, cpu):
@@ -75,6 +78,14 @@ def verify():
         roadmap.native(HERE / f"ordinary-full-{cpu}.csv", REACTOR, cpu, BASE, lto="full")
     roadmap.native(HERE / "typed-release-28.csv", TYPED, 28, BEFORE_TYPED)
     roadmap.native(HERE / "typed-full-28.csv", TYPED, 28, BEFORE_TYPED, lto="full")
+    roadmap.native(HERE / "configured-release-28.csv", CONFIGURED, 28, BEFORE_CONFIGURED)
+    roadmap.native(HERE / "configured-full-29.csv", CONFIGURED, 29, BEFORE_CONFIGURED, lto="full")
+    for name in ("postgres-reactor", "postgres-wake"):
+        path = HERE / f"{name}.csv"
+        roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),
+                     {("10", "4", c, mode, str(i)) for c in ("1", "16", "64")
+                      for mode in [*postgres.MODES, postgres.REACTOR] for i in range(1, 4)})
+        postgres.report(path)
     for name, modes, rounds in (("base", ("workers",), 1), ("final", saturation.MODES, 3),
                                 ("reactor", ("reactor",), 3), ("shards", ("shards",), 3),
                                 ("matched", saturation.MATCHED, 3)):
