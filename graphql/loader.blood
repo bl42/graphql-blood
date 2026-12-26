@@ -3,6 +3,7 @@ namespace graphql
 /// Keep the common keyed path compact even when T or FieldError is large.
 priv struct LoadBatch<T> {
     // MAX denotes the next local value or error, which has no cache key.
+    single: u64 = std.u64.MAX
     slots: Vec<u64> = []
     parents: Parents = Parents {}
     local: Vec<Result<T,FieldError>> = []
@@ -45,10 +46,14 @@ pub fn needs_keys<T,L: LoadState + std.Default>(f: Frame, mut c: LoadCache<T,L>,
     if !r.active.is_empty() { r.pending = LoadState.outstanding(c.cache) }
     if !t.gather {
         if c.first is .Some((key, _)) && key == t.key { return false }
-        if c.gathered.contains(t.key) { return false }
+        if !c.gathered.is_empty() && c.gathered.contains(t.key) { return false }
+        // The decision overwrites single. No other storage is needed for
+        // one parent when there is no previous work to discard.
+        if t.parents.count == 1 && c.active.slots.is_empty() && c.active.local.is_empty() { return true }
     }
-    // Allocate one slot vector per selection, before entering the parent loop.
-    c.active = LoadBatch { slots: Vec.with_capacity(t.parents.count) }
+    // A single decision travels with its batch, including across a gather.
+    c.active = LoadBatch {}
+    if t.parents.count > 1 { c.active.slots = Vec.with_capacity(t.parents.count) }
     if t.gather { c.active.parents = t.parents.clone() }
     true
 }
@@ -81,8 +86,14 @@ pub fn collecting<T,L: LoadState>(mut f: Frame, c: LoadCache<T,L>, mut r: Record
 @inline(always)
 priv fn record_decision<T,L>(mut f: Frame, mut c: LoadCache<T,L>, index: u64) {
     let .Some(t) = f.current else { return }
-    c.active.slots.push(index)
-    f.cursor += 1
+    if t.parents.count == 1 {
+        c.active.single = index
+        f.cursor = 1
+        if !t.gather { return }
+    } else {
+        c.active.slots.push(index)
+        f.cursor += 1
+    }
     if f.cursor == t.parents.count {
         // Pop ready values and errors in parent order without cloning them.
         c.active.local.reverse()
@@ -132,6 +143,7 @@ pub fn rewind_load(mut f: Frame) {
 }
 
 priv fn restore_batch<T,L>(f: Frame, mut c: LoadCache<T,L>) {
+    if c.first.is_none() && c.gathered.is_empty() { return }
     let .Some(t) = f.current else { return }
     if c.first is .Some((key, _)) && key == t.key {
         let first = move c.first
@@ -143,6 +155,8 @@ priv fn restore_batch<T,L>(f: Frame, mut c: LoadCache<T,L>) {
 @inline(always)
 priv fn next_slot<T,L>(f: Frame, mut c: LoadCache<T,L>) -> u64 fails { FieldError } {
     let .Some(t) = f.current else { fail FieldError {message:"Missing loader decision"} }
+    // Test the original batch, since siblings can leave just one survivor.
+    if c.active.slots.is_empty() { return c.active.single }
     // Filtering only removes parents. Equal counts guarantee the same order.
     if c.active.slots.len() == t.parents.count { return c.active.slots[f.cursor] }
     // A sibling failure can filter parents between gather and completion.

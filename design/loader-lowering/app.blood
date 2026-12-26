@@ -108,6 +108,35 @@ test "one key credit admits repeated aliases and stops a real miss before dispat
     }
 }
 
+test "one parent shares an admitted key across aliases but never bypasses the key budget" {
+    let req = graphql.Request {query:"{posts{a:reviewer{name} b:author{name}}}"}
+    provide { Fixture(1,1,true,""), Authorize, Lookup, Blog.Live } {
+        req.settings.budget.max_loader_keys = 0
+        assert Blog.execute(req).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert Data.events().is_empty()
+        req.settings.budget.max_loader_keys = 1
+        assert Blog.execute(req).body == r#"{"data":{"posts":[{"a":{"name":"User 0"},"b":{"name":"User 0"}}]}}"#
+        assert Data.events() == ["0","dispatch","0"]
+    }
+}
+
+priv layer DenyFirst: Policy {
+    fn author_id(parent: Post) -> str fails { UserError } {
+        if parent.title == "0" { fail .Denied }
+        parent.author_id.clone()
+    }
+}
+
+test "one surviving parent keeps its original result when a sibling fails" {
+    provide { Fixture(2,2,true,"key-"), DenyFirst, Lookup, Blog.Live } {
+        let req = graphql.Request {query:"{posts{author{name} reviewer{name}}}"}
+        let r = Blog.execute(req)
+        assert r.body.contains(r#""posts":[null,{"author":{"name":"User key-1"},"reviewer":{"name":"User key-1"}}]"#)
+        assert r.body.contains(r#""path":["posts",0,"author"]"#)
+        assert !r.body.contains("Missing loader decision")
+    }
+}
+
 test "one hundred reads dispatch once per operation with exactly the distinct keys" {
     let req = graphql.Request {query:"{posts{reviewer{name}}}"}
     for distinct in [10u64,100u64] {

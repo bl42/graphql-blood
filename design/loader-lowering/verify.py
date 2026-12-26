@@ -5,7 +5,7 @@ from statistics import median
 from run import CASES, HERE
 
 
-def verify(path, cpu):
+def verify(path, cpu, check_singleton=False):
     with path.open(newline="") as stream:
         rows = iter(csv.DictReader(stream))
         total = 0
@@ -29,6 +29,8 @@ def verify(path, cpu):
                 if any(len(a) != 1 for a in allocations.values()):
                     raise ValueError(allocations)
                 before, after = (next(iter(a)) for a in allocations.values())
+                if check_singleton and posts == 1 and after > before:
+                    raise ValueError(f"{name}: singleton added {after-before} allocation(s)")
                 faster = sum(b < a for a, b in zip(*times.values()))
                 print(f"{cpu} {name} {posts}/{distinct}: {direct:.1f} → {grouped:.1f} ns/op "
                       f"({grouped/direct-1:+.2%}, faster in {faster}/12), {before} → {after} allocations")
@@ -40,3 +42,4 @@ def verify(path, cpu):
 if __name__ == "__main__":
     for core in (28, 15):
         verify(HERE / f"results-{core}.csv", core)
+        verify(HERE / f"singleton-{core}.csv", core, check_singleton=True)

@@ -110,7 +110,35 @@ key exhaustion, fresh request state, and serial mutations. With 100 parents
 they check **100 dispatches → 1** and **100 key reads → 10 or 100** for each
 loader. Release and guarded builds run the same cases.
 
-## Measurements
+## One-parent follow-up
+
+For one parent the executor keeps its result slot in the batch itself. It
+still admits keys, charges the operation budget and gathers sibling aliases.
+A selection gathered for multiple parents keeps its vector even if only
+one parent survives a sibling error. The size of the original selection
+determines how completion finds that parent's slot.
+
+Two new runs ([CPU 28](singleton-28.csv), [CPU 15](singleton-15.csv))
+cover 2,496,000 operations. Each cell compares the grouped median to the
+direct median in the same binary. The allocation counts are per operation.
+
+| Loader | Parents / keys | CPU 28 | CPU 15 | Direct → grouped allocations |
+|---|---:|---:|---:|---:|
+| Built-in | 1 / 1 | +2.27% | +2.67% | 23 → 23 |
+| Custom | 1 / 1 | +2.20% | +3.06% | 20 → 20 |
+| Built-in | 100 / 10 | −42.34% | −45.18% | 931 → 43 |
+| Custom | 100 / 10 | −34.84% | −34.96% | 631 → 40 |
+| Built-in | 100 / 100 | −21.65% | −21.14% | 931 → 61 |
+| Custom | 100 / 100 | −19.35% | −20.81% | 631 → 58 |
+
+The extra singleton allocation is gone. There is still a median cost of
+29–40 ns on this host. Neither forced inlining nor a separate generated
+branch for a single unobserved child closed that gap in exploratory runs.
+Both were discarded. Timing differences across builds are sensitive to
+machine load and code layout. Use the commands above to measure this
+checkout; check out `655b4bc` to reproduce the original experiment below.
+
+## Original measurements (`655b4bc`)
 
 Local release builds on a Ryzen AI MAX+ 395, 2,496,000 timed operations
 across [CPU 28](results-28.csv) and [CPU 15](results-15.csv). Times are
