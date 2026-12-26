@@ -3,11 +3,8 @@ set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/examples/greetings"
 cp "$root"/*.blood "$root"/package.lock "$work/"
-cp -R "$root/dataloader" "$root/graphql" "$root/plugins" "$work/"
-cp -R "$root"/examples/{configured,diagnostics,concurrent,subscriptions,realtime,pubsub,workers,federation,backend} "$work/examples/"
-cp "$root/examples/greetings/package.blood" "$work/examples/greetings/"
+cp -R "$root/dataloader" "$root/graphql" "$root/plugins" "$root/examples" "$work/"
 cp "$root/scripts/validation-driver.txt" "$work/examples/greetings/main.blood"
 cp "$root/scripts/validation.mjs" "$work/"
 upstream=${1:-"$work/graphql-js"}
