@@ -7,7 +7,7 @@ the north stays `null` even when the south has that ID.
 
 ## Run the integration test
 
-From a committed checkout on Linux with Blood 0.0.19, Python 3.10+,
+From a committed checkout on Linux with Blood 0.0.23, Python 3.10+,
 `taskset`, PostgreSQL tools and `pg_stat_statements`, run as a non-root user:
 
 ```sh

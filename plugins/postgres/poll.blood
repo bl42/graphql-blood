@@ -77,7 +77,8 @@ priv fn open_read(config: pg.Config, work: graphql.InFlight, sql: str, params: V
             query:[],password:"",result,phase:.Parse,reuse}
     }
     let startup: Vec<u8> = []
-    pg.encode_startup(config.user,config.database,"graphql-poll",mut startup) ?? fail graphql.FieldError {message:"Cannot encode PostgreSQL startup"}
+    let startup_params = pg.StartupParams {user:config.user.clone(),database:config.database.clone(),application_name:"graphql-poll"}
+    pg.encode_startup(startup_params,mut startup) ?? fail graphql.FieldError {message:"Cannot encode PostgreSQL startup"}
     tx.push_bytes(startup)
     let (fd,connecting) = dial(config.port) ?? fail graphql.FieldError {message:"Database unavailable"}
     PollRead {fd,connecting,port:config.port,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),result,reuse}

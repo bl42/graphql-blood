@@ -1,6 +1,6 @@
 # Concurrency in native Blood
 
-The library targets Blood 0.0.19. All server code uses
+The library targets Blood 0.0.23. All server code uses
 Blood services, layers, tasks and networking. Tokio only runs the two
 Rust competitors in [the benchmarks](../benchmarks/concurrency.md).
 Keep these experiments on loopback. They do not change how applications

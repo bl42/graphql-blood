@@ -109,7 +109,7 @@ Both standalone servers ran on the same logical CPU of an AMD Ryzen AI MAX+ 395,
 
 ## Try the example
 
-Install [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) and Clang 16+. From this checkout:
+Install [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23) and Clang 16+. From this checkout:
 
 ```sh
 blood pkg fetch
