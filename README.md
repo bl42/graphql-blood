@@ -429,6 +429,9 @@ PostgreSQL example](examples/backend/batches.blood) and the separate
 
 For per-request authentication, use the [configured reactor](docs/reactor.md#configured-listener)
 with `Blog.Turns`. Install the authenticated services together on each turn.
+Configure [provider notifications](docs/reactor.md#waking-a-configured-operation)
+to wake only operations with ready sockets, completed work or due timers.
+Unsignalled providers can keep the 1 ms fallback.
 The [inbox application](examples/inbox/README.md) shows two authenticated
 mailboxes, cursor pagination, pooled PostgreSQL reads and graceful shutdown.
 

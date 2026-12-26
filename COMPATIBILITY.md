@@ -38,8 +38,11 @@ deadline cleanup, method restrictions and ordered mutation subtrees.
 The [configured reactor](docs/reactor.md#configured-listener) supports
 request-specific identities, persisted queries, validation, error formatting,
 diagnostics, lifecycle and response policy. Its [HTTP test](scripts/scoped.py)
-checks isolation and graceful shutdown. The reactor supports asynchronous
-built-in and custom DataLoader sources. Direct execution, subscriptions and
+checks isolation, targeted resumption, fallback polling and graceful shutdown.
+The reactor supports asynchronous built-in and custom DataLoader sources.
+[Configured providers](docs/reactor.md#waking-a-configured-operation) can
+register socket interests, deadlines and completion IDs. Only unsignalled
+operations and failed registrations need the 1 ms fallback. Direct execution, subscriptions and
 incremental delivery use their synchronous source methods.
 The [standalone inbox](examples/inbox/README.md) exercises a bearer-token
 identity, paginated SQL reads, request-local joins, per-mailbox mutations
@@ -78,7 +81,8 @@ Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
 
-With Blood 0.0.23 the full suite passed 342/342 with leak detection enabled.
+With Blood 0.0.23 the full suite passed 347/347 with leak detection enabled,
+including the [five scheduling cases](graphql/readiness_tests.blood).
 [Blood #929](https://github.com/anomalyco/blood/pull/929), first included in
 0.0.21, documents that the worker queues intentionally live for the process
 lifetime. LeakSanitizer could not see their references inside the mapped

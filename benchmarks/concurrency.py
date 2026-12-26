@@ -27,6 +27,8 @@ BEFORE_LINK = "80194f24b4ac032c654390200e496ee66f9bd954"
 VERIFIED = "340891bb2c38157f671c088724a81bbb8dc4ab4f"
 SINGLE_ROOT = "aad553402a21026976fd94de9774a263cb491583"
 POOL_SHUTDOWN = "34507c7cfa70bed1f8e6bf5cbd34356a401be586"
+BEFORE_EVENTS = "450933e5f259d4a90ac4d75b74cb899e21ba0a79"
+EVENTS = "377cd4dae653d5c8171d98c9a67ef2600e9c9818"
 
 
 def collect(path, cpu):
@@ -105,13 +107,16 @@ def verify():
         folder = HERE / "blood-023"
         roadmap.native(folder / f"{name}-release.csv", candidate, release, BEFORE_CONFIGURED)
         roadmap.native(folder / f"{name}-full.csv", candidate, full, BEFORE_CONFIGURED, lto="full")
+    for prefix, cpu in (("events", 22), ("events-repeat", 28)):
+        roadmap.native(HERE / f"{prefix}-release.csv", EVENTS, cpu, BEFORE_EVENTS)
+        roadmap.native(HERE / f"{prefix}-full.csv", EVENTS, cpu, BEFORE_EVENTS, lto="full")
     for name in ("postgres-reactor", "postgres-wake"):
         path = HERE / f"{name}.csv"
         roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),
                      {("10", "4", c, mode, str(i)) for c in ("1", "16", "64")
                       for mode in [*postgres.MODES, postgres.REACTOR] for i in range(1, 4)})
         postgres.report(path)
-    for name in ("postgres-sockets", "postgres-admission"):
+    for name in ("postgres-sockets", "postgres-admission", "postgres-before-events", "postgres-events"):
         path = HERE / f"{name}.csv"
         roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),
                      {(a, "4", c, mode, str(i)) for a in ("10", "100") for c in ("1", "16", "64")

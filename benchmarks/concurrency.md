@@ -513,3 +513,65 @@ Omit `--collect` on `saturation.py` to print a single archive. Use
 warmup. The one-second HTTP matrices and dependent timings were collected during
 development, before the final conformance and cleanup fixes. The ordinary
 comparison pins both commits and builds the same base fixture against each.
+
+## Configured listener wakeups
+
+The [Linux wait probe](reactor_waits.py) counts `epoll_wait`, `epoll_pwait`
+and `epoll_pwait2` calls across the process, including zero-time probes in
+the outbound HTTP client. It runs the configured example for one second,
+then starts the backend fixture with a peer that accepts a request
+and withholds its HTTP response or PostgreSQL startup reply. Each
+operation must expire, close the upstream
+socket and still let a shutdown mutation finish.
+
+| Blood 0.0.23, release, CPU 12 | `450933e` | `377cd4d` |
+|---|---:|---:|
+| One second idle | 946 | 1 |
+| Stalled HTTP source, 500 ms budget, including startup and shutdown | 952 | 8 |
+| Stalled PostgreSQL startup, same budget | 481 | 10 |
+
+The counts measure system calls under `strace`. CPU and latency can vary.
+Exact counts depend on scheduling. Use the same script for both builds:
+
+```sh
+blood build configured.main --release -o /tmp/configured
+blood build backend.main --release -o /tmp/backend
+taskset -c 12 python3 -B benchmarks/reactor_waits.py /tmp/configured /tmp/backend
+```
+
+The [scheduler tests](../graphql/readiness_tests.blood) also park 10,000
+operations in memory and check that a duplicate notification selects one.
+The [external consumer](../scripts/scoped-driver.txt) rejects premature
+resumption while unrelated HTTP requests, deadlines and disconnects occur.
+See [the configured provider contract](../docs/reactor.md#waking-a-configured-operation)
+and [live database measurements](postgres.md#pooled-socket-adapter).
+
+### Ordinary application builds
+
+The [standalone comparison](compare_native.py) built a synchronous
+application against `450933e` and `377cd4d`. The executables matched
+byte for byte within each build mode on this Linux x86-64 toolchain:
+
+| Mode | Bytes | SHA-256 of both executables |
+|---|---:|---|
+| [Release](events-release.csv) | 847,120 | `3fb8cb866e96951849debb9bbad31b1f86878432cbf92b8a499dcf24a686d011` |
+| [Full LTO](events-full.csv) | 867,960 | `cd4f9252ce8ad4abb5c685aedde894dfe8f0658dc54ac52da83cd5f62e2fe717` |
+
+These shared-machine runs overlapped other checks, including work on
+the same physical core. Median timing differences across the 17,152,000
+operations ranged from −11.81% to +13.26% **with identical binaries**.
+Use the hashes to assess code generation for this fixture. The timings
+show substantial noise and cannot establish a speed change.
+
+Repeating the 32 pairs per workload on CPU 28 reproduced the same hashes.
+Median differences ranged from −0.44% to +0.80% in
+[release](events-repeat-release.csv) and −0.63% to +0.69% with
+[full LTO](events-repeat-full.csv). Substitute `--cpu 28` and fresh
+output names to repeat that run.
+
+```sh
+python3 -B benchmarks/compare_native.py 450933e 377cd4d --standalone --ordinary-only \
+  --cpu 22 --rounds 32 --inspect-runners --csv local-events-release.csv
+python3 -B benchmarks/compare_native.py 450933e 377cd4d --standalone --ordinary-only \
+  --cpu 22 --rounds 32 --lto full --csv local-events-full.csv
+```

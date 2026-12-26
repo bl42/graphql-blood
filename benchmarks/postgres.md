@@ -58,14 +58,44 @@ The socket provider also verifies one `DISCARD ALL` per read. Connection
 tasks can retain prepared statements between requests and do not perform
 these resets.
 
+### Configured listener notifications
+
+Both builds used Blood 0.0.23. The [baseline](postgres-before-events.csv)
+at `450933e` checked 669,053 timed operations. The [event-driven build](postgres-events.csv)
+at `377cd4d` checked 718,894. Together they verified 5,524,260 reads and
+1,772,044 resets including warmup. The socket provider registers read and
+write interests and wakes queued operations as connections become available.
+The task-backed provider publishes completed operation IDs before signalling.
+
+Socket provider medians across three one-second runs per revision:
+
+| Authors | Clients | Requests/s before → after | p99 ms before → after |
+|---:|---:|---:|---:|
+| 10 | 1 | 7,563 → 7,395 | 0.242 → 0.255 |
+| 10 | 16 | 19,307 → 18,873 | 0.944 → 0.991 |
+| 10 | 64 | 18,387 → 18,820 | 3.655 → 3.595 |
+| 100 | 1 | 4,671 → 4,493 | 0.367 → 0.372 |
+| 100 | 16 | 13,111 → 14,775 | 1.543 → 1.274 |
+| 100 | 64 | 12,005 → 14,687 | 5.936 → 5.151 |
+
+These grids ran sequentially on a shared host. With 100 authors and 64
+clients, socket throughput rose 22.34% and p99 fell 13.23%. The worker
+control also gained 6.04% throughput there, and 24.24% with 16 clients.
+At one client both reactors and the worker control lost throughput. Machine
+load limits attribution. The [wait counts](concurrency.md#configured-listener-wakeups)
+measure the polling change directly. Use the `--sockets` command below
+at each revision to reproduce the grids.
+
+### Earlier queue measurements
+
 The [first run](postgres-sockets.csv) at `3726ba8` checked 673,048 timed
 operations, 2,680,754 reads and 684,350 resets including warmup. At 64
 clients the socket provider repeatedly resumed operations still queued
 for a connection. The [second run](postgres-admission.csv) at `a0fe148`
 sets `max_pending:1` on both reactors. The posts and authors reads already
 depend on one another, so that limit preserves the available concurrency.
-The socket provider reports blocked operations to the listener. It still
-scans the queue, handles disconnects and checks deadlines.
+In that revision the socket provider reported blocked operations to the
+listener, which still scanned the queue and checked deadlines on each turn.
 
 The second run checked 725,557 timed operations, 2,888,806 reads and
 920,894 resets including warmup. Each cell is median **requests/s (p99 ms)**

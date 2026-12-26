@@ -2,6 +2,8 @@
 
 **[Blood 0.0.23](blood-023/README.md)** covers worker-pool memory, compiler output and paired ordinary execution with the configured reactor disabled.
 
+**[Configured listener wakeups](concurrency.md#configured-listener-wakeups)** measures kernel waits while idle and while an upstream HTTP request stalls.
+
 **[Concurrency and saturation](concurrency.md)** covers a fixed worker pool, single and sharded native Blood listeners, single- and multithreaded Tokio comparisons, typed readiness selection, dependent reads and ordinary execution.
 
 **[Realtime, workers and Federation 2](realtime.md)** covers the six optional features, checks ordinary execution against the previous revision and links the [raw timing samples](realtime.csv).
