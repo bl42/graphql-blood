@@ -9,20 +9,37 @@ pub linear struct ReadBatches {
     priv reuse: bool
     priv bound: Option<pg.Config> = .None
     priv capacity: u64
+    priv max_waiting: u64
+    priv waiting: Set<u64> = Set.new()
 }
 
 /// Reuse pins the first connection identity for this listener's lifetime.
-pub fn ReadBatches.new(capacity: u64, reuse: bool = false) -> ReadBatches {
-    ReadBatches {slots:graphql.BatchSlots.new<PollRead>(capacity),capacity,reuse}
+/// A nonzero max_waiting admits a bounded FIFO of batch IDs before binding.
+pub fn ReadBatches.new(capacity: u64, reuse: bool = false, max_waiting: u64 = 0) -> ReadBatches {
+    ReadBatches {slots:graphql.BatchSlots.new<PollRead>(capacity),capacity,reuse,max_waiting}
+}
+
+priv fn available(pool: ReadBatches) -> bool {
+    pool.slots.len()+pool.retiring.len_linear() < pool.capacity
 }
 
 pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config: pg.Config,
     sql: str, bind: || -> Vec<pg.Param>) -> Option<pg.QueryResult>
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
-    if job.first && pool.slots.len()+pool.retiring.len_linear() >= pool.capacity {
-        fail graphql.FieldError {message:"Database capacity exceeded",code:"OVERLOADED"}
+    let start = job.first
+    if job.first && (!available(pool) || !pool.waiting.is_empty()) {
+        if pool.capacity == 0 || pool.waiting.len() >= pool.max_waiting {
+            fail graphql.FieldError {message:"Database capacity exceeded",code:"OVERLOADED"}
+        }
+        let _ = pool.waiting.insert(job.id)
+        return .None
     }
-    let read = if job.first {
+    if !job.first && pool.waiting.contains(job.id) {
+        if !available(pool) || pool.waiting.items_view()[0] != job.id { return .None }
+        let _ = pool.waiting.shift_remove(job.id)
+        start = true
+    }
+    let read = if start {
         if pool.bound is .Some(c) && (config.host != c.host || config.port != c.port ||
                 config.user != c.user || config.database != c.database || config.password != c.password ||
                 !(config.sslmode is .Disable)) {
@@ -41,6 +58,7 @@ pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config
 }
 
 pub fn ReadBatches.cancel(mut pool: ReadBatches, id: u64) needs { std.sys.Net } {
+    if pool.waiting.shift_remove(id) { return }
     if pool.slots.take(id) is .Some(read) {
         read.cancel()
         pool.retiring.push_linear(move read)
@@ -49,7 +67,7 @@ pub fn ReadBatches.cancel(mut pool: ReadBatches, id: u64) needs { std.sys.Net } 
 
 /// Expose only the current lease's readable socket for a single native wait.
 pub fn ReadBatches.sockets(pool: ReadBatches, visit: |std.os.BorrowedFd| -> ()) -> bool {
-    let buffered = false
+    let buffered = !pool.waiting.is_empty() && available(pool)
     pool.slots.visit(|r: PollRead| {
         if r.yielded { buffered = true }
         else if !r.connecting && r.sent == r.tx.len() { visit(r.fd.borrow()) }

@@ -48,7 +48,7 @@ priv service Feed {
 
 priv linear struct Reads {
     http_reads: graphql.HttpBatches = graphql.HttpBatches.new(2,4096)
-    db: graphql_pg.ReadBatches = graphql_pg.ReadBatches.new(4,true)
+    db: graphql_pg.ReadBatches = graphql_pg.ReadBatches.new(4,true,2)
     stopping: bool = false
 }
 

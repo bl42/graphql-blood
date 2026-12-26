@@ -29,7 +29,14 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   cancellation or incomplete reset closes the connection. A stale socket
   can fail one request; the adapter never replays a query. Idle connections
   stay open until used again or until the pool closes.
-* Both return `OVERLOADED` before submitting excess work. Map errors to
+* By default both return `OVERLOADED` before submitting excess work.
+  `ReadBatches.new(4,true,16)` allows four leases and up to sixteen waiting
+  batch IDs in arrival order. The operation retains its keys, deadline and
+  policy. Supply the same SQL, configuration and parameter builder on each
+  poll. `bind` runs once when a lease becomes available. Cancelling a waiting
+  batch removes its ID without opening a socket or sending a query. The queue
+  uses ordered removal, so keep the limit small.
+* Map errors to
   the affected keys, call `pool.cancel(id)` from the source's cancellation
   method and close the pools after the listener stops. PostgreSQL cancellation
   uses a second socket: call `pool.tick()` in `ReactorHandler.tick()` so

@@ -163,10 +163,26 @@ def batches(server, env):
         print("Session reset, reuse and replacement after SQL error, termination and timeout passed")
         full = [send("author","slow") for _ in range(4)]
         sessions(4)
-        assert read(send("author"))["errors"][0]["extensions"]["code"] == "OVERLOADED"
-        full[1].close()
-        sessions(3)
-        assert read(send("author copy:author")) == {"data":{"posts":rows}}
+        assert read(send("author","timeout"))["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED"
+        sessions(4)
+        # Use the independent title request to observe admission before
+        # closing a queued client. Neither queued read has a connection yet.
+        sql("SELECT pg_stat_statements_reset()")
+        queued = send("title author","slow")
+        with peer() as abandoned:
+            next_read = send("title author copy:author")
+            with peer() as waiting:
+                assert read(send("author"))["errors"][0]["extensions"]["code"] == "OVERLOADED"
+                queued.close()
+                assert abandoned.recv(1) == b''
+                full[1].close()
+                sessions(3)
+                waiting.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n"%len(payload)+payload)
+                result = read(next_read)
+                assert result == {"data":{"posts":[{"title":title, **row}
+                    for title,row in zip(["one","zero","one"],rows)]}}, result
+        assert sql("""SELECT sum(calls) FROM pg_stat_statements
+                      WHERE userid='reader'::regrole AND query LIKE '%FROM authors%'""") == "1"
         for conn in full:
             conn.close()
         sessions(0)
