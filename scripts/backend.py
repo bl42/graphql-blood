@@ -68,6 +68,67 @@ def overlap(server, env):
         proc.terminate()
         proc.wait(timeout=3)
 
+def batches(server, env):
+    port = free_port()
+    proc = sp.Popen([sys.argv[1], 'batches', port], env={**env, 'BLOOD_THREADS':'1'})
+    def send(fields, who="reader"):
+        conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=4)
+        conn.request("POST", "/graphql", json.dumps({"query":"{posts{"+fields+"}}"}),
+                     {"Content-Type":"application/json","X-Viewer":who})
+        return conn
+    def read(conn):
+        with conn.getresponse() as r:
+            body = json.load(r)
+            assert r.status == 200, body
+        conn.close()
+        return body
+    def peer():
+        sock = server.accept()[0]
+        sock.settimeout(2)
+        assert b'GET /titles?ids=user-1,user-0 ' in sock.recv(4096)
+        return sock
+    def sessions(n):
+        deadline = time.monotonic()+1.5
+        while sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='graphql-poll' AND state='active' AND query LIKE '%pg_sleep(3)%'") != str(n):
+            assert time.monotonic() < deadline, ("active batch reads", n)
+    try:
+        deadline = time.monotonic()+4
+        while True:
+            try:
+                first = send("title author copy:author", "slow")
+                break
+            except ConnectionRefusedError:
+                assert proc.poll() is None and time.monotonic()<deadline
+                time.sleep(.01)
+        with peer() as held:
+            sessions(1)
+            fast = read(send("author copy:author"))
+            rows = [{"author":"Name user-"+i,"copy":"Name user-"+i} for i in ("1","0","1")]
+            assert fast == {"data":{"posts":rows}}, fast
+            other = send("title author")
+            with peer() as fresh:
+                rejected = read(send("title"))
+                assert rejected["errors"][0]["extensions"]["code"] == "OVERLOADED", rejected
+                first.close()
+                assert held.recv(1) == b''
+                sessions(0)
+                payload = b'{"user-0":"zero","user-1":"one"}'
+                fresh.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n"%len(payload)+payload)
+                result = read(other)
+                assert result == {"data":{"posts":[{"title":title,"author":row["author"]}
+                    for title,row in zip(["one","zero","one"],rows)]}}, result
+        timed = send("title author","timeout")
+        with peer() as pending:
+            sessions(1)
+            assert read(timed)["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED"
+            assert pending.recv(1) == b''
+            sessions(0)
+        assert read(send("author copy:author")) == {"data":{"posts":rows}}
+        print("Typed DataLoader: live HTTP + PostgreSQL, duplicate keys, overlap, overload, selective cancellation and timeout passed")
+    finally:
+        proc.terminate()
+        proc.wait(timeout=4)
+
 def stalled(server):
     with server.accept()[0] as peer:
         peer.settimeout(3)
@@ -84,6 +145,9 @@ with tempfile.TemporaryDirectory() as path, cluster(Path(path),str(min(os.sched_
         server.listen()
         server.settimeout(5)
         env.update(UPSTREAM=str(server.getsockname()[1]),BLOOD_THREADS="4")
+        if sys.argv[2:] == ["--batches-only"]:
+            batches(server,env)
+            sys.exit(0)
         for mode in ('deadline','disconnect'):
             closed=pool.submit(stalled,server)
             sql('SELECT pg_stat_statements_reset();')
@@ -110,3 +174,4 @@ with tempfile.TemporaryDirectory() as path, cluster(Path(path),str(min(os.sched_
                 assert time.monotonic() < deadline, 'cancelled query still running'
             print('Observed and cancelled the live two-second query')
         overlap(server,env)
+        batches(server,env)

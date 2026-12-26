@@ -1,0 +1,152 @@
+namespace backend
+
+@derive(graphql.Output)
+priv struct Post { pub id: str }
+
+// Keep stable slots for title values across batches.
+priv struct Titles {
+    keys: Vec<str> = []
+    values: Vec<str> = []
+    error: Option<graphql.FieldError> = .None
+}
+impl std.Default for Titles { fn default() -> Self { Titles {} } }
+impl dataloader.Loader<str,str,graphql.FieldError> for Titles {
+    fn admit(mut t: Self, key: str, allow_new: bool) -> (u64,bool) fails { NotFound } {
+        for i in 0..t.keys.len() { if t.keys[i] == key { return (i,false) } }
+        if !allow_new { fail NotFound {} }
+        t.keys.push(key.clone())
+        (t.keys.len()-1,true)
+    }
+    fn pending_count(t: Self) -> u64 { if t.error.is_some() { 0 } else { t.keys.len()-t.values.len() } }
+    fn read(t: Self, slot: u64) -> Result<view str,view graphql.FieldError> fails { dataloader.Invalid } {
+        if slot < t.values.len() { return .Ok(t.values[slot]) }
+        if t.error is .Some(e) { return .Err(e) }
+        fail .Missing
+    }
+}
+
+@derive(graphql.ReactorApi)
+priv service Feed {
+    @graphql.query
+    fn posts() -> Vec<Post>
+    @graphql.field
+    @dataloader.using(source:"titles")
+    fn title(parent: Post) -> str
+    fn titles(mut batch: dataloader.Batch<str,str,graphql.FieldError,Titles>)
+    fn poll_titles(job: graphql.BatchRequest, mut batch: dataloader.Batch<str,str,graphql.FieldError,Titles>) -> bool
+    fn cancel_titles(id: u64)
+    @graphql.field
+    fn author(parent: Post) -> dataloader.Load<str>
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>> fails { graphql.FieldError }
+    fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool
+    fn cancel_authors(id: u64)
+}
+
+priv linear struct Reads {
+    http_reads: graphql.HttpBatches = graphql.HttpBatches.new(2,4096)
+    db: graphql_pg.ReadBatches = graphql_pg.ReadBatches.new(4)
+}
+
+priv fn read_titles(mut pool: graphql.HttpBatches, job: graphql.BatchRequest, url: str, mut t: Titles) -> bool
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { graphql.FieldError } {
+    let cfg = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    let body = pool.poll(job,cfg,|| -> http.PreparedOpen {
+        let keys = std.text.join(t.keys,",")
+        cfg.prepare_request(http.ClientRequest.get("$url/titles?ids=$keys"),.None,["127.0.0.1"]) ?? fail graphql.FieldError {message:"Invalid title request"}
+    })?
+    let .Some(text) = move body else { return false }
+    let bad = graphql.FieldError {message:"Invalid title response"}
+    let titles = std.json.Value.parse(text) ?? fail bad
+    while t.values.len() < t.keys.len() {
+        let .Some(.Str(value)) = titles.get_view(t.keys[t.values.len()]) else { fail bad }
+        t.values.push(value.clone())
+    }
+    true
+}
+
+priv fn read_authors(mut pool: graphql_pg.ReadBatches, job: graphql.BatchRequest, config: pg.Config,
+    slow: bool, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
+    let sql = if slow { "SELECT pg_sleep(3) FROM (SELECT $1::json) input" }
+        else { "SELECT id,name FROM authors WHERE id IN (SELECT json_array_elements_text($1::json)) ORDER BY id" }
+    let result = pool.poll(job,config,sql,|| -> Vec<pg.Param> { [pg.Param.text(std.json.encode(cache.pending()))] })?
+    let .Some(data) = move result else { return false }
+    let rows: Vec<dataloader.Row<str,graphql.FieldError>> = []
+    let bad = graphql.FieldError {message:"Invalid author response"}
+    for row in data.rows {
+        if row.len() != 2 { fail bad }
+        let .Some(id) = row[0] else { fail bad }
+        let .Some(name) = row[1] else { fail bad }
+        let key = std.text.from_utf8(id) ?? fail bad
+        let value = std.text.from_utf8(name) ?? fail bad
+        rows.push(dataloader.Row {key,result:.Ok(value)})
+    }
+    cache.resolve(move rows)
+    true
+}
+
+priv layer Feed.Live(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, slow: bool): Feed
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    fn posts() -> Vec<Post> { [Post {id:"user-1"},Post {id:"user-0"},Post {id:"user-1"}] }
+    fn title(parent: Post) -> str { parent.id.clone() }
+    fn author(parent: Post) -> dataloader.Load<str> { .Key(parent.id.clone()) }
+    fn titles(mut batch: dataloader.Batch<str,str,graphql.FieldError,Titles>) {
+        batch.loader.error = .Some(graphql.FieldError {message:"Requires the HTTP reactor"})
+    }
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>> fails { graphql.FieldError } {
+        fail graphql.FieldError {message:"Requires the HTTP reactor"}
+    }
+    fn poll_titles(job: graphql.BatchRequest, mut batch: dataloader.Batch<str,str,graphql.FieldError,Titles>) -> bool {
+        reads.with(|mut state: Reads| {
+            read_titles(mut state.http_reads,job,url,mut batch.loader) catch { e => { batch.loader.error = .Some(e); true } }
+        })
+    }
+    fn cancel_titles(id: u64) { reads.with(|mut state: Reads| { state.http_reads.cancel(id) }) }
+    fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool {
+        reads.with(|mut state: Reads| {
+            read_authors(mut state.db,job,config,slow,mut cache) catch { e => { cache.reject(e); true } }
+        })
+    }
+    fn cancel_authors(id: u64) { reads.with(|mut state: Reads| { state.db.cancel(id) }) }
+}
+
+priv layer Requests(config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, pool: graphql.Parked<Feed.Suspended>): graphql.ReactorHandler
+    needs { graphql.Documents, graphql.Errors, graphql.Cancellation, graphql.Disconnect,
+            std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    fn authenticate(req: http.Request) -> std.json.Value fails { graphql.ValidationError } {
+        let name = req.header("x-viewer") ?? fail graphql.ValidationError {response:graphql.Response.error(401,"Missing viewer","UNAUTHENTICATED")}
+        .Str(name)
+    }
+    fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
+        let name = identity.as_str() ?? ""
+        let timeout = if name == "timeout" { 500u64 } else { 4000u64 }
+        let settings = graphql.Settings {max_pending:2,budget:graphql.Budget {timeout_ms:timeout,max_loader_keys:4}}
+        provide { graphql.Settings.Fixed(settings), Feed.Live(config,url,reads,name != "reader"), Feed.Turns(pool) } {
+            graphql.proceed(schema,mut turn)
+        }
+    }
+    fn tick() { reads.with(|mut state: Reads| { state.db.tick() }) }
+}
+
+priv fn listen_batches(port: u16, config: pg.Config, url: str, reads: std.sync.Mutex<Reads>, pool: graphql.Parked<Feed.Suspended>) -> u8
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let schema = Feed.schema() ?? return 52
+    provide { graphql.ReactorDefaults, Requests(config,url,reads,pool) } {
+        graphql.listen_reactor(schema,port,32) ?? return 53
+    }
+    0
+}
+
+priv fn serve_batches(port: u16, config: pg.Config, url: str) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let pool = graphql.parked<Feed.Suspended>()
+    defer graphql.close_parked(move pool)
+    provide { graphql.Disconnect.Never } {
+        let reads = std.sync.Mutex.new<Reads>(Reads {})
+        let code = listen_batches(port,config,url,reads,pool)
+        let Reads {http_reads,db} = reads.into_inner()
+        http_reads.close()
+        db.close()
+        code
+    }
+}

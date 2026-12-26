@@ -5,6 +5,8 @@ namespace graphql
 pub service ReactorHandler {
     fn authenticate(req: http.Request) -> std.json.Value fails { ValidationError }
     fn run(identity: std.json.Value, schema: Schema, mut turn: ReactorTurn) -> Progress
+    /// Progress backend cancellation after a request has left the queue.
+    fn tick() {}
 }
 
 pub bundle ReactorDefaults = { Documents.Direct, Errors.Public, Diagnostics.Disabled,
@@ -130,6 +132,7 @@ priv layer ScopedQueue(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lan
         let drained = queue.with_mutex(|mut q: Lane| {
             for id in q.abandoned { abandon_scoped(schema,requests,id) }
             q.abandoned.clear()
+            ReactorHandler.tick()
             if until != 0 && now_ms >= until { return true }
             let keys = [key for key in q.active.keys_view()]
             for key in keys {

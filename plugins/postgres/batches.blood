@@ -1,0 +1,56 @@
+namespace graphql_pg
+
+/// Bounded local PostgreSQL reads. CancelRequest can need several turns;
+/// count cleanup against the same capacity until the sockets are closed.
+pub linear struct ReadBatches {
+    priv slots: graphql.BatchSlots<PollRead>
+    priv retiring: Vec<PollRead> = Vec.new_linear<PollRead>()
+    priv capacity: u64
+}
+
+pub fn ReadBatches.new(capacity: u64) -> ReadBatches {
+    ReadBatches {slots:graphql.BatchSlots.new<PollRead>(capacity),capacity}
+}
+
+pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config: pg.Config,
+    sql: str, bind: || -> Vec<pg.Param>) -> Option<pg.QueryResult>
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
+    if job.first && pool.slots.len()+pool.retiring.len_linear() >= pool.capacity {
+        fail graphql.FieldError {message:"Database capacity exceeded",code:"OVERLOADED"}
+    }
+    let read = pool.slots.acquire(job,|| -> PollRead {
+        PollRead.local(config,graphql.InFlight.begin(.Query,graphql.Budget {}),sql,bind())?
+    })?
+    let result = try read.poll()
+    if result is .Ok(.None) { pool.slots.put(job.id,move read); return .None }
+    read.close()
+    match move result { .Ok(value) => value, .Err(error) => fail error }
+}
+
+pub fn ReadBatches.cancel(mut pool: ReadBatches, id: u64) needs { std.sys.Net } {
+    if pool.slots.take(id) is .Some(read) {
+        read.cancel()
+        pool.retiring.push_linear(move read)
+    }
+}
+
+pub fn ReadBatches.tick(mut pool: ReadBatches)
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let i = pool.retiring.len_linear()
+    while i > 0 {
+        i -= 1
+        let read = pool.retiring.swap_remove(i) ?? break
+        if (try read.poll()) is .Ok(.None) { pool.retiring.push_linear(move read) }
+        else { read.close() }
+    }
+}
+
+pub fn ReadBatches.close(move pool: ReadBatches)
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    let ReadBatches {slots,retiring,..} = move pool
+    slots.drain(|move read: PollRead| { read.cancel(); retiring.push_linear(move read) })
+    for read in move retiring {
+        while (try read.poll()) is .Ok(.None) {}
+        read.close()
+    }
+}

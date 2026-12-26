@@ -1,5 +1,39 @@
 # Interruptible backend reads
 
+## Typed DataLoader providers
+
+The [typed example](../examples/backend/batches.blood) uses
+`graphql.listen_reactor`, a custom HTTP title loader and a built-in
+PostgreSQL author loader. Its test-only header selects a delay. The direct
+source methods deliberately return errors in this reactor-only fixture.
+Applications supporting direct execution should provide synchronous
+implementations as well. See [the source contract](reactor.md#typed-dataloader-on-the-reactor).
+
+* Allocate `graphql.HttpBatches.new(capacity,max_bytes)` per listener.
+  `pool.poll(job,config,prepare)` runs `prepare` once on admission and
+  returns `None` until a complete UTF-8 response is available. Supply
+  a pre-resolved `http.PreparedOpen`. Keep URL generation and destination
+  policy under application control. The fixture uses fixed loopback addresses
+  and a fixed set of URL-safe keys.
+* `graphql_pg.ReadBatches.new(capacity)` accepts `pool.poll(job,config,sql,bind)`.
+  Build parameters in `bind` once, using the pending keys. This adapter uses
+  a new `PollRead` per batch. It requires loopback TCP without TLS and a
+  read-only PostgreSQL role. Set a server-side statement timeout. It has no
+  connection reuse or production TLS support.
+* Both return `OVERLOADED` before submitting excess work. Map errors to
+  the affected keys, call `pool.cancel(id)` from the source's cancellation
+  method and close the pools after the listener stops. PostgreSQL cancellation
+  uses a second socket: call `pool.tick()` in `ReactorHandler.tick()` so
+  cleanup continues after the client leaves. Retiring reads count against
+  capacity. The typed scheduler owns operation deadlines and disconnects.
+* `blood build backend.main --release -o /tmp/backend` followed by
+  `python3 -B scripts/backend.py /tmp/backend --batches-only` runs the
+  live test with one Blood thread and a private PostgreSQL cluster. It
+  checks overlapping reads, duplicate keys, reordered SQL rows, overload,
+  selective disconnect, timeout and subsequent admission.
+
+## Worker cancellation
+
 Create one `graphql.InFlight.begin(kind, request.settings.budget, [.Query])` after selecting the operation and installing trusted settings. Pass this value to the resolver layer and all batches in that operation. Its monotonic deadline starts at construction and never restarts between calls. Use the same operation kinds as your GraphQL cancellation layer. Omitted kinds disable disconnect detection; timeouts remain independent. A selected mutation can stop midway through execution. Cancellation cannot undo a committed write.
 
 Provide `graphql.WorkerPeer.Signal(peer)` in a configured worker or `graphql.Delivery.Signal(output)` in a realtime operation. `graphql.Disconnect.Flag(flag)` accepts an application-owned atomic disconnect flag, and `graphql.Disconnect.Never` supports deadlines alone. These shareable signals avoid passing a raw descriptor to a background task. `InFlight.reason()` is available to other backend adapters.

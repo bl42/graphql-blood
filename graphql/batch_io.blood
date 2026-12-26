@@ -1,0 +1,78 @@
+namespace graphql
+
+/// Listener-owned linear reads indexed by the scheduler's dispatch IDs.
+/// Move a read out to poll it, then return it only if still pending.
+pub linear struct BatchSlots<T> {
+    priv capacity: u64
+    priv index: Map<u64,u64> = Map.new()
+    priv entries: Vec<(u64,T)>
+}
+
+pub fn BatchSlots.new<T: ?Discard>(capacity: u64) -> BatchSlots<T> {
+    BatchSlots {capacity,entries:Vec.new_linear<(u64,T)>()}
+}
+
+pub fn BatchSlots.len<T: ?Discard>(slots: BatchSlots<T>) -> u64 { slots.index.len() }
+
+pub fn BatchSlots.take<T: ?Discard>(mut slots: BatchSlots<T>, id: u64) -> Option<T> {
+    let .Some(i) = slots.index.remove(id) else { return .None }
+    let (_,read) = slots.entries.swap_remove(i) ?? return .None
+    if i < slots.entries.len_linear() {
+        let (other,_) = slots.entries.view_linear()[i]
+        slots.index.insert(other,i)
+    }
+    .Some(move read)
+}
+
+pub fn BatchSlots.put<T: ?Discard>(mut slots: BatchSlots<T>, id: u64, move read: T) {
+    slots.index.insert(id,slots.entries.len_linear())
+    slots.entries.push_linear((id,move read))
+    assert slots.index.len() == slots.entries.len_linear() && slots.len() <= slots.capacity
+}
+
+pub fn BatchSlots.drain<T: ?Discard>(move slots: BatchSlots<T>, close: |move T| -> ()) {
+    let BatchSlots {entries,..} = move slots
+    for entry in move entries {
+        let (_,read) = move entry
+        close(move read)
+    }
+}
+
+pub fn BatchSlots.acquire<T: ?Discard>(mut slots: BatchSlots<T>, job: BatchRequest,
+    open: || -> T fails E) -> T fails { FieldError, E } {
+    if !job.first { return slots.take(job.id) ?? fail FieldError {message:"Missing backend read"} }
+    if slots.len() >= slots.capacity { fail FieldError {message:"Backend capacity exceeded",code:"OVERLOADED"} }
+    open()?
+}
+
+/// One bounded set of nonblocking HTTP exchanges. The caller supplies
+/// trusted addresses and transport policy via prepare_request.
+pub linear struct HttpBatches { priv slots: BatchSlots<Outbound>, priv max_bytes: u64 }
+
+pub fn HttpBatches.new(capacity: u64, max_bytes: u64) -> HttpBatches {
+    HttpBatches {slots:BatchSlots.new<Outbound>(capacity),max_bytes}
+}
+
+pub fn HttpBatches.poll(mut pool: HttpBatches, job: BatchRequest, config: http.ClientReactorConfig,
+    prepare: || -> http.PreparedOpen fails E) -> Option<str>
+    needs { Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { FieldError, E } {
+    let limit = pool.max_bytes
+    let read = pool.slots.acquire(job,|| -> Outbound {
+        Outbound.submit(config,move prepare()?,InFlight.begin(.Query,Budget {}),limit)?
+    })?
+    let result = try read.poll()
+    if result is .Ok(.None) { pool.slots.put(job.id,move read); return .None }
+    read.close()
+    match move result { .Ok(value) => value, .Err(error) => fail error }
+}
+
+pub fn HttpBatches.cancel(mut pool: HttpBatches, id: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if pool.slots.take(id) is .Some(read) { read.close() }
+}
+
+pub fn HttpBatches.close(move pool: HttpBatches)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let HttpBatches {slots,..} = move pool
+    slots.drain(|move read: Outbound| { read.close() })
+}
