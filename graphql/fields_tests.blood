@@ -131,6 +131,22 @@ test "sole stored text keeps every list wrapper and exact response byte limit" {
     }
 }
 
+test "wide alias selections preserve every sibling across nested batches and a later root" {
+    provide { Trace.Test, Feed.Test } {
+        let fields = ["a$i:title by$i:author{name}" for i in 0..16]
+        let query = "{articles{${std.text.join(fields," ")}} later:writer(id:\"A\"){name}}"
+        let rows: Vec<str> = []
+        for (title,author) in [("1","A"),("2","B"),("3","A")] {
+            let pairs = ["\"a$i\":\"$title\",\"by$i\":{\"name\":\"$author\"}" for i in 0..16]
+            rows.push("{${std.text.join(pairs,",")}}")
+        }
+        let expected = "{\"data\":{\"articles\":[${std.text.join(rows,",")}],\"later\":{\"name\":\"A\"}}}"
+        let reply = Feed.execute(Request {query,settings:Settings {budget:Budget {max_response_bytes:expected.len()}}})
+        assert reply.body == expected
+        assert Trace.list() == ["A,B"]
+    }
+}
+
 test "compiled typed loaders keep results isolated and preserve aliases" {
     let request = Request {query:r#"query Read($id:String!){a:writer(id:$id){name} b:writer(id:$id){name}}"#}
     provide { Trace.Test, Feed.Test, Feed.Runner, Cancellation.Disabled, Compiled.Typed(request) } {

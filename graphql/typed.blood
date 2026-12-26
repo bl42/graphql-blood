@@ -248,10 +248,12 @@ priv fn invalidate(mut f: Frame, index: u64, e: FieldError) {
 priv fn link(mut f: Frame, parent: u64, key: u64, required: bool, list: bool, scalar: bool,
              payload: Payload = .Empty, index: u64 = 0, move text: str = "") -> u64 {
     let i = f.slots.len()
-    let last = f.slots[parent].last
-    if last == 0 { f.slots[parent].first = i } else { f.slots[last].next = i }
-    f.slots[parent].last = i
     f.slots.push(Slot { parent, key, required, list, scalar, payload, index, text })
+    // Grow before borrowing. Only earlier slots can be the parent or
+    // previous sibling, and both links can be updated through one slice.
+    let prior = f.slots.slice_mut(0,i)
+    let last = std.mem.replace(mut prior[parent].last,i)
+    if last == 0 { prior[parent].first = i } else { prior[last].next = i }
     i
 }
 
