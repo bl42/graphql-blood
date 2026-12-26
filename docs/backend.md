@@ -30,7 +30,7 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   can fail one request; the adapter never replays a query. Idle connections
   stay open until used again or until the pool closes.
 * By default both return `OVERLOADED` before submitting excess work.
-  `ReadBatches.new(4,true,16)` allows four leases and up to sixteen waiting
+  `ReadBatches.queued(4,16,true)` allows four reusable leases and up to sixteen waiting
   batch IDs in arrival order. The operation retains its keys, deadline and
   policy. Supply the same SQL, configuration and parameter builder on each
   poll. `bind` runs once when a lease becomes available. Cancelling a waiting

@@ -14,8 +14,12 @@ pub linear struct ReadBatches {
 }
 
 /// Reuse pins the first connection identity for this listener's lifetime.
+pub fn ReadBatches.new(capacity: u64, reuse: bool = false) -> ReadBatches {
+    ReadBatches.queued(capacity,0,reuse)
+}
+
 /// A nonzero max_waiting admits a bounded FIFO of batch IDs before binding.
-pub fn ReadBatches.new(capacity: u64, reuse: bool = false, max_waiting: u64 = 0) -> ReadBatches {
+pub fn ReadBatches.queued(capacity: u64, max_waiting: u64, reuse: bool) -> ReadBatches {
     ReadBatches {slots:graphql.BatchSlots.new<PollRead>(capacity),capacity,reuse,max_waiting}
 }
 
