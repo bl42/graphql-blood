@@ -1,0 +1,106 @@
+namespace graphql_pg
+
+// A single trusted destination and verifier for all leases and CancelRequests.
+priv struct Endpoint { addr: std.sys.SocketAddr, client: tls.Client }
+
+priv fn close_endpoint(move endpoint: Option<Endpoint>) {
+    if move endpoint is .Some(target) {
+        let Endpoint {client,..} = move target
+        client.close()
+    }
+}
+
+/// Resolve the address and load the PEM CA bundle before starting the listener.
+/// Config.host is the DNS identity, independent of the IP used for dialing.
+pub fn ReadBatches.verified(config: pg.Config, addr: std.sys.SocketAddr, ca_pem: [u8],
+    capacity: u64, max_waiting: u64 = 0) -> ReadBatches fails { graphql.FieldError } {
+    let bad = graphql.FieldError {message:"Invalid verified PostgreSQL endpoint"}
+    let name = tls.ServerName.parse(config.host) ?? fail bad
+    if config.sslmode != .VerifyFull || !(name is .Dns {..}) || addr.port() != config.port { fail bad }
+    let roots = tls.TrustStore.from_pem(ca_pem) ?? fail bad
+    if roots.len() == 0 { fail bad }
+    let client = tls.Client.from_config(tls.ClientConfig {server_name:name,roots})
+    let pool = ReadBatches.queued(capacity,max_waiting,true)
+    pool.bound = .Some(config.clone())
+    close_endpoint(std.mem.replace(mut pool.endpoint,.Some(Endpoint {addr,client})))
+    move pool
+}
+
+priv enum Link { Tcp(std.os.Fd), Handshake(tls.io.Handshake), Secure(tls.io.Stream), Closed }
+
+priv fn close_link(move link: Link) needs { std.sys.Net } {
+    match move link {
+        .Tcp(fd) => std.sys.Net.close_quiet(move fd),
+        .Handshake(hs) => hs.close(),
+        .Secure(stream) => stream.close(),
+        .Closed => (),
+    }
+}
+
+priv fn restore_link(mut r: PollRead, move link: Link) needs { std.sys.Net } {
+    close_link(std.mem.replace(mut r.link,move link))
+}
+
+priv fn watch_read(r: PollRead, visit: |std.os.BorrowedFd| -> ()) {
+    if r.connecting { return }
+    match r.link {
+        .Tcp(fd) => if r.sent == r.tx.len() || r.ssl_sent == 8 { visit(fd.borrow()) },
+        .Handshake(hs) => if !hs.wants_write() { visit(hs.borrow_fd()) },
+        .Secure(s) => if r.sent == r.tx.len() && !s.wants_write() { visit(s.borrow_fd()) },
+        .Closed => (),
+    }
+}
+
+// Never send StartupMessage or the cancellation key until verification succeeds.
+priv fn negotiate(mut r: PollRead, endpoint: Endpoint) -> bool
+    needs { std.sys.Net, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, pg.Error } {
+    let bad = pg.Error.Protocol("PostgreSQL TLS negotiation failed")
+    if r.link is .Tcp(fd) {
+        if r.ssl_sent < 8 {
+            let request: Vec<u8> = []
+            pg.encode_ssl_request(mut request)
+            let bytes = std.bytes.Bytes.from_vec(move request)
+            let n = std.sys.Net.send_from(fd,bytes,r.ssl_sent)?
+            r.ssl_sent += n
+            return n != 0
+        }
+        let reply = std.bytes.Bytes.new()
+        if std.sys.Net.recv_upto(fd,mut reply,1)? != 1 || reply.view_of()[0] != 'S' { fail bad }
+        let seed = std.sys.Random.bytes(32) ?? fail bad
+        defer seed.zeroize()
+        if seed.len() != 32 { fail bad }
+        let old = std.mem.replace(mut r.link,.Closed)
+        match move old {
+            .Tcp(socket) => restore_link(mut r,.Handshake(tls.io.Handshake.from_client_manual(
+                endpoint.client,move socket,tls.array32(seed.view_of()),std.sys.Clock.wall()))),
+            other => { close_link(move other); fail bad },
+        }
+    }
+    let current = std.mem.replace(mut r.link,.Closed)
+    match move current {
+        .Handshake(hs) => match hs.advance() ?? fail bad {
+            .Waiting {hs:next} => { restore_link(mut r,.Handshake(move next)); false },
+            .Open {stream} => { restore_link(mut r,.Secure(move stream)); true },
+        },
+        other => { close_link(move other); fail bad },
+    }
+}
+
+priv fn transfer(mut r: PollRead, writing: bool) -> bool needs { std.sys.Net } fails { pg.Error } {
+    let bad = pg.Error.Protocol("PostgreSQL TLS transfer failed")
+    let link = std.mem.replace(mut r.link,.Closed)
+    match move link {
+        .Secure(s) => {
+            let (next,flow) = if writing { s.write(r.tx.view_of()[r.sent..r.tx.len()]) }
+                else { s.read(mut r.rx) }
+            restore_link(mut r,.Secure(move next))
+            if r.rx.len() > 8388608 { fail bad }
+            match flow {
+                .Moved {n} => { if writing { r.sent += n }; n > 0 },
+                .Blocked => false,
+                _ => fail bad,
+            }
+        },
+        other => { close_link(move other); fail bad },
+    }
+}

@@ -39,7 +39,7 @@ priv fn key_array(keys: Vec<str>) -> pg.Param {
 
 priv fn page(mut state: State, config: pg.Config, mailbox: str, size: i32, job: graphql.BatchRequest,
     mut cache: dataloader.Cache<Vec<Message>,graphql.FieldError>) -> bool
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { graphql.FieldError } {
     // Each distinct cursor gets its own ordered limit, including empty pages.
     let sql = """
         SELECT k.n, m.sequence, m.subject, m.sender_id
@@ -72,7 +72,7 @@ priv fn page(mut state: State, config: pg.Config, mailbox: str, size: i32, job: 
 
 priv fn senders(mut state: State, config: pg.Config, mailbox: str, job: graphql.BatchRequest,
     mut cache: dataloader.Cache<Option<str>,graphql.FieldError>) -> bool
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { graphql.FieldError } {
     let sql = "SELECT k.id,s.name FROM unnest($2::text[]) k(id) LEFT JOIN inbox_senders s ON s.mailbox=$1 AND s.id=k.id"
     let result = state.reads.poll(job,config,sql,|| -> Vec<pg.Param> {
         [pg.Param.text(mailbox),key_array(cache.pending())]
@@ -88,7 +88,7 @@ priv fn senders(mut state: State, config: pg.Config, mailbox: str, job: graphql.
 }
 
 priv layer Inbox.Live(mailbox: str, size: i32, state: std.sync.Mutex<State>, config: pg.Config): Inbox
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     fn pageSize() -> i32 { size }
     fn setPageSize(size: i32) -> i32 fails { graphql.FieldError } {
         if size < 1 || size > 50 { fail graphql.FieldError {message:"Page size must be 1–50",code:"BAD_USER_INPUT"} }
@@ -120,7 +120,7 @@ priv layer Inbox.Live(mailbox: str, size: i32, state: std.sync.Mutex<State>, con
 priv layer Requests(north: str, south: str, config: pg.Config, state: std.sync.Mutex<State>,
     pool: graphql.Parked<Inbox.Suspended>): graphql.ReactorHandler
     needs { graphql.Documents, graphql.Errors, graphql.Cancellation, graphql.Disconnect,
-            std.sys.Net, std.sys.Poll, std.sys.Random } {
+            std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     fn authenticate(req: http.Request) -> std.json.Value fails { graphql.ValidationError } {
         let denied = graphql.ValidationError {response:graphql.Response.error(401,"Sign in","UNAUTHENTICATED")}
         let token = req.bearer() ?? fail denied

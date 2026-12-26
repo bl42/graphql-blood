@@ -138,7 +138,7 @@ reject $'@graphql.subscription\n    fn created() -> Row' 'Expected @graphql.subs
 reject $'@graphql.subscription\n    @graphql.query\n    fn created() -> graphql.Stream<Row>' 'Choose one GraphQL field or operation marker'
 reject $'@graphql.subscription(typo: true)\n    fn created() -> graphql.Stream<Row>' 'Subscription takes no arguments'
 for name in schema execute serve subscribe; do
-    reject "priv fn $name() -> bool" "$name: Reserved"
+    reject "priv fn $name() -> bool" "collides with service operation \`Example.$name\`"
 done
 reject $'@graphql.query\n    fn book() -> Book' 'Book.count: Nested Option'
 reject $'@graphql.key(fields:"key")\n    @graphql.reference\n    fn byKey(key:str) -> Option<Row>' 'Expected a public federation field' '' Federated
@@ -155,7 +155,7 @@ reactor_field=$'@graphql.query\n    fn author() -> graphql.Async<Row,str>\n    f
 reject "$reactor_field" 'Expected nonblocking fn ready_author' '' ReactorApi
 reject "${reactor_field}fn ready_author(key:str) -> i32" 'Readiness must return bool' '' ReactorApi
 reject "${reactor_field}fn ready_author(key:str) -> bool"$'\n    fn cancel_author(key:str) -> bool' 'Cancellation must return unit' '' ReactorApi
-reject 'fn serve_on()' 'Reserved for the generated listener' '' ReactorApi
+reject 'fn serve_on()' 'collides with service operation `Example.serve_on`' '' ReactorApi
 reactor_loader=$'@graphql.query\n    fn title() -> dataloader.Load<str>\n    fn titles(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>\n    '
 reject "${reactor_loader}fn poll_titles(job:graphql.BatchRequest, mut cache:dataloader.Cache<str,graphql.FieldError>) -> bool" 'requires both poll_titles and cancel_titles' '' ReactorApi
 reject "${reactor_loader}fn poll_titles(job:str) -> bool" 'Expected hidden poll_titles' '' ReactorApi

@@ -68,7 +68,7 @@ def overlap(server, env):
         proc.terminate()
         proc.wait(timeout=3)
 
-def batches(server, env):
+def batches(server, env, reject_tls=False):
     port = free_port()
     proc = sp.Popen([sys.argv[1], 'batches', port], env={**env, 'BLOOD_THREADS':'1'})
     def request(query, who):
@@ -108,11 +108,18 @@ def batches(server, env):
         deadline = time.monotonic()+4
         while True:
             try:
-                first = send("title author copy:author", "slow")
+                first = send("author") if reject_tls else send("title author copy:author", "slow")
                 break
             except ConnectionRefusedError:
                 assert proc.poll() is None and time.monotonic()<deadline
                 time.sleep(.01)
+        if reject_tls:
+            reply = read(first)
+            assert "errors" in reply and reply["errors"][0]["message"] == "Database read failed", reply
+            assert not idle()
+            assert read(request("mutation{shutdown}", "operator")) == {"data":{"shutdown":True}}
+            assert proc.wait(timeout=2) == 0
+            return
         with peer() as held:
             sessions(1)
             fast = read(send("author copy:author"))
@@ -132,6 +139,8 @@ def batches(server, env):
                     for title,row in zip(["one","zero","one"],rows)]}}, result
         assert read(send("author copy:author","change-session")) == {"data":{"posts":rows}}
         pid = one_idle()
+        if "BENCH_TLS_NAME" in env:
+            assert sql(f"SELECT ssl,version FROM pg_stat_ssl WHERE pid={pid}") == "t|TLSv1.3"
         assert read(send("author copy:author")) == {"data":{"posts":rows}}
         assert one_idle() == pid, "expected reuse after resetting the previous viewer's search_path"
         for who in ("change-role", "change-password"):
@@ -251,6 +260,34 @@ def batches(server, env):
             proc.terminate()
             proc.wait(timeout=4)
 
+def tls_batches(path, server, env):
+    data = Path(path) / "data"
+    def openssl(*args):
+        sp.run(["openssl", *args], cwd=data, check=True, stdout=sp.DEVNULL, stderr=sp.PIPE)
+    for name in ("trusted", "unrelated"):
+        openssl("req", "-new", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+                "-nodes", "-keyout", name+".key", "-out", name+".crt", "-subj", "/CN="+name,
+                "-days", "1", "-addext", "basicConstraints=critical,CA:TRUE",
+                "-addext", "keyUsage=critical,keyCertSign,cRLSign")
+    openssl("req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+            "-nodes", "-keyout", "server.key", "-out", "server.csr", "-subj", "/CN=db.test")
+    (data/"server.key").chmod(0o600)
+    (data/"server.ext").write_text("subjectAltName=DNS:db.test\nextendedKeyUsage=serverAuth\n"
+                                   "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n")
+    openssl("x509", "-req", "-in", "server.csr", "-CA", "trusted.crt", "-CAkey", "trusted.key",
+            "-CAcreateserial", "-out", "server.crt", "-days", "1", "-extfile", "server.ext")
+    secure = dict(env, BENCH_TLS_NAME="db.test", BENCH_TLS_CA=(data/"trusted.crt").read_text())
+    batches(server, secure, reject_tls=True)  # peer refuses SSLRequest, cleartext would succeed
+    sql("ALTER SYSTEM SET ssl='on';")
+    sql("SELECT pg_reload_conf()")
+    deadline = time.monotonic()+3
+    while sql("SHOW ssl") != "on":
+        assert time.monotonic() < deadline
+    batches(server, dict(secure, BENCH_TLS_NAME="wrong.test"), reject_tls=True)
+    batches(server, dict(secure, BENCH_TLS_CA=(data/"unrelated.crt").read_text()), reject_tls=True)
+    batches(server, secure)
+    print("Verified TLS 1.3, refusal, hostname and issuer checks passed")
+
 def stalled(server):
     with server.accept()[0] as peer:
         peer.settimeout(3)
@@ -266,7 +303,12 @@ with tempfile.TemporaryDirectory() as path, cluster(Path(path),str(min(os.sched_
         server.bind(('127.0.0.1',0))
         server.listen()
         server.settimeout(5)
+        env.pop("BENCH_TLS_NAME",None)
+        env.pop("BENCH_TLS_CA",None)
         env.update(UPSTREAM=str(server.getsockname()[1]),BLOOD_THREADS="4")
+        if sys.argv[2:] == ["--tls"]:
+            tls_batches(path,server,env)
+            sys.exit(0)
         if sys.argv[2:] == ["--batches-only"]:
             batches(server,env)
             sys.exit(0)

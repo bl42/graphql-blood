@@ -67,7 +67,7 @@ priv layer Tasks(jobs: std.sync.Channel<Job>, replies: std.sync.Mutex<Replies>):
 }
 
 priv layer Sockets(config: pg.Config, reads: std.sync.Mutex<graphql_pg.ReadBatches>): Source
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     fn blocked(operation: u64) -> bool {
         reads.with(|mut pool: graphql_pg.ReadBatches| { pool.blocked(operation) })
     }

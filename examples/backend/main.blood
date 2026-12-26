@@ -97,7 +97,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Dns,
     if std.sys.Env.arg(0) == .Some("batches") {
         let port = std.num.parse_u64(std.sys.Env.arg(1) ?? return 1) ?? return 1
         if port > 65535 { return 1 }
-        return serve_batches(port.to_u16(),config,"http://127.0.0.1:$upstream")
+        let ca = std.sys.Env.var("BENCH_TLS_CA")
+        if ca.is_some() {
+            config.host = std.sys.Env.var("BENCH_TLS_NAME") ?? return 1
+            config.sslmode = .VerifyFull
+        } else if std.sys.Env.var("BENCH_TLS_NAME").is_some() { return 1 }
+        return serve_batches(port.to_u16(),config,"http://127.0.0.1:$upstream",ca)
     }
     if std.sys.Env.arg(0) == .Some("serve") {
         let listen = std.num.parse_u64(std.sys.Env.arg(1) ?? return 1) ?? return 1

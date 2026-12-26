@@ -1,22 +1,23 @@
 namespace graphql_pg
 
-// A deliberately narrow reader for local PostgreSQL. Only the
+// A deliberately narrow PostgreSQL reader. Only the
 // stock pg SCRAM client and extended-query codecs handle credentials/SQL.
 @derive(Copy,Eq)
 priv enum Phase { Start, Challenge, Verify, Auth, Startup, Parse, Bind, Describe, Rows, Sync, Reset, ResetSync, Done }
 
 // No query bytes, row buffers or previous request state survive a lease.
-priv linear struct Idle { fd: std.os.Fd, pid: u32, secret: u32 }
+priv linear struct Idle { link: Link, pid: u32, secret: u32 }
 
 priv fn close_idle(move session: Idle) needs { std.sys.Net } {
-    let Idle {fd,..} = move session
-    std.sys.Net.close_quiet(move fd)
+    let Idle {link,..} = move session
+    close_link(move link)
 }
 
 pub linear struct PollRead {
-    priv fd: std.os.Fd
+    priv link: Link
+    priv ssl_sent: u64 = 0
     priv original: Option<std.os.Fd> = .None
-    priv port: u16
+    priv addr: std.sys.SocketAddr
     priv connecting: bool
     priv phase: Phase = .Start
     priv reuse: bool = false
@@ -36,8 +37,7 @@ pub linear struct PollRead {
     priv result: pg.QueryResult
 }
 
-priv fn dial(port: u16) -> (std.os.Fd,bool) needs { std.sys.Net } fails { std.sys.IoError } {
-    let addr = std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f000001),port)
+priv fn dial(addr: std.sys.SocketAddr) -> (std.os.Fd,bool) needs { std.sys.Net } fails { std.sys.IoError } {
     match std.sys.Net.connect_start(addr)? {
         .Connected {fd} => (move fd,false),
         .InProgress {fd} => (move fd,true),
@@ -46,16 +46,17 @@ priv fn dial(port: u16) -> (std.os.Fd,bool) needs { std.sys.Net } fails { std.sy
 
 pub fn PollRead.local(config: pg.Config, work: graphql.InFlight, sql: str, params: Vec<pg.Param>) -> PollRead
     needs { graphql.Disconnect, std.sys.Net } fails { graphql.FieldError } {
-    open_read(config,work,sql,params,false,|| { .None })?
+    open_read(config,work,sql,params,false,.None,|| { .None })?
 }
 
 priv fn open_read(config: pg.Config, work: graphql.InFlight, sql: str, params: Vec<pg.Param>,
-    reuse: bool, lease: || -> Option<Idle>) -> PollRead
+    reuse: bool, endpoint: Option<std.sys.SocketAddr>, lease: || -> Option<Idle>) -> PollRead
     needs { graphql.Disconnect, std.sys.Net } fails { graphql.FieldError } {
     if work.reason() is .Some(reason) { fail reason.error() }
-    if config.host != "127.0.0.1" || !(config.sslmode is .Disable) {
+    if endpoint.is_none() && (config.host != "127.0.0.1" || config.sslmode != .Disable) {
         fail graphql.FieldError {message:"PollRead requires explicit loopback TCP without TLS"}
     }
+    let addr = endpoint ?? std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(0x7f000001),config.port)
     let query: Vec<u8> = []
     let oids = [param.oid for param in params]
     try {
@@ -70,18 +71,18 @@ priv fn open_read(config: pg.Config, work: graphql.InFlight, sql: str, params: V
     let tx = std.bytes.Bytes.new()
     let result = pg.QueryResult {fields:[],rows:[],rows_affected:0,command_tag:""}
     if lease() is .Some(session) {
-        let Idle {fd,pid,secret} = move session
+        let Idle {link,pid,secret} = move session
         tx.push_bytes(query)
         query.zeroize()
-        return PollRead {fd,pid,secret,connecting:false,port:config.port,work,tx,rx:std.bytes.Bytes.new(),
+        return PollRead {link,pid,secret,connecting:false,addr,work,tx,rx:std.bytes.Bytes.new(),
             query:[],password:"",result,phase:.Parse,reuse}
     }
     let startup: Vec<u8> = []
     let startup_params = pg.StartupParams {user:config.user.clone(),database:config.database.clone(),application_name:"graphql-poll"}
     pg.encode_startup(startup_params,mut startup) ?? fail graphql.FieldError {message:"Cannot encode PostgreSQL startup"}
     tx.push_bytes(startup)
-    let (fd,connecting) = dial(config.port) ?? fail graphql.FieldError {message:"Database unavailable"}
-    PollRead {fd,connecting,port:config.port,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),result,reuse}
+    let (fd,connecting) = dial(addr) ?? fail graphql.FieldError {message:"Database unavailable"}
+    PollRead {link:.Tcp(move fd),connecting,addr,work,tx,rx:std.bytes.Bytes.new(),query,password:config.password.clone(),result,reuse}
 }
 
 priv fn clear_buffers(mut r: PollRead) {
@@ -93,18 +94,18 @@ priv fn clear_buffers(mut r: PollRead) {
 
 pub fn PollRead.close(move r: PollRead) needs { std.sys.Net } {
     clear_buffers(mut r)
-    let PollRead {fd,original,..} = move r
+    let PollRead {link,original,..} = move r
     if move original is .Some(old) { std.sys.Net.close_quiet(move old) }
-    std.sys.Net.close_quiet(move fd)
+    close_link(move link)
 }
 
 // Called exclusively after a successful poll, including the reset barrier.
 priv fn recycle(move r: PollRead, mut idle: Vec<Idle>) needs { std.sys.Net } {
     if !r.reuse || r.offset != r.rx.len() || r.stopping.is_some() { r.close(); return }
     clear_buffers(mut r)
-    let PollRead {fd,original,pid,secret,..} = move r
-    if move original is .Some(old) { std.sys.Net.close_quiet(move old); std.sys.Net.close_quiet(move fd); return }
-    idle.push_linear(Idle {fd,pid,secret})
+    let PollRead {link,original,pid,secret,..} = move r
+    if move original is .Some(old) { std.sys.Net.close_quiet(move old); close_link(move link); return }
+    idle.push_linear(Idle {link,pid,secret})
 }
 
 priv fn connected(fd: std.os.Fd) -> bool needs { std.sys.Poll, std.sys.Net } fails { std.sys.IoError } {
@@ -174,14 +175,30 @@ priv fn message(mut r: PollRead, move msg: pg.BackendMsg) needs { std.sys.Random
 }
 
 // One nonblocking step. Return false when the socket needs a later turn.
-priv fn progress(mut r: PollRead) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random }
+priv fn progress(mut r: PollRead, endpoint: Option<Endpoint>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock }
     fails { std.sys.IoError, pg.Error } {
     if r.connecting {
-        if !connected(r.fd)? { return false }
+        let .Tcp(fd) = r.link else { fail pg.Error.Protocol("Missing socket") }
+        if !connected(fd)? { return false }
         r.connecting = false
     }
+    if endpoint is .Some(target) && !(r.link is .Secure(_)) { return negotiate(mut r,target)? }
+    if r.link is .Secure(stream) && stream.wants_write() {
+        let current = std.mem.replace(mut r.link,.Closed)
+        match move current {
+            .Secure(s) => {
+                let state = s.flush()
+                restore_link(mut r,.Secure(move s))
+                if state is .Failed {..} { fail pg.Error.Protocol("TLS flush failed") }
+                return state is .Done
+            },
+            other => { close_link(move other); fail pg.Error.Protocol("Missing TLS session") },
+        }
+    }
     if r.sent < r.tx.len() {
-        let sent = std.sys.Net.send_from(r.fd,r.tx,r.sent)?
+        if endpoint.is_some() { return transfer(mut r,true)? }
+        let .Tcp(fd) = r.link else { fail pg.Error.Protocol("Missing socket") }
+        let sent = std.sys.Net.send_from(fd,r.tx,r.sent)?
         r.sent += sent
         return sent != 0
     }
@@ -199,7 +216,10 @@ priv fn progress(mut r: PollRead) -> bool needs { std.sys.Net, std.sys.Poll, std
         }
     }
     let limit = std.num.min(8192u64,8388608u64-r.rx.len())
-    if limit == 0 || std.sys.Net.recv_upto(r.fd,mut r.rx,limit)? == 0 { fail pg.Error.Protocol("Incomplete response") }
+    if limit == 0 { fail pg.Error.Protocol("Incomplete response") }
+    if endpoint.is_some() { return transfer(mut r,false)? }
+    let .Tcp(fd) = r.link else { fail pg.Error.Protocol("Missing socket") }
+    if std.sys.Net.recv_upto(fd,mut r.rx,limit)? == 0 { fail pg.Error.Protocol("Incomplete response") }
     true
 }
 
@@ -209,8 +229,14 @@ priv fn cancel_read(mut r: PollRead, reason: graphql.StopReason) needs { std.sys
     // Execute can already be running while Sync or DISCARD ALL is still
     // being written. Cancel even if only part of the query was sent.
     if r.pid == 0 || r.phase == .Startup { fail reason.error() }
-    let (socket,connecting) = dial(r.port) ?? fail reason.error()
-    let old = std.mem.replace(mut r.fd,move socket)
+    let (socket,connecting) = dial(r.addr) ?? fail reason.error()
+    let previous_link = std.mem.replace(mut r.link,.Tcp(move socket))
+    let old = match move previous_link {
+        .Tcp(fd) => move fd,
+        .Secure(s) => s.into_fd(),
+        other => { close_link(move other); fail reason.error() },
+    }
+    r.ssl_sent = 0
     let previous = std.mem.replace(mut r.original,.Some(move old))
     if move previous is .Some(fd) { std.sys.Net.close_quiet(move fd) }
     r.connecting = connecting
@@ -233,19 +259,27 @@ pub fn PollRead.cancel(mut r: PollRead) needs { std.sys.Net } {
 }
 
 pub fn PollRead.poll(mut r: PollRead) -> Option<pg.QueryResult>
-    needs { std.sys.Net, std.sys.Poll, std.sys.Random, graphql.Disconnect } fails { graphql.FieldError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, graphql.Disconnect } fails { graphql.FieldError } {
+    let endpoint: Option<Endpoint> = .None
+    defer close_endpoint(move endpoint)
+    advance_read(mut r,endpoint)?
+}
+
+priv fn advance_read(mut r: PollRead, endpoint: Option<Endpoint>) -> Option<pg.QueryResult>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock, graphql.Disconnect } fails { graphql.FieldError } {
     let bad = graphql.FieldError {message:"Database read failed"}
     if r.phase == .Done { fail bad }
     errdefer { r.phase = .Done }
     if r.stopping.is_none() && r.work.reason() is .Some(reason) { cancel_read(mut r,reason)? }
-    if r.stopping is .Some(reason) && std.perf.now_ns()-r.stopped_at >= 25000000 { fail reason.error() }
+    let cleanup_ns = if endpoint.is_some() { 250000000u64 } else { 25000000u64 }
+    if r.stopping is .Some(reason) && std.perf.now_ns()-r.stopped_at >= cleanup_ns { fail reason.error() }
     // Drain buffered rows together. Yield on WouldBlock or after bounded
     // work so large results cannot monopolize the listener.
     try {
         let started = std.perf.now_ns()
         r.yielded = false
         for step in 0..64 {
-            if !progress(mut r)? || r.phase == .Done { break }
+            if !progress(mut r,endpoint)? || r.phase == .Done { break }
             if step == 63 || std.perf.now_ns()-started >= 250000 { r.yielded = true; break }
         }
     } catch {

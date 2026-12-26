@@ -1,6 +1,6 @@
 namespace graphql_pg
 
-/// Bounded local PostgreSQL reads. CancelRequest can need several turns;
+/// Bounded PostgreSQL reads. CancelRequest can need several turns;
 /// count cleanup against the same capacity until the sockets are closed.
 pub linear struct ReadBatches {
     priv slots: graphql.BatchSlots<PollRead>
@@ -8,6 +8,7 @@ pub linear struct ReadBatches {
     priv idle: Vec<Idle> = Vec.new_linear<Idle>()
     priv reuse: bool
     priv bound: Option<pg.Config> = .None
+    priv endpoint: Option<Endpoint> = .None
     priv capacity: u64
     priv max_waiting: u64
     priv waiting: Map<u64,u64> = Map.new()
@@ -41,7 +42,7 @@ priv fn dequeue(mut pool: ReadBatches, id: u64) -> bool {
 
 pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config: pg.Config,
     sql: str, bind: || -> Vec<pg.Param>) -> Option<pg.QueryResult>
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } fails { graphql.FieldError } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } fails { graphql.FieldError } {
     let start = job.first
     if job.first && (!available(pool) || !pool.waiting.is_empty()) {
         if pool.capacity == 0 || pool.waiting.len() >= pool.max_waiting {
@@ -59,15 +60,16 @@ pub fn ReadBatches.poll(mut pool: ReadBatches, job: graphql.BatchRequest, config
     let read = if start {
         if pool.bound is .Some(c) && (config.host != c.host || config.port != c.port ||
                 config.user != c.user || config.database != c.database || config.password != c.password ||
-                !(config.sslmode is .Disable)) {
+                config.sslmode != c.sslmode) {
             fail graphql.FieldError {message:"Database configuration changed"}
         }
         let work = graphql.InFlight.begin(.Query,graphql.Budget {})
-        let opened = open_read(config,work,sql,bind(),pool.reuse,|| { (try pool.idle.pop_linear()).ok() })?
+        let addr: Option<std.sys.SocketAddr> = if pool.endpoint is .Some(target) { .Some(target.addr) } else { .None }
+        let opened = open_read(config,work,sql,bind(),pool.reuse,addr,|| { (try pool.idle.pop_linear()).ok() })?
         if pool.reuse && pool.bound.is_none() { pool.bound = .Some(config.clone()) }
         move opened
     } else { pool.slots.take(job.id) ?? fail graphql.FieldError {message:"Missing backend read"} }
-    let result = try read.poll()
+    let result = try advance_read(mut read,pool.endpoint)
     if result is .Ok(.None) { pool.slots.put(job.id,move read); return .None }
     if pool.reuse && result is .Ok(.Some(_)) { recycle(move read,mut pool.idle) }
     else { read.close() }
@@ -87,30 +89,31 @@ pub fn ReadBatches.sockets(pool: ReadBatches, visit: |std.os.BorrowedFd| -> ()) 
     let buffered = !pool.waiting.is_empty() && available(pool)
     pool.slots.visit(|r: PollRead| {
         if r.yielded { buffered = true }
-        else if !r.connecting && r.sent == r.tx.len() { visit(r.fd.borrow()) }
+        else { watch_read(r,visit) }
     })
     buffered
 }
 
 pub fn ReadBatches.tick(mut pool: ReadBatches)
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
     let i = pool.retiring.len_linear()
     while i > 0 {
         i -= 1
         let read = pool.retiring.swap_remove(i) ?? break
-        if (try read.poll()) is .Ok(.None) { pool.retiring.push_linear(move read) }
+        if (try advance_read(mut read,pool.endpoint)) is .Ok(.None) { pool.retiring.push_linear(move read) }
         else { read.close() }
     }
 }
 
 pub fn ReadBatches.close(move pool: ReadBatches)
-    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
-    let ReadBatches {slots,retiring,idle,bound,..} = move pool
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.Clock } {
+    let ReadBatches {slots,retiring,idle,bound,endpoint,..} = move pool
     if move bound is .Some(config) { std.text.zeroize(mut config.password) }
     for session in move idle { close_idle(move session) }
     slots.drain(|move read: PollRead| { read.cancel(); retiring.push_linear(move read) })
     for read in move retiring {
-        while (try read.poll()) is .Ok(.None) {}
+        while (try advance_read(mut read,endpoint)) is .Ok(.None) {}
         read.close()
     }
+    close_endpoint(move endpoint)
 }
