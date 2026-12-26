@@ -197,6 +197,7 @@ priv fn run(args: Vec<str>, jobs: std.sync.Channel<Job>) -> u8
         std.sys.Stdio.write_out("${expected.body}\n")?
     } else {
         let port = std.num.parse_u64(args[0]) ?? return 1
+        if args[5] == "postgres-reactor" { return serve_reactor(port.to_u16(),jobs,args[3]) }
         provide { Workers(jobs,args[3],loaded) } {
             graphql.serve_workers(port.to_u16(), http.WorkerConfig {workers:16,offload:http.OffloadOptions {max_in_flight:128}})?
         }
@@ -208,7 +209,7 @@ pub fn main() -> u8 needs {std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock
     let args = std.os.args()
     if args.len() < 6 { return 1 }
     let depth = match args[5] {
-        "postgres" => 0u64,
+        "postgres" | "postgres-reactor" => 0u64,
         "pipeline-1" => 1u64,
         "pipeline-8" => 8u64,
         _ => return 1,

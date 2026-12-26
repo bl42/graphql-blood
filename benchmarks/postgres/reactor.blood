@@ -1,0 +1,115 @@
+namespace bench
+
+// Use the same SQL, role and connection owners as the worker comparison.
+// A separate bounded reply channel belongs to each batch, including the
+// root page fetch. Abandonment drops the reply; a running SELECT can finish.
+@derive(graphql.ReactorApi)
+priv service Feed {
+    @graphql.query
+    fn posts() -> dataloader.Load<Vec<Post>>
+    fn pages(keys: Vec<str>) -> Vec<dataloader.Row<Vec<Post>,graphql.FieldError>>
+    fn poll_pages(job: graphql.BatchRequest, mut cache: dataloader.Cache<Vec<Post>,graphql.FieldError>) -> bool
+    fn cancel_pages(id: u64)
+    @graphql.field
+    fn author(parent: Post) -> dataloader.Load<Author>
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>>
+    fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<Author,graphql.FieldError>) -> bool
+    fn cancel_authors(id: u64)
+}
+
+priv linear struct Replies { slots: graphql.BatchSlots<std.sync.Channel<Reply>> }
+
+priv fn receive(mut pending: Replies, jobs: std.sync.Channel<Job>, job: graphql.BatchRequest,
+    stmt: u64, parameter: || -> str) -> Option<Reply> fails { graphql.FieldError } {
+    let channel = pending.slots.acquire(job,|| -> std.sync.Channel<Reply> {
+        let reply = std.sync.Channel.new<Reply>(1)
+        let task = Job {stmt,key:parameter(),slot:0,sink:reply.sink()}
+        match jobs.try_send(move task) {
+            .Ok(_) => return move reply,
+            .Err(.Full {item}) | .Err(.Closed {item}) => discard(move item),
+        }
+        reply.release()
+        fail graphql.FieldError {message:"Queue full",code:"OVERLOADED"}
+    })?
+    let result = channel.try_recv()
+    if result is .Err(.Empty) { pending.slots.put(job.id,move channel); return .None }
+    channel.release()
+    if result is .Err(.Closed) { fail graphql.FieldError {message:"Database unavailable"} }
+    result.ok()
+}
+
+priv fn cancel(replies: std.sync.Mutex<Replies>, id: u64) {
+    replies.with(|mut pending: Replies| {
+        if pending.slots.take(id) is .Some(channel) { channel.release() }
+    })
+}
+
+priv layer Feed.Live(jobs: std.sync.Channel<Job>, cohort: str, replies: std.sync.Mutex<Replies>): Feed {
+    fn posts() -> dataloader.Load<Vec<Post>> { .Key(cohort.clone()) }
+    fn author(parent: Post) -> dataloader.Load<Author> { .Key(parent.author_id.clone()) }
+    fn pages(keys: Vec<str>) -> Vec<dataloader.Row<Vec<Post>,graphql.FieldError>> { assert false; [] }
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>> { assert false; [] }
+    fn cancel_pages(id: u64) { cancel(replies,id) }
+    fn cancel_authors(id: u64) { cancel(replies,id) }
+    fn poll_pages(job: graphql.BatchRequest, mut cache: dataloader.Cache<Vec<Post>,graphql.FieldError>) -> bool {
+        let result = replies.with(|mut pending: Replies| {
+            try receive(mut pending,jobs,job,1,|| { cohort.clone() })
+        })
+        let reply = match move result { .Ok(value) => value, .Err(e) => { cache.reject(e); return true } }
+        let .Some(page) = move reply else { return false }
+        let posts: Vec<Post> = []
+        for row in page.rows {
+            let (title,id) = row
+            let slot = posts.len()
+            posts.push(Post {title:title.clone(),author_id:id.clone(),slot})
+        }
+        cache.resolve([dataloader.Row {key:cohort.clone(),result:.Ok(move posts)}])
+        true
+    }
+    fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<Author,graphql.FieldError>) -> bool {
+        let result = replies.with(|mut pending: Replies| {
+            try receive(mut pending,jobs,job,3,|| {
+                let values: Vec<Option<str>> = [.Some(k.clone()) for k in cache.pending()]
+                pg.encode_text_array(values.view_of())
+            })
+        })
+        let reply = match move result { .Ok(value) => value, .Err(e) => { cache.reject(e); return true } }
+        let .Some(data) = move reply else { return false }
+        let rows: Vec<dataloader.Row<Author,graphql.FieldError>> = []
+        for row in data.rows {
+            let (key,name) = row
+            rows.push(dataloader.Row {key:key.clone(),result:.Ok(Author {name:name.clone()})})
+        }
+        cache.resolve(move rows)
+        true
+    }
+}
+
+priv layer Public(pool: graphql.Parked<Feed.Suspended>): graphql.ReactorHandler
+    needs { Feed, graphql.Documents, graphql.Errors, graphql.Cancellation } {
+    fn authenticate(req: http.Request) -> std.json.Value { .Null }
+    fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
+        provide { graphql.Settings.Production, Feed.Turns(pool) } { graphql.proceed(schema,mut turn) }
+    }
+}
+
+priv fn listen(port: u16, jobs: std.sync.Channel<Job>, cohort: str,
+    replies: std.sync.Mutex<Replies>, pool: graphql.Parked<Feed.Suspended>) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { graphql.ReactorDefaults, graphql.DocumentCache.Reactor(128), Feed.Live(jobs,cohort,replies), Public(pool) } {
+        let schema = Feed.schema() ?? return 4
+        graphql.listen_reactor(schema,port,128) ?? return 5
+    }
+    0
+}
+
+priv fn serve_reactor(port: u16, jobs: std.sync.Channel<Job>, cohort: str) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let pool = graphql.parked<Feed.Suspended>()
+    defer graphql.close_parked(move pool)
+    let replies = std.sync.Mutex.new(Replies {slots:graphql.BatchSlots.new<std.sync.Channel<Reply>>(128)})
+    let result = listen(port,jobs,cohort,replies,pool)
+    let Replies {slots} = replies.into_inner()
+    slots.drain(|move channel: std.sync.Channel<Reply>| { channel.release() })
+    result
+}

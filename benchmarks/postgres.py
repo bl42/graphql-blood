@@ -17,7 +17,8 @@ from run import HERE, SEED, build, command, messages, stop
 
 SERVERS = ["blood", "apollo", "juniper", "async-graphql"]
 MODES = SERVERS + [m + "-loader" for m in SERVERS]
-FIELDS = ("authors,clients,pool,round,order,mode,requests,elapsed_ns,p50_ns,p95_ns,"
+REACTOR = "blood-reactor-loader"
+FIELDS = ("authors,clients,pool,round,order,mode,requests,elapsed_ns,p50_ns,p95_ns,p99_ns,"
           "warmup,rss_kib,post_calls,post_rows,author_calls,author_rows").split(",")
 
 
@@ -61,7 +62,10 @@ def cluster(work, cpus):
 def check_reads(mode, total, authors, posts, post_rows, calls, rows):
     if (posts, post_rows) != (total, 100 * total):
         raise ValueError((mode, "unexpected post reads", posts, post_rows, total))
-    if mode.endswith("-loader"):
+    if mode == REACTOR:
+        if (calls, rows) == (total, authors * total):
+            return
+    elif mode.endswith("-loader"):
         # A scheduling delay can expire while sibling keys are still arriving.
         # Keep those batches and any repeated keys in the measurements.
         if total <= calls <= rows <= 100 * total and authors * total <= rows <= calls * authors:
@@ -90,7 +94,7 @@ def accounting(sql, mode, total, authors):
 def sample(work, args, sql, database, mode, authors, clients):
     port = free_port() if clients else "engine"
     cmd, env = command(args.cpu, mode, 100, authors, 0, False, port, False)
-    cmd[-1] = "postgres"
+    cmd[-1] = "postgres-reactor" if mode == REACTOR else "postgres"
     env = {k: v for k, v in env.items() if not k.startswith("PG")}
     env.update(BENCH_PORT=database["BENCH_PORT"], BENCH_SECRET=database["BENCH_SECRET"],
                BENCH_POOL=str(args.pool), BLOOD_THREADS=str(20 + args.pool))
@@ -107,7 +111,7 @@ def sample(work, args, sql, database, mode, authors, clients):
             raise ValueError((mode, str(result)[:240]))
         elapsed = int(result[1])
         warm += 1  # Untimed reference operation.
-        p50 = p95 = rss = 0
+        p50 = p95 = p99 = rss = 0
     else:
         (work / "expected.json").write_bytes(expected)
         server = sp.Popen(cmd, cwd=work, env=env)
@@ -124,16 +128,16 @@ def sample(work, args, sql, database, mode, authors, clients):
             result = sp.check_output(["taskset", "-c", args.load_cpus, "./client",
                                       "-url", f"http://127.0.0.1:{port}/graphql",
                                       "-body", body, "-expected", "expected.json", "-clients", str(clients),
-                                      "-count-warm", "-warm", "100ms" if args.check else "1s",
+                                      "-tail", "-dedicated", "-warm", "100ms" if args.check else "1s",
                                       "-duration", "100ms" if args.check else f"{args.seconds}s"],
                                      cwd=work, text=True, timeout=args.seconds + 30)
-            count, elapsed, p50, p95, dials, _, warm = map(int, result.split(","))
+            count, elapsed, p50, p95, dials, _, p99, warm = map(int, result.split(","))
             if dials:
                 raise RuntimeError((mode, "reopened HTTP connections", dials))
             rss = int(Path(f"/proc/{server.pid}/status").read_text().split("VmHWM:")[1].split()[0])
         finally:
             stop(server)
-    return (count, elapsed, p50, p95, warm, rss, *accounting(sql, mode, count + warm, authors))
+    return (count, elapsed, p50, p95, p99, warm, rss, *accounting(sql, mode, count + warm, authors))
 
 
 def report(path):
@@ -142,18 +146,20 @@ def report(path):
     total = calls = 0
     with path.open() as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != FIELDS:
+        if reader.fieldnames not in (FIELDS, [f for f in FIELDS if f != "p99_ns"]):
             raise ValueError("wrong columns")
+        tail = "p99_ns" in reader.fieldnames
         for row in reader:
             mode = row.pop("mode")
             r = {k: int(v) for k, v in row.items()}
             n = r["requests"] + r["warmup"]
             check_reads(mode, n, r["authors"], r["post_calls"], r["post_rows"], r["author_calls"], r["author_rows"])
             timing = (r["p50_ns"], r["p95_ns"], r["rss_kib"])
-            if (mode not in MODES or r["authors"] not in (10, 100) or
+            if (mode not in [*MODES, REACTOR] or (mode == REACTOR and not r["clients"]) or r["authors"] not in (10, 100) or
                     min(r["requests"], r["elapsed_ns"], r["pool"], r["warmup"]) <= 0 or
                     (r["clients"] and (min(timing) <= 0 or r["p50_ns"] > r["p95_ns"])) or
-                    (not r["clients"] and any(timing))):
+                    (tail and r["p99_ns"] < r["p95_ns"]) or
+                    (not r["clients"] and (any(timing) or r.get("p99_ns")))):
                 raise ValueError(("invalid sample", reader.line_num))
             key = r["pool"], r["authors"], r["clients"]
             orders.setdefault((key, r["round"]), set()).add(r["order"])
@@ -163,22 +169,25 @@ def report(path):
             group.append(r)
             total += r["requests"]
             calls += r["post_calls"] + r["author_calls"]
+    modes = [*MODES, REACTOR] if any(REACTOR in group for group in samples.values()) else MODES
     if (len({len(rows) for group in samples.values() for rows in group.values()}) != 1 or
-            any(order != set(range(1, len(MODES) + 1)) for order in orders.values())):
+            any(order != set(range(1, len(modes) + 1)) for order in orders.values())):
         raise ValueError("missing rounds")
     print(f"{total:,} timed operations, {calls:,} SQL calls including warmup")
     for (pool, authors, clients), group in samples.items():
-        if set(group) != set(MODES):
+        if set(group) != set(modes):
             raise ValueError("missing servers")
-        print(f"\n{pool} connections, {authors} authors,", f"{clients} HTTP clients: req/s, p50 ms, p95 ms, peak MiB" if clients else "engine µs/op")
-        for mode in MODES:
+        columns = "p50 ms, p95 ms, p99 ms" if tail else "p50 ms, p95 ms"
+        print(f"\n{pool} connections, {authors} authors,", f"{clients} HTTP clients: req/s, {columns}, peak MiB" if clients else "engine µs/op")
+        for mode in modes:
             rows = group[mode]
             reads = sum(r["author_calls"] for r in rows) / sum(r["post_calls"] for r in rows)
             if clients:
                 rate = median(r["requests"] * 1e9 / r["elapsed_ns"] for r in rows)
                 p50, p95 = (median(r[k] for r in rows) / 1e6 for k in ("p50_ns", "p95_ns"))
                 rss = median(r["rss_kib"] for r in rows) / 1024
-                print(f"{mode:21} {rate:9,.1f} {p50:8.3f} {p95:8.3f} {rss:6.1f}  {reads:.5f} author calls/op")
+                p99 = f" {median(r['p99_ns'] for r in rows)/1e6:8.3f}" if tail else ""
+                print(f"{mode:21} {rate:9,.1f} {p50:8.3f} {p95:8.3f}{p99} {rss:6.1f}  {reads:.5f} author calls/op")
             else:
                 print(f"{mode:21} {median(r['elapsed_ns']/r['requests']/1000 for r in rows):9,.2f}  {reads:.5f} author calls/op")
 
@@ -195,10 +204,14 @@ def main():
     parser.add_argument("--authors", nargs="+", type=int, choices=[10, 100], default=[10, 100])
     parser.add_argument("--out", type=Path, default=Path("local-postgres.csv"))
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--reactor", action="store_true", help="include the configured Blood reactor for HTTP-only comparisons")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.report:
         return report(args.report)
+    if args.reactor and 0 in args.clients:
+        parser.error("--reactor requires positive --clients")
+    modes = [*MODES, REACTOR] if args.reactor else MODES
     if not (1 <= args.pool <= 16 and min(args.rounds, args.seconds) > 0 and
             all(0 <= n <= 128 for n in args.clients)):
         parser.error("invalid pool size, client count or duration")
@@ -211,7 +224,7 @@ def main():
         cpus.update(selected)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        build(work, MODES, postgres=True)
+        build(work, modes, postgres=True)
         with (cluster(work, args.db_cpus) as (sql, database),
               open(os.devnull if args.check else args.out, "w" if args.check else "x", newline="") as out):
             writer = csv.writer(out, lineterminator="\n")
@@ -220,7 +233,7 @@ def main():
             for authors in args.authors:
                 for clients in args.clients:
                     for trial in range(1, 2 if args.check else args.rounds + 1):
-                        for order, mode in enumerate(rng.sample(MODES, len(MODES)), 1):
+                        for order, mode in enumerate(rng.sample(modes, len(modes)), 1):
                             values = sample(work, args, sql, database, mode, authors, clients)
                             writer.writerow([authors, clients, args.pool, trial, order, mode, *values])
                             out.flush()
