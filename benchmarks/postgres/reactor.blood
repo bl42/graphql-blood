@@ -42,23 +42,60 @@ priv fn receive(mut pending: Replies, jobs: std.sync.Channel<Job>, job: graphql.
     result.ok()
 }
 
-priv fn cancel(replies: std.sync.Mutex<Replies>, id: u64) {
-    replies.with(|mut pending: Replies| {
-        if pending.slots.take(id) is .Some(channel) { channel.release() }
-    })
+priv service Source {
+    fn attach(wake: http.OffloadWake) {}
+    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool { false }
+    fn tick() {}
+    fn cancel(id: u64)
+    fn poll(job: graphql.BatchRequest, stmt: u64, parameter: || -> str) -> Result<Option<Reply>,graphql.FieldError>
 }
 
-priv layer Feed.Live(jobs: std.sync.Channel<Job>, cohort: str, replies: std.sync.Mutex<Replies>): Feed {
+priv layer Tasks(jobs: std.sync.Channel<Job>, replies: std.sync.Mutex<Replies>): Source {
+    fn attach(wake: http.OffloadWake) {
+        let old = replies.with(|mut r: Replies| { std.mem.replace(mut r.wake,wake.share()) })
+        old.release()
+    }
+    fn cancel(id: u64) {
+        replies.with(|mut pending: Replies| {
+            if pending.slots.take(id) is .Some(channel) { channel.release() }
+        })
+    }
+    fn poll(job: graphql.BatchRequest, stmt: u64, parameter: || -> str) -> Result<Option<Reply>,graphql.FieldError> {
+        replies.with(|mut pending: Replies| { try receive(mut pending,jobs,job,stmt,parameter) })
+    }
+}
+
+priv layer Sockets(config: pg.Config, reads: std.sync.Mutex<graphql_pg.ReadBatches>): Source
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Random } {
+    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool {
+        reads.with(|mut pool: graphql_pg.ReadBatches| { pool.sockets(visit) })
+    }
+    fn tick() { reads.with(|mut pool: graphql_pg.ReadBatches| { pool.tick() }) }
+    fn cancel(id: u64) { reads.with(|mut pool: graphql_pg.ReadBatches| { pool.cancel(id) }) }
+    fn poll(job: graphql.BatchRequest, stmt: u64, parameter: || -> str) -> Result<Option<Reply>,graphql.FieldError> {
+        let result = reads.with(|mut pool: graphql_pg.ReadBatches| {
+            try pool.poll(job,config,statement(stmt),|| -> Vec<pg.Param> { [pg.Param.text(parameter())] })
+        })
+        match move result {
+            .Err(e) => .Err(e),
+            .Ok(.None) => .Ok(.None),
+            .Ok(.Some(data)) => {
+                let rows = [(cell(row[0]),cell(row[1])) for row in data.rows]
+                .Ok(.Some(Reply {slot:0,rows}))
+            },
+        }
+    }
+}
+
+priv layer Feed.Live(cohort: str): Feed needs { Source } {
     fn posts() -> dataloader.Load<Vec<Post>> { .Key(cohort.clone()) }
     fn author(parent: Post) -> dataloader.Load<Author> { .Key(parent.author_id.clone()) }
     fn pages(keys: Vec<str>) -> Vec<dataloader.Row<Vec<Post>,graphql.FieldError>> { assert false; [] }
     fn authors(keys: Vec<str>) -> Vec<dataloader.Row<Author,graphql.FieldError>> { assert false; [] }
-    fn cancel_pages(id: u64) { cancel(replies,id) }
-    fn cancel_authors(id: u64) { cancel(replies,id) }
+    fn cancel_pages(id: u64) { Source.cancel(id) }
+    fn cancel_authors(id: u64) { Source.cancel(id) }
     fn poll_pages(job: graphql.BatchRequest, mut cache: dataloader.Cache<Vec<Post>,graphql.FieldError>) -> bool {
-        let result = replies.with(|mut pending: Replies| {
-            try receive(mut pending,jobs,job,1,|| { cohort.clone() })
-        })
+        let result = Source.poll(job,1,|| { cohort.clone() })
         let reply = match move result { .Ok(value) => value, .Err(e) => { cache.reject(e); return true } }
         let .Some(page) = move reply else { return false }
         let posts: Vec<Post> = []
@@ -71,11 +108,9 @@ priv layer Feed.Live(jobs: std.sync.Channel<Job>, cohort: str, replies: std.sync
         true
     }
     fn poll_authors(job: graphql.BatchRequest, mut cache: dataloader.Cache<Author,graphql.FieldError>) -> bool {
-        let result = replies.with(|mut pending: Replies| {
-            try receive(mut pending,jobs,job,3,|| {
-                let values: Vec<Option<str>> = [.Some(k.clone()) for k in cache.pending()]
-                pg.encode_text_array(values.view_of())
-            })
+        let result = Source.poll(job,3,|| {
+            let values: Vec<Option<str>> = [.Some(k.clone()) for k in cache.pending()]
+            pg.encode_text_array(values.view_of())
         })
         let reply = match move result { .Ok(value) => value, .Err(e) => { cache.reject(e); return true } }
         let .Some(data) = move reply else { return false }
@@ -89,36 +124,57 @@ priv layer Feed.Live(jobs: std.sync.Channel<Job>, cohort: str, replies: std.sync
     }
 }
 
-priv layer Public(pool: graphql.Parked<Feed.Suspended>, replies: std.sync.Mutex<Replies>): graphql.ReactorHandler
-    needs { Feed, graphql.Documents, graphql.Errors, graphql.Cancellation } {
-    fn attach(wake: http.OffloadWake) {
-        let old = replies.with(|mut r: Replies| { std.mem.replace(mut r.wake,wake.share()) })
-        old.release()
-    }
+priv layer Public(pool: graphql.Parked<Feed.Suspended>): graphql.ReactorHandler
+    needs { Feed, Source, graphql.Documents, graphql.Errors, graphql.Cancellation } {
+    fn attach(wake: http.OffloadWake) { Source.attach(wake) }
+    fn tick() { Source.tick() }
+    fn sockets(visit: |std.os.BorrowedFd| -> ()) -> bool { Source.sockets(visit) }
     fn authenticate(req: http.Request) -> std.json.Value { .Null }
     fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
         provide { graphql.Settings.Production, Feed.Turns(pool) } { graphql.proceed(schema,mut turn) }
     }
 }
 
-priv fn listen(port: u16, jobs: std.sync.Channel<Job>, cohort: str,
-    replies: std.sync.Mutex<Replies>, pool: graphql.Parked<Feed.Suspended>) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    provide { graphql.ReactorDefaults, graphql.DocumentCache.Reactor(128), Feed.Live(jobs,cohort,replies), Public(pool,replies) } {
+priv fn listen(port: u16, cohort: str, pool: graphql.Parked<Feed.Suspended>) -> u8
+    needs { Source, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { graphql.ReactorDefaults, graphql.DocumentCache.Reactor(128), Feed.Live(cohort), Public(pool) } {
         let schema = Feed.schema() ?? return 4
         graphql.listen_reactor(schema,port,128) ?? return 5
     }
     0
 }
 
-priv fn serve_reactor(port: u16, jobs: std.sync.Channel<Job>, cohort: str) -> u8
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn run_feed(port: u16, cohort: str) -> u8 needs { Source, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let pool = graphql.parked<Feed.Suspended>()
     defer graphql.close_parked(move pool)
+    listen(port,cohort,pool)
+}
+
+priv fn tasks_feed(port: u16, jobs: std.sync.Channel<Job>, cohort: str, replies: std.sync.Mutex<Replies>) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    provide { Tasks(jobs,replies) } { run_feed(port,cohort) }
+}
+
+priv fn serve_reactor(port: u16, jobs: std.sync.Channel<Job>, cohort: str) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let replies = std.sync.Mutex.new(Replies {slots:graphql.BatchSlots.new<std.sync.Channel<Reply>>(128)})
-    let result = listen(port,jobs,cohort,replies,pool)
+    let result = tasks_feed(port,jobs,cohort,replies)
     let Replies {slots,wake} = replies.into_inner()
     wake.release()
     slots.drain(|move channel: std.sync.Channel<Reply>| { channel.release() })
     result
+}
+
+priv fn socket_feed(port: u16, cohort: str, config: pg.Config, reads: std.sync.Mutex<graphql_pg.ReadBatches>) -> u8
+    needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    provide { Sockets(config,reads) } { run_feed(port,cohort) }
+}
+
+priv fn serve_sockets(port: u16, config: pg.Config, width: u64, cohort: str) -> u8
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    provide { graphql.Disconnect.Never } {
+        let reads = std.sync.Mutex.new(graphql_pg.ReadBatches.queued(width,128,true))
+        defer { reads.into_inner().close() }
+        socket_feed(port,cohort,config,reads)
+    }
 }

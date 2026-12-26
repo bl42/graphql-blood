@@ -22,13 +22,15 @@ priv fn cell(bytes: Option<Vec<u8>>) -> str {
     std.text.from_utf8(value) ?? ""
 }
 priv const AUTHOR: str = "SELECT id, name FROM authors WHERE id = $1"
-priv fn select(mut conn: pg.Conn, stmt: u64, key: str) -> Vec<(str,str)> needs {std.sys.Net, std.sys.Poll} {
-    let sql = match stmt {
+priv fn statement(stmt: u64) -> str {
+    match stmt {
         1 => "SELECT title, author_id FROM posts WHERE cohort = $1 ORDER BY position LIMIT 100",
         2 => AUTHOR,
         _ => "SELECT id, name FROM authors WHERE id = ANY($1::text[])",
     }
-    let result = conn.query(sql, [pg.Param.text(key)], stmt, .Auto) ?? return []
+}
+priv fn select(mut conn: pg.Conn, stmt: u64, key: str) -> Vec<(str,str)> needs {std.sys.Net, std.sys.Poll} {
+    let result = conn.query(statement(stmt), [pg.Param.text(key)], stmt, .Auto) ?? return []
     [(cell(row[0]),cell(row[1])) for row in result.rows]
 }
 
@@ -214,7 +216,7 @@ pub fn main() -> u8 needs {std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock
     let args = std.os.args()
     if args.len() < 6 { return 1 }
     let depth = match args[5] {
-        "postgres" | "postgres-reactor" => 0u64,
+        "postgres" | "postgres-reactor" | "postgres-sockets" => 0u64,
         "pipeline-1" => 1u64,
         "pipeline-8" => 8u64,
         _ => return 1,
@@ -225,6 +227,10 @@ pub fn main() -> u8 needs {std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock
     let width = std.num.parse_u64(std.sys.Env.var("BENCH_POOL") ?? return 1) ?? return 1
     let config = pg.Config {host:"127.0.0.1",port:port.to_u16(),user:"reader",database:"postgres",
                             password:std.sys.Env.var("BENCH_SECRET") ?? return 1,sslmode:.Disable}
+    if args[5] == "postgres-sockets" {
+        let listener = std.num.parse_u64(args[0]) ?? return 1
+        return serve_sockets(listener.to_u16(),config,width,args[3])
+    }
     let jobs = std.sync.Channel.new<Job>(2048)
     let ready = std.sync.Channel.new<bool>(width)
     defer { jobs.close_drain(|move item: Job| { discard(move item) }); ready.release() }
