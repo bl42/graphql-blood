@@ -1,6 +1,6 @@
 namespace configured
 
-@derive(graphql.Api)
+@derive(graphql.ReactorApi)
 pub service Blog {
     @graphql.query
     fn hello(name: Option<str>) -> str
@@ -32,6 +32,30 @@ priv bundle Application = {
     graphql.PersistedQueries.Automatic, graphql.Metrics.Prometheus, graphql_console.Logging.Console,
 }
 
+// Public greeting demo. Applications can return a verified principal here
+// and use it to provide request-specific services on each turn.
+priv layer Public(pool: graphql.Parked<Blog.Suspended>): graphql.ReactorHandler
+    needs { graphql.Documents, graphql.Errors, graphql.Cancellation } {
+    fn authenticate(req: http.Request) -> std.json.Value { .Null }
+    fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
+        provide { graphql.Settings.Production, Blog.Live, Blog.Turns(pool) } {
+            graphql.proceed(schema,mut turn)
+        }
+    }
+}
+
+priv fn reactor(port: u16, milliseconds: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
+    let pool = graphql.parked<Blog.Suspended>()
+    defer graphql.close_parked(move pool)
+    provide { graphql.ReactorDefaults, graphql.PersistedQueries.Memory(128), graphql.PersistedQueries.Automatic,
+              graphql.DocumentCache.Reactor(128), graphql.Cors.Reactor(["https://example.org"],true),
+              StopAfter(std.sys.Clock.now(),milliseconds), Public(pool) } {
+        graphql.listen_reactor(Blog.schema()?,port,128)?
+    }
+}
+
 priv fn serve(port: u16, milliseconds: u64)
     needs { graphql.QueryStore, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, std.os.Errno } {
@@ -55,6 +79,10 @@ pub fn main() -> u8
     let port = std.num.parse_u64(std.sys.Env.arg(0) ?? "4001") ?? return 1
     let duration = std.num.parse_u64(std.sys.Env.arg(1) ?? "0") ?? return 1
     if port > 65535 { return 1 }
+    if std.sys.Env.arg(2) == .Some("reactor") {
+        reactor(port.to_u16(),duration)?
+        return 0
+    }
     if std.sys.Env.var("GRAPHQL_REDIS_URL") is .Some(url) {
         let store = graphql_redis.options(url, "demo", 300)?
         provide { graphql_redis.PersistedQueries.Redis(store) } { serve(port.to_u16(), duration)? }

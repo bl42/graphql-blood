@@ -110,6 +110,15 @@ jobs:
           test "$nested" = '{"data":{"posts":[{"author":{"name":"Ada"}},{"author":{"name":"Lin"}}]}}'
           node "$RUNNER_TEMP/reference.mjs"
           node "$RUNNER_TEMP/apollo-http.mjs"
+      - name: Compare the configured typed reactor with Apollo
+        run: |
+          BLOOD_THREADS=1 "$RUNNER_TEMP/configured" 4001 0 reactor &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl -fsS --retry 3 --retry-connrefused --max-time 5 \
+            -H 'Content-Type: application/json' -d '{"query":"{hello}"}' \
+            http://127.0.0.1:4001/graphql
+          node "$RUNNER_TEMP/apollo-http.mjs" --reactor
       - run: bash scripts/consumer.sh
       - name: Compare validation, execution and introspection with pinned upstream sources
         run: bash scripts/validation.sh

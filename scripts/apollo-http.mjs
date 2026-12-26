@@ -11,7 +11,8 @@ const server = new ApolloServer({
   resolvers: { Query: { hello: (_, { name }) => `Hello, ${name ?? 'world'}!` } },
 })
 const { url } = await startStandaloneServer(server, { listen: { host: '127.0.0.1', port: 0 } })
-const blood = 'http://127.0.0.1:4000'
+const configured = process.argv[2] === '--reactor'
+const blood = configured ? 'http://127.0.0.1:4001' : 'http://127.0.0.1:4000'
 const json = 'application/json'
 const gql = 'application/graphql-response+json'
 const preflight = { 'apollo-require-preflight': 'true' }
@@ -107,8 +108,16 @@ async function compare(group, inputs) {
 try {
   await compare('HTTP', cases)
   await compare('Accept', acceptCases())
-  for (const [label, input] of differences) {
-    console.log(label, JSON.stringify({ blood: await send(blood, input), apollo: await send(url, input) }))
+  if (configured) {
+    await compare('configured reactor', [
+      ...differences,
+      ['APQ registration', post({ query, extensions: { persistedQuery: persisted } })],
+      ['APQ hit', post({ extensions: { persistedQuery: persisted } })],
+    ])
+  } else {
+    for (const [label, input] of differences) {
+      console.log(label, JSON.stringify({ blood: await send(blood, input), apollo: await send(url, input) }))
+    }
   }
 } finally {
   await server.stop()

@@ -139,7 +139,7 @@ pub fn serve_turns_on(schema: Schema, listener: std.os.Fd, capacity: u64, budget
         })
         queue.release_mutex()
     }
-    provide { Cancellation.Disabled, TypedQueue(schema,queue,budget), PollLane(capacity,queue), PollRoutes(queue,true), http.SseHub.None, http.PipeLane.None } {
+    provide { Cancellation.Disabled, TypedQueue(schema,queue,budget), PollLane(capacity,queue), PollRoutes(queue,true,false), http.SseHub.None, http.PipeLane.None } {
         http.serve_exchange_on(listener,http.ServeOptions {max_conns:capacity,tick_ms:.Some(1)})?
     }
 }

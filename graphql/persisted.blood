@@ -3,6 +3,9 @@ namespace graphql
 pub service Documents {
     fn prepare(mut request: Request) -> Option<str> fails { ValidationError }
     fn remember(hash: str, query: str)
+    priv fn plan(listener: u64, schema: Schema, request: Request, mut r: Recording) -> Plan fails { Rejection } {
+        observed_plan(schema,request,mut r)?
+    }
 }
 
 pub layer Documents.Direct: Documents {

@@ -12,9 +12,22 @@ pub service ReactorHandler {
 pub bundle ReactorDefaults = { Documents.Direct, Errors.Public, Diagnostics.Disabled,
     Cancellation.Disabled, ResponsePolicy.Default, Lifecycle.Default }
 
+/// Apply the same origin policy as Cors.Allow on the exchange listener.
+pub layer Cors.Reactor(origins: Vec<str>, credentials: bool): ResponsePolicy needs { ResponsePolicy } {
+    let config: http.CorsConfig = cors_config(origins,credentials)
+    fn apply(req: http.Request, move reply: http.Response) -> http.Response {
+        if req.method() == .Options && reply.status == 405 {
+            if req.cors_preflight(config) is .Some(preflight) { return ResponsePolicy.apply(req,move preflight) }
+        }
+        req.apply_cors(mut reply,config)
+        ResponsePolicy.apply(req,move reply)
+    }
+}
+
 priv enum TurnInput { Start(Request), Resume(Frame), Cancel, Consumed }
 pub struct ReactorTurn {
     priv id: u64
+    priv listener: u64
     priv input: TurnInput
     priv recording: Recording
     priv registration: Option<(str,str)> = .None
@@ -25,7 +38,7 @@ priv fn scoped_start(schema: Schema, mut turn: ReactorTurn, move operation: Requ
     let registration = configure_operation(mut operation,mut turn.recording) catch {
         ValidationError {response} => return .Done(move response),
     }
-    let plan = observed_plan(schema,operation,mut turn.recording) catch {
+    let plan = Documents.plan(turn.listener,schema,operation,mut turn.recording) catch {
         e => return .Done(request_error(e)),
     }
     if registration is .Some(hash) { turn.registration = .Some((hash,move operation.query)) }
@@ -90,7 +103,7 @@ priv fn drive_scoped(mut q: Lane, schema: Schema, requests: Parked<ScopedRequest
 }
 
 priv fn submit_scoped(mut q: Lane, schema: Schema, requests: Parked<ScopedRequest>,
-    conn: http.ConnId, id: u64, move req: http.Request, counter: Atomic<u64>)
+    conn: http.ConnId, id: u64, move req: http.Request, counter: Atomic<u64>, listener: u64)
     needs { ReactorHandler, Diagnostics, ResponsePolicy } {
     if req.method() != .Get && req.method() != .Post {
         respond(mut q,conn,move ResponsePolicy.apply(req,move http.Response.wrong_method("GET, POST")))
@@ -117,13 +130,14 @@ priv fn submit_scoped(mut q: Lane, schema: Schema, requests: Parked<ScopedReques
             return
         },
     }
-    let turn = ReactorTurn {id,input:.Start(move operation),recording}
+    let turn = ReactorTurn {id,listener,input:.Start(move operation),recording}
     drive_scoped(mut q,schema,requests,conn,media,move ScopedRequest {req,identity,turn})
 }
 
 priv layer ScopedQueue(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lane>>, requests: Parked<ScopedRequest>, drain_ms: u64): http.Ticker
     needs { ReactorHandler, Diagnostics, ResponsePolicy, Lifecycle } {
     let counter: Atomic<u64> = Atomic.new<u64>(0)
+    let listener: u64 = std.sync.next_unique_id()
     let deadline: Atomic<u64> = Atomic.new<u64>(0)
     fn on_tick(now_ms: u64) -> http.TickAction {
         // The native HTTP reactor stops calling the ticker on Stop. Give
@@ -146,7 +160,7 @@ priv layer ScopedQueue(schema: Schema, queue: std.sync.Shared<std.sync.Mutex<Lan
                 let .Some((conn,id,req)) = q.incoming.remove(key) else { continue }
                 if until != 0 {
                     respond(mut q,conn,move ResponsePolicy.apply(req,move http.Response.status(503)))
-                } else { submit_scoped(mut q,schema,requests,conn,id,move req,counter) }
+                } else { submit_scoped(mut q,schema,requests,conn,id,move req,counter,listener) }
             }
             q.active.is_empty() && q.ready.is_empty()
         })
@@ -171,7 +185,7 @@ pub fn listen_reactor_on(schema: Schema, fd: std.os.Fd, capacity: u64, drain_ms:
         })
         queue.release_mutex()
     }
-    provide { ScopedQueue(schema,queue,requests,drain_ms), PollLane(capacity,queue), PollRoutes(queue,true), http.SseHub.None, http.PipeLane.None } {
+    provide { ScopedQueue(schema,queue,requests,drain_ms), PollLane(capacity,queue), PollRoutes(queue,true,true), http.SseHub.None, http.PipeLane.None } {
         http.serve_exchange_on(fd,http.ServeOptions {max_conns:capacity,tick_ms:.Some(1),drain_ms})?
     }
 }

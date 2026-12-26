@@ -6,13 +6,9 @@ Rust competitors in [the benchmarks](../benchmarks/concurrency.md).
 Keep these experiments on loopback. They do not change how applications
 call `Blog.execute(request)` or `Blog.serve(4000)?`.
 
-For latency-sensitive applications, use
-`blood build app.main --release --lto full` with your entry point. In
-[paired tests](../benchmarks/concurrency.md#ordinary-execution), the
-default release build slowed ordinary requests even with the optional
-features off. Full link-time optimization narrowed the timing changes to
-−1.05% through +0.50% against the previous main. Check both builds on
-your workload.
+For latency-sensitive applications, compare `--release` and
+`--release --lto full` on your workload. [Paired tests](../benchmarks/concurrency.md#ordinary-execution)
+found timing changes even in builds that omit the reactor.
 
 ## Choose the execution path
 
@@ -100,6 +96,26 @@ after HTTP decoding. A rejection carries a public `ValidationError.response`.
 `run` must call `proceed` once per entry, including cleanup. Reinstall
 the identity and its dependent layers together. Keep backend resources
 outside this block: a new layer instance is constructed on each entry.
+
+For a [runnable public endpoint](../examples/configured/main.blood), use
+`blood run configured.main -- 4001 0 reactor`. It uses in-memory stores.
+The optional layers go around the listener, in this order:
+
+```blood
+provide { graphql.ReactorDefaults, graphql.PersistedQueries.Memory(128),
+          graphql.PersistedQueries.Automatic, graphql.DocumentCache.Reactor(128),
+          graphql.Cors.Reactor(["https://example.org"],true), Public(pool) } {
+    graphql.listen_reactor(Blog.schema()?,4001,128)?
+}
+```
+
+Install `DocumentCache.Reactor` last among document layers. Its bounded
+cache separates listeners, operations, HTTP method restrictions, discovery,
+depth and complexity policy. Every request still runs authentication,
+document preparation and validation policy. Variable values are coerced
+anew on hits. `Cors.Reactor` handles preflight before authentication and
+applies the allowlist to successful and rejected GraphQL requests. The
+example origin is for testing; use an explicit application allowlist.
 
 The listener runs document preparation, validation policy and planning
 once, retains sampling and execution budgets across suspensions, and

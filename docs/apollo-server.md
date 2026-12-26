@@ -6,6 +6,14 @@ For an application using typed resolvers, queries, mutations and one JSON respon
 
 ## What we observed
 
+The [configured reactor](reactor.md#configured-listener) passed the same
+29 HTTP and 500 Accept cases, plus an APQ miss, registration, hit and
+an OPTIONS preflight (533/533). Run `blood run configured.main -- 4001 0 reactor`
+and use `node "$work/apollo-http.mjs" --reactor` with the dependencies
+below. The comparison checks status, media type, data and error codes.
+The separate [scoped consumer](../scripts/scoped.py) checks the CORS
+allowlist and credentials headers, including rejection of other origins.
+
 The [live comparison](../scripts/apollo-http.mjs) sends the same request to both listeners and checks status, response media type, data and ordered error codes. The same 29 cases matched **14/29** at [the baseline](https://github.com/bl42/graphql-blood/tree/3f7022eecf0e6ba0eb1121feed3fcdf51159b11e) and **29/29** after the HTTP fixes. A second set matched **500/500** combinations of two distinct media ranges and preference weights. The suite also prints two known differences separately:
 
 | Request | Blood | Apollo standalone |

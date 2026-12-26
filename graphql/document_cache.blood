@@ -11,10 +11,11 @@ pub service DocumentCache {
     fn stats() -> CacheStats
 }
 
-// The enclosing Execution instance owns one immutable schema. Only policy
-// affecting validation belongs here; budgets and error formatting are per run.
+// One immutable schema per executor or reactor listener. Budgets and error
+// formatting are per run.
 @derive(Eq, Hash)
 priv struct DocumentKey {
+    listener: u64
     query: str
     operation: str
     read_only: bool
@@ -58,12 +59,29 @@ pub layer DocumentCache.Memory(capacity: u64): DocumentCache, Execution needs { 
     }
 }
 
-priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Plan fails { Rejection } {
+/// Install after document rewriting and APQ. Each listener has its own
+/// schema identity, even when the layer outlives a listener restart.
+pub layer DocumentCache.Reactor(capacity: u64): DocumentCache, Documents needs { Documents } {
+    let cache: std.sync.Mutex<PlanCache> = new_plan_cache(capacity)
+    defer drop_plan_cache(move cache)
+    fn stats() -> CacheStats { cache.with(|mut c: PlanCache| { c.stats }) }
+    fn prepare(mut request: Request) -> Option<str> fails { ValidationError } {
+        Documents.prepare(mut request)?
+    }
+    fn remember(hash: str, query: str) { Documents.remember(hash,query) }
+    fn plan(listener: u64, schema: Schema, request: Request, mut r: Recording) -> Plan fails { Rejection } {
+        if capacity == 0 { return observed_plan(schema,request,mut r)? }
+        cached_plan(schema,request,cache,mut r,listener)?
+    }
+}
+
+priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording,
+    listener: u64 = 0) -> Plan fails { Rejection } {
     if request.query.len() > 65536 || request.operation_name.len() > request.query.len() ||
         (!request.variables.is_null() && !request.variables.is_object()) {
         return observed_plan(schema, request, mut r)?
     }
-    let key = DocumentKey { query:request.query.clone(), operation:request.operation_name.clone(),
+    let key = DocumentKey { listener, query:request.query.clone(), operation:request.operation_name.clone(),
         read_only:request.read_only, introspection:request.settings.introspection,
         depth:request.settings.max_depth, complexity:request.settings.max_complexity }
     let hit = cache.with(|mut c: PlanCache| {

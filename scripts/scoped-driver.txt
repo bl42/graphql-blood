@@ -9,6 +9,8 @@ priv service Blog {
     fn posts() -> Vec<Post>
     @graphql.query
     fn stats() -> str
+    @graphql.query
+    fn echo(value: str) -> str
     @graphql.mutation
     fn release() -> bool
     @graphql.mutation
@@ -54,6 +56,7 @@ priv fn answer(keys: Vec<str>) -> Vec<dataloader.Row<Option<str>,graphql.FieldEr
 
 priv layer Blog.Live(state: std.sync.Mutex<State>): Blog needs { graphql.Context } {
     fn posts() -> Vec<Post> { [Post {id:"x"},Post {id:"x"}] }
+    fn echo(value: str) -> str { "${viewer()}:$value" }
     fn stats() -> str {
         let (a,b,c,d,e) = state.with(|mut s: State| { (s.starts,s.finishes,s.cancels,s.keys,s.writes) })
         "$a/$b/$c/$d/$e"
@@ -114,7 +117,7 @@ priv layer Policy: graphql.Validation needs { graphql.Context } {
     fn settings(request: graphql.Request) -> graphql.Settings {
         let keys = if viewer() == "limited" { 0u64 } else { 4u64 }
         let timeout = if viewer() == "expires" { 100u64 } else { 5000u64 }
-        graphql.Settings {introspection:false,mask_internal_errors:true,
+        graphql.Settings {introspection:viewer() == "admin",mask_internal_errors:true,
             budget:graphql.Budget {max_loader_keys:keys,timeout_ms:timeout}}
     }
 }
@@ -151,7 +154,7 @@ priv layer Stop(state: std.sync.Mutex<State>): graphql.Lifecycle {
     }
 }
 
-priv layer Audit(cancelled: Atomic<u64>, successful: Atomic<u64>): graphql.Diagnostics {
+priv layer Audit(cancelled: Atomic<u64>, successful: Atomic<u64>, hits: Atomic<u64>): graphql.Diagnostics {
     fn sample(ticket: u64) -> bool { true }
     fn record(trace: graphql.OperationTrace) {
         if trace.outcome == .Cancelled {
@@ -159,16 +162,17 @@ priv layer Audit(cancelled: Atomic<u64>, successful: Atomic<u64>): graphql.Diagn
             let _ = cancelled.fetch_add(1,.Relaxed)
         }
         if trace.outcome == .Success && trace.fields.len() == 4 && trace.fields[0].name == "posts" {
-            assert trace.parse.is_some() && trace.validation.is_some()
+            assert trace.parse.is_none() == trace.cache_hit && trace.validation.is_none() == trace.cache_hit
             assert trace.execution.is_some() && trace.serialization.is_some()
             assert trace.fields[1].batches == 1 && trace.fields[2].batches == 1 && trace.fields[3].batches == 0
+            if trace.cache_hit { let _ = hits.fetch_add(1,.Relaxed) }
             let _ = successful.fetch_add(1,.Relaxed)
         }
     }
 }
 
 priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspended>,
-    cancelled: Atomic<u64>, successful: Atomic<u64>)
+    cancelled: Atomic<u64>, successful: Atomic<u64>, hits: Atomic<u64>)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
     provide { graphql.Context.Empty, Blog.Live(state) } {
         let reply = Blog.execute(graphql.Request {query:"{posts{title}}"})
@@ -176,10 +180,11 @@ priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blo
     }
     provide { graphql.Errors.Public, graphql.Cancellation.Disabled, graphql.Documents.Direct,
         graphql.PersistedQueries.Memory(8), graphql.PersistedQueries.Automatic,
-        Audit(cancelled,successful), Headers, Stop(state), Scoped(state,pool) } {
+        graphql.DocumentCache.Reactor(32), Audit(cancelled,successful,hits), Headers,
+        graphql.Cors.Reactor(["https://app.example"],true), Stop(state), Scoped(state,pool) } {
         graphql.listen_reactor(Blog.schema()?,port,32,100)?
     }
-    assert cancelled.load(.Relaxed) == 2 && successful.load(.Relaxed) == 3
+    assert cancelled.load(.Relaxed) == 2 && successful.load(.Relaxed) == 3 && hits.load(.Relaxed) == 2
 }
 
 pub fn main() needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Env }
@@ -189,5 +194,5 @@ pub fn main() needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Env }
     let pool = graphql.parked<Blog.Suspended>()
     defer graphql.close_parked(move pool)
     let port = std.num.parse_u64(std.os.args()[0]) ?? return
-    listen(port.to_u16(),state,pool,Atomic.new(0u64),Atomic.new(0u64))?
+    listen(port.to_u16(),state,pool,Atomic.new(0u64),Atomic.new(0u64),Atomic.new(0u64))?
 }

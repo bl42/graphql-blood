@@ -9,14 +9,16 @@ import sys
 import time
 
 
-def send(viewer, query, extensions=None, accept="application/json"):
+def send(viewer, query, extensions=None, accept="application/json", variables=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
-    headers = {"Content-Type": "application/json", "Accept": accept}
+    headers = {"Content-Type": "application/json", "Accept": accept, "Origin": "https://app.example"}
     if viewer:
         headers["X-Viewer"] = viewer
     body = {"query": query} if query else {}
     if extensions:
         body["extensions"] = extensions
+    if variables is not None:
+        body["variables"] = variables
     conn.request("POST", "/graphql", json.dumps(body), headers)
     return conn
 
@@ -26,6 +28,7 @@ def read(conn, status=200):
         body = reply.read()
         assert reply.status == status, (reply.status, body)
         assert reply.getheader("X-Scoped") == "yes"
+        assert reply.getheader("Access-Control-Allow-Origin") == "https://app.example"
         assert reply.getheader("Cache-Control") == "no-store"
     conn.close()
     return json.loads(body)
@@ -50,11 +53,29 @@ try:
         except ConnectionRefusedError:
             assert proc.poll() is None and time.monotonic() < deadline
             time.sleep(.01)
+    for origin in ("https://app.example", "https://other.example"):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+        conn.request("OPTIONS", "/graphql", headers={"Origin":origin, "Access-Control-Request-Method":"POST"})
+        with conn.getresponse() as response:
+            assert response.getheader("X-Scoped") == "yes"
+            if origin == "https://app.example":
+                assert response.status == 204 and response.read() == b""
+                assert response.getheader("Access-Control-Allow-Origin") == origin
+                assert response.getheader("Access-Control-Allow-Credentials") == "true"
+            else:
+                assert response.getheader("Access-Control-Allow-Origin") is None
+        conn.close()
+    for viewer, value in (("first", "a"), ("second", "b")):
+        echo = "query($v:String!){echo(value:$v)}"
+        assert read(send(viewer, echo, variables={"v":value})) == {"data":{"echo":viewer+":"+value}}
+    read(send("second", echo, variables={"v":None}), 400)
     query = "{posts{author title copy:author}}"
     ext = {"persistedQuery":{"version":1, "sha256Hash":hashlib.sha256(query.encode()).hexdigest()}}
     read(send(None, "mutation{edit{id}}"), 401)
     read(send("fast", "mutation{edit{id}}", accept="text/plain"), 406)
-    read(send("fast", "{__schema{queryType{name}}}"), 400)
+    discovery = "{__schema{queryType{name}}}"
+    assert read(send("admin", discovery))["data"]["__schema"]["queryType"]["name"] == "Query"
+    read(send("fast", discovery), 400)
     assert read(send("fast", None, ext))["errors"][0]["extensions"]["code"] == "PERSISTED_QUERY_NOT_FOUND"
     slow = send("slow", query, ext)
     expect("2/1/0/4/0")
@@ -89,7 +110,7 @@ try:
     assert read(send("fast", "mutation{shutdown}"))["data"]["shutdown"]
     assert proc.wait(timeout=4) == 0
     held.close()
-    print("Scoped reactor: identities, APQ, masking, deduplication, cancellation, budgets, mutation barriers, tracing and shutdown passed")
+    print("Scoped reactor: CORS, identities, cached plans, APQ, masking, deduplication, cancellation, budgets, mutation barriers, tracing and shutdown passed")
 finally:
     if proc.poll() is None:
         proc.terminate()
