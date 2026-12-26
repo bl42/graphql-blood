@@ -22,6 +22,7 @@ BEFORE_CONFIGURED = "e1df7e9aff82e3b64d5e87894e870b4cf29a0325"
 CONFIGURED = "7a75a0136f7cfec2e7b6e0cc4ff97d945fbae121"
 WAKE = "c191ca7f9053ccc0c887b66a6efd8670e034c141"
 ADMISSION = "a0fe148f2926e8eb396e310b7dcb860f34780bc9"
+LINKED = "1e61649fc7129064477d225e5d375ae19742d09d"
 
 
 def collect(path, cpu):
@@ -86,6 +87,8 @@ def verify():
     roadmap.native(HERE / "wake-full-29.csv", WAKE, 29, BEFORE_CONFIGURED, lto="full")
     roadmap.native(HERE / "admission-release-28.csv", ADMISSION, 28, BEFORE_CONFIGURED)
     roadmap.native(HERE / "admission-full-30.csv", ADMISSION, 30, BEFORE_CONFIGURED, lto="full")
+    roadmap.native(HERE / "linked-release-28.csv", LINKED, 28, BEFORE_CONFIGURED)
+    roadmap.native(HERE / "linked-full-30.csv", LINKED, 30, BEFORE_CONFIGURED, lto="full")
     for name in ("postgres-reactor", "postgres-wake"):
         path = HERE / f"{name}.csv"
         roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),

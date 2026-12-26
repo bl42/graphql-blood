@@ -209,6 +209,45 @@ uses in-memory providers.
 
 ### Configured reactor and asynchronous sources
 
+At `1e61649` synchronous document cache keys again omit listener identity.
+Typed execution appends each response slot before linking its parent and
+previous sibling through a slice of the earlier slots. Profiling the full-LTO
+build at `80194f2` had identified the loop linking stored text fields as a
+hot spot. The new run checked 17,152,000 operations against `e1df7e9`. All
+four normalized runner definitions matched, as did allocation counts,
+bytes, copies, backend calls and JSON. The measured overhead depends on
+the workload. The full-LTO greeting still lost all 32 pairs, so **zero
+disabled-feature cost remains unproven**.
+
+In a separate `perf stat` check on CPU 30, the repeated-author loader
+ran 400,000 times per full-LTO build. User-space instruction counts were
+65.54 billion at `e1df7e9`, 66.33 billion at `80194f2` and 66.00 billion
+at `1e61649`. Matching runner definitions alone cannot establish equal
+work across the whole executable.
+
+| Operation | [Release, CPU 28](linked-release-28.csv) ns/op | Change | [Full LTO, CPU 30](linked-full-30.csv) ns/op | Change |
+|---|---:|---:|---:|---:|
+| 100 titles | 4,393.9 → 4,464.4 | +1.60% | 3,432.2 → 3,475.2 | +1.25% |
+| Ten authors, direct | 7,799.7 → 7,853.4 | +0.69% | 6,440.3 → 6,424.1 | −0.25% |
+| Ten authors, loader | 8,461.2 → 8,397.1 | −0.76% | 6,955.0 → 7,034.9 | +1.15% |
+| 100 authors, loader | 11,292.2 → 11,269.0 | −0.21% | 9,093.4 → 9,252.4 | +1.75% |
+| Greeting | 592.6 → 582.2 | −1.76% | 479.6 → 491.2 | +2.42% |
+
+The candidate SHA-256 values were
+`aeca5c79d4edef9474ecee86d11199ec63c2c9763cb33194b9dc351b999ad717`
+(release) and `151ca04a31ba002e8cede64968b4d57aba21375e8a7ee25b4b5b95efed26251b`
+(full LTO). Base hashes match the table below. Both comparisons ran
+alongside other checks on separate physical cores. To reproduce:
+
+```sh
+python3 -B benchmarks/compare_native.py e1df7e9 1e61649 --ordinary-only \
+  --rounds 32 --cpu 28 --inspect-runners --csv local-release.csv
+python3 -B benchmarks/compare_native.py e1df7e9 1e61649 --ordinary-only \
+  --rounds 32 --cpu 30 --lto full --csv local-full.csv
+```
+
+#### Before changing response slot linking
+
 The `e1df7e9` → `a0fe148` run checked 17,152,000 timed operations with
 `--ordinary-only --rounds 32`. All four normalized runner definitions,
 allocation profiles, backend calls and response bytes matched. Each binary

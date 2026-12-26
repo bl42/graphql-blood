@@ -58,7 +58,7 @@ The external consumer scripts resolve dependencies from the local Git commit.
 blood pkg fetch
 blood test --engine native --release
 blood test --engine native --guard
-blood test graphql/reactor_tests.blood graphql/reactor_loader_tests.blood --engine native --release --asan
+blood test graphql/{fields,loader,custom_loader,reactor_loader,incremental,document_cache,reactor}_tests.blood --engine native --release --asan
 bash scripts/consumer.sh
 export PATH="$(pg_config --bindir):$PATH"
 bash scripts/inbox.sh
@@ -72,7 +72,26 @@ The last command verifies archived samples offline. To measure current
 performance, use [the PostgreSQL runner](benchmarks/postgres.md#pooled-socket-adapter)
 and [paired ordinary builds](benchmarks/concurrency.md#ordinary-execution).
 Run them separately or choose disjoint physical cores, including SMT siblings.
-The focused ASan command covers the typed reactor and its loaders only.
+The focused ASan command covers typed fields, loaders, incremental delivery,
+the document cache and the reactor. Use Bash for the brace expansion.
+
+### Sanitizer results
+
+The focused suite passed 97/97 at `1e61649`. The full run passed 332/342,
+with ten LeakSanitizer failures. On the same two CPUs `e1df7e9` passed
+320/330 with the same ten failing tests. The baseline reported 20 allocations
+of 73,728 bytes; the candidate reported 22. Symbolizing the candidate
+with `llvm-symbolizer` traced all 22 allocations to Blood 0.0.19's
+`std.rt.pool_init_slot_with` and `std.rt.pool_start_init_body`. The affected
+tests exercise concurrent roots and buffered diagnostics. A diagnostic
+rerun suppressing only those two stack names passed 342/342. The runtime
+reports remain unresolved. The commands here leave leak detection enabled.
+To reproduce the full comparison, use the same CPU affinity for both checkouts:
+
+```sh
+ASAN_SYMBOLIZER_PATH="$(command -v llvm-symbolizer)" BLOOD_NO_VERDICT_CACHE=1 \
+  taskset -c 0,1 blood test --engine native --release --asan
+```
 
 ### Apollo Server test correspondence
 
