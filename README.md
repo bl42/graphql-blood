@@ -1,6 +1,6 @@
 # graphql-blood
 
-Native GraphQL for [Blood](https://github.com/anomalyco/blood). Define typed resolvers, batch reads with DataLoader, and mount GraphQL alongside your existing HTTP routes.
+Native GraphQL for [Blood](https://github.com/anomalyco/blood). Define typed resolvers, batch reads with the standalone [DataLoader](dataloader/README.md), and mount GraphQL alongside your existing HTTP routes.
 
 **Experimental.** Keep the example on loopback. Blood's TLS and cryptography are unaudited.
 

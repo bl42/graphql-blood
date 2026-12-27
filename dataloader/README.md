@@ -38,10 +38,46 @@ Here `LookupError` has a `message: str` field. The converter should be pure:
 the cache ignores unsolicited keys and a later duplicate invalidates the first
 row. Ordered and out-of-order replies have the same semantics.
 
-`Load<T>` describes a deferred `.Key(str)` or immediate `.Ready(T)` for an
+`Load<T>` describes a lookup by `.Key(str)` or an immediate `.Ready(T)` for an
 executor that can gather decisions before fetching. `@dataloader.using`
 identifies a source when an adapter needs to distinguish multiple sources.
 See the [GraphQL adapter](../docs/guide.md#automatic-loader-batching).
+
+## Independent reads with Blood tasks
+
+Collect the keys for a batch before starting the fetch. Use Blood's `all`
+when another read can run independently. This dashboard loads names in one
+batch while the same provider counts online users:
+
+```blood
+namespace standalone
+
+priv shareable service Directory {
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,str>>
+    fn online_count() -> u64
+}
+
+priv fn load_names(ids: Vec<str>) -> Vec<Result<str,str>>
+    needs { Directory } fails { dataloader.Invalid } {
+    let names = dataloader.Cache.new<str,str>()
+    names.load_many(ids) { keys => Directory.names(keys) }?
+}
+
+priv fn dashboard(ids: Vec<str>) -> (Vec<Result<str,str>>,u64)
+    needs { Directory, std.tasks.Tasks } fails { dataloader.Invalid } {
+    all { load_names(ids)?, Directory.online_count() }
+}
+```
+
+Provide `std.tasks.PoolTasks` and a `Directory` layer in the application.
+For `["A","B","A"]`, a denied `B` can return `.Err("denied")` alongside
+both `A` results and the online count. A missing or duplicate row instead
+fails `load_names` with `dataloader.Invalid`, so `all` cancels and joins
+its sibling. Use `all` where this shared failure policy makes sense.
+
+If one batch supplies keys for the next, run those calls in sequence.
+For GraphQL fields, the [reactor](../docs/reactor.md#typed-dataloader-on-the-reactor)
+can schedule dependent batches while other sources are pending.
 
 ## Bring your own loader
 

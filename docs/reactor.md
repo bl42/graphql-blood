@@ -50,6 +50,24 @@ source with `dataloader.Batch<K,T,E,L>`, the second parameter of `poll_`
 is the same mutable batch as in its synchronous source. The application
 still controls key identity, result mapping and cache policy.
 
+For a dependent lookup, declare both sources on the field. For example,
+these methods from the [reactor tests](../graphql/reactor_loader_tests.blood)
+belong inside a service derived with `graphql.ReactorApi`:
+
+```blood
+@graphql.field
+@dataloader.using(source:"writers",next:"teams")
+fn team(parent: LaneItem) -> str
+fn next_team(row: LaneItem) -> str
+```
+
+`team` returns the writer key. `next_team` receives a successful writer
+row and returns the team key. The executor gathers keys across parents at
+each stage and associates failures with their response paths. A separate
+task per parent would leave batch boundaries up to task scheduling.
+For independent reads in a blocking worker, see the
+[standalone DataLoader example](../dataloader/README.md#independent-reads-with-blood-tasks).
+
 * Submit once when `job.first` is true. Use `job.id` to own the exchange
   until completion. Return `false` while pending. The next call has the
   same ID; do not resubmit. Never block the listener.

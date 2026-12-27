@@ -27,9 +27,35 @@ test "DataLoader works without a GraphQL dependency" {
     }?
     assert rows.len() == 2 && rows[0] == .Ok("found") && rows[1] == rows[0]
 }
+
+priv layer Directory.Sample: Directory {
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,str>> {
+        if keys == ["missing"] { return [] }
+        assert keys == ["A","B"]
+        [dataloader.Row {key:"B",result:.Err("denied")},
+         dataloader.Row {key:"A",result:.Ok("Ada")}]
+    }
+    fn online_count() -> u64 { 7 }
+}
+
+test "a denied name preserves the other names and the independent online count" {
+    provide { std.tasks.PoolTasks, Directory.Sample } {
+        let (names,online) = dashboard(["A","B","A"])?
+        assert names == [.Ok("Ada"),.Err("denied"),.Ok("Ada")]
+        assert online == 7
+    }
+}
+
+test "a missing row fails the dashboard instead of returning a partial batch" {
+    provide { std.tasks.PoolTasks, Directory.Sample } {
+        let result = try dashboard(["missing"])
+        assert result is .Err(.Missing)
+    }
+}
 EOF
+    sed -n '/^namespace standalone$/,/^```$/p' "$root/dataloader/README.md" | sed '/^```$/d' > dashboard.blood
     blood pkg lock
-    blood test
+    blood test --engine native --release
 )
 rm -r standalone
 # Install the optional adapters as external packages, with the documented grants.
