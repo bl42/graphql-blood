@@ -56,6 +56,13 @@ errors, leaving key indexing and result storage to the loader.
 | `pending_count(state)` | Count distinct admitted keys still awaiting dispatch. No side effects. |
 | `read(state, slot)` | Return `.Ok(view T)` or `.Err(view E)` backed by the state. Signal `dataloader.Invalid.Missing` or `.Duplicate` for invalid results. Use `.Ok(.None)` for normal absence with `T = Option<User>`. |
 
+For a service with [lazy lists](realtime.md#lazy-lists), also implement
+`dataloader.StreamLoader.discard_pending(mut state: Self)`. Null propagation
+can abandon a group after gathering its keys. Remove only unsettled keys,
+preserving slot numbers and cached successes and errors. The built-in
+`Cache` does this automatically. The [external reactor example](../scripts/reactor-driver.txt)
+shows the equivalent for a custom loader.
+
 The hidden operation is infallible and must settle every pending slot before
 returning. Represent a backend outage as an error for each pending key, e.g.
 `batch.loader.reject(.Offline)` on a `Cache`. A source may be called again for

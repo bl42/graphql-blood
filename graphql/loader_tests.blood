@@ -47,6 +47,8 @@ test "loader diagnostics exclude local values and failed decisions from key coun
     assert fields.len() == 4 && fields[1].errors == 2
     assert fields[2].keys == 4 && fields[3].keys == 4
     assert fields[2].unique_keys + fields[3].unique_keys == 3
+    let cost = xs[0].cost()
+    assert cost.keys == 8 && cost.unique_keys == 3 && cost.batches == 1
     assert fields[2].batches + fields[3].batches == 1
 }
 

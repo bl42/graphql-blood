@@ -17,8 +17,9 @@ from run import SEED, build, command, stop
 
 MODES = [SOCKETS, "apollo-loader", "juniper-loader", "async-graphql-loader"]
 PATHS = ["http", "nginx"]
-FIELDS = ("clients,round,order,mode,path,requests,elapsed_ns,p50_ns,p95_ns,p99_ns,warmup,"
-          "titles,repeated,unique,post_calls,post_rows,author_calls,author_rows,resets").split(",")
+LEGACY_FIELDS = ("clients,round,order,mode,path,requests,elapsed_ns,p50_ns,p95_ns,p99_ns,warmup,"
+                 "titles,repeated,unique,post_calls,post_rows,author_calls,author_rows,resets").split(",")
+FIELDS = [*LEGACY_FIELDS, "rss_kib"]
 
 
 def workload():
@@ -54,7 +55,7 @@ def running(work, cmd, env, port):
                 time.sleep(0.02)
         else:
             raise RuntimeError(f"listener failed to start: {cmd}")
-        yield
+        yield process
     finally:
         stop(process)
 
@@ -133,16 +134,18 @@ def sample(work, sql, database, clients, mode, path, check):
     if mode == REACTOR:
         env["BLOOD_THREADS"] = "5"
     sql("SELECT pg_stat_statements_reset();")
-    with running(work, cmd, env, port), route(work, path, port) as target:
+    with running(work, cmd, env, port) as server, route(work, path, port) as target:
         result = sp.check_output(["taskset", "-c", "8-11", "./client", *target,
                                   "-mix", "mix.json", "-clients", str(clients), "-tail", "-dedicated",
                                   "-warm", "100ms" if check else "1s",
                                   "-duration", "200ms" if check else "2s"],
                                  cwd=work, text=True, timeout=40)
+        # Read the application's lifetime peak before teardown, excluding nginx and PostgreSQL.
+        rss_kib = int(Path(f"/proc/{server.pid}/status").read_text().split("VmHWM:")[1].split()[0])
     count, elapsed, p50, p95, dials, _, p99, warm, titles, repeated, unique = map(int, result.split(","))
     if dials:
         raise ValueError("unexpected reconnect")
-    return count, elapsed, p50, p95, p99, warm, titles, repeated, unique, *reads(sql)
+    return count, elapsed, p50, p95, p99, warm, titles, repeated, unique, *reads(sql), rss_kib
 
 
 def validate(row):
@@ -154,6 +157,7 @@ def validate(row):
     # Each client can end partway through its last five-request cycle.
     partial = row["clients"]
     if not (0 < row["p50_ns"] <= row["p95_ns"] <= row["p99_ns"] <= row["elapsed_ns"]
+            and ("rss_kib" not in row or row["rss_kib"] > 0)
             and min(row["requests"], row["warmup"]) >= row["clients"]
             and min(row["titles"], row["repeated"], row["unique"]) > 0
             and abs(row["titles"] * 5 - n) <= 4 * partial
@@ -184,7 +188,7 @@ def schedule(check=False, native=False):
 def checked_rows(path, native):
     with path.open() as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != FIELDS:
+        if reader.fieldnames not in (LEGACY_FIELDS, FIELDS):
             raise ValueError("wrong fields")
         for key, raw in zip(schedule(native=native), reader, strict=True):
             row = {k: v if k in ("mode", "path") else int(v) for k, v in raw.items()}
@@ -205,12 +209,14 @@ def report(paths, native=False):
             queries += row["post_calls"] + row["author_calls"]
             resets += row["resets"]
     print(f"{requests:,} timed requests, {warmup:,} warmups, {queries:,} SQL reads and {resets:,} resets")
-    print("clients mode path req/s p50 p95 p99 (ms) author calls per nested request")
+    print("clients mode path req/s p50 p95 p99 (ms) peak RSS (MiB) author calls per nested request")
     for (clients, mode, path), rows in sorted(groups.items()):
         rate = median(r["requests"] * 1e9 / r["elapsed_ns"] for r in rows)
         latency = [median(r[k] for r in rows) / 1e6 for k in ("p50_ns", "p95_ns", "p99_ns")]
         batches = sum(r["author_calls"] for r in rows) / sum(r["repeated"] + r["unique"] for r in rows)
-        print(clients, mode, path, f"{rate:,.1f}", *(f"{v:.3f}" for v in latency), f"{batches:.4f}")
+        peaks = [r["rss_kib"] for r in rows if "rss_kib" in r]
+        rss = f"{median(peaks) / 1024:.1f}" if len(peaks) == len(rows) else "n/a"
+        print(clients, mode, path, f"{rate:,.1f}", *(f"{v:.3f}" for v in latency), rss, f"{batches:.4f}")
 
 
 def main():

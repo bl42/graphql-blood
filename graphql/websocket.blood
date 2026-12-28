@@ -14,7 +14,7 @@ priv struct Peer {
     pinged: bool = false
 }
 
-priv fn Peer.close(move p: Peer) needs { std.sys.Net } {
+priv fn Peer.close(move p: Peer) needs { std.sys.Net, Realtime } {
     for op in move p.ops { close_operation(move op) }
     std.sys.Net.close_quiet(move p.fd)
 }
@@ -103,10 +103,12 @@ priv fn ws_read(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<Live
     0
 }
 
-priv fn ws_results(mut p: Peer, config: RealtimeConfig) {
+priv fn ws_results(mut p: Peer, config: RealtimeConfig) needs { Realtime } {
     let i: u64 = 0
-    while i < p.ops.len() && !p.closing {
-        let mail = take_mail(p.ops[i].output)
+    // Drain one operation's mailbox per write. Several independent worker
+    // batches can each fit the socket budget but overflow it together.
+    while i < p.ops.len() && !p.closing && p.tx.is_empty() {
+        let mail = next_mail(mut p.ops[i])
         if mail.overflow { ws_close(mut p,1013); return }
         if mail.replies.is_empty() && !mail.done { i += 1; continue }
         let id = std.json.encode(p.ops[i].id)
@@ -114,7 +116,12 @@ priv fn ws_results(mut p: Peer, config: RealtimeConfig) {
             ws_write(mut p,config,"{\"id\":$id,\"type\":\"next\",\"payload\":${reply.body}}")
             if p.closing { return }
         }
-        if !mail.done { i += 1; continue }
+        if !mail.done {
+            // A continuously ready subscription must not starve later IDs.
+            let sent = p.ops.remove(i) ?? return
+            p.ops.push_linear(move sent)
+            return
+        }
         if mail.failure is .Some(err) {
             let value = std.json.Value.parse(err.body) ?? .Null
             let errors = value.get("errors") ?? .Null
@@ -139,9 +146,13 @@ priv fn ws_step(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<Live
         }
         let code = ws_read(mut p,config,jobs,gate,now)
         if code != 0 { ws_close(mut p,code) }
-        if !p.closing { ws_results(mut p,config) }
     }
-    if p.tx.len() > 0 {
+    // Give ready operations another turn only after the socket accepted
+    // the previous bytes. Bound the work per peer even for a hot producer.
+    let remaining = config.max_queue_bytes
+    for _ in 0..16 {
+        if !p.closing && p.tx.is_empty() { ws_results(mut p,config) }
+        if p.tx.is_empty() { break }
         if p.writing == 0 { p.writing = now }
         let sent = std.sys.Net.send_from(p.fd,p.tx,0) catch {
             e => { if !(e.kind is .WouldBlock) { return false }; 0u64 },
@@ -149,6 +160,8 @@ priv fn ws_step(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<Live
         if sent > 0 { p.tx.consume(sent); p.writing = now }
         if p.tx.len() > 0 { return now - p.writing < config.idle_ms }
         p.writing = 0
+        if sent >= remaining || p.ops.is_empty() { break }
+        remaining -= sent
     }
     !p.closing
 }
@@ -194,7 +207,7 @@ priv fn open_clients() -> std.sync.Mutex<Clients> needs { Lifecycle } {
     std.sync.Mutex.new(Clients {})
 }
 
-priv fn close_clients(move clients: std.sync.Mutex<Clients>) needs { std.sys.Net, Lifecycle } {
+priv fn close_clients(move clients: std.sync.Mutex<Clients>) needs { std.sys.Net, Lifecycle, Realtime } {
     let Clients {peers,streams} = clients.into_inner()
     for stream in move streams { close_operation(move stream.op) }
     for peer in move peers { peer.close() }

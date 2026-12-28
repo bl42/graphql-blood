@@ -35,6 +35,21 @@ test "loader spans carry batch counts and use selection offsets" {
     assert json.contains("graphql.loader.batches")
 }
 
+test "a response hit reports cache status and zero work without invented field spans" {
+    let q = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
+    defer q.release()
+    let tracer = otel.Tracer.seeded(otel.TracerConfig {}, 7)
+    provide { std.sys.Clock.Fixed, graphql.Diagnostics.Disabled, Diagnostics.OpenTelemetry(move tracer, q, 1) } {
+        graphql.Diagnostics.record(graphql.OperationTrace {status:200,kind:.Some(.Query),response_cache_hit:true,
+            fields:[graphql.FieldTrace {parent:"Query",name:"posts",output:"Post"}]})
+    }
+    let spans = q.drain_all()
+    assert spans.len() == 1 && spans[0].name == "graphql.request"
+    let json = otel.encode_spans_json(q.resource(),spans.view_of())
+    assert json.contains("graphql.response.cache_hit") && json.contains("graphql.document.cache_hit")
+    assert json.contains("graphql.loader.batches") && !json.contains("Query.posts")
+}
+
 test "sampled phase and field spans share a request, exclude client data and mark field errors" {
     let queue = otel.SharedBatchProcessor.new(otel.Resource.with_service_name("test"))
     defer queue.release()

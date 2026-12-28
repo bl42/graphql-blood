@@ -1,0 +1,35 @@
+namespace dataloader
+
+@derive(Api)
+priv service Names {
+    fn names(keys: Vec<str>) -> Vec<Row<str,Invalid>>
+}
+
+priv layer TestNames(reads: Atomic<i32>): Names {
+    fn names(keys: Vec<str>) -> Vec<Row<str,Invalid>> {
+        let _ = reads.fetch_add(1,.Relaxed)
+        let rows: Vec<Row<str,Invalid>> = []
+        for k in keys {
+            rows.push(Row {key:k.clone(),result:if k == "x" { .Err(.Missing) } else { .Ok("user:$k") }})
+        }
+        rows.reverse()
+        rows
+    }
+}
+
+test "generated loader preserves positions and failures and isolates read phases" {
+    exercise_names(Atomic.new<i32>(0))?
+}
+
+priv fn exercise_names(reads: Atomic<i32>) fails { Invalid } {
+    provide { TestNames(reads) } {
+        let cache = Names.cache()
+        let rows = Names.load_many(mut cache,["a","x","a"])?
+        assert rows.len() == 3 && rows[0] is .Ok("user:a") && rows[1] is .Err(.Missing) && rows[2] is .Ok("user:a")
+        assert Names.load_many(mut cache,["x"])?[0] is .Err(.Missing)
+        assert reads.load(.Relaxed) == 1
+        let fresh = Names.cache()
+        assert Names.load_many(mut fresh,["a"])?[0] is .Ok("user:a")
+        assert reads.load(.Relaxed) == 2
+    }
+}

@@ -181,12 +181,12 @@ priv fn listen_batches(port: u16, config: pg.Config, url: str, reads: std.sync.M
     needs { graphql.Disconnect, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, http.RouteConflict } {
     let schema = Feed.schema() ?? return 52
-    let schema = schema.for_http() ?? return 52
     provide { graphql.ReactorDefaults, Shutdown(reads), Requests(config,url,reads,pool) } {
+        let stored = schema.for_reactor() ?? return 52
         let cfg = http.ServerConfig {port,max_conns:32,drain_ms:100}
         let (server,handle) = http.BoundServer.bind(cfg.clone())?
         defer handle.release()
-        provide { graphql.EmptyExchange, graphql.ReactorLoop, graphql.Reactor(move schema,handle,cfg,"/graphql") } {
+        provide { graphql.EmptyExchange, graphql.ReactorLoop, graphql.Reactor(move stored,handle,cfg,"/graphql") } {
             if std.sys.Env.var("BENCH_CERT") is .Some(cert) {
                 let key = std.sys.Env.var("BENCH_KEY") ?? { server.close(); return 55 }
                 let secure = localhost(cert,key) ?? { server.close(); return 55 }

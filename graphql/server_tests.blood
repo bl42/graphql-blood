@@ -147,6 +147,39 @@ priv fn persisted(hash: str, query: str = "", value: str = "") -> http.TestReq {
     http.TestReq.post("/graphql").body_json("{$source\"variables\":{\"text\":\"$value\"},\"extensions\":{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}}}")
 }
 
+test "APQ registration and hash-only reads share the variable plan but never a bound value" {
+    let schema = Schema.parse("type Query { echo(text:String!): String }")?
+    let text = r"query Q($text:String!){echo(text:$text)}"
+    let hash = std.enc.hex_32(std.crypto.sha256(text))
+    provide { Production, PublicApi, Execution.Manual(schema), Server, PersistedQueries.Memory(2),
+              PersistedQueries.Automatic, DocumentCache.Memory(2) } {
+        assert http.call_req(persisted(hash,text,"one")).body_text()? == r#"{"data":{"echo":"one"}}"#
+        assert http.call_req(persisted(hash,"","two")).body_text()? == r#"{"data":{"echo":"two"}}"#
+        assert http.call_req(persisted(hash,"{other}")).status == 400
+        let stats = DocumentCache.stats()
+        assert stats.entries == 1 && stats.misses == 1 && stats.plan_hits == 1
+    }
+}
+
+test "an immutable allowlist accepts only registered hashes and exact documents before plan lookup" {
+    let schema = Schema.parse("type Query { echo(text:String!): String ok:Boolean }")?
+    let text = r"query Q($text:String!){echo(text:$text)}"
+    let hash = std.enc.hex_32(std.crypto.sha256(text))
+    let other = std.enc.hex_32(std.crypto.sha256("{ok}"))
+    provide { Production, PublicApi, Execution.Manual(schema), Server,
+              PersistedQueries.Allowlist([text.clone()]), DocumentCache.Memory(2) } {
+        assert http.call_req(persisted(hash,"","first")).body_text()? == r#"{"data":{"echo":"first"}}"#
+        assert http.call_req(persisted(hash,text,"next")).body_text()? == r#"{"data":{"echo":"next"}}"#
+        assert http.call_req(persisted(hash,"{ok}")).status == 400
+        assert http.call_req(persisted(other,"{ok}")).status == 403
+        assert http.call_req(persisted(other)).status == 403
+        assert Handler.run(Request {query:"{ok}"}).status == 403
+        assert http.call_req(persisted("bad")).status == 400
+        let stats = DocumentCache.stats()
+        assert stats.entries == 1 && stats.misses == 1 && stats.plan_hits == 1
+    }
+}
+
 test "automatic persisted queries support miss, registration, new variables, mismatch and bounded eviction" {
     let schema = Schema.parse("type Query { echo(text:String!): String ok: Boolean }")?
     let hash = "8f917ec2bf0d575df36efc6881355da1d18b1a16d6a8654f574dec57c90f35e6"

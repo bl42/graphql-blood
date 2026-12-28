@@ -8,37 +8,44 @@ priv struct ReactorPlan {
     step: std.meta.Expr
     more: std.meta.Expr
     finish: std.meta.Expr
+    lists: bool
+    events: bool
 }
 
 priv fn reactor_arg(name: str, ty: std.meta.Ty) -> std.meta.ParamSig {
     std.meta.ParamSig {name:name.clone(),ty,convention:.Read,attrs:[],refined:.None}
 }
 
-priv fn reactor_cleanup(s: std.meta.Schema, mut b: std.meta.Builder, plan: ReactorPlan,
-    stored: bool) -> std.meta.Expr fails { std.meta.Refused } {
+priv fn reactor_cleanup(s: std.meta.Schema, mut b: std.meta.Builder, plan: ReactorPlan) -> std.meta.Expr fails { std.meta.Refused } {
     let actions: Vec<std.meta.Expr> = []
     for source in plan.polled {
         let key = "job_${source.sig.name}"
-        let job = if stored {
-            let saved = std.meta.local(mut b,"saved")
-            std.meta.field_expr(mut b,saved,key)
-        } else { std.meta.local(mut b,key) }
+        let job = std.meta.local(mut b,key)
         let active = helper(s,mut b,"batch_active",[std.meta.read_arg(job)])?
         let id = std.meta.field_expr(mut b,job,"id")
         let cancel = invoke(mut b,s.target,[std.meta.read_arg(id)],[],"cancel_${source.sig.name}")
         let reset = helper(s,mut b,"clear_batch",[std.meta.inout_arg(job)])?
+        if source.returns_rows {
+            let keys = std.meta.local(mut b,"keys_${source.sig.name}")
+            let empty = helper(s,mut b,"empty_keys",[])?
+            let drop = std.meta.push_expr(mut b,.Assign {place:keys,value:empty})
+            reset = std.meta.block_tail(mut b,[drop],reset)
+        }
         let release = std.meta.block_tail(mut b,[cancel],reset)
         let unit = std.meta.unit(mut b)
         actions.push(std.meta.if_expr(mut b,active,release,unit))
     }
-    for item in plan.bindings {
+    let reads = cleanup_reads(s,mut b,plan.bindings)?
+    std.meta.block_tail(mut b,actions,reads)
+}
+
+priv fn cleanup_reads(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>) -> std.meta.Expr fails { std.meta.Refused } {
+    let actions: Vec<std.meta.Expr> = []
+    for item in bindings {
         let .Some(state) = item.state else { continue }
         if !item.cancel { continue }
         let name = "pending_${item.sig.name}"
-        let q = if stored {
-            let saved = std.meta.local(mut b,"saved")
-            std.meta.field_expr(mut b,saved,name)
-        } else { std.meta.local(mut b,name) }
+        let q = std.meta.local(mut b,name)
         let handles = helper(s,mut b,"abandoned_reads",[std.meta.inout_arg(q)],[item.result,state])?
         let handle = std.meta.local(mut b,"abandoned")
         let cancel = invoke(mut b,s.target,[std.meta.read_arg(handle)],[],"cancel_${item.sig.name}")
@@ -51,7 +58,7 @@ priv fn reactor_cleanup(s: std.meta.Schema, mut b: std.meta.Builder, plan: React
 // Emit a concrete record for exactly the generated runner's locals. Only a
 // parked operation moves them out of the stack. No resolver is replayed.
 priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Vec<std.meta.Item>,
-    plan: ReactorPlan, target: std.meta.Ty, cancellation: std.meta.Ty) fails { std.meta.Refused } {
+    plan: ReactorPlan, target: std.meta.Ty, cancellation: std.meta.Ty, codecs: std.meta.Expr, schema: std.meta.Expr) fails { std.meta.Refused } {
     let name = std.meta.def_info(s,s.target).name
     let index = items.len()
     let def = std.meta.emitted_def(index)
@@ -60,6 +67,7 @@ priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Ve
     let declarations: Vec<std.meta.StructField> = []
     let initial: Vec<std.meta.FieldInit> = []
     let saving: Vec<std.meta.FieldInit> = []
+    let fields: Vec<std.meta.PatField> = []
     let bindings: Vec<std.meta.Step> = []
     let saved = std.meta.local(mut b,"saved")
     let pool = std.meta.local(mut b,"pool")
@@ -73,8 +81,7 @@ priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Ve
         let .Let {name:key,ty:kind,value} = local else { fail std.meta.Refused {field:"",reason:"Unexpected runner initializer"} }
         declarations.push(std.meta.StructField {name:key.clone(),ty:kind,private:true})
         initial.push(std.meta.FieldInit {name:key.clone(),value})
-        let source = std.meta.field_expr(mut b,saved,key)
-        bindings.push(.Let {name:key.clone(),ty:kind,value:std.meta.push_expr(mut b,.Move {value:source})})
+        fields.push(std.meta.PatField {name:key.clone(),pat:std.meta.bind_pat(mut b,key)})
         let current = std.meta.local(mut b,key)
         saving.push(std.meta.FieldInit {name:key.clone(),value:std.meta.push_expr(mut b,.Move {value:current})})
     }
@@ -82,22 +89,53 @@ priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Ve
     let opt = std.meta.declared_use(s,"std.Option")?
     let take = helper(s,mut b,"restore",[std.meta.read_arg(pool),std.meta.read_arg(id)],[ty])?
     let restored = std.meta.local(mut b,"restored")
-    let existing = variant(mut b,opt,"Some","value","restored",restored)
-    let fresh = std.meta.push_expr(mut b,.StructInit {ty:def,type_args:[],fields:initial})
-    let any = std.meta.wild_pat(mut b)
+    let owned_state = std.meta.push_expr(mut b,.Move {value:restored})
+    let existing = variant(mut b,opt,"Some","value","restored",owned_state)
+    let fresh = std.meta.push_expr(mut b,.StructInit {ty:def,type_args:[],fields:initial.clone()})
+    let any = std.meta.push_pat(mut b,.Variant {ty:opt,variant:"None",fields:[]})
     let first = std.meta.arm(mut b,any,fresh)
-    let load = std.meta.match_expr(mut b,take,[existing,first])
-    let state = std.meta.push_expr(mut b,.StructInit {ty:def,type_args:[],fields:saving})
+    let option = std.meta.push_ty(mut b,.Named {def:opt,args:[ty]})
+    let entry = std.meta.local(mut b,"entry")
+    let owned_take = std.meta.push_expr(mut b,.Move {value:entry})
+    let choose = std.meta.match_expr(mut b,owned_take,[existing,first])
+    let load = std.meta.let_expr(mut b,"entry",option,take,choose)
+    let state = std.meta.push_expr(mut b,.StructInit {ty:def,type_args:[],fields:saving.clone()})
     let store = helper(s,mut b,"park",[std.meta.read_arg(pool),std.meta.read_arg(id),
         std.meta.CallArg {convention:.Move,value:state}],[ty])?
-    let held = helper(s,mut b,"hold_frame",[std.meta.CallArg {convention:.Move,value:frame}])?
-    let yield_turn = std.meta.block_tail(mut b,[store],held)
+    let owned = std.meta.CallArg {convention:.Move,value:frame}
+    let delivery = std.meta.local(mut b,"lists")
+    let close: Vec<std.meta.Expr> = []
+    let abandon_sources: Vec<std.meta.Expr> = []
+    let yield_turn = if plan.lists {
+        let actions: Vec<std.meta.Expr> = []
+        for item in plan.bindings {
+            if !item.streaming && item.parent != "Subscription" { continue }
+            let name = "sources_${item.sig.name}"
+            let bank = std.meta.local(mut b,name)
+            close.push(helper(s,mut b,"close_sources",[std.meta.CallArg {convention:.Move,value:bank}],[item.result])?)
+            abandon_sources.push(helper(s,mut b,"close_sources",[std.meta.CallArg {convention:.Move,value:bank}],[item.result])?)
+            actions.push(helper(s,mut b,"watch_sources",[std.meta.inout_arg(bank),std.meta.inout_arg(delivery),
+                std.meta.read_arg(pool),std.meta.read_arg(id)],[item.result,ty])?)
+        }
+        let reply = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Response")?,args:[]})
+        let output = std.meta.push_ty(mut b,.Named {def:opt,args:[reply]})
+        let take = helper(s,mut b,"take_patch",[std.meta.inout_arg(delivery)])?
+        let part = std.meta.local(mut b,"part")
+        let held = helper(s,mut b,"hold_turn",[owned,std.meta.CallArg {convention:.Move,value:part}])?
+        actions.push(store)
+        let save = std.meta.block_tail(mut b,actions,held)
+        std.meta.let_expr(mut b,"part",output,take,save)
+    } else {
+        let held = helper(s,mut b,"hold_frame",[owned])?
+        std.meta.block_tail(mut b,[store],held)
+    }
     let pause = std.meta.push_expr(mut b,.Break {value:yield_turn})
     let again = std.meta.push_expr(mut b,.Recur {args:[]})
     let proceed = std.meta.if_expr(mut b,paused,pause,again)
     let step = std.meta.block_tail(mut b,[plan.step],proceed)
     let phase = std.meta.local(mut b,"load_phase")
-    let clear = reactor_cleanup(s,mut b,plan,false)?
+    let cancel = reactor_cleanup(s,mut b,plan)?
+    let clear = cancel
     if !plan.polled.is_empty() {
         let wait = poll_batches(s,mut b,plan,phase)?
         step = std.meta.if_expr(mut b,wait,pause,step)
@@ -109,7 +147,36 @@ priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Ve
         clear = std.meta.block_tail(mut b,[clear],order)
     }
     let done = helper(s,mut b,"done_frame",[std.meta.CallArg {convention:.Move,value:plan.finish}])?
-    let end = std.meta.block_tail(mut b,[clear],done)
+    if plan.lists {
+        // A failed parent can leave speculative handles with no completion
+        // pass. Cancel them before discarding their slot and key mappings.
+        let restoring = helper(s,mut b,"restoring_lists",[std.meta.read_arg(delivery)])?
+        let cleanup: Vec<std.meta.Expr> = [cancel]
+        if !plan.polled.is_empty() { cleanup.push(helper(s,mut b,"trim_phase",[std.meta.inout_arg(phase)])?) }
+        cleanup.push(plan.step)
+        let restore = std.meta.block_tail(mut b,cleanup,again)
+        step = std.meta.if_expr(mut b,restoring,restore,step)
+        let sending = helper(s,mut b,"publishing",[std.meta.read_arg(delivery)])?
+        step = std.meta.if_expr(mut b,sending,pause,step)
+    }
+    close.push(clear)
+    let end = std.meta.block_tail(mut b,close,done)
+    if plan.events {
+        // Preserve only the open receiver across events. A fresh set of
+        // typed stores and loaders prevents stale reads on a long subscription.
+        for i in 0..initial.len() {
+            if initial[i].name.starts_with("sources_") { initial[i] = saving[i].clone() }
+        }
+        let next = std.meta.push_expr(mut b,.StructInit {ty:def,type_args:[],fields:initial})
+        let keep = helper(s,mut b,"park",[std.meta.read_arg(pool),std.meta.read_arg(id),
+            std.meta.CallArg {convention:.Move,value:next}],[ty])?
+        let reply = helper(s,mut b,"event_progress",[owned,std.meta.inout_arg(delivery)])?
+        let send = std.meta.block_tail(mut b,[keep],reply)
+        let event = helper(s,mut b,"event_complete",[std.meta.read_arg(frame),std.meta.inout_arg(delivery)])?
+        let finish = std.meta.block_tail(mut b,abandon_sources,done)
+        let complete = std.meta.if_expr(mut b,event,send,finish)
+        end = std.meta.block_tail(mut b,[clear],complete)
+    }
     let stop = std.meta.push_expr(mut b,.Break {value:end})
     let branch = std.meta.if_expr(mut b,plan.more,step,stop)
     let run = std.meta.push_expr(mut b,.TailLoop {inits:[],body:branch})
@@ -120,18 +187,38 @@ priv fn reactor_items(s: std.meta.Schema, mut b: std.meta.Builder, mut items: Ve
     bindings.push(.Let {name:"paused",ty:flag,value:no})
     bindings.push(.Let {name:"frame",ty:plan.frame_ty,value:std.meta.push_expr(mut b,.Move {value:input})})
     let execute = std.meta.seq(mut b,bindings,run)
-    let drive = std.meta.let_expr(mut b,"saved",ty,load,execute)
+    let record = std.meta.push_pat(mut b,.Struct {ty:def,fields})
+    let enter = std.meta.arm(mut b,record,execute)
+    let owned_saved = std.meta.push_expr(mut b,.Move {value:saved})
+    let run_saved = std.meta.match_expr(mut b,owned_saved,[enter])
+    let drive = std.meta.let_expr(mut b,"saved",ty,load,run_saved)
 
     let request_id = std.meta.param(mut b,0)
     let remove = helper(s,mut b,"restore",[std.meta.read_arg(pool),std.meta.read_arg(request_id)],[ty])?
-    let release = reactor_cleanup(s,mut b,plan,true)?
-    let found = variant(mut b,opt,"Some","value","saved",release)
+    let release = std.meta.block_tail(mut b,abandon_sources,cancel)
+    let unpack = std.meta.arm(mut b,record,release)
+    let cleanup = std.meta.match_expr(mut b,owned_saved,[unpack])
+    let found = variant(mut b,opt,"Some","value","saved",cleanup)
     let unit = std.meta.unit(mut b)
     let missing = std.meta.arm(mut b,any,unit)
-    let abandon = std.meta.match_expr(mut b,remove,[found,missing])
+    let discard = std.meta.match_expr(mut b,owned_take,[found,missing])
+    let abandon = std.meta.let_expr(mut b,"entry",option,remove,discard)
+    let ops: Vec<std.meta.ImplFn> = [
+        std.meta.ImplFn {name:"bind_scalars",overflow:.Default,body:codecs},
+        std.meta.ImplFn {name:"drive",overflow:.Default,body:drive},
+        std.meta.ImplFn {name:"abandon",overflow:.Default,body:abandon}]
+    if plan.lists {
+        ops.push(std.meta.ImplFn {name:"stream_schema",overflow:.Default,body:schema})
+        for method in ["ready","attach","driving","notifications","waiting"] {
+            let args: Vec<std.meta.CallArg> = [std.meta.read_arg(pool)]
+            args.push(if method == "notifications" { std.meta.inout_arg(request_id) } else { std.meta.read_arg(request_id) })
+            if method == "waiting" { args.push(std.meta.inout_arg(input)) }
+            let symbol = if method == "waiting" { "wait_stream" } else { "Parked.$method" }
+            let body = helper(s,mut b,symbol,args,[ty])?
+            ops.push(std.meta.ImplFn {name:method.clone(),overflow:.Default,body})
+        }
+    }
     items.push(.Layer {name:"$name.Turns",params:[reactor_arg("pool",storage)],needs:[target,cancellation],
-        target:.Some(std.meta.declared_use(s,"graphql.Turns")?),ops:[
-            std.meta.ImplFn {name:"drive",overflow:.Default,body:drive},
-            std.meta.ImplFn {name:"abandon",overflow:.Default,body:abandon}]})
+        target:.Some(std.meta.declared_use(s,"graphql.Turns")?),ops})
 
 }

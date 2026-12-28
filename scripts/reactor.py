@@ -54,6 +54,13 @@ try:
     receive(send("{counts}", "GET"), 400)
     receive(send("mutation{allow}", Accept="text/plain"), 406)
     receive(send("{unknown}"), 400)
+    stream = send("{live}")
+    deadline = time.monotonic() + 3
+    while not receive(send("{waiting}"))["data"]["waiting"]:
+        assert time.monotonic() < deadline
+    assert receive(send("mutation{publish}")) == {"data":{"publish":True}}
+    assert receive(stream) == {"data":{"live":[10,20]}}
+    print("One-thread reactor: partial list resumed by an independent mutation")
     custom = send("{rows(id:1){label read copy:label}}")
     counts("1/1/2/0/0")
     other = receive(send("{rows(id:2){label read copy:label}}"))
@@ -105,6 +112,9 @@ try:
         except ConnectionRefusedError:
             assert proc.poll() is None and time.monotonic() < deadline
             time.sleep(.01)
+    expired = receive(send("{live}"))
+    assert expired["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED", expired
+    assert receive(send("mutation{publish}")) == {"data":{"publish":False}}
     expired = receive(send("{rows(id:1){read}}"))
     assert expired["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED", expired
     counts("1/0/2/0/2")

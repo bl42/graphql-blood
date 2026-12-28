@@ -45,6 +45,9 @@ jobs:
           python3 -B benchmarks/report.py benchmarks/workers.csv
           python3 -B benchmarks/postgres.py --report benchmarks/postgres.csv
           python3 -B benchmarks/proxy.py --report benchmarks/proxy.csv
+          python3 -B benchmarks/proxy.py --report benchmarks/mounted-comparison.csv
+          python3 -B benchmarks/proxy.py --report benchmarks/mounted-memory.csv
+          python3 -B benchmarks/proxy.py --report benchmarks/features-memory.csv benchmarks/features-repeat.csv
           python3 -B benchmarks/proxy.py --native --report benchmarks/native-https.csv benchmarks/native-https-repeat.csv
           python3 -B benchmarks/proxy.py --native --report benchmarks/mounted-https.csv
           python3 -B benchmarks/mount.py --report benchmarks/mount.csv
@@ -78,6 +81,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/clients" --no-save --ignore-scripts --no-audit graphql@16.15.0 graphql-reference@npm:graphql@17.1.0 graphql-ws@6.5.0 ws@8.23.4 graphql-sse@2.6.4 @apollo/client@4.3.12 rxjs@7.8.2
           blood build realtime.main --release -o "$RUNNER_TEMP/realtime"
           BLOOD_THREADS=16 CHURN=25 node "$RUNNER_TEMP/clients/realtime.mjs" "$RUNNER_TEMP/realtime"
+          BLOOD_THREADS=16 WORKER_SUBSCRIPTIONS=1 node "$RUNNER_TEMP/clients/realtime.mjs" "$RUNNER_TEMP/realtime"
+          BLOOD_THREADS=16 WORKER_QUERIES=1 node "$RUNNER_TEMP/clients/realtime.mjs" "$RUNNER_TEMP/realtime"
       - name: Verify Redis fan-out across native processes
         run: |
           sudo apt-get update -qq

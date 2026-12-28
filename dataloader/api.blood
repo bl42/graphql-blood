@@ -1,0 +1,67 @@
+namespace dataloader
+
+/// One typed source per service. The caller owns the read phase and supplies
+/// the backend through its normal layer, including inside structured tasks.
+@deriver(derive_api, outputs:["fn {T}.cache","fn {T}.load_many"],
+    uses:[Cache,Cache.new,stage,finish,Cache.resolve,Cache.has_pending,std.Vec,std.Result])
+pub trait Api {}
+
+pub fn stage<T,E>(mut c: Cache<T,E>, keys: Vec<str>) -> Vec<str> {
+    for key in keys { c.request(key) }
+    c.pending()
+}
+
+pub fn finish<T: std.Clone,E: std.Clone>(c: Cache<T,E>, keys: Vec<str>) -> Vec<Result<T,E>> fails { Invalid } {
+    let results: Vec<Result<T,E>> = Vec.with_capacity(keys.len())
+    for key in keys { results.push(c.get(key)?) }
+    results
+}
+
+pub fn derive_api(s: std.meta.Schema) -> std.meta.DerivePlan {
+    source_plan(s) catch { std.meta.Refused {field,reason} => .Refuse {field,reason} }
+}
+
+priv fn source_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s,s.target)
+    let bad = std.meta.Refused {field:info.name.clone(),reason:"Expected one source fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<T,E>>"}
+    let .Service {ops,mounts,..} = info.shape else { fail bad }
+    if ops.len() != 1 || !mounts.is_empty() { fail bad }
+    let sig = ops[0].sig
+    if sig.params.len() != 1 || !std.meta.is_read(sig.params[0].convention) || !sig.fails.is_empty() ||
+        sig.name == "cache" || sig.name == "load_many" { fail bad }
+    let .Some(key) = std.meta.instance_item(s,sig.params[0].ty,"std.Vec") else { fail bad }
+    let .Some(row) = std.meta.instance_item(s,sig.return_type,"std.Vec") else { fail bad }
+    let .Named {def,args} = std.meta.ty_node(s,row) else { fail bad }
+    if !(std.meta.ty_node(s,key) is .Str) || std.meta.def_info(s,def).path != "dataloader.Row" || args.len() != 2 { fail bad }
+    let b = std.meta.builder(s)
+    let service = std.meta.push_ty(mut b,.Named {def:s.target,args:[]})
+    let cache = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"dataloader.Cache")?,args:args.clone()})
+    let result = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.Result")?,args:args.clone()})
+    let list = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.Vec")?,args:[result]})
+    let init = std.meta.push_expr(mut b,.Call {has_member:false,member:"",callee:std.meta.declared_use(s,"dataloader.Cache.new")?,type_args:args.clone(),args:[]})
+    let c = std.meta.param(mut b,0)
+    let keys = std.meta.read_arg(std.meta.param(mut b,1))
+    let pending = std.meta.push_expr(mut b,.Call {has_member:false,member:"",callee:std.meta.declared_use(s,"dataloader.stage")?,
+        type_args:args.clone(),args:[std.meta.inout_arg(c),keys]})
+    let misses = std.meta.local(mut b,"misses")
+    let fetch = std.meta.push_expr(mut b,.Call {callee:s.target,member:sig.name.clone(),has_member:true,
+        type_args:[],args:[std.meta.read_arg(misses)]})
+    let resolve = std.meta.push_expr(mut b,.Call {has_member:false,member:"",callee:std.meta.declared_use(s,"dataloader.Cache.resolve")?,
+        type_args:args.clone(),args:[std.meta.inout_arg(c),std.meta.CallArg {convention:.Move,value:fetch}]})
+    let needed = std.meta.push_expr(mut b,.Call {has_member:false,member:"",callee:std.meta.declared_use(s,"dataloader.Cache.has_pending")?,
+        type_args:args.clone(),args:[std.meta.read_arg(c)]})
+    let unit = std.meta.unit(mut b)
+    let dispatch = std.meta.if_expr(mut b,needed,resolve,unit)
+    let read = std.meta.push_expr(mut b,.Call {has_member:false,member:"",callee:std.meta.declared_use(s,"dataloader.finish")?,
+        type_args:args.clone(),args:[std.meta.read_arg(c),keys]})
+    let tail = std.meta.push_expr(mut b,.Propagate {value:read})
+    let block = std.meta.block_tail(mut b,[dispatch],tail)
+    let body = std.meta.let_expr(mut b,"misses",sig.params[0].ty,pending,block)
+    std.meta.items(b,[
+        .Fn {name:"${info.name}.cache",params:[],return_type:cache,needs:[],overflow:.Default,body:init},
+        .Fn {name:"${info.name}.load_many",params:[
+            std.meta.ParamSig {name:"state",ty:cache,convention:.Inout,attrs:[],refined:.None},
+            std.meta.ParamSig {name:"keys",ty:sig.params[0].ty,convention:.Read,attrs:[],refined:.None}],
+            return_type:list,needs:[service],overflow:.Default,body},
+    ])
+}

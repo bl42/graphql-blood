@@ -1,9 +1,10 @@
 namespace graphql
 
-/// One receiver per subscription. The last producer releasing its sink ends
+/// One receiver per list occurrence or subscription. The last producer releasing its sink ends
 /// the stream after queued events; an Err terminates it immediately.
 pub struct Stream<T> {
     priv events: std.sync.Channel<Result<T,FieldError>>
+    priv signal: Option<std.sync.Shared<std.sync.Mutex<Signal>>> = .None
 }
 
 pub fn Stream.new<T: std.Portable>(capacity: u64 = 64) -> Stream<T> {
@@ -11,6 +12,9 @@ pub fn Stream.new<T: std.Portable>(capacity: u64 = 64) -> Stream<T> {
 }
 
 pub fn Stream.sink<T: std.Portable>(stream: Stream<T>) -> std.sync.Sink<Result<T,FieldError>> {
+    // A raw sink cannot signal its writes. If a provider mixes the two
+    // interfaces, keep the receiver on the timed compatibility path.
+    if stream.signal is .Some(signal) { signal.with_mutex(|mut s: Signal| { s.raw = true }) }
     stream.events.sink()
 }
 
@@ -21,7 +25,13 @@ pub fn Stream.from_values<T: std.Portable>(move values: Vec<T>) -> Stream<T> {
     stream
 }
 
-pub fn Stream.close<T: std.Portable>(move stream: Stream<T>) { stream.events.release() }
+pub fn Stream.close<T: std.Portable>(move stream: Stream<T>) {
+    stream.events.release()
+    if move stream.signal is .Some(signal) {
+        signal.with_mutex(|mut s: Signal| { disarm(mut s) })
+        signal.release_mutex_with(drop_signal)
+    }
+}
 
 /// Return false to unsubscribe after this response.
 pub service Subscriber {
@@ -33,6 +43,17 @@ pub service Subscriber {
 /// Support for generated subscription methods.
 pub fn prepare_stream(schema: Schema, request: Request) -> Prepared fails { SubscriptionError } {
     Prepared {settings:request.settings,plan:subscription_plan(schema,request)?}
+}
+
+priv fn source_limit(op: Prepared) -> Option<Response> {
+    if op.settings.budget.max_resolver_calls == 0 { return .Some(limit_response("resolver calls")) }
+    if op.settings.budget.timeout_ms == 0 { return .Some(limit_response("time")) }
+    .None
+}
+
+pub fn admit_stream(op: Prepared) -> bool needs { Subscriber } {
+    if source_limit(op) is .Some(error) { let _ = Subscriber.send(error); return false }
+    true
 }
 
 pub fn stream_name(op: Prepared) -> str { op.plan.fields[0].name.clone() }
@@ -50,13 +71,24 @@ pub fn stream_error<E: Error>(op: Prepared, error: E) -> SubscriptionError {
 
 pub fn invalid_stream() -> SubscriptionError { SubscriptionError {response:internal.invalid_schema()} }
 
-pub fn next_event<T: std.Portable>(stream: Stream<T>, op: Prepared) -> Option<T> needs { Cancellation, Subscriber } fails { SubscriptionError } {
+pub fn next_event<T: std.Portable>(stream: Stream<T>, op: Prepared, frame: Frame = Frame {}) -> Option<T> needs { Cancellation, Subscriber } fails { SubscriptionError } {
+    // A direct caller can omit the generated event frame.
+    let watch = if frame.slots.is_empty() { Cancellation.watches(.Subscription) } else { frame.watch }
+    let usage = if frame.slots.is_empty() { meter(op.settings.budget) } else { frame.usage }
     loop {
-        if Cancellation.watches(.Subscription) && Cancellation.disconnected() { return .None }
+        if watch && Cancellation.disconnected() { return .None }
+        if expired(usage) { let _ = Subscriber.send(limit_response("time")); return .None }
         let read = stream.events.try_recv()
         if read is .Err(.Closed) { return .None }
         if read is .Err(.Empty) && Subscriber.idle() { continue }
-        let event = read.ok() ?? (stream.events.recv() ?? return .None)
+        let event = read.ok() ?? {
+            if !watch && usage.left.timeout_ms == std.u64.MAX { stream.events.recv() ?? return .None }
+            else {
+                let timed = stream.events.recv_timeout(5_000_000)
+                if timed is .Err(.Timeout) { continue }
+                timed.ok() ?? return .None
+            }
+        }
         match move event {
             .Ok(data) => return .Some(data),
             .Err(error) => fail stream_error(op, error),

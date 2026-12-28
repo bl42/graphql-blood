@@ -13,9 +13,15 @@ pub struct RealtimeConfig {
 }
 
 pub shareable service Realtime {
+    /// The transport calls this once at teardown. Keep it nonblocking.
+    fn record(report: DeliveryReport) {}
     /// Return application-owned session data or None to refuse the connection.
     fn authenticate(params: std.json.Value) -> Option<std.json.Value>
     fn authenticate_http(req: http.Request) -> Option<std.json.Value> { .None }
+    /// Reinstall the session's layers around resume_live on every turn,
+    /// including cancellation. Mutations always go through run.
+    fn resumable(kind: OperationKind) -> bool { false }
+    fn resume(session: std.json.Value, mut turn: LiveTurn) { reject_live(mut turn,move internal.invalid_schema()) }
     fn run(request: Request, session: std.json.Value, output: Delivery) fails { SubscriptionError }
 }
 
@@ -101,8 +107,71 @@ priv fn live_worker(jobs: std.sync.Channel<LiveJob>) needs { Realtime } {
     }
 }
 
-priv struct LiveOperation { id: str, output: Delivery }
-priv fn close_operation(move op: LiveOperation) { op.output.stop(); op.output.release() }
+priv struct LiveSession { session: std.json.Value, turn: LiveTurn }
+@derive(Copy,Eq)
+pub enum DeliveryOutcome { Completed, Failed, Cancelled, Overflow }
+
+/// GraphQL payloads handed to transport framing, before socket writes.
+@derive(Copy)
+pub struct DeliveryReport {
+    pub outcome: DeliveryOutcome = .Cancelled
+    pub resumable: bool = false
+    pub payloads: u64 = 0
+    pub bytes: u64 = 0
+    pub duration_ns: u64 = 0
+}
+
+priv fn account_delivery(mut report: DeliveryReport, mail: Mailbox) {
+    if mail.overflow { report.outcome = .Overflow; return }
+    report.payloads += mail.replies.len()
+    for reply in mail.replies { report.bytes += reply.body.len() }
+    if mail.failure.is_some() { report.outcome = .Failed }
+    else if mail.done { report.outcome = .Completed }
+}
+
+priv struct LiveOperation {
+    id: str
+    output: Delivery
+    turns: Vec<LiveSession> = []
+    started: u64
+    report: DeliveryReport = DeliveryReport {}
+}
+priv fn close_operation(move op: LiveOperation) needs { Realtime } {
+    op.output.stop()
+    op.output.release()
+    op.report.resumable = !op.turns.is_empty()
+    op.report.duration_ns = std.perf.now_ns() - op.started
+    Realtime.record(op.report)
+    for job in move op.turns {
+        let LiveSession {session,turn} = move job
+        if !turn.finished && !(turn.input is .Start(_)) {
+            turn.cancelled = true
+            Realtime.resume(session,mut turn)
+        }
+    }
+}
+
+// Pull only when the transport can take another response. At most one
+// patch is handed to the socket per call, even for a preloaded source.
+priv fn next_mail(mut op: LiveOperation) -> Mailbox needs { Realtime } {
+    let mail = pull_mail(mut op)
+    account_delivery(mut op.report,mail)
+    mail
+}
+
+priv fn pull_mail(mut op: LiveOperation) -> Mailbox needs { Realtime } {
+    let job = op.turns.pop() ?? return take_mail(op.output)
+    let LiveSession {session,turn} = move job
+    Realtime.resume(session,mut turn)
+    let mail = Mailbox {limit:turn.limit,done:turn.finished}
+    if turn.reply.take() is .Some(reply) {
+        if reply.body.len()+64 > mail.limit { mail.overflow = true }
+        else if reply.status >= 400 { mail.failure = .Some(move reply) }
+        else { mail.replies.push(move reply) }
+    }
+    op.turns.push(move LiveSession {session,turn})
+    mail
+}
 
 priv fn busy(output: Delivery) {
     output.queue.with_mutex(|mut q: Mailbox| {
@@ -112,10 +181,16 @@ priv fn busy(output: Delivery) {
 }
 
 priv fn start_live(jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, config: RealtimeConfig, session: std.json.Value,
-                   move request: Request, id: str) -> LiveOperation {
+                   move request: Request, id: str) -> LiveOperation needs { Realtime } {
+    let started = std.perf.now_ns()
     let output = Delivery {queue:std.sync.Shared.new_mutex<Mailbox>(Mailbox {limit:config.max_queue_bytes})}
+    if (Realtime.resumable(.Query) || Realtime.resumable(.Subscription)) &&
+        (try request.operation_kind()) is .Ok(kind) && kind != .Mutation && Realtime.resumable(kind) {
+        let turn = LiveTurn {id:std.sync.next_unique_id(),kind,limit:config.max_queue_bytes,input:.Start(move request)}
+        return LiveOperation {id:id.clone(),started,output,turns:[LiveSession {session:session.clone(),turn}]}
+    }
     let permit = gate.try_acquire() catch {
-        http.Overloaded {..} => { busy(output); return LiveOperation {id:id.clone(),output} },
+        http.Overloaded {..} => { busy(output); return LiveOperation {id:id.clone(),started,output} },
     }
     let job = LiveJob {request,session:session.clone(),output:Delivery {queue:output.queue.share()},permit}
     let ok = match jobs.try_send(move job) {
@@ -124,7 +199,7 @@ priv fn start_live(jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, conf
         .Err(.Full {item}) => { release_job(move item); false },
     }
     if !ok { busy(output) }
-    LiveOperation {id:id.clone(),output}
+    LiveOperation {id:id.clone(),started,output}
 }
 
 priv fn take_mail(d: Delivery) -> Mailbox {

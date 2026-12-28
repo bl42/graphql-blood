@@ -3,6 +3,8 @@ namespace graphql
 /// Authenticate once. Rebind application layers around proceed on every
 /// entry, including cancellation. No mutable "current viewer" on a listener.
 pub service ReactorHandler {
+    /// Reattach pure scalar functions to validated listener data on each turn.
+    fn bind_scalars(mut schema: Schema) {}
     /// Background providers may share this listener's wake handle. Signal
     /// after publishing a result; release all owned shares on shutdown.
     fn attach(wake: http.OffloadWake) {}
@@ -27,6 +29,10 @@ pub bundle ReactorDefaults = { Documents.Direct, Errors.Public, Diagnostics.Disa
 
 /// Fixed services and validation settings for every request on this mount.
 pub layer ReactorHandler.Typed: ReactorHandler needs { Documents, Validation, Errors, Turns, Cancellation } {
+    fn bind_scalars(mut schema: Schema) { Turns.bind_scalars(mut schema) }
+    fn attach(wake: http.OffloadWake) { Turns.attach(wake) }
+    fn waiting(operation: u64, mut wait: ReactorWait) { Turns.waiting(operation,mut wait) }
+    fn notifications(mut ready: ReactorReady) { Turns.notifications(mut ready) }
     fn authenticate(req: http.Request) -> std.json.Value { .Null }
     fn run(identity: std.json.Value, schema: Schema, mut turn: ReactorTurn) -> Progress {
         proceed(schema,mut turn)
@@ -71,6 +77,8 @@ priv fn scoped_start(schema: Schema, mut turn: ReactorTurn, move operation: Requ
 /// identity-dependent layers. Only the first turn validates or admits work.
 pub fn proceed(schema: Schema, mut turn: ReactorTurn) -> Progress
     needs { Documents, Validation, Errors, Turns, Cancellation } {
+    Turns.driving(true)
+    defer Turns.driving(false)
     let result = match std.mem.replace(mut turn.input,.Consumed) {
         .Start(operation) => scoped_start(schema,mut turn,move operation),
         .Resume(frame) => {
@@ -85,6 +93,7 @@ pub fn proceed(schema: Schema, mut turn: ReactorTurn) -> Progress
     }
     match move result {
         .Hold(frame) => .Hold(move frame),
+        .Patch {..} => { Turns.abandon(turn.id); .Done(internal.invalid_schema()) },
         .Done(reply) => {
             if reply.status == 200 && turn.registration is .Some((hash,query)) { Documents.remember(hash,query) }
             .Done(Errors.format(move reply))
@@ -112,6 +121,11 @@ priv fn drive_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Par
     needs { ReactorHandler, Diagnostics, ResponsePolicy } {
     let id = saved.turn.id
     match ReactorHandler.run(saved.identity,schema,mut saved.turn) {
+        .Patch {..} => {
+            saved.turn.input = .Cancel
+            let _ = ReactorHandler.run(saved.identity,schema,mut saved.turn)
+            respond(mut q,conn,move http.Response.status(500))
+        },
         .Hold(frame) => {
             let wait = ReactorWait {}
             ReactorHandler.waiting(id,mut wait)

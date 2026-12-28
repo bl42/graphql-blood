@@ -50,17 +50,18 @@ def plans(path):
     print(f"320,000 checked variable bindings: {before:.1f} → {after:.1f} ns/op ({after/before-1:+.2%})")
 
 
-def native(path, candidate, cpu, base=BASE, *, lto=None):
+def native(path, candidate, cpu, base=BASE, *, lto=None, rounds=32):
     with path.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
-    if len(rows) != 64 * len(compare_native.CASES):
+    width = 2 * rounds
+    if len(rows) != width * len(compare_native.CASES):
         raise ValueError("incomplete ordinary execution comparison")
     revisions = [base, candidate]
     print(f"{base[:7]} → {candidate[:7]}, CPU {cpu}" + (f", {lto} LTO" if lto else ""))
     total = 0
     for group, (case, mode, count) in enumerate(compare_native.CASES):
         samples = [[], []]
-        for index, row in enumerate(rows[group*64:(group+1)*64]):
+        for index, row in enumerate(rows[group*width:(group+1)*width]):
             trial, order = divmod(index, 2)
             rev = (trial + order) % 2
             elapsed = int(row["elapsed_ns"])
@@ -72,7 +73,9 @@ def native(path, candidate, cpu, base=BASE, *, lto=None):
             total += count
         before, after = map(median, samples)
         wins = sum(b < a for a, b in zip(*samples))
-        print(f"{case} {mode}: {before:.1f} → {after:.1f} ns/op ({after/before-1:+.2%}), faster in {wins}/32 pairs")
+        paired = median(b / a for a, b in zip(*samples))
+        print(f"{case} {mode}: {before:.1f} → {after:.1f} ns/op ({after/before-1:+.2%}), "
+              f"median paired change {paired-1:+.2%}, faster in {wins}/{rounds} pairs")
     print(f"{total:,} checked native operations")
 
 

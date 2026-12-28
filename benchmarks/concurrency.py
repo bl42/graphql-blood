@@ -29,6 +29,12 @@ SINGLE_ROOT = "aad553402a21026976fd94de9774a263cb491583"
 POOL_SHUTDOWN = "34507c7cfa70bed1f8e6bf5cbd34356a401be586"
 BEFORE_EVENTS = "450933e5f259d4a90ac4d75b74cb899e21ba0a79"
 EVENTS = "377cd4dae653d5c8171d98c9a67ef2600e9c9818"
+BEFORE_STREAMS = "d57423e1b39a63efec4f294c030391043dbbb924"
+STREAM_SNAPSHOT = "e0156d1be0c2c758a40d8fd56d5d8a8d39b592fa"
+STREAM_REPEAT = "c682030064e6e97321a909b12c05866e8fc1ab98"
+AUDIT = "4788fb99afb8b39bdf22e8c32442c78fd1cc1f82"
+AUDIT_REPEAT = "6bae79fc4afa4307b780b8a5335091dc50d96be6"
+ISOLATED = "6c1e3aa80c883c5a2831937101c4a35b9b096a63"
 
 
 def collect(path, cpu):
@@ -110,6 +116,22 @@ def verify():
     for prefix, cpu in (("events", 22), ("events-repeat", 28)):
         roadmap.native(HERE / f"{prefix}-release.csv", EVENTS, cpu, BEFORE_EVENTS)
         roadmap.native(HERE / f"{prefix}-full.csv", EVENTS, cpu, BEFORE_EVENTS, lto="full")
+    roadmap.native(HERE / "stream-ordinary.csv", STREAM_SNAPSHOT, 31, BEFORE_STREAMS, rounds=16)
+    roadmap.native(HERE / "stream-ordinary-repeat.csv", STREAM_REPEAT, 29, BEFORE_STREAMS, rounds=16)
+    roadmap.native(HERE / "stream-ordinary-full.csv", STREAM_REPEAT, 29, BEFORE_STREAMS, rounds=16, lto="full")
+    roadmap.native(HERE / "stream-ordinary-audit.csv", AUDIT, 29, BEFORE_STREAMS, rounds=16)
+    roadmap.native(HERE / "stream-ordinary-audit-full.csv", AUDIT, 29, BEFORE_STREAMS, rounds=16, lto="full")
+    roadmap.native(HERE / "stream-ordinary-repeat-audit.csv", AUDIT_REPEAT, 31, BEFORE_STREAMS, rounds=16)
+    roadmap.native(HERE / "stream-ordinary-isolated.csv", ISOLATED, 29, BEFORE_STREAMS, rounds=16)
+    roadmap.native(HERE / "stream-ordinary-isolated-full.csv", ISOLATED, 29, BEFORE_STREAMS, rounds=16, lto="full")
+    roadmap.native(HERE / "stream-ordinary-isolated-repeat.csv", ISOLATED, 26, BEFORE_STREAMS, rounds=32)
+    modes = ("worker", "reactor", "reactor", "worker", "worker", "reactor")
+    roadmap.grid(HERE / "stream-transports.csv", ("series", "run", "mode"),
+                 {(s, str(i), mode) for s in ("earlier", "final") for i, mode in enumerate(modes, 1)})
+    roadmap.grid(HERE / "stream-nested.csv", ("run", "mode", "nested_payloads_per_query"),
+                 {(str(i), mode, "7") for i, mode in enumerate((*modes, "mixed"), 1)})
+    for filename in ("stream-comparison.csv", "stream-comparison-repeat.csv", "stream-comparison-final.csv"):
+        stream_comparison(HERE / filename)
     for name in ("postgres-reactor", "postgres-wake"):
         path = HERE / f"{name}.csv"
         roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),
@@ -131,6 +153,25 @@ def verify():
     saturation.report(HERE / "saturation-sustained.csv", saturation.MATCHED, 3, (16,), (1024, 10000), 5)
     print("typed")
     saturation.report(HERE / "saturation-typed.csv", saturation.TYPED, 3, (16,), (1024, 10000), 5)
+
+
+def stream_comparison(comparison):
+    print(comparison.name)
+    workloads = {"sse": ("blood", "async-graphql", "juniper", "graphql-js"), "multipart": ("blood", "apollo")}
+    roadmap.grid(comparison, ("transport", "server", "round", "clients", "operations"),
+                 {(transport, server, str(i), "4", "2000") for transport, servers in workloads.items()
+                  for server in servers for i in range(1, 5)})
+    with comparison.open(newline="") as stream:
+        samples = list(csv.DictReader(stream))
+    for row in samples:
+        if (not 0 < float(row["p50_ms"]) <= float(row["p95_ms"]) <= float(row["p99_ms"])
+                or float(row["ops_s"]) <= 0 or int(row["peak_kib"]) <= 0):
+            raise ValueError(f"invalid streaming result: {row}")
+    for transport, servers in workloads.items():
+        for server in servers:
+            group = [r for r in samples if r["server"] == server and r["transport"] == transport]
+            print(transport, server, *(f"{median(float(r[k]) for r in group):.3f}"
+                                       for k in ("ops_s", "p50_ms", "p95_ms", "p99_ms", "peak_kib")))
 
 
 if __name__ == "__main__":

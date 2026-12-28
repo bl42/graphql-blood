@@ -1,5 +1,49 @@
 namespace consumer
 
+@derive(std.Json, graphql.Scalar)
+@std.Json(transparent)
+priv struct StockCode { pub value: str }
+
+@derive(graphql.Api, graphql.CachePolicy)
+@graphql.scalars(types:"StockCode")
+priv service Stock {
+    @graphql.query
+    @graphql.cache(max_age:60,personal:false)
+    fn code(value: StockCode) -> StockCode
+}
+
+priv layer EchoStock: Stock {
+    fn code(value: StockCode) -> StockCode { value.clone() }
+}
+
+test "an installed allowlist reuses a variable plan and binds each custom scalar independently" {
+    let query = r"query Lookup($value:StockCode!){code(value:$value)}"
+    let hash = std.enc.hex_32(std.crypto.sha256(query))
+    let ext = std.json.Value.parse("{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}}")?
+    provide { graphql.Production, EchoStock, Stock.Runner, graphql.Execution.Typed,
+              graphql.PersistedQueries.Allowlist([query.clone()]), graphql.DocumentCache.Memory(2) } {
+        assert graphql.Handler.run(graphql.Request {query}).status == 403
+        for code in ["first","second"] {
+            let variables = std.json.Value.parse("{\"value\":\"$code\"}")?
+            let response = graphql.Handler.run(graphql.Request {query:"",extensions:ext.clone(),variables})
+            assert response.body == "{\"data\":{\"code\":\"$code\"}}"
+        }
+        assert graphql.DocumentCache.stats().plan_hits == 1
+    }
+}
+
+test "a consumer can expose a domain scalar in both directions" {
+    provide { EchoStock } {
+        assert Stock.execute(graphql.Request {query:r#"{code(value:"sku")}"#}).body == r#"{"data":{"code":"sku"}}"#
+        assert Stock.execute(graphql.Request {query:"{code(value:23)}"}).status == 400
+    }
+    provide { std.sim.SimClockStore, std.sim.SimClock, graphql.Production, EchoStock, Stock.Runner,
+              graphql.ResponseCache.Memory(2), graphql.ResponseCache.Typed("test",Stock.cache_hints(),"") } {
+        let req = graphql.Request {query:r#"{code(value:"sku")}"#,read_only:true}
+        assert graphql.Handler.run(req).public_seconds == 60
+    }
+}
+
 @derive(graphql.Api)
 priv service Bookmarks {
     @graphql.query
@@ -168,6 +212,51 @@ impl graphql.Error for Denied {
     fn public_error(e: Self) -> graphql.FieldError {
         graphql.FieldError { message: "Denied", code: "FORBIDDEN" }
     }
+}
+
+@derive(graphql.ReactorApi)
+priv service StockFeed {
+    @graphql.query
+    fn codes() -> graphql.Stream<str>
+    @graphql.subscription
+    fn changes(room: i32) -> graphql.Stream<str> fails { Denied }
+}
+
+priv layer StockFeed.Live: StockFeed {
+    fn codes() -> graphql.Stream<str> { graphql.Stream.from_values<str>(["A","B"]) }
+    fn changes(room: i32) -> graphql.Stream<str> fails { Denied } {
+        if room == 0 { fail Denied {} }
+        let (stream,publisher) = graphql.Stream.pair<str>(1)
+        let _ = publisher.try_send(move Result.Ok("C"))
+        publisher.release()
+        stream
+    }
+}
+
+priv layer CollectStock(parts: std.sync.Mutex<Vec<str>>): graphql.Subscriber {
+    fn send(response: graphql.Response) -> bool {
+        parts.with(|mut out: Vec<str>| { out.push(response.body.clone()) })
+        true
+    }
+}
+
+priv fn collect_stock(parts: std.sync.Mutex<Vec<str>>) fails { graphql.SubscriptionError } {
+    provide { StockFeed.Live, graphql.Cancellation.Disabled, CollectStock(parts), StockFeed.Incremental } {
+        graphql.incremental(graphql.Request {query:"{codes @stream(initialCount:1)}"})
+        let denied = try StockFeed.subscribe(graphql.Request {query:"subscription{changes(room:0)}"})
+        assert denied is .Err(e) && e.response.body.contains("FORBIDDEN")
+        StockFeed.subscribe(graphql.Request {query:"subscription{changes(room:1)}"})?
+    }
+}
+
+test "external typed list patches and subscription events preserve access errors" {
+    let parts = std.sync.Mutex.new<Vec<str>>([])
+    defer { let _ = parts.into_inner() }
+    collect_stock(parts)?
+    let replies = parts.with(|mut out: Vec<str>| { out.clone() })
+    assert replies.len() == 4 && replies[0].contains(r#""codes":["A"]"#)
+    assert replies[1].contains(r#""items":["B"]"#) && replies[2].ends_with(r#""hasNext":false}"#)
+    assert replies[3] == r#"{"data":{"changes":"C"}}"#
 }
 
 @derive(graphql.Api)

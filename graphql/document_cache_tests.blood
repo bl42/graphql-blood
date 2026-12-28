@@ -51,6 +51,20 @@ test "document cache isolates variables, directives and errors on every hit" {
     }
 }
 
+test "variable plans preserve defaults, reject missing inputs and discard previous argument errors" {
+    let schema = Schema.parse("type Query { echo(text:String! = \"default\"):String }")?
+    let query = r"query Q($v:String){echo(text:$v)}"
+    provide { EchoDoc, Cancellation.Disabled, Execution.Manual(schema), DocumentCache.Memory(2) } {
+        for input in [r#"{"v":null}"#, "{}", r#"{"v":"new"}"#, r#"{"v":42}"#, "{}"] {
+            let req = Request {query:query.clone(),variables:std.json.Value.parse(input)?}
+            let expected = execute(schema,req)
+            let actual = Execution.run(req)
+            assert actual.body == expected.body && actual.status == expected.status
+        }
+        assert DocumentCache.stats().plan_hits == 4
+    }
+}
+
 test "cached plans respect discovery depth cost budgets and method restrictions" {
     let schema = Schema.parse("type Query { ok:Boolean } type Mutation {save:Boolean}")?
     let text = "{__schema{queryType{name}}}"

@@ -13,5 +13,10 @@ test "unreachable Redis leaves registrations best effort and lookups as misses" 
               std.sim.SimRandom, std.sys.Dns.Memory, std.sys.TlsRoots.Live, PersistedQueries.Redis(store) } {
         graphql.QueryStore.save("key", "{hello}")
         assert graphql.QueryStore.lookup("key").is_none()
+        provide { ResponseCache.Redis(store) } {
+            graphql.ResponseStore.save("key",graphql.CachedResponse {body:"{}",expires:30},30)
+            assert graphql.ResponseStore.lookup("key").is_none()
+            assert !graphql.ResponseStore.remove("key")
+        }
     }
 }

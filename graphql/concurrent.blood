@@ -25,6 +25,20 @@ pub fn Schema.for_http(move s: Schema) -> HttpSchema fails { SchemaError } {
     store_schema(move s)
 }
 
+/// For a Reactor mount in the same handler scope. Check the binding at
+/// startup so a missing adapter cannot silently change input coercion.
+pub fn Schema.for_reactor(move s: Schema) -> HttpSchema needs { ReactorHandler } fails { SchemaError } {
+    let expected = [codec.name.clone() for codec in s.codecs]
+    s.codecs = []
+    ReactorHandler.bind_scalars(mut s)
+    let mismatch = SchemaError {message:"ReactorHandler.bind_scalars must restore the schema's scalar codecs"}
+    if expected.len() != s.codecs.len() { fail mismatch }
+    for i in 0..expected.len() {
+        if expected[i] != s.codecs[i].name { fail mismatch }
+    }
+    store_schema(move s)
+}
+
 priv fn store_schema(move s: Schema) -> HttpSchema {
     let Schema {incremental,annotations,description,query_root,mutation_root,subscription_root,
         explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed,..} = move s
@@ -32,7 +46,7 @@ priv fn store_schema(move s: Schema) -> HttpSchema {
         explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed}
 }
 
-pub fn HttpSchema.into_schema(move s: HttpSchema) -> Schema {
+priv fn restore_schema(move s: HttpSchema) -> Schema {
     let HttpSchema {incremental,annotations,description,query_root,mutation_root,subscription_root,
         explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed} = move s
     Schema {incremental,annotations,description,query_root,mutation_root,subscription_root,
@@ -40,7 +54,8 @@ pub fn HttpSchema.into_schema(move s: HttpSchema) -> Schema {
 }
 
 priv fn schema_slot() -> std.sync.Mutex<Option<HttpSchema>> needs { internal.Runner } fails { SchemaError } {
-    std.sync.Mutex.new<Option<HttpSchema>>(.Some(store_schema(internal.Runner.schema()?)))
+    let schema = internal.Runner.schema()?
+    std.sync.Mutex.new<Option<HttpSchema>>(.Some(store_schema(move schema)))
 }
 
 priv fn drop_schema_slot(move slot: std.sync.Mutex<Option<HttpSchema>>) { let _ = slot.into_inner() }
@@ -50,7 +65,9 @@ priv fn drop_schema_slot(move slot: std.sync.Mutex<Option<HttpSchema>>) { let _ 
 priv fn take_schema(slot: std.sync.Mutex<Option<HttpSchema>>) -> Schema needs { internal.Runner } fails { SchemaError } {
     let saved = slot.with(|mut item: Option<HttpSchema>| { item.take() })
     let .Some(s) = move saved else { return internal.Runner.schema()? }
-    s.into_schema()
+    let schema = restore_schema(move s)
+    internal.Runner.bind_scalars(mut schema)
+    schema
 }
 
 priv fn put_schema(slot: std.sync.Mutex<Option<HttpSchema>>, move schema: Schema) {
@@ -147,6 +164,8 @@ priv fn independent(schema: Schema, op: Prepared) -> bool needs { Cancellation }
     let loading = false
     for field in op.plan.fields {
         if field.name == "__schema" || field.name == "__type" { return false }
+        // All list prefixes in the response share one outstanding byte budget.
+        if b.max_response_bytes != std.u64.MAX && (!field.scalar || field.output.starts_with("[")) { return false }
         if b.max_resolver_calls != std.u64.MAX && (!field.scalar || b.max_resolver_calls < op.plan.fields.len()) { return false }
         if b.max_list_items != std.u64.MAX && (!field.scalar || field.output.starts_with("[")) { return false }
         if !schema.loaders.is_empty() && uses_loader(schema.loaders, "Query", field) {
@@ -202,6 +221,12 @@ priv fn render_joined(data: Joined, mut out: [u8], limit: u64) -> u64 {
 
 priv fn finish_joined(data: Joined, usage: Meter, mut r: Recording) -> Response {
     begin_serialization(mut r, data.errors.len())
+    for frame in data.frames {
+        if frame.rejected is .Some(reply) {
+            end_serialization(mut r,frame.usage.stopped)
+            return reply.clone()
+        }
+    }
     let limit = usage.left.max_response_bytes
     let capacity = std.num.min(limit, if data.dead { 16u64 } else { data.estimate })
     let out = std.bytes.Bytes.zeroed(capacity)

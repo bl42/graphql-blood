@@ -57,8 +57,8 @@ priv fn stream_next(mut out: std.bytes.Bytes, mime: bool, data: str) {
     }
 }
 
-priv fn stream_step(mut client: StreamClient, mut out: std.bytes.Bytes) -> http.PullStep {
-    let mail = take_mail(client.op.output)
+priv fn stream_step(mut client: StreamClient, mut out: std.bytes.Bytes) -> http.PullStep needs { Realtime } {
+    let mail = next_mail(mut client.op)
     if mail.overflow { return .Abort }
     if client.first && client.mime { out.push_str("\r\n--graphql") }
     client.first = false

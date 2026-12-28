@@ -1,5 +1,17 @@
 namespace graphql
 
+test "stream delivery reports distinguish normal completion, overflow and cancellation without payloads" {
+    let report = DeliveryReport {}
+    let batch = Mailbox {limit:1024,replies:[Response {status:200,body:"abc"},Response {status:200,body:"de"}]}
+    account_delivery(mut report,batch)
+    assert report.payloads == 2 && report.bytes == 5 && report.outcome == .Cancelled
+    account_delivery(mut report,Mailbox {limit:1024,done:true})
+    assert report.outcome == .Completed
+    let failed = DeliveryReport {}
+    account_delivery(mut failed,Mailbox {limit:1,overflow:true,done:true})
+    assert failed.outcome == .Overflow && failed.payloads == 0
+}
+
 priv service NoticeLog {
     fn add(event: str)
     fn list() -> Vec<str>
@@ -60,6 +72,162 @@ priv layer Notices.Test: Notices needs { NoticeLog } {
 
 priv layer CollectEvents: Subscriber needs { NoticeLog } {
     fn send(response: Response) -> bool { NoticeLog.add(response.body); true }
+}
+
+@derive(Api)
+priv service LiveFeed {
+    @query
+    fn posts() -> Stream<Notice>
+    @query
+    fn filtered() -> Stream<Option<Notice>>
+    @field
+    fn visible(parent: Notice) -> bool fails { FieldError }
+    @field
+    fn rank(parent: Notice) -> Async<i32,i32>
+    fn finish_rank(id: i32) -> i32 fails { FieldError }
+    @field
+    fn replies(parent: Notice) -> Stream<Notice> fails { FieldError }
+    @field
+    fn author(parent: Notice) -> dataloader.Load<str>
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
+    @field
+    fn title(parent: Notice) -> Option<str> fails { FieldError }
+}
+
+priv layer LiveFeed.Test: LiveFeed needs { NoticeLog } {
+    fn posts() -> Stream<Notice> {
+        Stream.from_values<Notice>([Notice {id:1,owner:"A"},Notice {id:2,owner:"B"},
+            Notice {id:3,owner:"A"},Notice {id:4,owner:"C"},Notice {id:5,owner:"D"}])
+    }
+    fn filtered() -> Stream<Option<Notice>> {
+        let rows: Vec<Option<Notice>> = []
+        for i in 0..65 { rows.push(.Some(Notice {id:i.to_i32(),owner:"user$i"})) }
+        Stream.from_values<Option<Notice>>(move rows)
+    }
+    fn visible(parent: Notice) -> bool fails { FieldError } {
+        if parent.id < 64 { fail FieldError {message:"hidden"} }
+        true
+    }
+    fn rank(parent: Notice) -> Async<i32,i32> { .Pending(parent.id) }
+    fn finish_rank(id: i32) -> i32 fails { FieldError } { id }
+    fn replies(parent: Notice) -> Stream<Notice> fails { FieldError } {
+        Stream.from_values<Notice>([Notice {id:parent.id + 10,owner:parent.owner.clone()}])
+    }
+    fn author(parent: Notice) -> dataloader.Load<str> { .Key(parent.owner.clone()) }
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> {
+        NoticeLog.add("load:${std.text.join(keys,",")}")
+        [dataloader.Row<str,FieldError> {key:k.clone(),result:.Ok(k.clone())} for k in keys]
+    }
+    fn title(parent: Notice) -> Option<str> fails { FieldError } {
+        if parent.id == 4 { fail FieldError {message:"missing title"} }
+        .Some(parent.owner.clone())
+    }
+}
+
+test "query streams expose lists, batch private author keys and share the cache across patches" {
+    let sdl = LiveFeed.schema()?.sdl()
+    assert sdl.contains("posts: [Notice!]!") && sdl.contains("replies: [Notice!]!") && !sdl.contains("owner")
+    provide { NoticeLog.Test, LiveFeed.Test, CollectEvents, Cancellation.Disabled, LiveFeed.Incremental } {
+        incremental(Request {query:"{p:posts @stream(initialCount:2){id author t:title}}",
+            settings:Settings {budget:Budget {max_loader_keys:4}}})
+        let log = NoticeLog.list()
+        assert log.len() == 5
+        assert log[0] == "load:A,B" && log[1].contains(r#""p":[{"id":1,"author":"A","t":"A"},{"id":2,"author":"B","t":"B"}]"#)
+        assert log[2] == "load:C,D"
+        assert log[3].contains(r#""items":[{"id":3,"author":"A","t":"A"},{"id":4,"author":"C","t":null},{"id":5,"author":"D","t":"D"}]"#)
+        assert log[3].contains(r#""path":["p",3,"t"]"#)
+        assert log[4] == r#"{"completed":[{"id":"0"}],"hasNext":false}"#
+    }
+}
+
+test "query streams materialize without active delivery and stop before loading an unwanted tail" {
+    provide { NoticeLog.Test, LiveFeed.Test, FirstEvent, Cancellation.Disabled, LiveFeed.Incremental } {
+        assert LiveFeed.execute(Request {query:"{posts{id}}"}).body == r#"{"data":{"posts":[{"id":1},{"id":2},{"id":3},{"id":4},{"id":5}]}}"#
+        incremental(Request {query:"{posts @stream(initialCount:1){author}}"})
+        assert NoticeLog.list().len() == 2 && NoticeLog.list()[0] == "load:A"
+    }
+}
+
+test "nested typed streams preserve aliased indices, deferred parents and loader identity" {
+    provide { NoticeLog.Test, LiveFeed.Test, CollectEvents, Cancellation.Disabled, LiveFeed.Incremental } {
+        incremental(Request {query:"{p:posts @stream(initialCount:1){author r:replies @stream {id ... @defer {author}}}}",
+            settings:Settings {budget:Budget {max_loader_keys:4,max_list_items:10}}})
+        let log = NoticeLog.list()
+        let all = std.text.join(log,"\n")
+        assert all.contains(r#""path":["p",0,"r"]"#) && all.contains(r#""path":["p",4,"r"]"#)
+        assert all.contains(r#""path":["p",4,"r",0]"#) && all.contains(r#""items":[{"id":15}]"#)
+        assert all.contains(r#""data":{"author":"D"}"#) && !all.contains("errors")
+        assert log[log.len()-1].ends_with(r#""hasNext":false}"#)
+    }
+}
+
+test "abandoned loader decisions and async results cannot cross into a later list window" {
+    provide { NoticeLog.Test, LiveFeed.Test, CollectEvents, Cancellation.Disabled, LiveFeed.Incremental } {
+        incremental(Request {query:"{filtered @stream {visible author rank}}"})
+        let all = std.text.join(NoticeLog.list(),"\n")
+        assert all.contains(r#""path":["filtered",63,"visible"]"#)
+        assert all.contains(r#""items":[{"visible":true,"author":"user64","rank":64}]"#)
+        assert NoticeLog.list().contains("load:user64")
+    }
+}
+
+priv layer BrokenFeed: LiveFeed needs { LiveFeed } {
+    fn posts() -> Stream<Notice> {
+        let (stream,writer) = Stream.pair<Notice>()
+        defer writer.release()
+        assert writer.try_send(move Result.Ok(Notice {id:1,owner:"A"})).is_ok()
+        assert writer.try_send(move Result.Err(FieldError {message:"closed"})).is_ok()
+        move stream
+    }
+    ..
+}
+
+test "a late parent failure preserves the announced prefix child and its original id" {
+    provide { NoticeLog.Test, LiveFeed.Test, BrokenFeed, CollectEvents, Cancellation.Disabled, LiveFeed.Incremental } {
+        incremental(Request {query:"{posts @stream(initialCount:1){replies @stream {id}}}"})
+        let log = NoticeLog.list()
+        assert log.len() == 4 && log[1].contains(r#""completed":[{"id":"0","errors":"#)
+        assert log[2].contains(r#""id":"1","items":[{"id":11}]"#)
+        assert log[3] == r#"{"completed":[{"id":"1"}],"hasNext":false}"#
+    }
+}
+
+test "a late non-null failure ends only its stream and preserves sibling delivery" {
+    provide { NoticeLog.Test, LiveFeed.Test, CollectEvents, Cancellation.Disabled, LiveFeed.Incremental } {
+        incremental(Request {query:"{a:posts @stream {visible} b:posts @stream {author}}"})
+        let log = NoticeLog.list()
+        assert log[1].contains(r#""completed":[{"id":"0","errors":"#)
+        assert log[1].contains(r#""path":["a",0,"visible"]"#)
+        assert log[2] == "load:A,B,C,D" && log[3].contains(r#""id":"1","items":[{"author":"A"}"#)
+        assert log[4] == r#"{"completed":[{"id":"1"}],"hasNext":false}"#
+    }
+}
+
+@derive(Api)
+priv service NumbersStream {
+    @query
+    fn numbers(n: i32) -> Stream<Option<i32>> fails { FieldError }
+}
+
+priv layer NumbersStream.Test: NumbersStream {
+    fn numbers(n: i32) -> Stream<Option<i32>> fails { FieldError } {
+        if n < 0 { fail FieldError {message:"denied",code:"FORBIDDEN"} }
+        let rows: Vec<Option<i32>> = []
+        for i in 0..n.to_u64() { rows.push(if i == 0 { .None } else { .Some(i.to_i32()) }) }
+        Stream.from_values<Option<i32>>(move rows)
+    }
+}
+
+test "scalar query stream handles multiple windows, nullable rows and independent aliases" {
+    provide { NoticeLog.Test, NumbersStream.Test, CollectEvents, Cancellation.Disabled, NumbersStream.Incremental } {
+        incremental(Request {query:"{a:numbers(n:66) @stream b:numbers(n:2) @stream(if:false) c:numbers(n:0) @stream}"})
+        let log = NoticeLog.list()
+        assert log.len() == 5 && log[0].contains(r#""a":[],"b":[null,1],"c":[]"#)
+        assert log[1].contains(r#""items":[null,1,2,3,"#) && log[1].contains("62,63]")
+        assert log[2].contains(r#""items":[64,65]"#)
+        assert log[4] == r#"{"completed":[{"id":"1"}],"hasNext":false}"#
+        assert NumbersStream.execute(Request {query:"{numbers(n:-1)}"}).body.contains("FORBIDDEN")
+    }
 }
 
 test "typed subscription opens once and isolates loader caches and budgets per event" {
@@ -138,26 +306,31 @@ priv shareable service Signals {
     fn ready() -> bool
     @subscription
     fn signal(broken: bool) -> Stream<i32>
+    @query
+    fn readings(broken: bool) -> Stream<i32>
 }
 
 priv layer Signals.Test(handles: std.sync.Channel<Producer>): Signals {
     fn ready() -> bool { true }
-    fn signal(broken: bool) -> Stream<i32> {
-        let stream = Stream.new<i32>(3)
-        let sink = stream.sink()
-        let _ = sink.try_send(move Result.Ok(1))
-        if broken {
-            let _ = sink.try_send(move Result.Err(FieldError {message:"private failure"}))
-        }
-        let _ = sink.try_send(move Result.Ok(2))
-        let producer = Producer {sink}
-        match handles.try_send(move producer) {
-            .Ok(_) => {},
-            .Err(.Full {item}) => item.close(),
-            .Err(.Closed {item}) => item.close(),
-        }
-        stream
+    fn readings(broken: bool) -> Stream<i32> { test_signals(handles,broken) }
+    fn signal(broken: bool) -> Stream<i32> { test_signals(handles,broken) }
+}
+
+priv fn test_signals(handles: std.sync.Channel<Producer>, broken: bool) -> Stream<i32> {
+    let stream = Stream.new<i32>(3)
+    let sink = stream.sink()
+    let _ = sink.try_send(move Result.Ok(1))
+    if broken {
+        let _ = sink.try_send(move Result.Err(FieldError {message:"private failure"}))
     }
+    let _ = sink.try_send(move Result.Ok(2))
+    let producer = Producer {sink}
+    match handles.try_send(move producer) {
+        .Ok(_) => {},
+        .Err(.Full {item}) => item.close(),
+        .Err(.Closed {item}) => item.close(),
+    }
+    stream
 }
 
 priv layer FirstEvent: Subscriber needs { NoticeLog } {
@@ -174,6 +347,108 @@ priv fn producer_closed(handles: std.sync.Channel<Producer>) -> bool {
     let producer = handles.recv() ?? return false
     defer producer.close()
     producer.sink.try_send(move Result.Ok(3)) is .Err(.Closed {..})
+}
+
+test "typed query streams close live producers on refused delivery and expired or exhausted budgets" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), Cancellation.Disabled } {
+        let query = "{readings(broken:false) @stream(initialCount:1)}"
+        provide { FirstEvent, Signals.Incremental } {
+            incremental(Request {query:query.clone()})
+            assert producer_closed(handles)
+        }
+        provide { CollectEvents, Signals.Incremental } {
+            for budget in [Budget {max_list_items:1},Budget {timeout_ms:100}] {
+                incremental(Request {query:query.clone(),settings:Settings {budget}})
+                assert producer_closed(handles)
+                let log = NoticeLog.list()
+                let last = log[log.len()-1]
+                assert last.contains("EXECUTION_LIMIT_EXCEEDED") && last.contains(r#""hasNext":false"#)
+            }
+        }
+    }
+}
+
+test "late stream failure completes the announced id after preceding rows and masks producer details" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled, Signals.Incremental } {
+        incremental(Request {query:"{r:readings(broken:true) @stream}",settings:Settings {mask_internal_errors:true}})
+        let log = NoticeLog.list()
+        assert log.len() == 3 && log[1].contains(r#""items":[1]"#)
+        assert log[2].contains(r#""path":["r"]"#) && log[2].contains("INTERNAL_SERVER_ERROR") && !log[2].contains("private")
+        assert producer_closed(handles)
+    }
+}
+
+priv layer QueryPeer: Cancellation needs { NoticeLog } {
+    fn watches(kind: OperationKind) -> bool { kind == .Query }
+    fn disconnected() -> bool { !NoticeLog.list().is_empty() }
+}
+
+test "query disconnect drops the next window and releases each aliased producer" {
+    let handles = std.sync.Channel.new<Producer>(2)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, QueryPeer, Signals.Incremental } {
+        incremental(Request {query:"{a:readings(broken:false) @stream b:readings(broken:false) @stream}"})
+        assert NoticeLog.list().len() == 1 && handles.len() == 2
+        let first = handles.recv()?
+        defer first.close()
+        assert first.sink.try_send(move Result.Ok(3)) is .Err(.Closed {..})
+        assert producer_closed(handles)
+    }
+}
+
+priv layer SupplyOnDemand(handles: std.sync.Channel<Producer>): Subscriber needs { NoticeLog } {
+    fn send(response: Response) -> bool {
+        NoticeLog.add(response.body)
+        if response.body.contains(r#""items":[2]"#) {
+            let producer = handles.recv() ?? return false
+            defer producer.close()
+            return producer.sink.try_send(move Result.Ok(3)).is_ok()
+        }
+        true
+    }
+}
+
+test "a sparse producer can wait for delivery before supplying its final query row" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), SupplyOnDemand(handles), Cancellation.Disabled, Signals.Incremental } {
+        incremental(Request {query:"{readings(broken:false) @stream(initialCount:1)}",
+            settings:Settings {budget:Budget {timeout_ms:1000}}})
+        let log = NoticeLog.list()
+        assert log.len() == 4 && log[0].contains(r#""readings":[1]"#)
+        assert log[1].contains(r#""items":[2]"#) && log[2].contains(r#""items":[3]"#)
+        assert log[3] == r#"{"completed":[{"id":"0"}],"hasNext":false}"#
+    }
+}
+
+test "worker delivers a ready list past an idle alias without waiting for its deadline" {
+    let handles = std.sync.Channel.new<Producer>(2)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled, Signals.Incremental } {
+        incremental(Request {query:"{a:readings(broken:false) @stream(initialCount:2) b:readings(broken:true) @stream}",
+            settings:Settings {budget:Budget {timeout_ms:100}}})
+        let log = NoticeLog.list()
+        assert log[1].contains(r#""id":"1","items":[1]"#)
+        assert log[2].contains(r#""completed":[{"id":"1","errors":"#)
+        assert log[3].contains("EXECUTION_LIMIT_EXCEEDED") && log[3].contains(r#""hasNext":false"#)
+    }
+}
+
+test "typed stream validation precedes opening and prefix errors bubble before announcement" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled, Signals.Incremental } {
+        incremental(Request {query:"{readings(broken:false) @stream(initialCount:-1)}"})
+        assert handles.len() == 0 && NoticeLog.list()[0].contains("GRAPHQL_VALIDATION_FAILED")
+        incremental(Request {query:"{r:readings(broken:true) @stream(initialCount:2)}"})
+        let log = NoticeLog.list()
+        assert log.len() == 2 && log[1].contains(r#""data":null"#) && log[1].contains(r#""path":["r"]"#)
+        assert !log[1].contains("pending") && producer_closed(handles)
+    }
 }
 
 test "subscriber stop and opted-in disconnect close the producer before returning" {
@@ -198,11 +473,35 @@ test "typed subscription execution and serialization limits send one error then 
     provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled } {
         for budget in [Budget {max_resolver_calls:0},Budget {max_response_bytes:1},Budget {timeout_ms:0}] {
             Signals.subscribe(Request {query:"subscription{signal(broken:false)}",settings:Settings {budget}})?
-            assert producer_closed(handles)
+            if budget.max_response_bytes == 1 { assert producer_closed(handles) }
+            else { assert handles.len() == 0 }
         }
         let log = NoticeLog.list()
         assert log.len() == 3
         for reply in log { assert reply.contains("EXECUTION_LIMIT_EXCEEDED") }
+    }
+}
+
+test "worker subscription event deadlines include time waiting for a sparse producer" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled } {
+        Signals.subscribe(Request {query:"subscription{signal(broken:false)}",
+            settings:Settings {budget:Budget {timeout_ms:100}}})?
+        let log = NoticeLog.list()
+        assert log.len() == 3 && log[2].contains("EXECUTION_LIMIT_EXCEEDED")
+        assert producer_closed(handles)
+    }
+}
+
+test "a worker rejects an oversized scalar prefix before waiting for an unpublished row" {
+    let handles = std.sync.Channel.new<Producer>(1)
+    defer handles.close_drain(|move p: Producer| { p.close() })
+    provide { NoticeLog.Test, Signals.Test(handles), CollectEvents, Cancellation.Disabled, Signals.Incremental } {
+        incremental(Request {query:"{readings(broken:false) @stream(initialCount:3)}",
+            settings:Settings {budget:Budget {max_response_bytes:4,timeout_ms:500}}})
+        let log = NoticeLog.list()
+        assert log.len() == 1 && log[0].contains("response bytes") && producer_closed(handles)
     }
 }
 

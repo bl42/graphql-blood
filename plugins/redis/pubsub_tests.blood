@@ -1,5 +1,17 @@
 namespace graphql_redis
 
+test "replay accepts only concrete Redis stream ids and detects a trimmed checkpoint" {
+    for id in ["", "$", "-", "2", "1-2-3", "01-1", "1-*", " 1-0", "18446744073709551616-1"] {
+        assert !valid_checkpoint(id)
+    }
+    assert valid_checkpoint("0-0") && valid_checkpoint("100-2")
+    assert (try decode_replay<i32>(.Int(0))) is .Err(.HistoryLost)
+    assert decode_replay<i32>(.Array([]))?.is_none()
+    let row = redis.Value.Array([.SimpleString("123-1"),.Array([.SimpleString("data"),.SimpleString("42")])])
+    let .Some(event) = decode_replay<i32>(.Array([row]))? else { assert false; return }
+    assert event.id == "123-1" && event.value == 42
+}
+
 test "channels reject ambiguous namespaces and malformed or misrouted events" {
     assert (try topic("redis://localhost","", "posts")).is_err()
     assert (try topic("redis://localhost","a:b", "posts")).is_err()

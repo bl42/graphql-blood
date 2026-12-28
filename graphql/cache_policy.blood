@@ -1,0 +1,55 @@
+namespace graphql
+
+pub trait cache {}
+
+/// Emit policy separately, so ordinary schema construction and execution
+/// never have to allocate or inspect cache hints.
+@deriver(derive_cache_policy,outputs:["fn {T}.cache_hints"],
+    uses:[cache,query,mutation,subscription,field,CacheHint,std.Vec,empty_hints,add_hint])
+pub trait CachePolicy {}
+
+pub fn empty_hints() -> Vec<CacheHint> { [] }
+pub fn add_hint(mut rules: Vec<CacheHint>, field: str, age: u64, personal: bool) {
+    rules.push(CacheHint {field:field.clone(),max_age:age.to_u32(),personal})
+}
+
+pub fn derive_cache_policy(s: std.meta.Schema) -> std.meta.DerivePlan {
+    cache_policy_plan(s) catch { std.meta.Refused {field,reason} => .Refuse {field,reason} }
+}
+
+priv fn cache_policy_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s,s.target)
+    let .Service {ops,..} = info.shape else { fail std.meta.Refused {field:"",reason:"Expected an API service"} }
+    let marker = std.meta.declared_use(s,"graphql.cache")?
+    let b = std.meta.builder(s)
+    let ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.CacheHint")?,args:[]})
+    let list = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"std.Vec")?,args:[ty]})
+    let init = helper(s,mut b,"empty_hints",[])?
+    let rules = std.meta.local(mut b,"rules")
+    let steps: Vec<std.meta.Expr> = []
+    for op in ops {
+        for a in op.attrs {
+            if a.by.id != marker.id { continue }
+            let bad = std.meta.Refused {field:op.sig.name.clone(),reason:"Expected @graphql.cache(max_age: seconds, personal: bool) on a query or field"}
+            let .Some(item) = binding(s,op)? else { fail bad }
+            if item.parent == "Mutation" || item.parent == "Subscription" { fail bad }
+            let seconds: Option<u64> = .None
+            let personal: Option<bool> = .None
+            for arg in a.args {
+                match arg.value {
+                    .Int(i) if arg.key == "max_age" && seconds.is_none() && i >= 0 && i <= 4294967295 => seconds = .Some(i.to_u64()),
+                    .Bool(flag) if arg.key == "personal" && personal.is_none() => personal = .Some(flag),
+                    _ => fail bad,
+                }
+            }
+            let age = std.meta.u64_lit(mut b,seconds ?? fail bad)
+            let flag = std.meta.bool_lit(mut b,personal ?? true)
+            let name = std.meta.str_lit(mut b,"${item.parent}.${item.name}")
+            steps.push(helper(s,mut b,"add_hint",[std.meta.inout_arg(rules),std.meta.read_arg(name),
+                std.meta.read_arg(age),std.meta.read_arg(flag)])?)
+        }
+    }
+    let tail = std.meta.block_tail(mut b,steps,rules)
+    let body = std.meta.let_expr(mut b,"rules",list,init,tail)
+    std.meta.items(b,[.Fn {name:"${info.name}.cache_hints",params:[],return_type:list,needs:[],overflow:.Default,body}])
+}

@@ -65,7 +65,8 @@ priv fn Listener.finish(move l: Listener) needs { ReactorHandler, Diagnostics, L
         assert false
         return
     }
-    let schema = stored.into_schema()
+    let schema = restore_schema(move stored)
+    ReactorHandler.bind_scalars(mut schema)
     queue.with_mutex(|mut q: Lane| {
         for id in q.abandoned { abandon_scoped(schema,requests,id) }
         q.active.for_each(|_key: u64, job: Held| { abandon_scoped(schema,requests,job.id) })
@@ -146,7 +147,8 @@ pub layer Reactor(move schema: HttpSchema, handle: http.ServerHandle, config: ht
             collect_ready(mut state.schedule,std.perf.now_ns())
             let (ready,idle) = l.queue.with_mutex(|mut q: Lane| {
                 let .Some(stored) = l.schema.with(|mut s: Option<HttpSchema>| { s.take() }) else { assert false; return (false,true) }
-                let schema = stored.into_schema()
+                let schema = restore_schema(move stored)
+                ReactorHandler.bind_scalars(mut schema)
                 defer put_schema(l.schema,move schema)
                 pump_scoped(mut q,mut state.schedule,schema,l.requests,l.counter,id,state.until,now)
             })

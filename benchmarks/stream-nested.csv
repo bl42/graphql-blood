@@ -1,0 +1,8 @@
+run,mode,ws_events_s,multipart_payloads_s,incremental_sse_payloads_s,sse_events_s,ws_nested_queries_s,multipart_nested_queries_s,sse_nested_queries_s,nested_payloads_per_query,idle_subscriptions,cycles,rss_before_kib,rss_after_kib,rss_peak_sample_kib,fds_before,fds_after
+1,worker,969,3073,3499,3670,490,1611,1889,7,8,25,5800,5812,5812,8,7
+2,reactor,1295,5341,6885,8170,485,3157,4337,7,16,25,4800,5096,5096,8,7
+3,reactor,1302,5089,6555,8491,490,3149,4468,7,16,25,4772,5068,5068,8,7
+4,worker,989,3555,3782,3680,493,1853,1876,7,8,25,5932,5956,5956,8,7
+5,worker,990,3677,3767,3735,492,1834,1942,7,8,25,5964,5984,5984,8,7
+6,reactor,1297,4017,5696,6524,486,2380,3704,7,16,25,4796,5092,5092,8,7
+7,mixed,984,5211,7145,3992,486,3219,4665,7,8,25,5244,5300,5300,8,7

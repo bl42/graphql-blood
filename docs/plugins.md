@@ -346,18 +346,97 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 
 Each installation wraps one typed or manual executor and its schema. A successful validation can populate one entry per exact query text, operation name, GET restriction, discovery permission, depth limit and complexity limit. Entries expire in insertion order when the capacity is reached. Zero disables storage. `graphql.DocumentCache.stats()` reports `entries`, `hits` and `misses` for this installation.
 
-Documents without variable declarations reuse the selected execution plan. Documents with variables reuse the parsed document and validated declarations, then bind variables and rebuild selections, including directives and argument limits. The handler evaluates request policy before consulting the cache. Each execution starts fresh budgets, cancellation tracking and DataLoaders. A custom executor that implements only `run` keeps its own behavior.
+Static operations and simple single-operation variable documents reuse the selected plan. Each variable hit binds fresh values and defaults, checks coercion and charges the expansion limit again. Variable documents with directives, spreads, abstract selections, repeated response keys or multiple operations reuse the validated document and rebuild the selection. `stats().plan_hits` counts the subset of hits that can reuse a selection plan.
+
+The handler resolves persisted text and evaluates request policy before lookup. Registering a document through APQ and later sending only its hash can hit the same plan. Each execution starts fresh budgets, cancellation tracking and DataLoaders. A custom executor that implements only `run` keeps its own behavior. On a configured reactor, install `DocumentCache.Reactor(capacity)` after the persisted document layer; each listener has an independent schema identity.
 
 The capacity counts entries, not bytes. Plans can take more space than their source. The cache retains query literals, so use variables for sensitive values. For workloads with little repetition, leave the layer off to avoid copying and storing documents. See the [warm-cache benchmark](../benchmarks/README.md#document-cache).
+
+## Response cache
+
+Caching a response skips resolvers on hits. Authenticate and authorize the
+request **before** installing this layer. Only opt in fields that are safe
+to reuse for the entire TTL. Use an application-controlled identity that
+includes the viewer and their permission version. Version the scope by
+schema, tenant, policy and any other inputs such as locale.
+
+```blood
+@derive(graphql.Api, graphql.CachePolicy)
+pub service Catalogue {
+    @graphql.query
+    @graphql.cache(max_age:60, personal:false)
+    fn categories() -> Vec<str>
+    @graphql.query
+    @graphql.cache(max_age:10)
+    fn favourites() -> Vec<str>
+}
+```
+
+Install `graphql.ResponseCache.Memory(512)` once around the application
+or `graphql_redis.ResponseCache.Redis(store)` using
+`graphql_redis.options(url,"catalogue",60)?`. Redis uses a separate key
+prefix from APQ and limits its storage TTL to the configured maximum.
+Use a trusted Redis instance and protect its contents. The adapter uses a
+synchronous connection. Oversized or unavailable entries behave as misses.
+
+With `Catalogue`, `graphql.ResponseStore` and `std.sys.Clock` provided,
+bind the executor inside the authenticated scope:
+
+```blood
+let hints = Catalogue.cache_hints()
+provide { graphql.Production, Catalogue.Runner,
+          graphql.ResponseCache.Typed(scope,hints,identity) } {
+    graphql.Handler.run(request)
+}
+```
+
+Every selected coordinate must have a positive hint. Add stored properties
+with `hints.push(graphql.CacheHint {field:"Product.title",max_age:30,personal:false})`.
+An omitted `personal` defaults to true. One personal field makes the whole
+response private and requires a nonblank identity. The shortest TTL wins.
+Only entirely public GETs get `Cache-Control: public, max-age=…` with the
+remaining lifetime. Use public hints only when the full response is safe
+for any caller sharing the URL, including downstream HTTP caches.
+
+The key includes scope, identity for personal data, operation name, query,
+variables, extensions, method class and TTL. Validation precedes lookup.
+Mutations, errors, introspection, finite execution budgets and bodies over
+1 MiB bypass storage. `DocumentCache.Memory` can wrap this executor.
+After a write, call `graphql.invalidate_response(schema,request,scope,hints,identity)`
+inside the same `Documents` and `ResponseStore` layers (including for hash-only reads)
+for each matching read, or advance the scope version to invalidate a group
+and isolate in-flight writes. A store deletion cannot recall a browser's
+cached response. See [the policy tests](../graphql/response_cache_tests.blood).
 
 ## Automatic persisted queries
 
 Send `extensions.persistedQuery` with `version: 1` and `sha256Hash` equal to the lowercase SHA-256 hex digest of the exact UTF-8 query text. Omit `query` on lookup. A miss returns HTTP 200 with `PERSISTED_QUERY_NOT_FOUND`. Retry with the same extension and the full query. A mismatch returns 400. A configured server without the APQ layer returns `PERSISTED_QUERY_NOT_SUPPORTED`.
 
-The store holds only query text. Every hit verifies the digest and runs the current policy, schema, variable coercion and GET restrictions. APQ allows new registrations; use separate authorization for a trusted operation allowlist. Query text can contain sensitive literals. Protect the store and use variables for private values.
+The store holds only query text. Every hit verifies the digest and runs the current policy, schema, variable coercion and GET restrictions. APQ allows new registrations. Query text can contain sensitive literals. Protect the store and use variables for private values.
 
 - `graphql.PersistedQueries.Memory(capacity)` evicts the oldest registration first. Zero disables storage. Each document is limited to 64 KiB.
 - `graphql_redis.options(url, "blog", 300)?` builds a namespaced store with a 300-second expiry. Provide `graphql_redis.PersistedQueries.Redis(store)` in place of memory. Each layer lazily opens one synchronous connection, serializes commands and closes it on exit. If a reused socket breaks, the adapter retries only the Redis command once on a fresh connection. A failed read acts as a miss; a failed write leaves the completed GraphQL response intact.
+
+### Persisted operation allowlist
+
+For a closed set of operations, install `PersistedQueries.Allowlist` **instead of**
+`PersistedQueries.Automatic`. Pass exact query strings from a trusted build:
+
+```blood
+let documents: Vec<str> = [r"query Post($id:ID!){post(id:$id){title}}"]
+provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+          graphql.PersistedQueries.Allowlist(documents), graphql.DocumentCache.Memory(128) } {
+    // Run the application's HTTP exchange here.
+}
+```
+
+Installation parses each document and requires one operation. Validate the
+manifest against your deployment schema in CI. Clients must supply the same
+version-1 extension as APQ. An absent or unknown ID returns 403, a malformed
+extension or mismatched document returns 400. A matching document may accompany
+the ID. Clients cannot add registrations. Authorization and variable validation
+still run per request. This protects configured HTTP handlers; direct execution
+and separate realtime transports require their own admission policy.
 
 ## Diagnostics
 
@@ -401,7 +480,8 @@ Studio sends traces only. If GraphOS replies with `tracesIgnored: true`, those t
 
 ### Reading a trace
 
-- `parse`, `validation`, `execution` and `serialization` are optional intervals in nanoseconds relative to the start. Fixed cache hits skip parse and validation; dynamic hits still bind variables and rebuild the selection. The manual executor completes JSON inside execution and times the final response envelope separately. Total duration also includes document lookup, policy and response formatting.
+- `parse`, `validation`, `execution` and `serialization` are optional intervals in nanoseconds relative to the start. Fixed plan hits skip parse and validation; variable hits include binding time in validation. `cache_hit` tracks document reuse and `response_cache_hit` tracks response reuse independently. Response hits retain the selected coordinates and omit resolver timings. The manual executor completes JSON inside execution and times the final response envelope separately. Total duration also includes document lookup, policy and response formatting.
+- `trace.cost()` totals observed parent positions, keyed decisions, unique misses and dispatches. OpenTelemetry exports these on the request span as well as the individual field spans. These are sampled execution counts. The host sets admission limits independently.
 - Fields use schema names and parent indices. The typed runner times a selection across parents as one group. Gathering and completing the same loader selection contribute to one duration. `keys` counts keyed decisions, `unique_keys` counts new misses, and `batches` counts actual DataLoader source calls on the dispatching selection. Siblings can share that call. Local values and failed decisions contribute no keys. Scalar projections fused into an object are included in its timing. Planned selections with zero parents have no separate span. Manual fields aggregate inclusive time over recursive visits. Avoid adding child durations to parent durations.
 - Outcomes distinguish rejected requests, parse and validation failures, field errors (including HTTP 200), limits and disconnects. Requests rejected outside the configured handler never reach these hooks. Custom `Execution` wrappers keep their authorization path; only built-in execution and document caching supply internal measurements.
 - No operation names, aliases, variables, arguments, keys, result data, credentials or error text are collected. Schema names **are** exported. Studio uses anonymous signatures from sorted, selected schema fields, concrete field references and a trace node per timed group. Arguments are omitted and directives affect the selected shape. This can group operations differently from Apollo Server. Counts cover sampled operations only. Policy rejections before parsing are excluded. Local protobuf verification does not establish acceptance by a hosted graph.

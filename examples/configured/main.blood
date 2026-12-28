@@ -57,7 +57,7 @@ priv fn reactor(port: u16, milliseconds: u64)
     provide { graphql.ReactorDefaults, graphql.PersistedQueries.Memory(128), graphql.PersistedQueries.Automatic,
               graphql.DocumentCache.Reactor(128), graphql.Cors.Reactor(["https://example.org"],true),
               StopAfter(std.sys.Clock.now(),milliseconds), Public(pool) } {
-        let schema = Blog.schema()?.for_http()?
+        let schema = Blog.schema()?.for_reactor()?
         let cfg = http.ServerConfig {port,max_conns:128}
         let (server,handle) = http.BoundServer.bind(cfg.clone())?
         defer handle.release()

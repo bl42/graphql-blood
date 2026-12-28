@@ -25,8 +25,12 @@ pub trait interface {}
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute", "fn {T}.subscribe", "layer {T}.Incremental"],
     uses: [query, mutation, dataloader.using, dataloader.Load, dataloader.Row, dataloader.Cache, dataloader.Batch,
         LoadCache, load_cache, enqueue, enqueue_error, enqueue_key, custom_value,
-        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, admit_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        scan_sources, between_lists,
         next_event, event_recording, start_event, send_event, Stream.close, Incremental, advance_patch, run_patches,
+        ListDelivery, list_delivery, advance_lists, pulling_list, restoring_lists, checkpoint_store, restore_store,
+        trim_loads, trim_pending, trim_window, trim_tickets,
+        Sources, sources, close_sources, trim_sources, ListRows, collect_stream, open_stream, resume_stream, stream_value, stream_parent,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
         Async, Pending, pending, gathering, launch, launched, resume, internal.async_field,
@@ -35,7 +39,7 @@ pub trait interface {}
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
-        internal.declare, internal.enum_value, internal.input_field,
+        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field,
         field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
@@ -46,14 +50,21 @@ pub trait Api {}
 /// fields require a readiness operation. Direct execution keeps its runner.
 @deriver(derive_reactor_api, attr_owner: interface,
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute",
-        "fn {T}.subscribe", "layer {T}.Incremental", "struct {T}.Suspended", "layer {T}.Turns"],
+        "fn {T}.subscribe", "layer {T}.Incremental", "struct {T}.Suspended", "layer {T}.Turns", "fn {T}.bind_scalars"],
     uses: [Turns, Progress, Parked, restore, park, defer_read, abandoned_reads,
         BatchRequest, idle_batch, begin_batch, batch_active, settle_batch, LoadTurn, load_turn, queue_load, waiting_load, resume_load, next_round, order_loads,
-        reset_loads, busy_load, clear_batch, gather_handle, reserve_batch, count_handles,
+        reset_loads, busy_load, clear_batch, gather_handle, reserve_batch, count_handles, resolve_rows, empty_keys,
         hold_frame, done_frame,
+        ListDelivery, list_delivery, pulling_list, restoring_lists, checkpoint_store, restore_store,
+        trim_loads, trim_pending, trim_window, Sources, sources, close_sources, trim_sources,
+        ListRows, collect_stream, open_stream, resume_stream, stream_value, stream_parent, advance_lists,
+        Patches, empty_patches, advance_turn, advance_polled_turn, trim_phase, finish_turn, open_turn, resume_turn, retry_list, mark_window,
+        watch_sources, take_patch, hold_turn, publishing, Parked.ready, Parked.attach, Parked.driving, Parked.notifications, wait_stream,
+        event_open, open_events, poll_event, fail_event, event_complete, event_progress,
         query, mutation, dataloader.using, dataloader.Load, dataloader.Row, dataloader.Cache, dataloader.Batch,
         LoadCache, load_cache, enqueue, enqueue_error, enqueue_key, custom_value,
-        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, admit_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        scan_sources, between_lists,
         next_event, event_recording, start_event, send_event, Stream.close, Incremental, advance_patch, run_patches,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
@@ -62,7 +73,7 @@ pub trait Api {}
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
-        internal.declare, internal.enum_value, internal.input_field,
+        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field,
         field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
@@ -86,9 +97,13 @@ pub fn derive_reactor_api(s: std.meta.Schema) -> std.meta.DerivePlan {
     outputs: ["fn {T}.schema", "layer {T}.Resolver", "layer {T}.Runner", "fn {T}.execute",
               "layer {T}.QueryWorker", "layer {T}.Concurrent", "fn {T}.subscribe", "layer {T}.Incremental"],
     uses: [internal.QueryWorker, run_concurrent, start_worker, std.tasks.Tasks,
-        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        subscription, Stream, Subscriber, Prepared, Recording, prepare_stream, admit_stream, stream_name, stream_argument, stream_error, invalid_stream,
+        scan_sources, between_lists,
         next_event, event_recording, start_event, send_event, Stream.close, Incremental, advance_patch, run_patches,
         query, mutation, dataloader.using, dataloader.Load, dataloader.Row, dataloader.Cache, dataloader.Batch,
+        ListDelivery, list_delivery, advance_lists, pulling_list, restoring_lists, checkpoint_store, restore_store,
+        trim_loads, trim_pending, trim_window, trim_tickets,
+        Sources, sources, close_sources, trim_sources, ListRows, collect_stream, open_stream, resume_stream, stream_value, stream_parent,
         LoadCache, load_cache, enqueue, enqueue_error, enqueue_key, custom_value,
         has_misses, misses, reject_load, fill_load, rewind_load, loaded_value, loaded_object, loaded_optional_object,
         needs_keys, collecting, internal.lookup_field,
@@ -98,7 +113,7 @@ pub fn derive_reactor_api(s: std.meta.Schema) -> std.meta.DerivePlan {
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
-        internal.declare, internal.enum_value, internal.input_field,
+        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field,
         field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
@@ -171,13 +186,16 @@ priv fn union_member(s: std.meta.Schema, v: std.meta.Variant) -> str fails { std
 }
 
 priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec<std.meta.Def>,
-    mut inputs: Vec<std.meta.Def>, mut stmts: Vec<std.meta.Expr>, bindings: Vec<Binding> = []) fails { std.meta.Refused } {
+    mut inputs: Vec<std.meta.Def>, mut stmts: Vec<std.meta.Expr>, bindings: Vec<Binding> = []) -> std.meta.Expr fails { std.meta.Refused } {
     let declare = std.meta.declared_use(s, "graphql.internal.declare")?
     let member = std.meta.declared_use(s, "graphql.internal.input_field")?
     let label = std.meta.declared_use(s, "graphql.internal.enum_value")?
+    let names = scalar_names(s)
+    let declared: Vec<str> = []
+    let codecs: Vec<std.meta.Expr> = []
     for d in outputs {
         let info = std.meta.def_info(s, d)
-        if info.shape is .Enum { .. } {
+        if info.shape is .Enum { .. } || names.contains(info.name) {
             let found = false
             for other in inputs { if other.id == d.id { found = true } }
             if !found { inputs.push(d) }
@@ -188,6 +206,17 @@ priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec
         let def = inputs[i]
         let info = std.meta.def_info(s, def)
         i += 1
+        if names.contains(info.name) {
+            if !(info.shape is .Struct) { fail std.meta.Refused {field:info.name,reason:"Expected a scalar struct"} }
+            let ty = std.meta.push_ty(mut b,.Named {def,args:[]})
+            let draft = std.meta.local(mut b,"schema")
+            let name = std.meta.str_lit(mut b,info.name)
+            stmts.push(helper(s,mut b,"declare_scalar",[std.meta.inout_arg(draft),std.meta.read_arg(name)],[ty])?)
+            let schema = std.meta.param(mut b,0)
+            codecs.push(helper(s,mut b,"bind_scalar",[std.meta.inout_arg(schema),std.meta.read_arg(name)],[ty])?)
+            declared.push(info.name.clone())
+            continue
+        }
         match info.shape {
             .Enum { variants, .. } => {
                 let payload = !variants.is_empty() && !variants[0].fields.is_empty()
@@ -221,6 +250,11 @@ priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec
             _ => fail std.meta.Refused { field: info.name, reason: "Expected an input struct or enum" },
         }
     }
+    for name in names {
+        if !declared.contains(name) { fail std.meta.Refused {field:name.clone(),reason:"Unreachable scalar"} }
+    }
+    let unit = std.meta.unit(mut b)
+    std.meta.block_tail(mut b,codecs,unit)
 }
 
 priv fn invoke(mut b: std.meta.Builder, callee: std.meta.Def, args: Vec<std.meta.CallArg>, types: Vec<std.meta.Ty> = [], member: str = "") -> std.meta.Expr {
@@ -256,7 +290,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false, federated: bool =
             continue
         }
         if std.meta.ty_node(s, op.sig.return_type) is .Named {def,..} &&
-            std.meta.def_info(s, def).path == "graphql.Async" { return typed_plan(s, ops)? }
+            (std.meta.def_info(s, def).path == "graphql.Async" || std.meta.def_info(s, def).path == "graphql.Stream") { return typed_plan(s, ops)? }
         for attr in op.attrs {
             if attr.by.id == computed.id || attr.by.id == std.meta.declared_use(s, "graphql.subscription")?.id ||
                 attr.by.id == std.meta.declared_use(s, "dataloader.using")?.id ||
@@ -339,7 +373,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false, federated: bool =
     while i < objects.len() {
         let info = std.meta.def_info(s, objects[i])
         i += 1
-        if info.shape is .Enum { .. } { continue }
+        if info.shape is .Enum { .. } || scalar_names(s).contains(info.name) { continue }
         let .Struct { fields, .. } = info.shape else {
             fail std.meta.Refused { field: info.name, reason: "Expected a JSON output struct" }
         }
@@ -355,7 +389,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false, federated: bool =
         }
         if count == 0 { fail std.meta.Refused { field: info.name, reason: "Output object needs public fields" } }
     }
-    describe_types(s, mut b, objects, mut inputs, mut stmts)?
+    let codecs = describe_types(s, mut b, objects, mut inputs, mut stmts)?
     let wildcard = std.meta.wild_pat(mut b)
     let fallback = invoke(mut b, std.meta.declared_use(s, "graphql.internal.property")?, [std.meta.read_arg(call)])
     let missing = propagate(mut b, fallback)
@@ -366,10 +400,10 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false, federated: bool =
     let recording = std.meta.param(mut b, 2)
     let legacy = invoke(mut b, std.meta.declared_use(s, "graphql.execute_prepared")?, [std.meta.read_arg(call), std.meta.CallArg {convention:.Move,value:req}, std.meta.inout_arg(recording)])
     let runner = std.meta.push_expr(mut b, .Provide { services: [std.meta.emitted_def(1)], body: legacy })
-    api_items(s, move b, stmts, dispatch, runner, false,.None,[],.None,federation)?
+    api_items(s, move b, stmts, codecs, dispatch, runner, false,.None,[],.None,federation)?
 }
 
-priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None, streams: Vec<std.meta.MatchArm> = [], patches: Option<std.meta.Expr> = .None, federation: Option<References> = .None, reactor: Option<ReactorPlan> = .None) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.meta.Expr>, codecs: std.meta.Expr, dispatch: std.meta.Expr, runner: std.meta.Expr, typed: bool, worker_body: Option<std.meta.Expr> = .None, streams: Vec<std.meta.MatchArm> = [], patches: Option<std.meta.Expr> = .None, federation: Option<References> = .None, reactor: Option<ReactorPlan> = .None) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let service_info = std.meta.def_info(s, s.target)
     let schema = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Schema")?, args: [] })
     let target = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
@@ -403,6 +437,7 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
             ops: [std.meta.ImplFn { name: "resolve", overflow: .Default, body: dispatch }] },
         .Layer { name: "${service_info.name}.Runner", params: [], needs: [target, cancellation], target: .Some(service),
             ops: [std.meta.ImplFn { name: "schema", overflow: .Default, body: valid },
+                  std.meta.ImplFn { name: "bind_scalars", overflow: .Default, body: codecs },
                   std.meta.ImplFn { name: "run", overflow: .Default, body: runner }] },
         .Fn { name: "${service_info.name}.execute", params: [
             std.meta.ParamSig { name: "request", ty: request, convention: .Read, attrs: [], refined: .None },
@@ -425,6 +460,7 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
         items.push(.Layer {name:"${service_info.name}.Concurrent", needs:[target,cancellation,tasks], target:.Some(service),
             params:[std.meta.ParamSig {name:"width", ty:limit, convention:.Read, attrs:[], refined:.None}],
             ops:[std.meta.ImplFn {name:"schema", overflow:.Default, body:valid},
+                 std.meta.ImplFn {name:"bind_scalars", overflow:.Default, body:codecs},
                  std.meta.ImplFn {name:"run", overflow:.Default, body:scoped}]})
     }
     let subscriber = std.meta.push_ty(mut b, .Named {def:std.meta.declared_use(s, "graphql.Subscriber")?,args:[]})
@@ -447,7 +483,12 @@ priv fn api_items(s: std.meta.Schema, move b: std.meta.Builder, stmts: Vec<std.m
         ops:[std.meta.ImplFn {name:"schema",overflow:.Default,body:valid},
              std.meta.ImplFn {name:"run",overflow:.Default,body:patch_body}]})
     if federation is .Some(refs) { federation_items(s,mut b,mut items,refs,valid,target)? }
-    if reactor is .Some(plan) { reactor_items(s,mut b,mut items,plan,target,cancellation)? }
+    if reactor is .Some(plan) {
+        reactor_items(s,mut b,mut items,plan,target,cancellation,codecs,valid)?
+        items.push(.Fn {name:"${service_info.name}.bind_scalars",params:[
+            std.meta.ParamSig {name:"schema",ty:schema,convention:.Inout,attrs:[],refined:.None}
+        ],return_type:unit,needs:[],overflow:.Default,body:codecs})
+    }
     std.meta.items(b, items)
 }
 

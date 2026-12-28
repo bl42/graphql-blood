@@ -27,8 +27,12 @@ priv layer Blog.Live: Blog {
     }
 }
 
-priv fn exercise(buffer: graphql.TraceQueue) fails { graphql.SchemaError } {
-    provide { Blog.Live, Blog.Runner, graphql.Production, graphql.Execution.Typed,
+priv fn exercise(buffer: graphql.TraceQueue) needs { std.sys.Clock } fails { graphql.SchemaError } {
+    let hints: Vec<graphql.CacheHint> = [graphql.CacheHint {field:"Query.posts",max_age:60},
+                 graphql.CacheHint {field:"Post.title",max_age:60},
+                 graphql.CacheHint {field:"Post.author",max_age:60}]
+    provide { Blog.Live, Blog.Runner, graphql.Production, graphql.ResponseCache.Memory(8),
+              graphql.ResponseCache.Typed("sample",hints,"viewer"),
               graphql.DocumentCache.Memory(8), graphql.Diagnostics.Buffered(buffer, 1) } { query() }
 }
 

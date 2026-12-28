@@ -49,12 +49,34 @@ pub struct OperationTrace {
     pub duration_ns: u64 = 0
     pub completed_ns: u64 = 0
     pub cache_hit: bool = false
+    pub response_cache_hit: bool = false
     pub errors: u64 = 0
     pub parse: Option<Interval> = .None
     pub validation: Option<Interval> = .None
     pub execution: Option<Interval> = .None
     pub serialization: Option<Interval> = .None
     pub fields: Vec<FieldTrace> = []
+}
+
+/// Observed parent positions and loader work; keys are counted per admission,
+/// including duplicate requests. No resolver names or key values are retained.
+@derive(Copy)
+pub struct OperationCost {
+    pub parents: u64 = 0
+    pub keys: u64 = 0
+    pub unique_keys: u64 = 0
+    pub batches: u64 = 0
+}
+
+pub fn OperationTrace.cost(t: OperationTrace) -> OperationCost {
+    let total = OperationCost {}
+    for field in t.fields {
+        total.parents += field.parents
+        total.keys += field.keys
+        total.unique_keys += field.unique_keys
+        total.batches += field.batches
+    }
+    total
 }
 
 /// Backdate queued work to the end of the request, using a single wall read.
@@ -170,6 +192,10 @@ priv fn observed_validation(schema: Schema, request: Request, doc: Document, mut
     if r.active.is_empty() { return validate_document(schema, request, doc, false, false, validated)? }
     r.phase = std.perf.now_ns()
     let result = try validate_document(schema, request, doc, false, false, validated)
+    finish_validation(move result,mut r)?
+}
+
+priv fn finish_validation(move result: Result<Plan,Rejection>, mut r: Recording) -> Plan fails { Rejection } {
     r.active[0].validation = .Some(interval(r, std.perf.now_ns()))
     match move result {
         .Ok(plan) => plan,

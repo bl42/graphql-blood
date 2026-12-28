@@ -1,0 +1,436 @@
+namespace graphql
+
+// The generated runner owns one typed bank per streaming resolver. A list
+// slot identifies an occurrence even across aliases and recursive fields.
+priv struct Source<T> { list: u64, stream: Stream<T> }
+pub struct Sources<T> { priv active: Vec<Source<T>> }
+pub fn sources<T>() -> Sources<T> { Sources {active:Vec.new_linear<Source<T>>()} }
+pub fn close_sources<T: std.Portable>(move bank: Sources<T>) {
+    for source in move bank.active { source.stream.close() }
+}
+
+pub fn trim_sources<T: std.Portable>(f: Frame, mut bank: Sources<T>) {
+    let i = bank.active.len()
+    while i > 0 {
+        i -= 1
+        let list = bank.active[i].list
+        // A late failure temporarily marks the delivered boundary dead.
+        // Its previously announced children still own independent patches.
+        if list < f.slots.len() && !f.slots[list].dead { continue }
+        let source = bank.active.swap_remove(i) ?? return
+        source.stream.close()
+    }
+}
+
+pub struct ListPosition {
+    priv list: u64
+    priv index: u64
+    priv item: str
+    priv scalar: bool
+}
+pub struct ListRows<T> { pub position: ListPosition, pub rows: Vec<T> = [] }
+
+pub fn stream_parent(mut f: Frame, mut position: ListPosition, move value: internal.Stored) {
+    attach_stored(mut f,position.list,position.index,position.item,move value)
+    position.index += 1
+}
+
+pub fn stream_value(mut f: Frame, mut position: ListPosition, move value: std.json.Value) {
+    attach(mut f,position.list,position.index,position.item,position.scalar,move value,.None)
+    position.index += 1
+}
+
+priv struct ListSource {
+    task: Task
+    position: ListPosition
+    error: Option<FieldError> = .None
+    ended: bool = false
+}
+
+priv struct ListLevel {
+    outer: Patches
+    source: ListSource
+    slots: u64
+    keys: u64
+    values: u64
+    id: u64
+}
+
+pub struct ListDelivery {
+    priv delivery: CursorDelivery = CursorDelivery {fields:[]}
+    priv queued: Map<u64,ListSource> = Map.new()
+    priv levels: Vec<ListLevel> = []
+    priv marks: Vec<u64> = []
+    priv pulling: bool = false
+    priv restoring: bool = false
+    priv prefix: Option<Prefix> = .None
+    priv waiting: Option<u64> = .None
+    priv ready: Map<u64,bool> = Map.new()
+    priv blocked: Set<u64> = Set.new()
+    priv discarded: Set<u64> = Set.new()
+    priv output: Option<Response> = .None
+    priv sent: bool = false
+    priv event: bool = false
+}
+
+pub fn list_delivery() -> ListDelivery { ListDelivery {} }
+pub fn pulling_list(d: ListDelivery) -> bool { d.pulling }
+pub fn restoring_lists(d: ListDelivery) -> bool { d.restoring }
+pub fn between_lists(d: ListDelivery) -> bool { d.sent }
+// A failed parent can suppress an entire list before it gets a pending ID.
+// Do not keep the producer alive for the lifetime of an unrelated stream.
+priv fn close_discarded<T: std.Portable>(mut bank: Sources<T>, mut d: ListDelivery) {
+    let i = bank.active.len()
+    while i > 0 && !d.discarded.is_empty() {
+        i -= 1
+        if !d.discarded.remove(bank.active[i].list) { continue }
+        let source = bank.active.swap_remove(i) ?? return
+        source.stream.close()
+    }
+}
+
+pub fn scan_sources<T: std.Portable>(mut bank: Sources<T>, mut d: ListDelivery) {
+    if !d.sent && !d.restoring { return }
+    close_discarded(mut bank,mut d)
+    for source in bank.active {
+        let closed = source.stream.events.is_closed()
+        if closed || source.stream.events.len() > 0 {
+            d.ready.insert(source.list,closed)
+        }
+    }
+}
+pub fn checkpoint_store<T>(mut d: ListDelivery, store: Vec<T>) { d.marks.push(store.len()) }
+pub fn restore_store<T>(mut d: ListDelivery, mut store: Vec<T>) { store.truncate(d.marks.pop() ?? return) }
+
+// A non-null error can suppress an entire completion pass. When slots are
+// reused, discard abandoned decisions while preserving request cache entries.
+pub fn trim_loads<T,L: dataloader.StreamLoader>(mut cache: LoadCache<T,L>) {
+    dataloader.StreamLoader.discard_pending(mut cache.cache)
+    cache.first = .None
+    cache.gathered.clear()
+    cache.active = LoadBatch {}
+}
+
+pub fn trim_pending<T,S>(mut pending: Pending<T,S>) { pending.items.clear() }
+pub fn trim_window(mut w: Window) { w.active.clear() }
+pub fn trim_tickets(mut w: TicketWindow) { w.active.clear() }
+
+priv fn list_position(mut f: Frame) -> ListPosition {
+    let .Some(t) = f.current else { return ListPosition {list:0,index:0,item:"",scalar:false} }
+    let parent = parent_at(t.parents,f.cursor)
+    let output = t.field.output
+    let item = output[1..output.len()-2].clone()
+    let scalar = t.scalar
+    let key = t.key
+    f.cursor += 1
+    let list = link(mut f,parent,key,true,true,scalar)
+    ListPosition {list,index:0,item,scalar}
+}
+
+// Scalar prefixes have a known wire size before the next publication.
+// Count escaped bytes without allocating a second encoding. Charge the
+// full response only at send, once all selected fields are complete.
+priv fn prefix_value(mut f: Frame, mut position: ListPosition, move value: std.json.Value, mut prefix_bytes: u64) -> bool {
+    if f.usage.left.max_response_bytes != std.u64.MAX {
+        let empty: Vec<u8> = []
+        prefix_bytes += if position.index == 0 { 2 } else { 1 }
+        value.to_json(mut empty.slice_mut(0,0),mut prefix_bytes)
+        if prefix_bytes > f.usage.left.max_response_bytes {
+            reject_limit(mut f,"response bytes")
+            return false
+        }
+    }
+    stream_value(mut f,mut position,move value)
+    f.rejected.is_none() && !f.slots[position.list].dead
+}
+
+// Wait only for the first late item. Coalesce immediately available rows
+// without making a sparse producer fill a window before sending anything.
+priv fn read_rows<T: std.Portable + Output>(mut f: Frame, stream: Stream<T>, mut batch: ListRows<T>, count: u64,
+    late: bool, mut error: Option<FieldError>, mut prefix_bytes: u64, nonblocking: bool = false, yield_idle: bool = false) -> bool needs { Cancellation } {
+    let list = batch.position.list
+    let prior = if late { 0u64 } else { batch.position.index }
+    let received = 0u64
+    while received < count {
+        if !can_pull(mut f) { return false }
+        let result = stream.events.try_recv()
+        if result is .Err(.Closed) { return false }
+        if (nonblocking || (late && !batch.rows.is_empty())) && result is .Err(.Empty) { return true }
+        let event = result.ok() ?? {
+            let timed = stream.events.recv_timeout(5_000_000)
+            if timed is .Err(.Timeout) {
+                if yield_idle { return true }
+                continue
+            }
+            timed.ok() ?? return false
+        }
+        if !can_pull(mut f) { return false }
+        match move event {
+            .Err(e) => {
+                if late && !batch.rows.is_empty() { error = .Some(e) }
+                else { invalidate(mut f,list,e); batch.rows.clear() }
+                return false
+            },
+            .Ok(row) => {
+                if !spend(mut f.usage.left.max_list_items,1) {
+                    stop_frame(mut f,"list items",.Some(list))
+                    return false
+                }
+                if prior + received >= f.usage.left.max_response_bytes {
+                    reject_limit(mut f,"response bytes")
+                    return false
+                }
+                if !late && batch.position.scalar {
+                    if !prefix_value(mut f,mut batch.position,move internal.encode(row),mut prefix_bytes) { return false }
+                } else { batch.rows.push(move row) }
+                received += 1
+            },
+        }
+    }
+    true
+}
+
+pub fn collect_stream<T: std.Portable + Output>(mut f: Frame, move stream: Stream<T>, mut prefix_bytes: u64) -> ListRows<T> needs { Cancellation } {
+    defer stream.close()
+    let batch = ListRows<T> {position:list_position(mut f)}
+    let error: Option<FieldError> = .None
+    let _ = read_rows(mut f,stream,mut batch,std.u64.MAX,false,mut error,mut prefix_bytes)
+    batch
+}
+
+pub fn open_stream<T: std.Portable + Output>(mut f: Frame, mut p: Patches, mut d: ListDelivery,
+    mut bank: Sources<T>, move stream: Stream<T>) -> ListRows<T> needs { Cancellation } {
+    let paused = false
+    begin_list(mut f,mut p,mut d,mut bank,mut paused,move stream,false)
+}
+
+priv struct Prefix { position: ListPosition, count: u64, label: str }
+
+priv fn begin_list<T: std.Portable + Output>(mut f: Frame, mut p: Patches, mut d: ListDelivery,
+    mut bank: Sources<T>, mut paused: bool, move stream: Stream<T>, reactor: bool) -> ListRows<T> needs { Cancellation } {
+    let batch = ListRows<T> {position:list_position(mut f)}
+    let .Some(t) = f.current else { stream.close(); return batch }
+    let count = std.u64.MAX
+    let label = ""
+    for directive in t.field.directives {
+        if directive.name == "stream" && enabled(directive.args) {
+            count = ((directive.args.get("initialCount") ?? .Null).as_i64() ?? 0).to_u64()
+            label = patch_label(directive.args)
+        }
+    }
+    let prefix = Prefix {position:batch.position,count,label}
+    read_prefix(mut f,mut p,mut d,mut bank,mut paused,move stream,move prefix,reactor)
+}
+
+priv fn read_prefix<T: std.Portable + Output>(mut f: Frame, mut p: Patches, mut d: ListDelivery, mut bank: Sources<T>,
+    mut paused: bool, move stream: Stream<T>, move prefix: Prefix, reactor: bool) -> ListRows<T> needs { Cancellation } {
+    let Prefix {position,count,label} = move prefix
+    let batch = ListRows<T> {position}
+    let error: Option<FieldError> = .None
+    let left = count - batch.position.index
+    let limit = if reactor { std.num.min(left,64u64) } else { left }
+    if !read_rows(mut f,stream,mut batch,limit,false,mut error,mut d.delivery.prefix_bytes,reactor) { stream.close(); return batch }
+    if batch.position.index + batch.rows.len() < count {
+        let next = batch.position.clone()
+        next.index += batch.rows.len()
+        let list = next.list
+        d.prefix = .Some(Prefix {position:next,count,label})
+        d.waiting = .Some(list)
+        bank.active.push_linear(Source {list,stream})
+        paused = true
+        return batch
+    }
+    let .Some(current) = f.current else { stream.close(); return batch }
+    if p.queue.len() >= 4096 || !spend(mut p.remaining,patch_cost(current.field)+label.len()) {
+        reject_limit(mut f,"pending patches")
+        stream.close()
+        return batch
+    }
+    // The retained selection has no parent iteration of its own. Avoid
+    // copying the entire sparse parent set for every nested occurrence.
+    let .Some(active) = f.current.take() else { stream.close(); return batch }
+    let parents = std.mem.replace(mut active.parents,Parents {})
+    let task = active.clone()
+    active.parents = parents
+    f.current = .Some(active)
+    let position = batch.position.clone()
+    position.index = count
+    let list = position.list
+    p.queue.push(Patch {parent:list,label,cursor:true})
+    d.queued.insert(list,ListSource {task,position})
+    bank.active.push_linear(Source {list,stream})
+    batch
+}
+
+pub fn resume_stream<T: std.Portable + Output>(mut f: Frame, mut d: ListDelivery, mut bank: Sources<T>)
+    -> ListRows<T> needs { Cancellation } {
+    let paused = false
+    read_window(mut f,mut d,mut bank,mut paused,false)
+}
+
+priv fn read_window<T: std.Portable + Output>(mut f: Frame, mut d: ListDelivery, mut bank: Sources<T>, mut paused: bool,
+    reactor: bool) -> ListRows<T> needs { Cancellation } {
+    let level = d.levels.len()-1
+    let batch = ListRows<T> {position:d.levels[level].source.position.clone()}
+    let list = batch.position.list
+    for i in 0..bank.active.len() {
+        if bank.active[i].list != list { continue }
+        let more = read_rows(mut f,bank.active[i].stream,mut batch,64,true,mut d.levels[level].source.error,
+            mut d.delivery.prefix_bytes,reactor,!d.queued.is_empty())
+        if reactor && more && batch.rows.is_empty() { paused = true; d.waiting = .Some(list) }
+        d.levels[level].source.position.index += batch.rows.len()
+        if !more {
+            d.levels[level].source.ended = true
+            let source = bank.active.swap_remove(i) ?? return batch
+            source.stream.close()
+        }
+        return batch
+    }
+    f.rejected = .Some(internal.invalid_schema())
+    batch
+}
+
+// Each window has its own patch queue. Only after all its child patches
+// have been accepted can slots and generated parent stores be reclaimed.
+priv fn pull_window(mut f: Frame, mut d: ListDelivery) {
+    let i = d.levels.len()-1
+    let list = d.levels[i].source.position.list
+    d.delivery.active = d.levels[i].id
+    f.slots[list].first = 0
+    f.slots[list].last = 0
+    f.current = .Some(d.levels[i].source.task.clone())
+    f.cursor = 0
+    f.completing_load = false
+    d.pulling = true
+}
+
+// Only cursor entries can be bypassed. Keep the positional indexes used by
+// deferred selections and materialized lists in sync with the chosen entry.
+priv fn choose_patch(mut p: Patches, mut d: ListDelivery, reactor: bool) -> u64 {
+    let first = next_patch(p)
+    d.blocked.clear()
+    defer d.ready.clear()
+    if first == p.queue.len() || !p.queue[first].cursor { return first }
+    let chosen = p.queue.len()
+    let fewest = std.u64.MAX
+    for i in first..p.queue.len() {
+        if p.queue[i].discarded { continue }
+        if !p.queue[i].cursor { chosen = i; break }
+        let list = p.queue[i].parent
+        let .Some(closed) = d.ready.lookup(list) else { let _ = d.blocked.insert(list); continue }
+        // Drain finite buffers in selection order. Among open producers,
+        // prefer the sibling that has received the fewest windows.
+        if closed || p.queue[i].windows == 0 { chosen = i; break }
+        if p.queue[i].windows < fewest { chosen = i; fewest = p.queue[i].windows }
+    }
+    if chosen == p.queue.len() {
+        if reactor { d.delivery.active = p.queue[first].id; return chosen }
+        d.blocked.clear()
+        return first
+    }
+    d.blocked.clear()
+    if chosen != first {
+        if p.queue[chosen].start.is_some() { p.streams.insert(p.queue[chosen].parent,first) }
+        else if !p.queue[chosen].cursor {
+            let keys = [key.clone() for key in p.groups.keys_view() if p.groups.lookup(key) == .Some(chosen)]
+            for key in keys { p.groups.insert(key.clone(),first) }
+        }
+        p.queue.swap(first,chosen)
+    }
+    first
+}
+
+priv fn list_step(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patches, mut d: ListDelivery, reactor: bool,
+    before_emit: |mut Frame| -> ())
+    -> bool needs { Cancellation } {
+    d.pulling = false
+    if d.restoring {
+        d.restoring = false
+        let i = d.levels.len()-1
+        let list = d.levels[i].source.position.list
+        if !d.levels[i].source.ended && !f.slots[list].dead {
+            let level = d.levels.pop() ?? return false
+            p = move level.outer
+            d.queued.insert(list,move level.source)
+            p.active -= 1
+            p.queue[p.active].windows += 1
+            d.sent = true
+        } else {
+            d.ready.clear()
+            let level = d.levels.pop() ?? return false
+            p = move level.outer
+            d.delivery.active = level.id
+            if !f.slots[list].dead && level.source.error is .Some(e) {
+                f.current = .Some(level.source.task)
+                invalidate(mut f,list,e)
+            }
+            f.current = .None
+        }
+    }
+    loop {
+        if !d.sent && next_patch_field(mut f,schema,mut r,mut p) { return true }
+        if !can_pull(mut f) { return false }
+        let row: Option<(u64,u64)> = .None
+        let emit = true
+        if !d.levels.is_empty() {
+            let level: view ListLevel = d.levels[d.levels.len()-1]
+            let list = level.source.position.list
+            row = .Some((level.id,list))
+            emit = p.active != 0 || (!f.slots[list].dead && f.slots[list].first != 0)
+        }
+        if emit && !d.sent {
+            before_emit(mut f)
+            d.output = group_response(mut f,mut p,mut d.delivery,row)
+            if d.output.is_none() || d.delivery.open.is_empty() { return false }
+            for i in p.announced..p.queue.len() {
+                if p.queue[i].cursor && p.queue[i].discarded {
+                    let list = p.queue[i].parent
+                    let _ = d.queued.remove(list)
+                    let _ = d.discarded.insert(list)
+                }
+            }
+            d.sent = true
+            return true
+        }
+        d.sent = false
+        if !emit {
+            for patch in p.queue {
+                if patch.cursor { let _ = d.queued.remove(patch.parent) }
+            }
+        }
+        let target = if emit { choose_patch(mut p,mut d,reactor) } else { p.queue.len() }
+        if !d.blocked.is_empty() { d.sent = true; return true }
+        if !emit || target == p.queue.len() {
+            let i = d.levels.len()
+            if i == 0 { return false }
+            let list = d.levels[i-1].source.position.list
+            f.slots[list].first = 0
+            f.slots[list].last = 0
+            f.slots.truncate(d.levels[i-1].slots)
+            f.keys.truncate(d.levels[i-1].keys)
+            f.values.truncate(d.levels[i-1].values)
+            f.current = .None
+            d.restoring = true
+            return true
+        }
+        start_patch(mut f,mut p,target)
+        let id = p.queue[target].id
+        d.delivery.active = id
+        if p.queue[target].cursor {
+            let list = p.queue[target].parent
+            let source = d.queued.remove(list) ?? return false
+            let outer = std.mem.replace(mut p,Patches {scan:f.slots.len()})
+            d.levels.push(ListLevel {outer,source,id,slots:f.slots.len(),keys:f.keys.len(),values:f.values.len()})
+            pull_window(mut f,mut d)
+            return true
+        }
+    }
+}
+
+pub fn advance_lists(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patches, mut d: ListDelivery)
+    -> bool needs { Cancellation, Subscriber } {
+    let more = list_step(mut f,schema,mut r,mut p,mut d,false,|mut _frame: Frame| {})
+    if d.output.take() is .Some(reply) { return Subscriber.send(reply) && more }
+    if !more { abort_group(f,d.delivery) }
+    more
+}

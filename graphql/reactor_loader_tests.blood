@@ -6,6 +6,8 @@ priv struct LaneItem { pub key: str }
 @derive(ReactorApi)
 priv service LaneFeed {
     @query
+    fn streamed() -> Stream<LaneItem>
+    @query
     fn rows() -> Vec<LaneItem>
     @mutation
     fn change() -> Option<LaneItem>
@@ -34,7 +36,7 @@ priv service LaneFeed {
     @field
     fn slow(parent: LaneItem) -> dataloader.Load<str>
     fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
-    fn poll_labels(job: BatchRequest, mut cache: dataloader.Cache<str,FieldError>) -> bool
+    fn poll_labels(job: BatchRequest, keys: Vec<str>) -> Option<Vec<dataloader.Row<str,FieldError>>>
     fn cancel_labels(id: u64)
     @field
     fn legacy(parent: LaneItem) -> Async<str,str>
@@ -44,6 +46,7 @@ priv service LaneFeed {
 }
 
 priv layer LaneFeed.Live(open: Atomic<bool>): LaneFeed needs { Trace } {
+    fn streamed() -> Stream<LaneItem> { Stream.from_values<LaneItem>([LaneItem {key:"a"}]) }
     fn rows() -> Vec<LaneItem> { [LaneItem {key:"a"},LaneItem {key:"a"}] }
     fn change() -> Option<LaneItem> { Trace.add("write"); .Some(LaneItem {key:"a"}) }
     fn child(parent: LaneItem) -> str { parent.key.clone() }
@@ -78,19 +81,61 @@ priv layer LaneFeed.Live(open: Atomic<bool>): LaneFeed needs { Trace } {
     fn cancel_teams(id: u64) { Trace.add("cancel teams") }
     fn slow(parent: LaneItem) -> dataloader.Load<str> { .Key(parent.key.clone()) }
     fn labels(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> { [] }
-    fn poll_labels(job: BatchRequest, mut cache: dataloader.Cache<str,FieldError>) -> bool {
-        let keys = cache.pending()
-        assert keys.len() == 1
+    fn poll_labels(job: BatchRequest, keys: Vec<str>) -> Option<Vec<dataloader.Row<str,FieldError>>> {
         if job.first { Trace.add(if keys[0] == "a" { "labels" } else { "nested labels" }) }
-        if !open.load(.Acquire) { return false }
-        cache.resolve([dataloader.Row {key:keys[0].clone(),result:.Ok("label")}])
-        true
+        if !open.load(.Acquire) { return .None }
+        .Some([dataloader.Row {key:keys[0].clone(),result:.Ok("label")}])
     }
     fn cancel_labels(id: u64) { Trace.add("cancel labels") }
     fn legacy(parent: LaneItem) -> Async<str,str> { Trace.add("legacy"); .Pending(parent.key.clone()) }
     fn ready_legacy(key: str) -> bool { open.load(.Acquire) }
     fn finish_legacy(key: str) -> str fails { FieldError } { key.clone() }
     fn cancel_legacy(key: str) { Trace.add("cancel legacy") }
+}
+
+test "streamed independent reads keep selection order when the second batch finishes first" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    verify_stream_order(pool,Atomic.new(true))
+}
+
+test "cancelling a late window abandons its dependent batch and speculative reads exactly once" {
+    let pool = parked<LaneFeed.Suspended>()
+    defer close_parked(move pool)
+    verify_stream_cancel(pool,Atomic.new(false))
+}
+
+priv fn verify_stream_cancel(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>) {
+    provide { AccountTrace, LaneFeed.Live(open), Cancellation.Disabled, LaneFeed.Turns(pool) } {
+        let turn = LiveTurn {id:33,limit:4096,input:.Start(Request {query:"{streamed @stream {team slow legacy}}"})}
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(prefix) && prefix.body.contains("pending")
+        resume_live(mut turn)
+        resume_live(mut turn)
+        assert !turn.finished && turn.reply.is_none() && Trace.list().contains("teams")
+        turn.cancelled = true
+        resume_live(mut turn)
+        resume_live(mut turn)
+        let log = Trace.list()
+        assert turn.finished && turn.reply.is_none()
+        for name in ["cancel teams","cancel labels","cancel legacy"] {
+            assert [item.clone() for item in log if item == name].len() == 1
+        }
+        assert !log.contains("cancel writers")
+    }
+}
+
+priv fn verify_stream_order(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>) {
+    provide { AccountTrace, LaneFeed.Live(open), Cancellation.Disabled, LaneFeed.Turns(pool) } {
+        let turn = LiveTurn {id:432,limit:4096,input:.Start(Request {query:"{streamed @stream {child {key} slow}}"})}
+        let parts: Vec<str> = []
+        while !turn.finished {
+            resume_live(mut turn)
+            if turn.reply.take() is .Some(response) { parts.push(response.body) }
+        }
+        assert parts.len() == 3
+        assert parts[1].contains(r#""items":[{"child":{"key":"b"},"slow":"label"}]"#)
+    }
 }
 
 priv fn lane_test(pool: Parked<LaneFeed.Suspended>, open: Atomic<bool>, abandon: bool, width: u32, reverse: bool = false) needs { Trace } fails { SchemaError } {

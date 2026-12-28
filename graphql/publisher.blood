@@ -1,0 +1,171 @@
+namespace graphql
+
+// Only a receiver waiting for input holds a registration. Publish to the
+// channel before taking this lock, then wake the listener once per wait.
+priv struct Notifications {
+    waiting: Set<u64> = Set.new()
+    retry: Set<u64> = Set.new()
+    ready: Set<u64> = Set.new()
+    wake: Option<http.OffloadWake> = .None
+    driving: bool = false
+}
+priv struct Registration { id: u64, queue: std.sync.Shared<std.sync.Mutex<Notifications>> }
+priv struct Signal { registration: Option<Registration> = .None, raw: bool = false, writers: u64 = 1 }
+priv fn drop_notifications(move q: Notifications) {
+    if move q.wake is .Some(w) { w.release() }
+}
+priv fn disarm(mut s: Signal) { release_registration(move s.registration.take()) }
+priv fn drop_signal(move s: Signal) { release_registration(move s.registration) }
+priv fn release_registration(move registration: Option<Registration>) {
+    if move registration is .Some(reg) {
+        let Registration {queue,..} = move reg
+        queue.release_mutex_with(drop_notifications)
+    }
+}
+
+pub struct Publisher<T> {
+    priv sink: std.sync.Sink<Result<T,FieldError>>
+    priv signal: std.sync.Shared<std.sync.Mutex<Signal>>
+}
+
+/// Use this pair for live producers. Every successful send, explicit close
+/// and release of the final publisher can wake a parked reactor operation.
+pub fn Stream.pair<T: std.Portable>(capacity: u64 = 64) -> (Stream<T>,Publisher<T>) {
+    let signal = std.sync.Shared.new_mutex<Signal>(Signal {})
+    let events = std.sync.Channel.new<Result<T,FieldError>>(std.num.max(capacity,1u64))
+    let writer = Publisher<T> {sink:events.sink(),signal:signal.share()}
+    (move Stream<T> {events,signal:.Some(move signal)},move writer)
+}
+
+priv fn notify_stream(signal: std.sync.Shared<std.sync.Mutex<Signal>>, releasing: bool = false) {
+    let notification = signal.with_mutex(|mut s: Signal| -> Option<http.OffloadWake> {
+        if releasing {
+            s.writers -= 1
+            if s.writers != 0 { return .None }
+        }
+        let .Some(reg) = move s.registration.take() else { return .None }
+        let Registration {id,queue} = move reg
+        defer queue.release_mutex_with(drop_notifications)
+        queue.with_mutex(|mut q: Notifications| -> Option<http.OffloadWake> {
+            if q.waiting.contains(id) && q.ready.insert(id) && !q.driving && q.wake is .Some(w) { return .Some(w.share()) }
+            .None
+        })
+    })
+    // Blood requires releasing all tracked locks before waking a poller.
+    if move notification is .Some(wake) { wake.signal(); wake.release() }
+}
+
+pub fn Publisher.try_send<T: std.Portable>(p: Publisher<T>, move value: Result<T,FieldError>)
+    -> Result<(),std.sync.SendError<Result<T,FieldError>>> {
+    let result = p.sink.try_send(move value)
+    if result.is_ok() { notify_stream(p.signal) }
+    result
+}
+pub fn Publisher.send<T: std.Portable>(p: Publisher<T>, move value: Result<T,FieldError>)
+    -> Result<(),std.sync.SendError<Result<T,FieldError>>> {
+    let result = p.sink.send(move value)
+    if result.is_ok() { notify_stream(p.signal) }
+    result
+}
+pub fn Publisher.share<T: std.Portable>(p: Publisher<T>) -> Publisher<T> {
+    p.signal.with_mutex(|mut s: Signal| { s.writers += 1 })
+    Publisher {sink:p.sink.share(),signal:p.signal.share()}
+}
+pub fn Publisher.close<T: std.Portable>(p: Publisher<T>) { p.sink.close(); notify_stream(p.signal) }
+pub fn Publisher.release<T: std.Portable>(move p: Publisher<T>) {
+    p.sink.release()
+    notify_stream(p.signal,true)
+    p.signal.release_mutex_with(drop_signal)
+}
+
+priv fn arm_stream<T: std.Portable,S: ?Discard>(stream: Stream<T>, pool: Parked<S>, id: u64) {
+    let .Some(signal) = stream.signal else {
+        retry_stream(stream,pool,id)
+        return
+    }
+    signal.with_mutex(|mut s: Signal| {
+        if s.raw { retry_stream(stream,pool,id); return }
+        let ready = pool.signals.with_mutex(|mut q: Notifications| {
+            let _ = q.waiting.insert(id)
+            // Close the race between observing Empty and subscribing.
+            if stream.events.len() != 0 || stream.events.is_closed() {
+                let _ = q.ready.insert(id)
+                return true
+            }
+            false
+        })
+        let next: Option<Registration> = if ready { .None } else { .Some(move Registration {id,queue:pool.signals.share()}) }
+        release_registration(move std.mem.replace(mut s.registration,move next))
+    })
+}
+
+priv fn retry_stream<T: std.Portable,S: ?Discard>(stream: Stream<T>, pool: Parked<S>, id: u64) {
+    pool.signals.with_mutex(|mut q: Notifications| {
+        if stream.events.len() != 0 || stream.events.is_closed() { let _ = q.ready.insert(id) }
+        else { let _ = q.retry.insert(id) }
+    })
+}
+
+pub fn Parked.ready<T: ?Discard>(p: Parked<T>, id: u64) -> bool {
+    p.signals.with_mutex(|mut q: Notifications| { !q.waiting.contains(id) || q.ready.contains(id) || q.retry.contains(id) })
+}
+pub fn Parked.waiting<T: ?Discard>(p: Parked<T>, id: u64, mut wait: ReactorWait) -> bool {
+    stream_wait(p.signals,id,mut wait)
+}
+priv fn stream_wait(signals: std.sync.Shared<std.sync.Mutex<Notifications>>, id: u64, mut wait: ReactorWait) -> bool {
+    signals.with_mutex(|mut q: Notifications| {
+        if q.ready.contains(id) { wait.at(0); return true }
+        if q.retry.contains(id) { wait.at(std.perf.now_ns()+5000000); return true }
+        q.waiting.contains(id)
+    })
+}
+pub fn wait_stream<T: ?Discard>(p: Parked<T>, id: u64, mut wait: ReactorWait) {
+    if !p.waiting(id,mut wait) { wait.fallback() }
+}
+pub fn Parked.attach<T: ?Discard>(p: Parked<T>, wake: http.OffloadWake) {
+    stream_attach(p.signals,wake)
+}
+priv fn stream_attach(signals: std.sync.Shared<std.sync.Mutex<Notifications>>, wake: http.OffloadWake) {
+    signals.with_mutex(|mut q: Notifications| {
+        let prior = std.mem.replace(mut q.wake,.Some(wake.share()))
+        if move prior is .Some(old) { old.release() }
+    })
+}
+// A resolver can publish to a sibling while the listener owns its lane.
+// The listener always drains notifications after that turn, before sleeping.
+pub fn Parked.driving<T: ?Discard>(p: Parked<T>, active: bool) {
+    p.signals.with_mutex(|mut q: Notifications| { q.driving = active })
+}
+pub fn Parked.notifications<T: ?Discard>(p: Parked<T>, mut ready: ReactorReady) {
+    stream_notifications(p.signals,mut ready)
+}
+priv fn stream_notifications(signals: std.sync.Shared<std.sync.Mutex<Notifications>>, mut ready: ReactorReady) {
+    signals.with_mutex(|mut q: Notifications| {
+        for id in q.ready.items_view() { ready.resume(id) }
+        q.ready.clear()
+    })
+}
+
+pub struct StreamReadiness { priv signals: std.sync.Shared<std.sync.Mutex<Notifications>> }
+pub fn Parked.readiness<T: ?Discard>(p: Parked<T>) -> StreamReadiness {
+    StreamReadiness {signals:p.signals.share()}
+}
+
+priv fn release_readiness(move source: StreamReadiness) { source.signals.release_mutex_with(drop_notifications) }
+
+/// Compose with a scoped handler whose generated Turns live inside run().
+pub layer ReactorHandler.Streams(move source: StreamReadiness): ReactorHandler needs { ReactorHandler } {
+    defer release_readiness(move source)
+    fn attach(wake: http.OffloadWake) {
+        ReactorHandler.attach(wake)
+        stream_attach(source.signals,wake)
+    }
+    fn waiting(operation: u64, mut wait: ReactorWait) {
+        if !stream_wait(source.signals,operation,mut wait) { ReactorHandler.waiting(operation,mut wait) }
+    }
+    fn notifications(mut ready: ReactorReady) {
+        ReactorHandler.notifications(mut ready)
+        stream_notifications(source.signals,mut ready)
+    }
+    ..
+}

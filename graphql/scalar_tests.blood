@@ -1,0 +1,112 @@
+namespace graphql
+
+@derive(std.Json, Scalar)
+@std.Json(transparent)
+priv struct Email { pub value: str }
+
+@derive(Output)
+priv struct Contact { pub address: Email }
+
+@derive(Api)
+@scalars(types:"Email")
+priv service Contacts {
+    @query
+    fn contacts(addresses: Vec<Email>) -> Vec<Contact>
+    @field
+    fn alias(contact: Contact) -> Option<Email>
+}
+
+priv layer TestContacts: Contacts {
+    fn contacts(addresses: Vec<Email>) -> Vec<Contact> { [Contact {address:a.clone()} for a in addresses] }
+    fn alias(contact: Contact) -> Option<Email> { .Some(contact.address.clone()) }
+}
+
+test "a code-first scalar has the same wire type in arguments, stored and computed fields" {
+    provide { TestContacts } {
+        let query = r#"query($a:Email!){contacts(addresses:[$a,"b"]){address alias}}"#
+        let reply = Contacts.execute(Request {query:query.clone(),variables:std.json.Value.parse(r#"{"a":"a"}"#)?})
+        assert reply.body == r#"{"data":{"contacts":[{"address":"a","alias":"a"},{"address":"b","alias":"b"}]}}"#
+        assert Contacts.execute(Request {query,variables:std.json.Value.parse(r#"{"a":42}"#)?}).status == 400
+        let kind = Contacts.execute(Request {query:r#"{__type(name:"Email"){kind}}"#})
+        assert kind.body.contains(r#""kind":"SCALAR""#)
+    }
+}
+
+test "a private child overrides a public root and an unlisted selection disables reuse" {
+    let rules: Vec<CacheHint> = [CacheHint {field:"Query.contacts",max_age:60,personal:false},CacheHint {field:"Contact.address",max_age:3}]
+    let req = Request {query:r#"{contacts(addresses:["x"]){a:address}}"#,read_only:true}
+    provide { std.sim.SimClockStore, std.sim.SimClock, Production, TestContacts, Contacts.Runner,
+              ResponseCache.Memory(4), ResponseCache.Typed("contacts",rules,"reader") } {
+        assert Handler.run(req).public_seconds == 0
+        assert !invalidate_response(Contacts.schema()?,req,"contacts",rules,"other")
+        assert invalidate_response(Contacts.schema()?,req,"contacts",rules,"reader")
+        let extra = Request {query:r#"{contacts(addresses:["x"]){address alias}}"#}
+        assert Handler.run(extra).status == 200
+        assert !invalidate_response(Contacts.schema()?,extra,"contacts",rules,"reader")
+    }
+}
+
+@derive(Api)
+@scalars(types:"Date, UUID, Decimal, JSON")
+priv service WireScalars {
+    @query
+    fn day(value: Date) -> Date
+    @query
+    fn identifier(value: UUID) -> UUID
+    @query
+    fn price(value: Decimal) -> Decimal
+    @query
+    fn document(value: JSON) -> JSON
+}
+
+priv layer EchoScalars: WireScalars {
+    fn day(value: Date) -> Date { value.clone() }
+    fn identifier(value: UUID) -> UUID { value }
+    fn price(value: Decimal) -> Decimal { value.clone() }
+    fn document(value: JSON) -> JSON { value.clone() }
+}
+
+// Simulate a schema available only at application startup.
+priv layer StartupSchema: internal.Runner needs { internal.Runner } {
+    let used: Atomic<bool> = Atomic.new<bool>(false)
+    fn schema() -> Schema fails { SchemaError } {
+        if used.swap(true,.Relaxed) { fail SchemaError {message:"Schema source closed"} }
+        internal.Runner.schema()?
+    }
+    ..
+}
+
+test "mounted applications reuse a startup scalar schema after rejected and successful requests" {
+    provide { Production, EchoScalars, WireScalars.Runner, StartupSchema, Execution.Scoped, DocumentCache.Memory(2) } {
+        let query = r#"query Check($date:Date!) {day(value:$date)}"#
+        for day in ["2024-02-29","2025-02-29","2026-04-01"] {
+            let vars = std.json.Value.parse("{\"date\":\"$day\"}")?
+            let reply = Handler.run(Request {query:query.clone(),variables:vars})
+            if day == "2025-02-29" { assert reply.status == 400 }
+            else { assert reply.body == "{\"data\":{\"day\":\"$day\"}}" }
+        }
+    }
+}
+
+test "cached HTTP requests reuse the startup schema and still validate scalar inputs" {
+    let rules: Vec<CacheHint> = [CacheHint {field:"Query.day",max_age:10,personal:false}]
+    provide { std.sim.SimClockStore, std.sim.SimClock, Production, EchoScalars, WireScalars.Runner, StartupSchema,
+              ResponseCache.Memory(2), ResponseCache.Typed("calendar",rules,""), Server } {
+        let valid = http.TestReq.post("/graphql").body_json(r#"{"query":"{day(value:\"2024-02-29\")}"}"#)
+        let invalid = http.TestReq.post("/graphql").body_json(r#"{"query":"{day(value:\"2023-02-29\")}"}"#)
+        assert http.call_req(valid).body_text()? == r#"{"data":{"day":"2024-02-29"}}"#
+        assert http.call_req(invalid).status == 400
+        assert http.call_req(valid).body_text()? == r#"{"data":{"day":"2024-02-29"}}"#
+    }
+}
+
+test "scoped scalar execution preserves precise decimals and JSON and rejects malformed dates and UUIDs" {
+    provide { Production, EchoScalars, WireScalars.Runner, Execution.Scoped } {
+        let query = r#"{day(value:"2024-02-29") price(value:"-12345678901234567890.0040") document(value:{foo:[1,true]}) identifier(value:"017f22e2-79b0-7cc3-98c4-dc0c0c07398f")}"#
+        let reply = Handler.run(Request {query})
+        assert reply.body == r#"{"data":{"day":"2024-02-29","price":"-12345678901234567890.0040","document":{"foo":[1,true]},"identifier":"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"}}"#
+        for invalid in [r#"{day(value:"2023-02-29")}"#,r#"{identifier(value:"bad")}"#,r#"{price(value:"1e9")}"#] {
+            assert Handler.run(Request {query:invalid.clone()}).status == 400
+        }
+    }
+}

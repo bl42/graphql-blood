@@ -19,7 +19,7 @@ pub struct Subgraph {
 }
 
 priv fn federation_link() -> str {
-    r#"extend schema @link(url:"https://specs.apollo.dev/federation/v2.7", import:["@key","@external","@requires","@provides","@shareable","@inaccessible","@tag","@override","@extends","@interfaceObject","@composeDirective","@authenticated","@requiresScopes","@policy"])"#
+    r#"extend schema @link(url:"https://specs.apollo.dev/federation/v2.9", import:["@key","@external","@requires","@provides","@shareable","@inaccessible","@tag","@override","@extends","@interfaceObject","@composeDirective","@authenticated","@requiresScopes","@policy","@cost","@listSize"])"#
 }
 
 // These definitions are for local validation. Composition receives the user's
@@ -35,6 +35,8 @@ priv fn federation_prelude() -> str {
     directive @provides(fields:_FieldSet!) on FIELD_DEFINITION
     directive @shareable repeatable on OBJECT | FIELD_DEFINITION
     directive @override(from:String!, label:String) on FIELD_DEFINITION
+    directive @cost(weight:Int!) on ARGUMENT_DEFINITION | ENUM | FIELD_DEFINITION | INPUT_FIELD_DEFINITION | OBJECT | SCALAR
+    directive @listSize(assumedSize:Int, slicingArguments:[String!], sizedFields:[String!], requireOneSlicingArgument:Boolean = true) on FIELD_DEFINITION
     directive @extends on OBJECT | INTERFACE
     directive @interfaceObject on OBJECT
     directive @composeDirective(name:String!) repeatable on SCHEMA
@@ -72,7 +74,7 @@ priv fn drop_graph(move slot: std.sync.Mutex<Option<StoredSubgraph>>) { let _ = 
 priv fn federated_request(slot: std.sync.Mutex<Option<StoredSubgraph>>, request: Request, mut r: Recording,
     cached: Option<view std.sync.Mutex<PlanCache>>) -> Response needs { Resolver, Entities, Cancellation } {
     let .Some(saved) = slot.with(|mut item: Option<StoredSubgraph>| { item.take() }) else { return internal.invalid_schema() }
-    let schema = saved.schema.into_schema()
+    let schema = restore_schema(move saved.schema)
     schema.codecs.push(any_codec())
     let g = Subgraph {schema,sdl:move saved.sdl,keys:move saved.keys}
     defer {

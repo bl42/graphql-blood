@@ -1,6 +1,26 @@
 namespace graphql
 
 @derive(ConcurrentApi)
+priv shareable service Wide {
+    @query
+    fn lines() -> Stream<str>
+    @query
+    fn ready() -> bool
+}
+priv layer Wide.Live: Wide {
+    fn lines() -> Stream<str> { Stream.from_values<str>(["abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"]) }
+    fn ready() -> bool { true }
+}
+
+test "parallel roots never turn an oversized stream into a successful empty list" {
+    provide { std.tasks.PoolTasks, Wide.Live, Wide.Concurrent(2), Production, Execution.Scoped } {
+        let request = Request {query:"{lines ready}",settings:Settings {budget:Budget {max_response_bytes:64}}}
+        let reply = Execution.run(request)
+        assert reply.body.contains("EXECUTION_LIMIT_EXCEEDED") && reply.body == Wide.execute(request).body
+    }
+}
+
+@derive(ConcurrentApi)
 priv shareable service Reads {
     @query
     fn value(n: i32) -> i32

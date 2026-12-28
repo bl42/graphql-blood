@@ -50,16 +50,50 @@ priv fn invalid_persisted() -> ValidationError {
     ValidationError { response: Response.error(400, "Invalid persisted query", "BAD_REQUEST") }
 }
 
+priv fn persisted_id(ext: std.json.Value) -> str fails { ValidationError } {
+    let version = ext.get_view("version") ?? fail invalid_persisted()
+    if version.as_i64() != .Some(1) { fail invalid_persisted() }
+    let value = ext.get_view("sha256Hash") ?? fail invalid_persisted()
+    let hash = value.as_str() ?? fail invalid_persisted()
+    if hash.len() != 64 || !std.enc.is_lower_hex(hash) { fail invalid_persisted() }
+    hash.clone()
+}
+
+priv fn manifest(queries: Vec<str>) -> Map<str,str> fails { ValidationError } {
+    let entries: Map<str,str> = Map.new()
+    for query in queries {
+        let doc = parse_request(Request {query:query.clone()}) catch { e => fail ValidationError {response:request_error(e)} }
+        if doc.operations.len() != 1 { fail invalid_persisted() }
+        entries.insert(std.enc.hex_32(std.crypto.sha256(query)),query.clone())
+    }
+    entries
+}
+
+priv fn unregistered() -> ValidationError {
+    ValidationError {response:Response.error(403,"Operation is not registered","OPERATION_NOT_ALLOWED")}
+}
+
+/// A read-only alternative to APQ registration. Only the application can
+/// install documents. Run ordinary validation and authorization after lookup.
+pub layer PersistedQueries.Allowlist(queries: Vec<str>): Documents needs { Documents } fails { ValidationError } {
+    let entries: Map<str,str> = manifest(queries)?
+    fn prepare(mut request: Request) -> Option<str> fails { ValidationError } {
+        let ext = request.extensions.get_view("persistedQuery") ?? fail unregistered()
+        let hash = persisted_id(ext)?
+        let text = entries.get_view(hash) ?? fail unregistered()
+        if !request.query.is_empty() && request.query != text { fail invalid_persisted() }
+        request.query = text.to_owned()
+        .None
+    }
+    fn remember(hash: str, query: str) {}
+}
+
 pub layer PersistedQueries.Automatic: Documents needs { Documents, QueryStore } {
     fn prepare(mut request: Request) -> Option<str> fails { ValidationError } {
         let .Some(ext) = request.extensions.get_view("persistedQuery") else {
             return Documents.prepare(mut request)?
         }
-        let version = ext.get_view("version") ?? fail invalid_persisted()
-        if version.as_i64() != .Some(1) { fail invalid_persisted() }
-        let value = ext.get_view("sha256Hash") ?? fail invalid_persisted()
-        let hash = value.as_str() ?? fail invalid_persisted()
-        if hash.len() != 64 || !std.enc.is_lower_hex(hash) { fail invalid_persisted() }
+        let hash = persisted_id(ext)?
         let register = !request.query.is_empty()
         if !register {
             let .Some(text) = QueryStore.lookup(hash) else {

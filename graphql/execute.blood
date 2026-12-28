@@ -25,6 +25,7 @@ pub struct Request {
 pub struct Response {
     pub status: u16
     pub body: str
+    pub public_seconds: u32 = 0
 }
 
 pub fn Response.error(status: u16, message: str, code: str) -> Response {

@@ -179,7 +179,7 @@ priv fn serve(port: u16, north: str, south: str, config: pg.Config, state: std.s
               graphql.PersistedQueries.Automatic, graphql.DocumentCache.Reactor(128),
               Shutdown(signals), Requests(north,south,config,state,pool) } {
         let schema = Inbox.schema() ?? return 2
-        let schema = schema.for_http() ?? return 2
+        let schema = schema.for_reactor() ?? return 2
         let cfg = http.ServerConfig {port,max_conns:64}
         let (server,handle) = http.BoundServer.bind(cfg.clone())?
         defer handle.release()

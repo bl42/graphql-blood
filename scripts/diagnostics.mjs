@@ -11,6 +11,7 @@ const secrets = /Private|sensitive|secret|private-id|fixture-only|Ada|First|Seco
 assert.doesNotMatch(stderr.toString(), secrets);
 const counts = new Map();
 let operations = 0;
+let cached = 0;
 for (let offset = 0; offset < stdout.length;) {
   const size = stdout.readUInt32LE(offset);
   offset += 4;
@@ -38,10 +39,14 @@ for (let offset = 0; offset < stdout.length;) {
         continue;
       }
       const [posts] = trace.root.child;
+      assert.deepEqual(group.referencedFieldsByType.Post.fieldNames, ["title", "author"]);
+      if (!posts) {
+        cached++;
+        continue;
+      }
       assert.equal(posts.parentType, "Query");
       assert.equal(posts.responseName, "posts");
       assert.deepEqual(posts.child.map(n => n.responseName), ["title", "author"]);
-      assert.deepEqual(group.referencedFieldsByType.Post.fieldNames, ["title", "author"]);
       for (const field of posts.child) {
         assert.ok(Number(field.startTime) <= Number(field.endTime));
         assert.ok(Number(field.endTime) <= Number(trace.durationNs));
@@ -50,6 +55,7 @@ for (let offset = 0; offset < stdout.length;) {
   }
 }
 assert.equal(operations, 3);
+assert.equal(cached, 1);
 assert.deepEqual(Object.fromEntries(counts), {
   "# -\n{posts{author title}}": 2,
   "## GraphQLValidationFailure\n": 1,

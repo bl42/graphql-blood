@@ -2,6 +2,7 @@ Package {
     name: "realtime"
     entry: "realtime.main"
     deps: [
+        Dep { name: "dataloader" }
         Dep { name: "graphql", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]

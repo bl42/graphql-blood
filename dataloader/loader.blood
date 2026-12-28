@@ -12,6 +12,18 @@ pub trait Loader<K,T,E> {
 /// access to the implementation. No second index or result cache.
 pub struct Batch<K,T,E,L> { pub loader: L }
 
+/// A streaming API can abandon gathered keys after null propagation.
+/// Keep all settled results, including errors, for subsequent windows.
+pub trait StreamLoader {
+    fn discard_pending(mut state: Self)
+}
+impl<T,E> StreamLoader for Cache<T,E> {
+    fn discard_pending(mut state: Self) { Cache.discard_pending(mut state) }
+}
+impl<K,T,E,L: StreamLoader> StreamLoader for Batch<K,T,E,L> {
+    fn discard_pending(mut state: Self) { StreamLoader.discard_pending(mut state.loader) }
+}
+
 impl<K,T,E,L: Loader<K,T,E> + std.Default> std.Default for Batch<K,T,E,L> {
     fn default() -> Self { Batch.new<K,T,E,L>() }
 }

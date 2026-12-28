@@ -20,6 +20,19 @@ test "portable HTTP schemas refuse custom codecs instead of changing scalar vali
     assert (try schema.for_http()).is_err()
 }
 
+priv layer UnboundHandler: ReactorHandler {
+    fn authenticate(req: http.Request) -> std.json.Value { .Null }
+    fn run(identity: std.json.Value, schema: Schema, mut turn: ReactorTurn) -> Progress {
+        .Done(internal.invalid_schema())
+    }
+}
+
+test "reactor startup refuses a scalar schema without its bindings" {
+    let schema = Schema.parse("scalar Email type Query { echo(text: Email!): Email! }")?
+    schema.scalar("Email",email_value,email_value)?
+    provide { UnboundHandler } { assert (try schema.for_reactor()).is_err() }
+}
+
 @derive(ReactorApi)
 priv service Court {
     @query

@@ -1,0 +1,68 @@
+namespace graphql_redis
+
+/// Separate from PubSub. The application persists the last acknowledged ID
+/// per consumer, and may replay an unacknowledged event after a disconnect.
+pub struct Event<T> { pub id: str, pub value: T }
+pub struct Replay {
+    priv config: redis.Config
+    priv name: str
+    priv client: Option<redis.Client> = .None
+}
+
+pub fn Topic.replay(t: Topic) -> Replay {
+    Replay {config:t.config.clone(),name:"graphql:log:${t.name}"}
+}
+
+pub fn Replay.close(move reader: Replay) needs { std.sys.Net, std.sys.Poll } {
+    if move reader.client is .Some(client) { client.close() }
+}
+
+/// Append once. A connection failure may mean Redis committed the write;
+/// never automatically retry a write with an unknown outcome.
+pub fn Publisher.append<T: std.Json>(mut p: Publisher, event: T, retain: u64) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { EventError } {
+    let data = std.json.encode(event)
+    if retain == 0 || retain > 9223372036854775807 || data.len() > 1048576 { fail .InvalidEvent }
+    let result = p.client.cmd_strs(["XADD","graphql:log:${p.name}","MAXLEN","=","$retain","*","data",data]) ?? fail .Unavailable
+    text(result)?
+}
+
+priv fn valid_checkpoint(id: str) -> bool {
+    if id.len() > 41 { return false }
+    let parts = id.split("-")
+    if parts.len() != 2 { return false }
+    for part in parts {
+        let n = std.num.parse_u64(part) ?? return false
+        if "$n" != part { return false }
+    }
+    true
+}
+
+priv fn decode_replay<T: std.Json>(reply: redis.Value) -> Option<Event<T>> fails { EventError } {
+    if reply is .Int(0) { fail .HistoryLost }
+    let .Array(rows) = reply else { fail .InvalidEvent }
+    if rows.is_empty() { return .None }
+    let .Array(row) = rows[0] else { fail .InvalidEvent }
+    if rows.len() != 1 || row.len() != 2 { fail .InvalidEvent }
+    let id = text(row[0])?
+    let .Array(fields) = row[1] else { fail .InvalidEvent }
+    if !valid_checkpoint(id) || fields.len() != 2 || text(fields[0])? != "data" { fail .InvalidEvent }
+    let value = std.json.decode<T>(text(fields[1])?) ?? fail .InvalidEvent
+    .Some(Event<T> {id,value})
+}
+
+/// Read at most one retained event. Atomically check the checkpoint before
+/// advancing so trimming cannot silently skip an unknown number of events.
+pub fn Replay.after<T: std.Json>(mut reader: Replay, id: str) -> Option<Event<T>>
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { EventError } {
+    if !valid_checkpoint(id) { fail .InvalidEvent }
+    let script = r#"local key, id = KEYS[1], ARGV[1]
+        if id ~= '0-0' and #redis.call('XRANGE',key,id,id,'COUNT',1) == 0 then return 0 end
+        return redis.call('XRANGE',key,'(' .. id,'+','COUNT',1)"#
+    let name = reader.name.clone()
+    let reply = run(mut reader.client,reader.config,|mut client: redis.Client| {
+        try client.eval(script,[name.clone()],[id.clone()])
+    }) ?? fail .Unavailable
+    decode_replay<T>(reply)?
+}

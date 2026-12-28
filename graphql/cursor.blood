@@ -1,0 +1,290 @@
+namespace graphql
+
+// The source owns its backend handles. Each occurrence gets a distinct
+// handle, even when aliases or repeated parents have identical arguments.
+priv struct Pull {
+    handle: u64
+    index: u64 = 0
+    task: Task
+    item: str
+}
+
+priv struct CursorDelivery {
+    fields: Vec<str>
+    prefix_bytes: u64 = 0
+    handles: u64 = 0
+    serial: u64 = 0
+    open: Vec<u64> = []
+    active: u64 = 0
+}
+
+priv fn reject_limit(mut f: Frame, reason: str) {
+    f.usage.stopped = true
+    f.rejected = .Some(limit_response(reason))
+}
+
+priv fn can_pull(mut f: Frame) -> bool needs { Cancellation } {
+    if f.rejected.is_some() { return false }
+    if f.watch && Cancellation.disconnected() { f.rejected = .Some(disconnected_response()); return false }
+    if expired(f.usage) { reject_limit(mut f,"time"); return false }
+    true
+}
+
+// Only the prefix stays attached to the initial response. Late rows use
+// the same list slot (and therefore the same error path) one at a time.
+priv fn pull_row(mut f: Frame, schema: Schema, list: u64, mut pull: Pull,
+    next: |Call,u64,u64| -> Result<Option<std.json.Value>,FieldError>) -> bool needs { Cancellation } {
+    if !can_pull(mut f) { return false }
+    // The parent slot outlives all its children. Rebuild the callback input
+    // here so queued aliases never retain copies of the full parent.
+    let parent = f.slots[list].parent
+    let source = if f.slots[parent].payload is .Json { f.values[f.slots[parent].index].clone() } else { std.json.Value.Null }
+    let call = Call {parent:pull.task.parent.clone(),name:pull.task.field.name.clone(),args:pull.task.field.args.clone(),
+        source,directives:pull.task.field.directives.clone()}
+    let result = next(call,pull.handle,pull.index)
+    if !can_pull(mut f) { return false }
+    let value = match move result {
+        .Err(e) => { invalidate(mut f,list,e); return false },
+        .Ok(.None) => return false,
+        .Ok(.Some(row)) => row,
+    }
+    if !spend(mut f.usage.left.max_list_items,1) { stop_frame(mut f,"list items",.Some(list)); return false }
+    attach_manual(schema,mut f,list,pull.index,pull.item,pull.task.scalar,move value)
+    pull.index += 1
+    !f.slots[list].dead && f.rejected.is_none()
+}
+
+// Measure the coerced slot: a custom scalar's wire value can differ from
+// the provider's input. Object sources still use the separate storage cap.
+priv fn cursor_item_bytes(f: Frame, i: u64) -> u64 {
+    let slot: view Slot = f.slots[i]
+    if slot.dead { return 4 }
+    let empty: Vec<u8> = []
+    let size = 0u64
+    if slot.list && slot.scalar { return render(f,i,mut empty.slice_mut(0,0),0,f.usage.left.max_response_bytes) }
+    match slot.payload {
+        .Text => std.json.put_str(mut empty.slice_mut(0,0),mut size,slot.text),
+        .Json => f.values[slot.index].to_json(mut empty.slice_mut(0,0),mut size),
+        _ => size = slot.text.len(),
+    }
+    size
+}
+
+priv fn start_cursor(mut f: Frame, schema: Schema, mut p: Patches, mut delivery: CursorDelivery,
+    mut sources: Map<u64,Pull>, next: |Call,u64,u64| -> Result<Option<std.json.Value>,FieldError>)
+    needs { Cancellation } {
+    let .Some(task) = f.current else { return }
+    let parent = parent_at(task.parents,f.cursor)
+    let key = task.key
+    let output = task.field.output.clone()
+    let required = task.required
+    let scalar = task.scalar
+    let end = output.len() - (if required { 2 } else { 1 })
+    let pull = Pull {handle:delivery.handles,task:task.clone(),item:output[1..end].clone()}
+    delivery.handles += 1
+    pull.task.parents = Parents {}
+    let list = link(mut f,parent,key,required,true,scalar)
+    f.cursor += 1
+    let initial = std.u64.MAX
+    let label = ""
+    for d in pull.task.field.directives {
+        if d.name == "stream" && enabled(d.args) {
+            initial = ((d.args.get("initialCount") ?? .Null).as_i64() ?? 0).to_u64()
+            label = patch_label(d.args)
+        }
+    }
+    let remaining = 16777216u64
+    while pull.index < initial {
+        if !pull_row(mut f,schema,list,mut pull,next) { return }
+        let size = cursor_item_bytes(f,f.slots[list].last)
+        if scalar { delivery.prefix_bytes += size + (if pull.index == 1 { 2 } else { 1 }) }
+        if !spend(mut remaining,1 + size) || delivery.prefix_bytes > f.usage.left.max_response_bytes {
+            reject_limit(mut f,"response bytes")
+            return
+        }
+    }
+    if p.queue.len() >= 4096 || !spend(mut p.remaining,patch_cost(pull.task.field)+label.len()) {
+        reject_limit(mut f,"pending patches")
+        return
+    }
+    p.queue.push(Patch {parent:list,label,cursor:true})
+    sources.insert(list,move pull)
+}
+
+priv fn cursor_fields(mut f: Frame, schema: Schema, mut p: Patches, mut delivery: CursorDelivery,
+    mut sources: Map<u64,Pull>, next: |Call,u64,u64| -> Result<Option<std.json.Value>,FieldError>)
+    needs { Resolver, Cancellation } {
+    let r = Recording {}
+    while next_patch_field(mut f,schema,mut r,mut p) {
+        if !can_pull(mut f) || !begin_resolver(mut f) { return }
+        let .Some(t) = f.current else { return }
+        if t.field.output.starts_with("[") && delivery.fields.contains(t.coordinate) {
+            start_cursor(mut f,schema,mut p,mut delivery,mut sources,next)
+            continue
+        }
+        let parent = parent_at(t.parents,f.cursor)
+        let s = f.slots[parent]
+        let source = if s.payload is .Json { f.values[s.index].clone() } else { std.json.Value.Null }
+        let call = Call {parent:t.parent.clone(),name:t.field.name.clone(),args:t.field.args.clone(),source,directives:t.field.directives.clone()}
+        match (try Resolver.resolve(call)) {
+            .Ok(value) => {
+                let key = t.key
+                let scalar = t.scalar
+                let output = t.field.output.clone()
+                f.cursor += 1
+                attach_manual(schema,mut f,parent,key,output,scalar,move value)
+            },
+            .Err(e) => failed(mut f,e),
+        }
+    }
+}
+
+// A child group is fully delivered before asking the parent cursor for its
+// next row. This bounds retained rows by nesting depth and initialCount.
+priv fn drain_cursor(mut f: Frame, schema: Schema, mut delivery: CursorDelivery, list: u64, id: u64,
+    move pull: Pull, next: |Call,u64,u64| -> Result<Option<std.json.Value>,FieldError>) -> bool
+    needs { Resolver, Cancellation, Subscriber } {
+    let slots = f.slots.len()
+    let values = f.values.len()
+    let keys = f.keys.len()
+    loop {
+        // A completed child may have been the last active patch.
+        delivery.active = id
+        f.slots[list].first = 0
+        f.slots[list].last = 0
+        f.current = .Some(pull.task.clone())
+        f.cursor = 0
+        if !pull_row(mut f,schema,list,mut pull,next) { return f.rejected.is_none() }
+        if !cursor_group(mut f,schema,mut delivery,.Some((id,list)),next) { return false }
+        f.slots.truncate(slots)
+        f.values.truncate(values)
+        f.keys.truncate(keys)
+        if f.slots[list].dead { return true }
+    }
+}
+
+priv fn cursor_group(mut f: Frame, schema: Schema, mut delivery: CursorDelivery, row: Option<(u64,u64)>,
+    next: |Call,u64,u64| -> Result<Option<std.json.Value>,FieldError>) -> bool
+    needs { Resolver, Cancellation, Subscriber } {
+    let p = Patches {scan:f.slots.len()}
+    let sources: Map<u64,Pull> = Map.new()
+    loop {
+        cursor_fields(mut f,schema,mut p,mut delivery,mut sources,next)
+        if !can_pull(mut f) { return false }
+        if p.active == 0 && row is .Some((_,list)) && f.slots[list].dead { return true }
+        if !send_group(mut f,mut p,mut delivery,row) { return false }
+        let target = next_patch(p)
+        if target == p.queue.len() { return true }
+        start_patch(mut f,mut p,target)
+        let list = p.queue[target].parent
+        let id = p.queue[target].id
+        delivery.active = id
+        if sources.remove(list) is .Some(source) {
+            if !drain_cursor(mut f,schema,mut delivery,list,id,move source,next) { return false }
+            f.current = .None
+        }
+    }
+}
+
+priv fn send_group(mut f: Frame, mut p: Patches, mut delivery: CursorDelivery, row: Option<(u64,u64)>)
+    -> bool needs { Subscriber, Cancellation } {
+    let .Some(reply) = group_response(mut f,mut p,mut delivery,row) else { return false }
+    Subscriber.send(reply)
+}
+
+priv fn group_response(mut f: Frame, mut p: Patches, mut delivery: CursorDelivery, row: Option<(u64,u64)>)
+    -> Option<Response> needs { Cancellation } {
+    p.serial = delivery.serial
+    let .Some(pending) = pending_json(f,mut p) else { reject_limit(mut f,"patch plan"); return .None }
+    delivery.serial = p.serial
+    if delivery.open.len() + p.queue.len() - p.announced > 4096 {
+        reject_limit(mut f,"pending patches")
+        return .None
+    }
+    let more = row.is_some() || next_patch(p) < p.queue.len()
+    let body = ""
+    if p.active == 0 && row is .Some((id,list)) {
+        body.push("{\"incremental\":[{\"id\":\"$id\",\"items\":")
+        write_patch(f,p,list,mut body)
+        body.push("${patch_errors(f.errors)}}]$pending,\"hasNext\":true}")
+    } else { body = patch_body(mut f,p,pending,more) }
+    if !spend(mut f.usage.left.max_response_bytes,body.len()) {
+        reject_limit(mut f,"response bytes")
+        return .None
+    }
+    delivery.prefix_bytes = 0
+    if !can_pull(mut f) { return .None }
+    if p.active > 0 {
+        let done = p.queue[p.active-1].id
+        delivery.open.retain { id => id != done }
+    }
+    for i in p.announced..p.queue.len() {
+        if !p.queue[i].discarded { delivery.open.push(p.queue[i].id) }
+    }
+    f.errors.clear()
+    f.current = .None
+    .Some(Response {status:200,body})
+}
+
+/// Supply lazy sources by schema coordinate. The callback receives the
+/// resolved parent and arguments, a request-local cursor ID and row index.
+pub fn stream_lists(schema: Schema, request: Request, fields: Vec<str>,
+    next: |Call,u64,u64| -> Result<Option<std.json.Value>,FieldError>) needs { Cancellation, Resolver, Subscriber } {
+    run_cursors(schema,request,fields,false,next)
+}
+
+priv fn run_cursors(schema: Schema, request: Request, fields: Vec<str>, single: bool,
+    next: |Call,u64,u64| -> Result<Option<std.json.Value>,FieldError>) needs { Cancellation, Resolver, Subscriber } {
+    let current = schema.clone()
+    // Resolver handles individual projected parents. Typed gather passes
+    // belong to the generated executor and would call the source twice.
+    current.batches.clear()
+    current.loaders.clear()
+    current.asynchronous.clear()
+    enable_patches(mut current)
+    let plan = patch_plan(current,request) catch {
+        e => { let _ = Subscriber.send(request_error(e)); return },
+    }
+    if single && (plan.fields.len() != 1 || !plan.fields[0].output.starts_with("[") ||
+        plan.fields[0].name.starts_with("__") || fields[0] != "${plan.root}.${plan.fields[0].name}") {
+        let _ = Subscriber.send(Response.error(400,"Expected one root list for this cursor.","BAD_REQUEST"))
+        return
+    }
+    let r = Recording {}
+    let f = start(current,move Prepared {settings:request.settings,plan},mut r)
+    let delivery = CursorDelivery {fields:fields.clone()}
+    if cursor_group(mut f,current,mut delivery,.None,next) { return }
+    abort_group(f,delivery)
+}
+
+priv fn abort_group(f: Frame, delivery: CursorDelivery) needs { Subscriber } {
+    if group_failure(f,delivery) is .Some(reply) && reply.status != 499 { let _ = Subscriber.send(reply) }
+}
+
+priv fn group_failure(f: Frame, delivery: CursorDelivery) -> Option<Response> {
+    let .Some(res) = f.rejected else { return .None }
+    if res.status == 499 || delivery.open.is_empty() { return .Some(res.clone()) }
+    let errors = (std.json.Value.parse(res.body) ?? .Null).get("errors") ?? .Null
+    let ids: Vec<str> = []
+    // A deadline can expire between accepting a completion and choosing
+    // the next patch. The previous ID has already left the pending set.
+    let active = if delivery.open.contains(delivery.active) { delivery.active } else { delivery.open[0] }
+    for id in delivery.open {
+        let reason = if id == active { ",\"errors\":${errors.encode()}" } else { "" }
+        ids.push("{\"id\":\"$id\"$reason}")
+    }
+    .Some(Response {status:200,body:"{\"completed\":[${std.text.join(ids,",")}],\"hasNext\":false}"})
+}
+
+/// Typed convenience for a single root source. Child fields use Resolver.
+pub fn stream_list<T: Output>(schema: Schema, request: Request, field: str,
+    next: |Call| -> Result<Option<T>,FieldError>) needs { Cancellation, Resolver, Subscriber } {
+    run_cursors(schema,request,["${schema.query_root}.$field"],true,
+        |call: Call, _id: u64, _index: u64| -> Result<Option<std.json.Value>,FieldError> {
+            match next(call) {
+                .Ok(.Some(value)) => .Ok(.Some(T.project(value))),
+                .Ok(.None) => .Ok(.None),
+                .Err(e) => .Err(e),
+            }
+        })
+}

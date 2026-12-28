@@ -26,10 +26,63 @@ priv fn consume(queue: std.sync.Channel<graphql.Stream<i32>>) -> bool needs { st
     }
 }
 
+priv fn deliver(value: i32) -> bool needs { std.sys.Stdio } {
+    let queue = std.sync.Channel.new<graphql.Stream<i32>>(1)
+    defer queue.close_drain(|move stream: graphql.Stream<i32>| { stream.close() })
+    match queue.try_send(move graphql.Stream.from_values<i32>([value])) {
+        .Ok(_) => consume(queue),
+        .Err(.Full {item}) => { item.close(); false },
+        .Err(.Closed {item}) => { item.close(); false },
+    }
+}
+
 pub fn main() -> u8
     needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Dns, std.sys.TlsRoots }
     fails { graphql_redis.EventError, std.sys.IoError } {
-    let topic = graphql_redis.topic(std.sys.Env.var("GRAPHQL_REDIS_URL") ?? "redis://127.0.0.1:6379","blog","sequence")?
+    let url = std.sys.Env.var("GRAPHQL_REDIS_URL") ?? "redis://127.0.0.1:6379"
+    if std.sys.Env.arg(0) == .Some("cache-write") || std.sys.Env.arg(0) == .Some("cache-read") {
+        let store = graphql_redis.options(url,"blog",30) ?? return 5
+        provide { graphql_redis.ResponseCache.Redis(store) } {
+            let body = r#"{"data":{"online":true}}"#
+            if std.sys.Env.arg(0) == .Some("cache-write") {
+                graphql.ResponseStore.save("online",graphql.CachedResponse {body,expires:1234},30)
+                return 0
+            }
+            let saved = graphql.ResponseStore.lookup("online") ?? return 6
+            if saved.body != body || saved.expires != 1234 { return 7 }
+            if !graphql.ResponseStore.remove("online") || graphql.ResponseStore.lookup("online").is_some() ||
+               graphql.ResponseStore.remove("online") { return 8 }
+            return 0
+        }
+    }
+    let topic = graphql_redis.topic(url,"blog","sequence")?
+    if std.sys.Env.arg(0) == .Some("replay") {
+        let writer = topic.publisher()?
+        defer writer.close()
+        let log = topic.replay()
+        defer log.close()
+        let first = writer.append(1i32,2)?
+        let second = writer.append(2i32,2)?
+        let one = log.after<i32>("0-0")? ?? return 9
+        assert one.id == first && one.value == 1
+        std.sys.Stdio.write_out("checkpoint\n")?
+        let input = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut input)? == 0 { return 10 }
+        for _ in 0..2 {
+            let two = log.after<i32>(first)? ?? return 11
+            assert two.id == second && two.value == 2
+            if !deliver(two.value) { return 13 }
+        }
+        assert log.after<i32>(second)?.is_none()
+        let fresh = topic.publisher()?
+        defer fresh.close()
+        let _ = fresh.append(3i32,2)?
+        assert (try log.after<i32>(first)) is .Err(.HistoryLost)
+        let three = log.after<i32>(second)? ?? return 12
+        assert three.value == 3
+        if !deliver(three.value) { return 13 }
+        return 0
+    }
     let count = std.num.parse_u64(std.sys.Env.arg(1) ?? "10") ?? return 1
     if count > 1000000 { return 1 }
     if std.sys.Env.arg(0) == .Some("publish") {
@@ -40,6 +93,11 @@ pub fn main() -> u8
     }
     let reader = topic.subscribe()?
     defer reader.close()
+    if std.sys.Env.arg(0) == .Some("reconnect") {
+        std.sys.Stdio.write_out("subscribed\n")?
+        assert (try reader.next<i32>()) is .Err(.Unavailable)
+        reader.reconnect()?
+    }
     let queue = std.sync.Channel.new<graphql.Stream<i32>>(1)
     defer queue.close_drain(|move stream: graphql.Stream<i32>| { stream.close() })
     let stream = graphql.Stream.new<i32>(4096)

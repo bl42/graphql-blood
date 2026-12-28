@@ -25,6 +25,27 @@ Arbitrary typed functions cannot suspend their
 native stacks. A blocking loader, CPU-intensive callback or synchronous
 name lookup can still stall a reactor. Keep this work off its thread.
 
+## Stream readiness
+
+`Blog.Turns` can park during the initial prefix, a later window or a
+subscription event. `ReactorHandler.Typed` attaches the listener wake
+handle and drains producer notifications automatically. `Stream.pair`
+signals only its waiting operation. Raw `Stream.sink()` producers use a
+5 ms fallback on the configured HTTP listener. If the handler installs
+`Blog.Turns(pool)` inside an authenticated request, add
+`graphql.ReactorHandler.Streams(move pool.readiness())` after your handler.
+It connects the pool to the listener and forwards other waits and backend
+notifications. The [scoped fixture](../scripts/scoped-driver.txt) opens
+a viewer-specific stream and a second request releases its publisher.
+
+The ordinary HTTP reactor sends one JSON response. For multipart, SSE
+and WebSocket delivery use [resumable delivery](realtime.md#resumable-delivery).
+The realtime exchange checks readiness on its transport ticks and pulls.
+An empty stream holds no worker. A low-level consumer of `Turns.drive`
+must accept each `Progress.Patch {frame,response}` before resuming the frame,
+and call `Turns.abandon(id)` on cancellation. Complete or abandon all IDs
+before closing their pool.
+
 ## Typed DataLoader on the reactor
 
 Keep the field synchronous. Give its source a nonblocking provider and a
@@ -38,14 +59,23 @@ priv service Blog {
     @graphql.field
     fn title(parent: Post) -> dataloader.Load<str>
     fn titles(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>
-    fn poll_titles(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool
+    fn poll_titles(job: graphql.BatchRequest, keys: Vec<str>) -> Option<Vec<dataloader.Row<str,graphql.FieldError>>>
     fn cancel_titles(id: u64)
 }
 ```
 
 `title` can return `.Key(parent.id.clone())` or `.Ready(value)`. Direct
 `Blog.execute(request)` calls `titles` for misses. `Blog.Turns` uses `poll_titles` when present. Sources without the pair
-keep their synchronous dispatch. For an explicit `@dataloader.using`
+keep their synchronous dispatch. The generated adapter collects unique
+missing keys once per batch and lends the same vector to each poll.
+Start I/O only when `job.first` is true. Return
+`.None` while waiting, then `.Some(rows)` in any order. The adapter resolves
+the request cache and maps each result or error to its response positions.
+`cancel_titles` releases the outstanding backend handle on abandonment.
+
+For providers that manage the cache directly, the original
+`poll_titles(job: graphql.BatchRequest, mut cache: dataloader.Cache<str,graphql.FieldError>) -> bool`
+form remains available. For an explicit `@dataloader.using`
 source with `dataloader.Batch<K,T,E,L>`, the second parameter of `poll_`
 is the same mutable batch as in its synchronous source. The application
 still controls key identity, result mapping and cache policy.
@@ -116,6 +146,20 @@ after HTTP decoding. A rejection carries a public `ValidationError.response`.
 the identity and its dependent layers together. Keep backend resources
 outside this block: a new layer instance is constructed on each entry.
 
+For [code-first scalars](guide.md#code-first-scalars), use
+`Blog.schema()?.for_reactor()?` inside the same `ReactorHandler` scope as
+the listener. `ReactorHandler.Typed` supplies the generated bindings.
+For a custom handler, add this method to `Scoped`:
+
+```blood
+fn bind_scalars(mut schema: graphql.Schema) { Blog.bind_scalars(mut schema) }
+```
+
+The startup check verifies the scalar names and their order. The listener
+retains the validated schema and reattaches the functions once per turn.
+Use `for_reactor()` on reactor mounts even without codecs. The [scoped test](../scripts/scoped.py)
+checks valid and invalid dates across requests and cached documents.
+
 For a [runnable public endpoint](../examples/configured/main.blood), use
 `blood run configured.main -- 4001 0 reactor`. It uses in-memory stores.
 The optional layers go around the listener, in this order:
@@ -124,7 +168,7 @@ The optional layers go around the listener, in this order:
 provide { graphql.ReactorDefaults, graphql.PersistedQueries.Memory(128),
           graphql.PersistedQueries.Automatic, graphql.DocumentCache.Reactor(128),
           graphql.Cors.Reactor(["https://example.org"],true), Public(pool) } {
-    let schema = Blog.schema()?.for_http()?
+    let schema = Blog.schema()?.for_reactor()?
     let cfg = http.ServerConfig {port:4001,max_conns:128}
     let (server,handle) = http.BoundServer.bind(cfg.clone())?
     defer handle.release()

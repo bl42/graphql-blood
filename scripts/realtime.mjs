@@ -23,9 +23,14 @@ async function reference(source) {
 
 const port = Number(process.env.PORT || 4317)
 const url = `ws://127.0.0.1:${port}/graphql`
-const child = spawn(process.argv[2], [String(port)], {stdio:'inherit'})
+const workerQueries = process.env.WORKER_QUERIES === '1'
+const workers = workerQueries || process.env.WORKER_SUBSCRIPTIONS === '1'
+const mode = workerQueries ? 'all-workers' : workers ? 'workers' : 'reactor'
+const child = spawn(process.argv[2], [String(port),mode], {stdio:'inherit'})
 const exited = once(child,'exit')
-const timer = setTimeout(() => { child.kill(); process.exit(1) }, 120000)
+const soakMs = Number(process.env.SOAK_MS || 0)
+assert(Number.isSafeInteger(soakMs) && soakMs>=0)
+const timer = setTimeout(() => { child.kill(); process.exit(1) }, 120000+soakMs)
 const options = {url,webSocketImpl:WebSocket,retryAttempts:0,connectionParams:{token:'test'}}
 const client = createClient(options)
 const http = async query => (await fetch(url.replace('ws:', 'http:'), {
@@ -89,7 +94,31 @@ try {
   await until(async()=> (await http('{active}')).data.active===1)
   ws.send(JSON.stringify({type:'complete',id:'a'}))
   await until(async()=> (await http('{active}')).data.active===0)
+  // Reuse one protocol ID immediately after cancelling a partially read list.
+  for(let i=0;i<8;i++){
+    received.length=0
+    ws.send(JSON.stringify({type:'subscribe',id:'a',payload:{query:'{live @stream(initialCount:1)}'}}))
+    await until(async()=>received.length===1)
+    assert.deepEqual(received[0].payload.data,{live:[1]})
+    ws.send(JSON.stringify({type:'complete',id:'a'}))
+    ws.send(JSON.stringify({type:'subscribe',id:'a',payload:{query:'{online}'}}))
+    await until(async()=>received.some(m=>m.type==='complete'))
+    assert.deepEqual(received.slice(1),[
+      {id:'a',type:'next',payload:{data:{online:true}}},{id:'a',type:'complete'}
+    ])
+    await until(async()=> (await http('{active}')).data.active===0)
+    assert.equal((await http('mutation{publish}')).data.publish,false)
+  }
   ws.close()
+  // A gathered async sibling owns a handle even while a list prefix waits.
+  for(let i=0;i<4;i++){
+    const peer=await connect()
+    peer.send(JSON.stringify({type:'subscribe',id:'x',payload:{query:'{live slow}'}}))
+    await until(async()=> (await http('{active}')).data.active===(workerQueries?2:1))
+    peer.terminate()
+    await until(async()=> (await http('{active}')).data.active===0)
+    assert.equal((await http('mutation{publish}')).data.publish,false)
+  }
   const busy=new WebSocket(url,'graphql-transport-ws')
   const errors=[]
   busy.on('message',data=>{const m=JSON.parse(data);if(m.type==='error')errors.push(m)})
@@ -97,8 +126,25 @@ try {
   busy.send(JSON.stringify(init))
   for(let i=0;i<8;i++)busy.send(JSON.stringify({...idle,id:String(i)}))
   await until(async()=> (await http('{active}')).data.active===8)
-  await assert.rejects(collect(client,'{online}'), e=>e[0].extensions.code==='OVERLOADED')
-  busy.terminate()
+  if(workers) await assert.rejects(collect(client,'subscription{count}'), e=>e[0].extensions.code==='OVERLOADED')
+  else assert.deepEqual(await collect(client,'subscription{count}'),[{data:{count:1}},{data:{count:2}}])
+  if(workerQueries) {
+    await assert.rejects(collect(client,'{online}'),e=>e[0].extensions.code==='OVERLOADED')
+    busy.terminate()
+    await until(async()=> (await http('{active}')).data.active===0)
+  }
+  const live = client.iterate({query:'{live @stream(initialCount:1) ... @defer {online}}'})
+  assert.deepEqual((await live.next()).value.data,{live:[1]})
+  const sibling=(await live.next()).value
+  assert.deepEqual(sibling.incremental,[{id:'1',data:{online:true}}])
+  assert.deepEqual(sibling.completed,[{id:'1'}])
+  assert.deepEqual(await collect(client,'{online}'),[{data:{online:true}}])
+  assert.equal((await http('mutation{publish}')).data.publish,true)
+  assert.deepEqual((await live.next()).value.incremental,[{id:'0',items:[2]}])
+  assert.deepEqual((await live.next()).value,{completed:[{id:'0'}],hasNext:false})
+  assert.equal((await live.next()).done,true)
+  console.log('Saturation, ID reuse and deferred sibling delivery verified:',mode)
+  if(!workerQueries) busy.terminate()
   await until(async()=> (await http('{active}')).data.active===0)
   assert.deepEqual(errors,[])
   const expected = [{data:{n:1}},{data:{n:2}}]
@@ -115,12 +161,50 @@ try {
   const deferred=await reference(deferQuery)
   assert.deepEqual(await collect(client,streamQuery),streamed)
   assert.deepEqual(await collect(client,deferQuery),deferred)
+  const nestedQuery='{online viewer{p:posts @stream(initialCount:1){title author c:comments @stream(initialCount:1)}}}'
+  const nested=await collect(client,nestedQuery)
+  assert.deepEqual(nested[0].data,{online:true,viewer:{p:[{title:"A",author:"user:reader",c:["A:0"]}]}})
+  const paths=new Map()
+  const delivered=[]
+  for(const part of nested) {
+    assert.equal(part.errors,undefined)
+    for(const {id,path} of part.pending??[]) {
+      assert(!paths.has(id))
+      paths.set(id,path)
+    }
+    for(const {id,items} of part.incremental??[]) delivered.push([paths.get(id),items])
+    for(const {id,errors} of part.completed??[]) {
+      assert.equal(errors,undefined)
+      assert(paths.delete(id))
+    }
+    assert.equal(part.hasNext,paths.size>0)
+  }
+  assert.deepEqual(delivered.sort(),[
+    [['viewer','p'],[{title:"B",author:"user:reader",c:["B:0"]}]],
+    [['viewer','p',0,'c'],['A:1']],
+    [['viewer','p',1,'c'],['B:1']],
+  ].sort())
+  assert.equal(paths.size,0)
+  // Four independent worker mailboxes can exceed the socket budget if
+  // combined into one write. Each operation must preserve its own patch order.
+  const nestedTrials=Number(process.env.NESTED_TRIALS || 4)
+  assert(Number.isSafeInteger(nestedTrials) && nestedTrials>0 && nestedTrials%4===0)
+  async function measureNested(transport,run) {
+    const start=performance.now()
+    for(let i=0;i<nestedTrials;i+=4) {
+      const results=await Promise.all(Array.from({length:4},()=>run(nestedQuery)))
+      for(const r of results) assert.deepEqual(r,nested)
+    }
+    const elapsed=performance.now()-start
+    if(process.env.NESTED_TRIALS) console.log(transport,'nested queries/s',Math.round(nestedTrials*1000/elapsed),'payloads/query',nested.length)
+  }
   const start=performance.now()
   for(let i=0;i<trials;i+=4) {
     const results=await Promise.all(Array.from({length:4},()=>collect(client,query)))
     for (const r of results) assert.deepEqual(r,expected)
   }
   console.log('WS checked events/s',Math.round(2*trials*1000/(performance.now()-start)))
+  await measureNested('WS',q=>collect(client,q))
   console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
   await client.dispose()
   const endpoint=url.replace('ws:','http:')
@@ -140,6 +224,7 @@ try {
   assert.equal((await post(query)).status,400)
   assert.deepEqual(await parts(deferQuery),deferred)
   assert.deepEqual(await parts(streamQuery),streamed)
+  assert.deepEqual(await parts(nestedQuery),nested)
   const slow=await post('{online ... @defer {slow}}')
   const reader=slow.body.getReader()
   const decoder=new TextDecoder()
@@ -150,7 +235,8 @@ try {
     prefix+=decoder.decode(next.value,{stream:true})
   }
   assert(!prefix.includes('"slow":') && prefix.includes('"online":true'))
-  assert.equal((await http('{active}')).data.active,1,'first part must precede completion')
+  // The worker path also holds an operation permit during the slow read.
+  assert.equal((await http('{active}')).data.active,workerQueries?2:1,'first part must precede completion')
   await reader.cancel()
   await until(async()=> (await http('{active}')).data.active===0)
   assert.equal((await parts('{missing}'))[0].errors[0].extensions.code,'GRAPHQL_VALIDATION_FAILED')
@@ -160,11 +246,14 @@ try {
     for(const r of results) assert.deepEqual(r,streamed)
   }
   console.log('Multipart Apollo checked payloads/s',Math.round(2*trials*1000/(performance.now()-mimeStart)))
+  await measureNested('Multipart',parts)
   const sse=createSSE({url:endpoint,headers:{authorization:'Bearer test'},retryAttempts:0})
   const denied=await fetch(endpoint,{method:'POST',headers:{accept:'text/event-stream','content-type':'application/json'},body:JSON.stringify({query})})
   assert.equal(denied.status,403)
   assert.deepEqual(await collect(sse,query),expected)
   assert.deepEqual(await collect(sse,deferQuery),deferred)
+  assert.deepEqual(await collect(sse,nestedQuery),nested)
+  console.log('Nested typed streams and author lookups verified over WS, Apollo multipart and SSE')
   const patchStart=performance.now()
   for(let i=0;i<trials;i+=4) {
     const results=await Promise.all(Array.from({length:4},()=>collect(sse,streamQuery)))
@@ -182,6 +271,7 @@ try {
     for(const r of results) assert.deepEqual(r,expected)
   }
   console.log('SSE checked events/s',Math.round(2*trials*1000/(performance.now()-sseStart)))
+  await measureNested('SSE',q=>collect(sse,q))
   console.log(readFileSync(`/proc/${child.pid}/status`,'utf8').match(/VmHWM:.*$/m)[0])
   sse.dispose()
   const resources=()=>({
@@ -195,23 +285,55 @@ try {
   assert.equal((await http('{active}')).data.active,0)
   await Promise.all(full.map(peer=>{const done=once(peer,'close');peer.close();return done}))
   const cycles=Number(process.env.CHURN || 5)
+  const warmup=Number(process.env.CHURN_WARMUP || 0)
   assert(Number.isSafeInteger(cycles) && cycles>0)
-  const before=resources()
+  assert(Number.isSafeInteger(warmup) && warmup>=0)
+  let before=resources()
   let peak=before.rss
-  for(let i=0;i<cycles;i++){
-    const peers=await Promise.all(Array.from({length:8},connect))
+  for(let i=-warmup;i<cycles;i++){
+    if(i===0 && warmup){
+      const warmed=resources()
+      console.log('Warmup cycles',warmup,{before,warmed,peak})
+      assert(warmed.fds<=before.fds+2)
+      before=warmed
+      peak=warmed.rss
+    }
+    const width=workers?8:16
+    const peers=await Promise.all(Array.from({length:width},connect))
     for(const peer of peers)peer.send(JSON.stringify(idle))
-    await until(async()=> (await http('{active}')).data.active===8)
-    const overloaded=await parts(streamQuery)
-    assert.equal(overloaded[0].errors[0].extensions.code,'OVERLOADED')
+    await until(async()=> (await http('{active}')).data.active===width)
+    if(workerQueries) assert.equal((await parts(streamQuery))[0].errors[0].extensions.code,'OVERLOADED')
+    else assert.deepEqual(await parts(streamQuery),streamed)
     for(const peer of peers)peer.terminate()
     await until(async()=> (await http('{active}')).data.active===0)
     assert.deepEqual(await parts(streamQuery),streamed)
     peak=Math.max(peak,resources().rss)
   }
   const after=resources()
-  assert(after.fds<=before.fds+2 && peak<=before.rss+8192,JSON.stringify({before,after,peak}))
-  console.log('Saturated worker cycles',cycles,{before,after,peak})
+  console.log('Idle subscription cycles',cycles,{before,after,peak})
+  if(soakMs){
+    const start=performance.now()
+    let rounds=0
+    while(performance.now()-start < soakMs){
+      // One peer stops reading while a second client must keep making progress.
+      const stalled=await connect()
+      stalled.pause()
+      try {
+        for(let i=0;i<4;i++)stalled.send(JSON.stringify({...idle,id:String(i)}))
+        await until(async()=> (await http('{active}')).data.active===4)
+        for(let i=0;i<100;i++) {
+          stalled.send(JSON.stringify({type:'ping',payload:{pad:'x'.repeat(2500)}}))
+          if(i%10===0)assert.deepEqual(await parts(nestedQuery),nested)
+        }
+      } finally { stalled.terminate() }
+      await until(async()=> (await http('{active}')).data.active===0)
+      peak=Math.max(peak,resources().rss)
+      rounds++
+    }
+    const final=resources()
+    console.log('Slow-reader soak',{soakMs,rounds,final,peak})
+    assert(final.fds<=before.fds+2)
+  }
   const draining = await connect()
   draining.send(JSON.stringify(idle))
   await until(async()=> (await http('{active}')).data.active===1)
@@ -219,6 +341,8 @@ try {
   await http('mutation{stop}')
   assert.equal((await closed)[0],1001)
   assert.equal((await exited)[0],0)
+  // Allow the child to run shutdown and leak checks even if RSS grew.
+  assert(after.fds<=before.fds+2 && peak<=before.rss+8192,JSON.stringify({before,after,peak}))
 } finally {
   clearTimeout(timer)
   child.kill()

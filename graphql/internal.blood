@@ -3,6 +3,7 @@ namespace graphql.internal
 /// A generated layer pairs the validated schema with its execution strategy.
 pub service Runner {
     fn schema() -> graphql.Schema fails { graphql.SchemaError }
+    fn bind_scalars(mut schema: graphql.Schema)
     fn run(schema: graphql.Schema, move operation: graphql.Prepared, mut recording: graphql.Recording) -> graphql.Response
 }
 
@@ -23,11 +24,14 @@ pub struct Draft {
     priv loaders: Vec<str> = []
     priv asynchronous: Vec<str> = []
     priv types: Vec<graphql.TypeDefinition> = []
+    priv codecs: Vec<graphql.ScalarCodec> = []
 }
 
 pub fn declare(mut draft: Draft, name: str, kind: str) {
     draft.types.push(graphql.TypeDefinition { name: name.clone(), kind: kind.clone() })
 }
+
+pub fn codec(mut draft: Draft, move value: graphql.ScalarCodec) { draft.codecs.push(move value) }
 
 pub fn input_field(mut draft: Draft, name: str, t: str) {
     let i = draft.types.len() - 1
@@ -98,13 +102,17 @@ pub fn lookup_field(mut draft: Draft, key: str) { draft.loaders.push(key.clone()
 pub fn async_field(mut draft: Draft, key: str) { draft.asynchronous.push(key.clone()) }
 
 pub fn finish_typed(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
-    graphql.typed_schema(move draft.fields, move draft.batches, move draft.types, move draft.loaders, move draft.asynchronous)?
+    let schema = graphql.typed_schema(move draft.fields, move draft.batches, move draft.types, move draft.loaders, move draft.asynchronous)?
+    graphql.install_scalars(mut schema,move draft.codecs)
+    schema
 }
 
 pub fn empty() -> Draft { Draft { fields: [] } }
 
 pub fn finish(move draft: Draft) -> graphql.Schema fails { graphql.SchemaError } {
-    graphql.Schema.new(move draft.fields, move draft.types)?
+    let schema = graphql.Schema.new(move draft.fields, move draft.types)?
+    graphql.install_scalars(mut schema,move draft.codecs)
+    schema
 }
 
 pub fn invalid_schema() -> graphql.Response {

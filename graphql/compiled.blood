@@ -70,19 +70,21 @@ priv fn rebind(schema: Schema, mut fields: Vec<Selection>, params: Vec<Vec<Param
     }
 }
 
+priv fn bind_plan(schema: Schema, move plan: Plan, operation: Operation, params: Vec<Vec<Parameter>>, variables: std.json.Value)
+    -> Plan fails { Rejection } {
+    let values = bind_variables(schema,operation,variables)?
+    let index = 0u64
+    let remaining = 1048576u64
+    rebind(schema,mut plan.fields,params,operation.variables,values,mut index,mut remaining)?
+    plan
+}
+
 priv fn instantiate(schema: Schema, program: Program, settings: Settings, variables: std.json.Value) -> Plan fails { Rejection } {
     if !variables.is_null() && !variables.is_object() { fail Rejection {message:"Variables must be an object.",code:"BAD_USER_INPUT"} }
     match program {
         .Fixed(plan) => plan.clone(),
         .Conditional(doc) => validate_document(schema,Request {query:"",settings,variables:variables.clone()},doc,false,false,true)?,
-        .Bind {plan,operation,params} => {
-            let values = bind_variables(schema,operation,variables)?
-            let ready = plan.clone()
-            let index = 0u64
-            let remaining = 1048576u64
-            rebind(schema,mut ready.fields,params,operation.variables,values,mut index,mut remaining)?
-            ready
-        },
+        .Bind {plan,operation,params} => bind_plan(schema,move plan.clone(),operation,params,variables)?,
     }
 }
 

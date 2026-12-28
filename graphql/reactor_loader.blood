@@ -150,6 +150,7 @@ pub fn order_loads(mut f: Frame, turn: LoadTurn) {
         children.sort_by_key(|i: u64| { std.u64.MAX - f.slots[i].key })
         if children.is_empty() { continue }
         f.slots[p].first = children[0]
+        f.slots[p].last = children[children.len()-1]
         for i in 1..children.len() { f.slots[children[i-1]].next = children[i] }
         f.slots[children[children.len()-1]].next = 0
     }
@@ -160,19 +161,32 @@ pub fn resume_load(mut turn: LoadTurn, second: bool) -> bool {
     true
 }
 
-priv fn polled_source(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, name: str) -> bool fails { std.meta.Refused } {
+pub fn empty_keys() -> Vec<str> { [] }
+
+pub fn resolve_rows<T,E: Error>(mut cache: LoadCache<T>, move rows: Option<Vec<dataloader.Row<T,E>>>, mut keys: Vec<str>) -> bool {
+    let .Some(ready) = move rows else { return false }
+    keys = []
+    fill_load(mut cache,move ready)
+    true
+}
+
+priv fn polled_source(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, mut source: Fetch) fails { std.meta.Refused } {
+    let name = source.sig.name
     let poll = false
     let cancel = false
     for op in ops {
         let sig = op.sig
         if sig.name != "poll_$name" && sig.name != "cancel_$name" { continue }
-        let bad = std.meta.Refused {field:sig.name.clone(),reason:"Expected hidden poll_$name(job: graphql.BatchRequest, mut batch) -> bool and cancel_$name(id: u64)"}
+        let bad = std.meta.Refused {field:sig.name.clone(),reason:"Expected hidden poll_$name(job, keys) -> Option<Vec<Row<T,E>>> or poll_$name(job, mut batch) -> bool and cancel_$name(id: u64)"}
         if !op.attrs.is_empty() || !sig.fails.is_empty() || sig.params.is_empty() ||
             !std.meta.is_read(sig.params[0].convention) { fail bad }
         if sig.name == "poll_$name" {
             let .Named {def,..} = std.meta.ty_node(s,sig.params[0].ty) else { fail bad }
-            if def.id != std.meta.declared_use(s,"graphql.BatchRequest")?.id || sig.params.len() != 2 ||
-                !(sig.params[1].convention is .Inout) || !(std.meta.ty_node(s,sig.return_type) is .Bool) { fail bad }
+            if def.id != std.meta.declared_use(s,"graphql.BatchRequest")?.id || sig.params.len() != 2 { fail bad }
+            if std.meta.is_read(sig.params[1].convention) && source.custom.is_empty() {
+                if std.meta.instance_item(s,sig.return_type,"std.Option").is_none() { fail bad }
+                source.returns_rows = true
+            } else if !(sig.params[1].convention is .Inout) || !(std.meta.ty_node(s,sig.return_type) is .Bool) { fail bad }
             poll = true
         } else {
             if sig.params.len() != 1 || !(std.meta.ty_node(s,sig.params[0].ty) is .Scalar(.U64)) ||
@@ -181,7 +195,7 @@ priv fn polled_source(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, name: str) -
         }
     }
     if poll != cancel { fail std.meta.Refused {field:name.clone(),reason:"A polled source requires both poll_$name and cancel_$name"} }
-    poll
+    source.polled = poll
 }
 
 priv fn batch_locals(s: std.meta.Schema, mut b: std.meta.Builder, sources: Vec<Fetch>, mut locals: Vec<std.meta.Step>)
@@ -193,6 +207,10 @@ priv fn batch_locals(s: std.meta.Schema, mut b: std.meta.Builder, sources: Vec<F
     for source in sources {
         let idle = helper(s,mut b,"idle_batch",[])?
         locals.push(.Let {name:"job_${source.sig.name}",ty,value:idle})
+        if source.returns_rows {
+            let empty = helper(s,mut b,"empty_keys",[])?
+            locals.push(.Let {name:"keys_${source.sig.name}",ty:source.sig.params[0].ty,value:empty})
+        }
     }
 }
 
@@ -253,7 +271,19 @@ priv fn poll_batches(s: std.meta.Schema, mut b: std.meta.Builder, plan: ReactorP
         let operation = std.meta.param(mut b,3)
         let begin = helper(s,mut b,"begin_batch",[std.meta.inout_arg(job),std.meta.inout_arg(phase),
             std.meta.read_arg(label),std.meta.read_arg(frame),std.meta.inout_arg(recording),std.meta.read_arg(operation)])?
-        let poll = invoke(mut b,s.target,[std.meta.read_arg(job),std.meta.inout_arg(batch)],[],"poll_$name")
+        let poll = if source.returns_rows {
+            // Freeze the admitted keys once. Subsequent polls borrow the
+            // same vector even when a provider takes many turns to finish.
+            let keys = std.meta.local(mut b,"keys_$name")
+            let first = std.meta.field_expr(mut b,job,"first")
+            let pending = helper(s,mut b,"misses",[std.meta.read_arg(cache)],[source.ty])?
+            let save = std.meta.push_expr(mut b,.Assign {place:keys,value:pending})
+            let prepare = std.meta.if_expr(mut b,first,save,unit)
+            let result = invoke(mut b,s.target,[std.meta.read_arg(job),std.meta.read_arg(keys)],[],"poll_$name")
+            let resolve = helper(s,mut b,"resolve_rows",[std.meta.inout_arg(cache),std.meta.CallArg {convention:.Move,value:result},
+                std.meta.inout_arg(keys)],[source.ty,source.error])?
+            std.meta.block_tail(mut b,[prepare],resolve)
+        } else { invoke(mut b,s.target,[std.meta.read_arg(job),std.meta.inout_arg(batch)],[],"poll_$name") }
         let ready = std.meta.local(mut b,"ready")
         let end = helper(s,mut b,"settle_batch",[std.meta.inout_arg(job),std.meta.inout_arg(phase),std.meta.read_arg(label),std.meta.read_arg(ready)])?
         let check = std.meta.let_expr(mut b,"ready",flag,poll,end)

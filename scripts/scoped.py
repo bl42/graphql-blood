@@ -75,6 +75,13 @@ try:
         except ConnectionRefusedError:
             assert proc.poll() is None and time.monotonic() < deadline
             time.sleep(.01)
+    scalar = 'query Echo($d:Date!){day(value:$d)}'
+    for day, status in [('2024-02-29',200),('2025-02-29',400),('2026-01-01',200)]:
+        result = read(send('reader',scalar,variables={'d':day}),status)
+        if status == 200:
+            assert result == {'data':{'day':day}}, result
+        else:
+            assert result['errors'] and 'data' not in result, result
     if context:
         # An incomplete handshake must not prevent another client from connecting.
         with socket.create_connection(("127.0.0.1", port), timeout=2) as stalled:
@@ -111,6 +118,12 @@ try:
         echo = "query($v:String!){echo(value:$v)}"
         assert read(send(viewer, echo, variables={"v":value})) == {"data":{"echo":viewer+":"+value}}
     read(send("second", echo, variables={"v":None}), 400)
+    read(send(None, "{notices}"), 401)
+    notices = send("subscriber", "{notices}")
+    for _ in range(50):
+        if read(send("publisher", "mutation{finishNotices}"))["data"]["finishNotices"]:
+            break
+    assert read(notices) == {"data":{"notices":["subscriber"]}}
     query = "{posts{author title copy:author}}"
     ext = {"persistedQuery":{"version":1, "sha256Hash":hashlib.sha256(query.encode()).hexdigest()}}
     read(send(None, "mutation{edit{id}}"), 401)

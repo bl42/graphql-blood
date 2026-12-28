@@ -1,0 +1,161 @@
+namespace graphql
+
+// A resumed list goes directly to typed completion. Never reopen a source,
+// decode its arguments again or charge another resolver call for a window.
+priv fn list_arm(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, item: Binding,
+    value: std.meta.Expr, steps: Vec<std.meta.Step>, incremental: bool, reactor: bool = false) -> std.meta.MatchArm fails { std.meta.Refused } {
+    let frame = std.meta.inout_arg(std.meta.local(mut b,"frame"))
+    let delivery = std.meta.local(mut b,"lists")
+    let bank = std.meta.local(mut b,"sources_${item.sig.name}")
+    let stream = std.meta.local(mut b,"returned")
+    let owned = std.meta.CallArg {convention:.Move,value:stream}
+    let batch = std.meta.local(mut b,"batch_rows")
+    let position = std.meta.field_expr(mut b,batch,"position")
+    let rows = std.meta.field_expr(mut b,batch,"rows")
+    let row = std.meta.local(mut b,"stream_row")
+    let packed = pack(s,mut b,typed,item.result,row,true)?
+    let method = if typed.contains(leaf_name(s,item.result)) { "stream_parent" } else { "stream_value" }
+    let append = helper(s,mut b,method,[frame,std.meta.inout_arg(position),std.meta.CallArg {convention:.Move,value:packed}])?
+    let attach = each(mut b,item.result,rows,"stream_row",append,true)
+    let ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.ListRows")?,args:[item.result]})
+    let patches = std.meta.local(mut b,"patches")
+    let paused = std.meta.local(mut b,"paused")
+    let turn_args: Vec<std.meta.CallArg> = [frame,std.meta.inout_arg(patches),std.meta.inout_arg(delivery),std.meta.inout_arg(bank),std.meta.inout_arg(paused)]
+    let open = if reactor {
+        let args = turn_args.clone()
+        args.push(owned)
+        helper(s,mut b,"open_turn",args,[item.result])?
+    } else if incremental {
+        let patches = std.meta.param(mut b,3)
+        helper(s,mut b,"open_stream",[frame,std.meta.inout_arg(patches),
+            std.meta.inout_arg(delivery),std.meta.inout_arg(bank),owned],[item.result])?
+    } else {
+        let bytes = std.meta.local(mut b,"prefix_bytes")
+        helper(s,mut b,"collect_stream",[frame,owned,std.meta.inout_arg(bytes)],[item.result])?
+    }
+    let consume = std.meta.let_expr(mut b,"batch_rows",ty,open,attach)
+    let body = std.meta.let_expr(mut b,"returned",item.sig.return_type,value,consume)
+    if !item.sig.fails.is_empty() {
+        let err = std.meta.push_ty(mut b,.Named {def:item.sig.fails[0],args:[]})
+        body = on_error(s,mut b,body,err)?
+    }
+    body = guard_resolver(s,mut b,body)?
+    body = std.meta.seq(mut b,steps,body)
+    if incremental {
+        let resume = if reactor { helper(s,mut b,"resume_turn",turn_args,[item.result])? }
+            else { helper(s,mut b,"resume_stream",[frame,std.meta.inout_arg(delivery),std.meta.inout_arg(bank)],[item.result])? }
+        let late = std.meta.let_expr(mut b,"batch_rows",ty,resume,attach)
+        let pulling = helper(s,mut b,if reactor { "retry_list" } else { "pulling_list" },[std.meta.read_arg(delivery)])?
+        body = std.meta.if_expr(mut b,pulling,late,body)
+    }
+    let pat = std.meta.str_pat(mut b,"${item.parent}.${item.name}")
+    std.meta.arm(mut b,pat,body)
+}
+
+priv fn list_locals(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>, mut locals: Vec<std.meta.Step>) fails { std.meta.Refused } {
+    for item in bindings {
+        if !item.streaming && item.parent != "Subscription" { continue }
+        let ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Sources")?,args:[item.result]})
+        let empty = helper(s,mut b,"sources",[],[item.result])?
+        locals.push(.Let {name:"sources_${item.sig.name}",ty,value:empty})
+    }
+    let lists = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.ListDelivery")?,args:[]})
+    let patches = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Patches")?,args:[]})
+    locals.push(.Let {name:"lists",ty:lists,value:helper(s,mut b,"list_delivery",[])?})
+    locals.push(.Let {name:"patches",ty:patches,value:helper(s,mut b,"empty_patches",[])?})
+}
+
+priv fn list_action(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>, objects: Vec<std.meta.Def>,
+    typed: Vec<str>, fetches: Vec<Fetch>, reactive: bool, field_error: std.meta.Ty,
+    dispatch: std.meta.Expr, reactor: bool)
+    -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let delivery = std.meta.local(mut b,"lists")
+    let checkpoint: Vec<std.meta.Expr> = []
+    let cleanup: Vec<std.meta.Expr> = []
+    for d in objects {
+        let info = std.meta.def_info(s,d)
+        if !typed.contains(info.name) || !(info.shape is .Struct) { continue }
+        let ty = std.meta.push_ty(mut b,.Named {def:d,args:[]})
+        let store = std.meta.local(mut b,"store_${info.name}")
+        checkpoint.push(helper(s,mut b,"checkpoint_store",[std.meta.inout_arg(delivery),std.meta.read_arg(store)],[ty])?)
+        cleanup.push(helper(s,mut b,"restore_store",[std.meta.inout_arg(delivery),std.meta.inout_arg(store)],[ty])?)
+    }
+    cleanup.reverse()
+    for source in fetches {
+        let types = cache_types(s,mut b,source,field_error)?
+        let cache = std.meta.local(mut b,"cache_${source.sig.name}")
+        cleanup.push(helper(s,mut b,"trim_loads",[std.meta.inout_arg(cache)],types)?)
+    }
+    cleanup.push(cleanup_reads(s,mut b,bindings)?)
+    let window = false
+    for item in bindings {
+        if item.state is .Some(state) {
+            let pending = std.meta.local(mut b,"pending_${item.sig.name}")
+            cleanup.push(helper(s,mut b,"trim_pending",[std.meta.inout_arg(pending)],[item.result,state])?)
+            window = true
+        }
+        if !item.streaming { continue }
+        let bank = std.meta.local(mut b,"sources_${item.sig.name}")
+        cleanup.push(helper(s,mut b,"trim_sources",[std.meta.read_arg(frame),std.meta.inout_arg(bank)],[item.result])?)
+    }
+    if window {
+        let w = std.meta.local(mut b,"window")
+        cleanup.push(helper(s,mut b,if reactive { "trim_tickets" } else { "trim_window" },[std.meta.inout_arg(w)])?)
+    }
+    let unit = std.meta.unit(mut b)
+    let mark = std.meta.block_tail(mut b,checkpoint,unit)
+    let restore = std.meta.block_tail(mut b,cleanup,unit)
+    let pulling = helper(s,mut b,if reactor { "mark_window" } else { "pulling_list" },[std.meta.read_arg(delivery)])?
+    let restoring = helper(s,mut b,"restoring_lists",[std.meta.read_arg(delivery)])?
+    let save = std.meta.if_expr(mut b,pulling,mark,unit)
+    let step = std.meta.block_tail(mut b,[save],dispatch)
+    std.meta.if_expr(mut b,restoring,restore,step)
+}
+
+priv fn scan_lists(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>, advance: std.meta.Expr)
+    -> std.meta.Expr fails { std.meta.Refused } {
+    let delivery = std.meta.local(mut b,"lists")
+    let scan: Vec<std.meta.Expr> = []
+    for item in bindings {
+        if !item.streaming { continue }
+        let bank = std.meta.local(mut b,"sources_${item.sig.name}")
+        scan.push(helper(s,mut b,"scan_sources",[std.meta.inout_arg(bank),std.meta.inout_arg(delivery)],[item.result])?)
+    }
+    std.meta.block_tail(mut b,scan,advance)
+}
+
+priv fn list_loop(s: std.meta.Schema, mut b: std.meta.Builder, bindings: Vec<Binding>, objects: Vec<std.meta.Def>,
+    typed: Vec<str>, fetches: Vec<Fetch>, reactive: bool, field_error: std.meta.Ty,
+    locals: Vec<std.meta.Step>, frame_ty: std.meta.Ty, init: std.meta.Expr, dispatch: std.meta.Expr)
+    -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let delivery = std.meta.local(mut b,"lists")
+    let action = list_action(s,mut b,bindings,objects,typed,fetches,reactive,field_error,dispatch,false)?
+    let unit = std.meta.unit(mut b)
+    let schema = std.meta.param(mut b,0)
+    let recording = std.meta.param(mut b,2)
+    let patches = std.meta.param(mut b,3)
+    let more = helper(s,mut b,"advance_lists",[std.meta.inout_arg(frame),std.meta.read_arg(schema),
+        std.meta.inout_arg(recording),std.meta.inout_arg(patches),std.meta.inout_arg(delivery)])?
+    let again = std.meta.push_expr(mut b,.Recur {args:[]})
+    let sent = helper(s,mut b,"between_lists",[std.meta.read_arg(delivery)])?
+    let work = std.meta.if_expr(mut b,sent,unit,action)
+    let next = std.meta.block_tail(mut b,[work],again)
+    let advance = scan_lists(s,mut b,bindings,more)?
+    let cleanup = cleanup_reads(s,mut b,bindings)?
+    let body = execution_loop(mut b,move locals.clone(),frame_ty,init,advance,next,cleanup)
+    for item in bindings {
+        if !item.streaming { continue }
+        let name = "sources_${item.sig.name}"
+        let bank = std.meta.local(mut b,name)
+        let close = helper(s,mut b,"close_sources",[std.meta.CallArg {convention:.Move,value:bank}],[item.result])?
+        let scope = std.meta.push_expr(mut b,.Defer {action:close,body})
+        let ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.Sources")?,args:[item.result]})
+        let empty = helper(s,mut b,"sources",[],[item.result])?
+        body = std.meta.let_expr(mut b,name,ty,empty,scope)
+    }
+    let ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.ListDelivery")?,args:[]})
+    let empty = helper(s,mut b,"list_delivery",[])?
+    std.meta.let_expr(mut b,"lists",ty,empty,body)
+}

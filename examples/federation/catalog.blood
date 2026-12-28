@@ -9,6 +9,8 @@ priv service Store {
     fn products() -> Vec<Product>
     @graphql.key(fields:"id")
     @graphql.reference(source:"lookup")
+    @graphql.cost(field:"name",weight:2)
+    @graphql.tag(field:"name",name:"catalog")
     fn product(id: graphql.ID) -> dataloader.Load<Option<Product>>
     fn lookup(keys: Vec<str>) -> Vec<dataloader.Row<Option<Product>,graphql.FieldError>>
 }

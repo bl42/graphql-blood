@@ -19,6 +19,24 @@ Package { name: "standalone", deps: [
 EOF
     cat > standalone_tests.blood <<'EOF'
 namespace standalone
+@derive(dataloader.Api)
+priv service Codes {
+    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<str,str>>
+}
+
+priv layer TestCodes: Codes {
+    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<str,str>> {
+        [dataloader.Row<str,str> {key:k.clone(),result:.Ok("code:$k")} for k in keys]
+    }
+}
+
+test "generated loaders are usable without GraphQL" {
+    provide { TestCodes } {
+        let cache = Codes.cache()
+        assert Codes.load_many(mut cache,["a","a"])? == [.Ok("code:a"),.Ok("code:a")]
+    }
+}
+
 test "DataLoader works without a GraphQL dependency" {
     let cache = dataloader.Cache.new<str,str>()
     let rows = cache.load_many(["x","x"]) { keys =>
@@ -170,6 +188,8 @@ reject $'@graphql.query\n    fn count() -> u64' 'count: Use str, bool, i32, f64'
 reject $'@graphql.query\n    fn x(id: Option<Option<str>>) -> str' 'x.id: Nested Option'
 reject $'@graphql.query\n    fn data() -> str fails { PrivateError }' 'no impl of `graphql.Error`'
 reject $'@graphql.mutation(typo: true)\n    fn save() -> bool' 'Mutation takes no arguments'
+reject $'@graphql.mutation\n    fn save() -> graphql.Stream<Row>' 'Use Stream<T> on a query or single-parent field'
+reject $'@graphql.query\n    fn row() -> Row\n    @graphql.field(batch:true)\n    fn values(parents:Vec<Row>) -> Vec<Result<graphql.Stream<str>,graphql.FieldError>>' 'Use Stream<T> on a query or single-parent field' '' ReactorApi
 reject $'@graphql.query\n    @graphql.mutation\n    fn save() -> bool' 'Choose either query or mutation'
 reject $'@graphql.subscription\n    fn created() -> Row' 'Expected @graphql.subscription to return graphql.Stream<T>'
 reject $'@graphql.subscription\n    @graphql.query\n    fn created() -> graphql.Stream<Row>' 'Choose one GraphQL field or operation marker'

@@ -1,0 +1,113 @@
+namespace graphql
+
+@derive(Api, CachePolicy)
+priv service Counts {
+    @query
+    @cache(max_age:2)
+    fn count() -> i32
+    @query
+    @cache(max_age:2)
+    fn broken() -> i32 fails { FieldError }
+    @mutation
+    fn bump() -> i32
+}
+
+priv layer Tally: Counts {
+    let n: Atomic<i32> = Atomic.new<i32>(0)
+    fn count() -> i32 { n.fetch_add(1,.Relaxed) }
+    fn broken() -> i32 fails { FieldError } { fail FieldError {message:"failed ${n.fetch_add(1,.Relaxed)}",code:"UNAVAILABLE"} }
+    fn bump() -> i32 { n.fetch_add(1,.Relaxed) }
+}
+
+priv fn invalidate_hash(schema: Schema, hash: str, rules: Vec<CacheHint>) needs { Documents, Handler, ResponseStore }
+    fails { std.json.Bad } {
+    let extensions = std.json.Value.parse("{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}}")?
+    let request = Request {query:"",extensions}
+    let original = Handler.run(request)
+    assert original.body == Handler.run(request).body && original.body.contains("count")
+    assert invalidate_response(schema,request,"v1",rules,"alice")
+    assert Handler.run(request).body != original.body
+}
+
+test "hash-only APQ and registered requests invalidate the response they read" {
+    let hash = std.enc.hex_32(std.crypto.sha256("{count}"))
+    let rules = Counts.cache_hints()
+    provide { std.sys.Clock.Live, Tally, ResponseCache.Memory(4) } {
+        provide { Production, Counts.Runner, ResponseCache.Typed("v1",rules,"alice"), PersistedQueries.Memory(4), PersistedQueries.Automatic } {
+            QueryStore.save(hash,"{count}")
+            invalidate_hash(Counts.schema()?,hash,rules)?
+        }
+        provide { Production, Counts.Runner, ResponseCache.Typed("v1",rules,"alice"), PersistedQueries.Allowlist(["{count}"]) } {
+            invalidate_hash(Counts.schema()?,hash,rules)?
+        }
+    }
+}
+
+test "response hits preserve selected fields without recording a document hit or resolver work" {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { std.sys.Clock.Live, Tally, ResponseCache.Memory(4), Production, Counts.Runner,
+              ResponseCache.Typed("v1",Counts.cache_hints(),"alice"), Capture(reports,1) } {
+        for _ in 0..2 { let _ = Handler.run(Request {query:"{count}"}) }
+    }
+    let traces = take_reports(reports)
+    assert traces.len() == 2 && !traces[1].cache_hit && traces[1].response_cache_hit
+    assert traces[1].fields[0].name == "count" && traces[1].fields[0].parents == 0 && traces[1].execution.is_none()
+}
+
+test "removed responses are absent and the same key can be saved again" {
+    provide { ResponseCache.Memory(2) } {
+        for _ in 0..2 {
+            ResponseStore.save("a",CachedResponse {body:"reply",expires:100},10)
+            assert ResponseStore.lookup("a").is_some()
+            assert ResponseStore.remove("a")
+            assert ResponseStore.lookup("a").is_none()
+            assert !ResponseStore.remove("a")
+        }
+    }
+}
+
+test "response caching enforces identity, TTL, invalidation, budgets and public GET policy" {
+    let req = Request {query:"{count}"}
+    let rules = Counts.cache_hints()
+    provide { std.sim.SimClockStore, std.sim.SimClock, Tally, ResponseCache.Memory(4) } {
+        let alice = ""
+        provide { Production, Counts.Runner, ResponseCache.Typed("v1",rules,"alice") } {
+            let first = Handler.run(req)
+            assert first.body == Handler.run(req).body
+            assert first.public_seconds == 0
+            std.sim.ClockCtrl.advance(2_000_000_000)
+            assert Handler.run(req).body != first.body
+            let newer = Handler.run(req)
+            assert invalidate_response(Counts.schema()?,req,"v1",rules,"alice")
+            assert Handler.run(req).body != newer.body
+            alice = Handler.run(req).body
+            let write = Request {query:"mutation{bump}"}
+            assert Handler.run(write).body != Handler.run(write).body
+            let broken = Request {query:"{broken}"}
+            assert Handler.run(broken).body != Handler.run(broken).body
+            assert Execution.run(Request {query:"{count}",settings:Settings {budget:Budget {max_resolver_calls:0}}}).body.contains("EXECUTION_LIMIT_EXCEEDED")
+        }
+        provide { Production, Counts.Runner, ResponseCache.Typed("v1",rules,"bob") } {
+            let bob = Handler.run(req)
+            assert bob.body != alice && bob.body == Handler.run(req).body
+        }
+        provide { Production, Counts.Runner, ResponseCache.Typed("v1",rules,"") } {
+            assert Handler.run(req).body != Handler.run(req).body
+        }
+        let public_rules: Vec<CacheHint> = [CacheHint {field:"Query.count",max_age:4,personal:false}]
+        provide { Production, Counts.Runner, ResponseCache.Typed("v1",public_rules,""), Server } {
+            let get = http.TestReq.get("/graphql?query=%7Bcount%7D").header("apollo-require-preflight","true")
+            assert http.call_req(get).header("Cache-Control") == .Some("public, max-age=4")
+            std.sim.ClockCtrl.advance(1_000_000_000)
+            assert http.call_req(get).header("Cache-Control") == .Some("public, max-age=3")
+            let post = http.TestReq.post("/graphql").body_json(r#"{"query":"{count}"}"#)
+            assert http.call_req(post).header("Cache-Control") == .Some("no-store")
+        }
+        provide { Production, Counts.Runner, ResponseCache.Typed("v2",rules,"alice"), DocumentCache.Memory(2) } {
+            let fresh = Handler.run(req)
+            assert fresh.body != alice && Handler.run(req).body == fresh.body
+            assert DocumentCache.stats().hits == 1
+        }
+    }
+}

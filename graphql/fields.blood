@@ -7,6 +7,7 @@ priv struct Binding {
     result: std.meta.Ty
     owner: Option<std.meta.Ty> = .None
     batch: bool = false
+    streaming: bool = false
     fetch: Option<Fetch> = .None
     dependent: Option<Fetch> = .None
     state: Option<std.meta.Ty> = .None
@@ -20,6 +21,7 @@ priv struct Fetch {
     output: str
     custom: Vec<std.meta.Ty> = []
     polled: bool = false
+    returns_rows: bool = false
 }
 
 priv fn loaders(s: std.meta.Schema, ops: Vec<std.meta.OpSig>) -> Vec<Fetch> fails { std.meta.Refused } {
@@ -118,7 +120,7 @@ priv fn binding(s: std.meta.Schema, op: std.meta.OpSig) -> Option<Binding> fails
 priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: bool = false, reactor: bool = false) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let fetches = loaders(s, ops)?
     if reactor {
-        for source in mut fetches { source.polled = polled_source(s,ops,source.sig.name)? }
+        for source in mut fetches { polled_source(s,ops,mut source)? }
     }
     let bindings: Vec<Binding> = []
     let keys: Vec<str> = []
@@ -155,6 +157,12 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
                     }
                 }
             }
+        } else if item.parent != "Subscription" && std.meta.instance_item(s,item.result,"graphql.Stream") is .Some(row) {
+            if item.parent == "Mutation" || item.batch {
+                fail std.meta.Refused {field:item.name.clone(),reason:"Use Stream<T> on a query or single-parent field"}
+            }
+            item.streaming = true
+            item.result = row
         } else if item.parent != "Subscription" && !item.batch && std.meta.ty_node(s, item.result) is .Named {def,args} &&
             std.meta.def_info(s, def).path == "graphql.Async" {
             let name = "finish_${item.sig.name}"
@@ -221,7 +229,7 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
     while i < objects.len() {
         let info = std.meta.def_info(s, objects[i])
         i += 1
-        if info.shape is .Enum { .. } { continue }
+        if info.shape is .Enum { .. } || scalar_names(s).contains(info.name) { continue }
         let .Struct { fields, .. } = info.shape else { fail std.meta.Refused { field: info.name, reason: "Expected an output struct" } }
         let count: u64 = 0
         for f in fields {
@@ -390,7 +398,7 @@ priv fn projected_object(s: std.meta.Schema, typed: Vec<str>, ty: std.meta.Ty) -
     let object = std.meta.instance_item(s, ty, "std.Option") ?? ty
     if std.meta.ty_node(s, object) is .Named { def, .. } {
         let info = std.meta.def_info(s, def)
-        if info.generic_path.is_empty() && info.shape is .Struct && !typed.contains(info.name) && info.path != "std.Vec" {
+        if info.generic_path.is_empty() && info.shape is .Struct && !typed.contains(info.name) && info.path != "std.Vec" && !scalar_names(s).contains(info.name) {
             return .Some(object)
         }
     }
@@ -744,6 +752,8 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let stmts: Vec<std.meta.Expr> = []
     let arms: Vec<std.meta.MatchArm> = []
     let resumable: Vec<(u64,std.meta.MatchArm)> = []
+    let lists: Vec<(u64,std.meta.MatchArm)> = []
+    let events: Vec<std.meta.MatchArm> = []
     let locals: Vec<std.meta.Step> = []
     let known = objects.clone()
     let inputs: Vec<std.meta.Def> = []
@@ -760,6 +770,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     for item in bindings {
         let key = "${item.parent}.${item.name}"
         let output = api_type(s, item.result, false, mut known, 0)?
+        if item.streaming { output = "[$output]!" }
         stmts.push(describe(mut b, field_fn, [item.parent.clone(), item.name.clone(), output]))
         let args: Vec<std.meta.CallArg> = []
         let steps: Vec<std.meta.Step> = []
@@ -779,13 +790,16 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             if !std.meta.is_read(p.convention) || !schema_name(p.name) { fail std.meta.Refused { field: p.name.clone(), reason: "Expected a named borrowed argument" } }
             let t = api_type(s, p.ty, true, mut inputs, 0)?
             stmts.push(describe(mut b, arg_fn, [p.name.clone(), t]))
-            if item.parent == "Subscription" { continue }
+            if item.parent == "Subscription" && !reactor { continue }
             let name = std.meta.str_lit(mut b, p.name)
             let decoded = helper(s, mut b, "field_argument", [std.meta.read_arg(frame), std.meta.read_arg(name)], [p.ty])?
             steps.push(.Let { name: "arg_$i", ty: p.ty, value: propagate(mut b, decoded) })
             args.push(std.meta.read_arg(std.meta.local(mut b, "arg_$i")))
         }
-        if item.parent == "Subscription" { continue }
+        if item.parent == "Subscription" {
+            if reactor { events.push(reactor_event_arm(s,mut b,item,typed,args,steps)?) }
+            continue
+        }
         let raw = invoke(mut b, s.target, args, [], item.sig.name)
         let value = if item.sig.fails.is_empty() { raw } else { propagate(mut b, raw) }
         if item.fetch is .Some(fetch) {
@@ -809,6 +823,14 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             value = std.meta.if_expr(mut b, all, direct, value)
         }
         let returned = std.meta.local(mut b, "returned")
+        if item.streaming {
+            let direct = list_arm(s,mut b,typed,item,value,steps, false)?
+            let incremental = list_arm(s,mut b,typed,item,value,steps, true)?
+            if reactor { resumable.push((arms.len(),list_arm(s,mut b,typed,item,value,steps,true,true)?)) }
+            lists.push((arms.len(),incremental))
+            arms.push(direct)
+            continue
+        }
         let completed = if item.batch {
             complete_batch(s, mut b, typed, item, returned)?
         } else if std.meta.instance_item(s, item.result, "std.Vec") is .Some(elem) &&
@@ -857,6 +879,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     }
     for d in objects {
         let info = std.meta.def_info(s, d)
+        if scalar_names(s).contains(info.name) { continue }
         let .Struct { fields, .. } = info.shape else { continue }
         if typed.contains(info.name) {
             let ty = std.meta.push_ty(mut b, .Named { def: d, args: [] })
@@ -881,7 +904,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             arms.push(std.meta.arm(mut b, pat, body))
         }
     }
-    describe_types(s, mut b, objects, mut inputs, mut stmts, bindings)?
+    let codecs = describe_types(s, mut b, objects, mut inputs, mut stmts, bindings)?
     let fallback = helper(s, mut b, "projected_property", [std.meta.read_arg(frame)])?
     let projected = propagate(mut b, fallback)
     let local = std.meta.local(mut b, "property")
@@ -906,12 +929,43 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
     let frame_ty = std.meta.push_ty(mut b, .Named { def: std.meta.declared_use(s, "graphql.Frame")?, args: [] })
     let turns: Option<ReactorPlan> = .None
     if reactor {
-        for (index,arm) in resumable { arms[index] = arm }
-        let route = std.meta.match_expr(mut b,key,arms)
+        let choices = arms.clone()
+        for (index,arm) in resumable { choices[index] = arm }
+        if !events.is_empty() {
+            let default_arm = choices.pop() ?? fail std.meta.Refused {field:"",reason:"Missing property dispatch"}
+            for arm in events { choices.push(arm) }
+            choices.push(default_arm)
+        }
+        let route = std.meta.match_expr(mut b,key,choices)
         let step = on_error(s,mut b,route,field_error)?
         let saved = locals.clone()
         if !polled.is_empty() { batch_locals(s,mut b,polled,mut saved)? }
-        turns = .Some(ReactorPlan {locals:saved,bindings:bindings.clone(),polled,frame_ty,step,more,finish})
+        let advance = more
+        let result = finish
+        let live = !lists.is_empty() || !events.is_empty()
+        if live {
+            let delivery = std.meta.local(mut b,"lists")
+            let patches = std.meta.local(mut b,"patches")
+            if !lists.is_empty() {
+                step = list_action(s,mut b,bindings,objects,typed,fetches,reactive,field_error,step,true)?
+            }
+            let params: Vec<std.meta.CallArg> = [std.meta.inout_arg(frame),std.meta.read_arg(schema),recording,
+                std.meta.inout_arg(patches),std.meta.inout_arg(delivery)]
+            if !polled.is_empty() {
+                params.push(std.meta.inout_arg(std.meta.local(mut b,"load_phase")))
+                advance = helper(s,mut b,"advance_polled_turn",params)?
+            } else { advance = helper(s,mut b,"advance_turn",params)? }
+            advance = scan_lists(s,mut b,bindings,advance)?
+            result = helper(s,mut b,"finish_turn",[std.meta.read_arg(frame),recording,std.meta.inout_arg(delivery)])?
+            list_locals(s,mut b,bindings,mut saved)?
+        }
+        turns = .Some(ReactorPlan {locals:saved,bindings:bindings.clone(),polled,frame_ty,step,more:advance,finish:result,lists:live,events:!events.is_empty()})
+    }
+    // Only materializing stream runners need this counter. Incremental
+    // runners keep it with the delivery state across pauses and patches.
+    if !lists.is_empty() {
+        let ty = std.meta.push_ty(mut b,.Scalar(.U64))
+        locals.push(.Let {name:"prefix_bytes",ty,value:std.meta.u64_lit(mut b,0)})
     }
     let worker: Option<std.meta.Expr> = .None
     if concurrent {
@@ -919,20 +973,27 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
         let result = std.meta.push_expr(mut b, .Move { value:frame })
         worker = .Some(execution_loop(mut b, locals.clone(), frame_ty, start, more, next, result))
     }
+    let cleanup = cleanup_reads(s,mut b,bindings)?
     let streams: Vec<std.meta.MatchArm> = []
     for item in bindings {
         if item.parent == "Subscription" {
-            streams.push(subscription_arm(s, mut b, item, typed, locals, frame_ty, next)?)
+            streams.push(subscription_arm(s, mut b, item, typed, locals, frame_ty, next,cleanup)?)
         }
     }
     let state = std.meta.inout_arg(std.meta.param(mut b,3))
     let patch_more = helper(s,mut b,"advance_patch",[std.meta.inout_arg(frame),std.meta.read_arg(schema),recording,state])?
-    let unit = std.meta.unit(mut b)
-    let patches = execution_loop(mut b,locals.clone(),frame_ty,init,patch_more,next,unit)
-    let runner = execution_loop(mut b, move locals, frame_ty, init, more, next, finish)
+    let patches = execution_loop(mut b,locals.clone(),frame_ty,init,patch_more,next,cleanup)
+    if !lists.is_empty() {
+        for (index,arm) in lists { arms[index] = arm }
+        let route = std.meta.match_expr(mut b,key,arms)
+        let dispatch = on_error(s,mut b,route,field_error)?
+        patches = list_loop(s,mut b,bindings,objects,typed,fetches,reactive,field_error,locals,frame_ty,init,dispatch)?
+    }
+    let done = if reactor { std.meta.block_tail(mut b,[cleanup],finish) } else { finish }
+    let runner = execution_loop(mut b, move locals, frame_ty, init, more, next, done)
     let unsupported = helper(s, mut b, "wrong_resolver", [])?
     let refuse = propagate(mut b, unsupported)
-    api_items(s, move b, stmts, refuse, runner, true, worker, streams, .Some(patches), .None, turns)?
+    api_items(s, move b, stmts, codecs, refuse, runner, true, worker, streams, .Some(patches), .None, turns)?
 }
 
 priv fn execution_loop(mut b: std.meta.Builder, move locals: Vec<std.meta.Step>, frame_ty: std.meta.Ty,

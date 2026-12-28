@@ -53,6 +53,15 @@ pub fn Cache.contains<T,E>(c: Cache<T,E>, key: str) -> bool { c.index.contains_s
 pub fn Cache.has_pending<T,E>(c: Cache<T,E>) -> bool { c.entries.len() < c.index.len() }
 pub fn Cache.pending_count<T,E>(c: Cache<T,E>) -> u64 { c.index.len() - c.entries.len() }
 
+/// Release admissions that lost their last parent before dispatch. Remove
+/// only the suffix so successful and failed entries keep their slot numbers.
+pub fn Cache.discard_pending<T,E>(mut c: Cache<T,E>) {
+    while c.has_pending() {
+        let key = c.index.keys_view()[c.index.len()-1].clone()
+        let _ = c.index.remove(key)
+    }
+}
+
 pub fn Cache.resolve<T,E>(mut c: Cache<T,E>, move rows: Vec<Row<T,E>>) {
     c.resolve_with(move rows, |move e: E| { e })
 }

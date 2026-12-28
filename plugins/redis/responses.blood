@@ -1,0 +1,35 @@
+namespace graphql_redis
+
+/// A separate key space from APQ. Use a trusted Redis instance: cached
+/// values may contain private application data.
+pub layer ResponseCache.Redis(store: Store): graphql.ResponseStore
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let connection: std.sync.Mutex<Option<redis.Client>> = std.sync.Mutex.new<Option<redis.Client>>(.None)
+    defer close_connection(move connection)
+    fn lookup(key: str) -> Option<graphql.CachedResponse> {
+        let found = connection.with(|mut slot: Option<redis.Client>| {
+            run(mut slot,store.config,|mut client: redis.Client| {
+                try client.get_str("${store.prefix}response:$key")
+            }) ?? .None
+        })
+        let .Some(raw) = found else { return .None }
+        (try std.json.decode<graphql.CachedResponse>(raw)).ok()
+    }
+    fn save(key: str, value: graphql.CachedResponse, seconds: u32) {
+        let raw = std.json.encode(value)
+        if raw.len() > store.config.limits.max_bulk_len { return }
+        connection.with(|mut slot: Option<redis.Client>| {
+            run(mut slot,store.config,|mut client: redis.Client| {
+                try client.set_ex("${store.prefix}response:$key",raw,std.num.min(seconds.to_u64(),store.ttl))
+            }) ?? ()
+        })
+    }
+    fn remove(key: str) -> bool {
+        connection.with(|mut slot: Option<redis.Client>| {
+            let count = run(mut slot,store.config,|mut client: redis.Client| {
+                try client.del("${store.prefix}response:$key")
+            }) ?? 0
+            count > 0
+        })
+    }
+}

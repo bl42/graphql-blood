@@ -1,0 +1,65 @@
+namespace graphql
+
+pub fn empty_patches() -> Patches { Patches {} }
+pub fn retry_list(d: ListDelivery) -> bool { d.pulling || d.prefix.is_some() }
+pub fn mark_window(d: ListDelivery) -> bool { d.pulling && d.waiting.is_none() }
+pub fn publishing(d: ListDelivery) -> bool { d.output.is_some() || !d.blocked.is_empty() }
+pub fn take_patch(mut d: ListDelivery) -> Option<Response> { d.output.take() }
+pub fn hold_turn(move f: Frame, move output: Option<Response>) -> Progress {
+    if move output is .Some(response) { return .Patch {frame:move f,response} }
+    .Hold(move f)
+}
+
+pub fn watch_sources<T: std.Portable,S: ?Discard>(mut bank: Sources<T>, mut d: ListDelivery, pool: Parked<S>, id: u64) {
+    close_discarded(mut bank,mut d)
+    if d.waiting.is_none() && d.blocked.is_empty() { return }
+    for source in bank.active {
+        if d.waiting == .Some(source.list) || d.blocked.contains(source.list) { arm_stream(source.stream,pool,id) }
+    }
+}
+
+pub fn open_turn<T: std.Portable + Output>(mut f: Frame, mut p: Patches, mut d: ListDelivery, mut bank: Sources<T>,
+    mut paused: bool, move stream: Stream<T>) -> ListRows<T> needs { Cancellation } {
+    begin_list(mut f,mut p,mut d,mut bank,mut paused,move stream,true)
+}
+
+pub fn resume_turn<T: std.Portable + Output>(mut f: Frame, mut p: Patches, mut d: ListDelivery, mut bank: Sources<T>,
+    mut paused: bool) -> ListRows<T> needs { Cancellation } {
+    d.waiting = .None
+    if d.prefix.take() is .Some(prefix) {
+        let source = bank.active.pop_linear() catch {
+            NotFound {..} => { f.rejected = .Some(internal.invalid_schema()); return ListRows<T> {position:prefix.position} },
+        }
+        return read_prefix(mut f,mut p,mut d,mut bank,mut paused,move source.stream,move prefix,true)
+    }
+    read_window(mut f,mut d,mut bank,mut paused,true)
+}
+
+pub fn advance_turn(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patches, mut d: ListDelivery)
+    -> bool needs { Cancellation } {
+    if !can_pull(mut f) { return false }
+    if d.waiting.is_some() { return true }
+    if !schema.incremental { return advance(mut f,schema,mut r) }
+    list_step(mut f,schema,mut r,mut p,mut d,true,|mut _frame: Frame| {})
+}
+
+pub fn advance_polled_turn(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patches, mut d: ListDelivery,
+    mut phase: LoadTurn) -> bool needs { Cancellation } {
+    if !schema.incremental || d.waiting.is_some() { return advance_turn(mut f,schema,mut r,mut p,mut d) }
+    if !can_pull(mut f) { return false }
+    list_step(mut f,schema,mut r,mut p,mut d,true,|mut frame: Frame| {
+        order_loads(mut frame,phase)
+        phase.reordered.clear()
+    })
+}
+
+pub fn trim_phase(mut phase: LoadTurn) {
+    phase = LoadTurn {round:phase.round,epoch:phase.epoch}
+}
+
+pub fn finish_turn(f: Frame, mut r: Recording, mut d: ListDelivery) -> Response needs { Cancellation } {
+    if f.rejected.is_some() && d.delivery.open.is_empty() { return finish_frame(f,mut r) }
+    if group_failure(f,d.delivery) is .Some(error) { return error }
+    if d.output.take() is .Some(response) { return response }
+    finish_frame(f,mut r)
+}

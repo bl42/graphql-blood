@@ -164,7 +164,7 @@ pub layer Polled(move schema: HttpSchema, capacity: u64, path: str): http.Exchan
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) { close_request(queue,meta.conn_id) }
     fn on_tick(now_ms: u64) -> http.TickAction {
         let .Some(saved) = slot.with(|mut item: Option<HttpSchema>| { item.take() }) else { return .Stop }
-        let current = saved.into_schema()
+        let current = restore_schema(move saved)
         defer put_schema(slot,move current)
         provide { Cancellation.Disabled, LocalQueue(current,queue) } { http.Ticker.on_tick(now_ms) }
     }

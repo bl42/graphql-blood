@@ -358,6 +358,11 @@ with tempfile.TemporaryDirectory() as path, cluster(Path(path),str(min(os.sched_
             assert sql("SELECT sum(calls) FROM pg_stat_statements WHERE query LIKE '%pg_cancel_backend%' AND userid='reader'::regrole")=='1'
             print(mode,'HTTP closed after',round(ms,2),'ms;',proc.stdout.strip())
         sp.run([sys.argv[1],'pipeline'],env=env,check=True,timeout=30)
+        chunks = sp.check_output([sys.argv[1], 'cursor'], env=env, timeout=10)
+        initial, tail = map(json.loads, chunks.splitlines())
+        assert initial == {"data": {"feed": [{"name": "1"}]}, "pending": [{"id": "0", "path": ["feed"]}], "hasNext": True}
+        assert tail == {"incremental": [{"id": "0", "items": [{"name": "2"}]}], "hasNext": True}
+        print('Stopped a million-row PostgreSQL cursor after two rows')
         with sp.Popen([sys.argv[1],'poll'],env=env) as proc:
             active = "SELECT count(*) FROM pg_stat_activity WHERE application_name='graphql-poll' AND state='active' AND query='SELECT pg_sleep(2)'"
             deadline = time.monotonic() + 5

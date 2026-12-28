@@ -21,6 +21,30 @@ in the original order, including duplicates. Repeat reads reuse both successes
 and per-key errors. Missing and duplicate rows fail with `dataloader.Invalid`;
 extra rows are ignored. Represent ordinary absence with `Option<User>`.
 
+### Generated provider
+
+For a single bulk source, derive the typed cache constructor and dispatch
+function from its service. Supply the repository through a Blood layer.
+
+```blood
+@derive(dataloader.Api)
+pub service Users {
+    fn fetch(keys: Vec<str>) -> Vec<dataloader.Row<User,LookupError>>
+}
+
+pub fn page(ids: Vec<str>) -> Vec<Result<User,LookupError>>
+    needs { Users } fails { dataloader.Invalid } {
+    let users = Users.cache()
+    Users.load_many(mut users,ids)?
+}
+```
+
+Each `cache()` starts a fresh read phase. The generated adapter passes
+unique misses to `fetch`, then returns results in caller order. Reuse the
+same cache for further reads in the phase. Use a fresh one after a write
+or a change of principal. Separate services can have separate layers.
+For GraphQL's nonblocking dispatch see [typed reactor providers](../docs/reactor.md#typed-dataloader-on-the-reactor).
+
 For callers that schedule work in stages, call `request(key)` for each key,
 read `pending()` once, then `resolve(move rows)` or `reject(error)` for the
 whole pending group. `get(key)?` reads one result. Replace the cache after a

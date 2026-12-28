@@ -51,6 +51,12 @@ priv fn emit(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, trace: g
     root.set_int("graphql.response.status", trace.status.to_i64())
     root.set_int("graphql.errors", trace.errors.to_i64())
     root.set_bool("graphql.document.cache_hit", trace.cache_hit)
+    root.set_bool("graphql.response.cache_hit", trace.response_cache_hit)
+    let cost = trace.cost()
+    root.set_int("graphql.parents",cost.parents.to_i64())
+    root.set_int("graphql.loader.keys",cost.keys.to_i64())
+    root.set_int("graphql.loader.unique_keys",cost.unique_keys.to_i64())
+    root.set_int("graphql.loader.batches",cost.batches.to_i64())
     if trace.outcome != .Success { root.set_status(.Error) }
     let parent = root.context.clone()
     if !queue.end_span(move root, start + trace.duration_ns) { return }

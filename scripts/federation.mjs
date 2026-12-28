@@ -28,6 +28,10 @@ try {
       catch(e){if(e.name!=='TypeError')throw e;await wait(20)}
     }
     assert(sdl?.includes('@key') && sdl.includes('@link') && !sdl.includes('_entities'))
+    if(url===subgraphs[0].url) {
+      assert(sdl.includes('@cost('))
+      assert(sdl.includes(process.argv[3]==='typed'?'@tag(':'@listSize('))
+    }
   }
   await server.start()
   running=true

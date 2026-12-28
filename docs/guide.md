@@ -25,7 +25,7 @@ Use `Greetings.execute(request)` for in-process calls. To let other requests run
 
 GET accepts URL-encoded queries with a nonempty `Apollo-Require-Preflight` or `X-Apollo-Operation-Name` header, or `Content-Type: application/json`. A supplied GET content type must be JSON. Send mutations by POST. See [the greetings package](../examples/greetings/main.blood) for the complete app.
 
-The endpoint returns `application/json` by default and supports `Accept: application/graphql-response+json`. If neither representation is acceptable, it returns 406 before calling the application. GraphQL responses use `Cache-Control: no-store`. See [the Apollo Server comparison](apollo-server.md) for remaining gaps.
+The endpoint returns `application/json` by default and supports `Accept: application/graphql-response+json`. If neither representation is acceptable, it returns 406 before calling the application. GraphQL responses use `Cache-Control: no-store` unless you opt into [public GET caching](plugins.md#response-cache). See [the Apollo Server comparison](apollo-server.md) for remaining gaps.
 
 ### Settings and plugins
 
@@ -80,6 +80,10 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
+The manifests below follow `main`. When testing an unreleased checkout, use
+the same Git revision for all packages. The [external consumer test](../scripts/consumer.sh)
+does this with the local repository's committed `HEAD`.
+
 **Upgrading from the root package:** add `path: "graphql"` to the Git source.
 The [standalone DataLoader package](../dataloader/README.md) lives in `dataloader/`.
 Include its direct dependency when naming `dataloader` types in your code.
@@ -130,6 +134,35 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 `str`, `bool`, `i32`, `f64` and `graphql.ID` map to `String!`, `Boolean!`, `Int!`, `Float!` and `ID!`. Use `Option<T>` for nullable values and `Vec<T>` for lists. Results may include `@derive(graphql.Output)` structs. Public fields are included automatically and `priv` fields are excluded. GraphQL preserves Blood output field names and empty values independently of `std.Json` policies.
 
 Mark roots with `@graphql.query`, `@graphql.mutation` or [`@graphql.subscription`](#subscription-streams). Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `subscribe` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](../graphql/api_tests.blood).
+
+### Code-first scalars
+
+Use `graphql.Scalar` to project a domain value through its `std.Json`
+implementation. List the scalar names on the service so the schema
+generator treats the same type as a leaf in arguments and results.
+
+```blood
+@derive(std.Json, graphql.Scalar)
+@std.Json(transparent)
+pub struct StockCode { pub value: str }
+
+@derive(graphql.Api)
+@graphql.scalars(types:"StockCode, Decimal")
+pub service Catalogue {
+    @graphql.query
+    fn price(code: StockCode) -> graphql.Decimal
+}
+```
+
+`StockCode` accepts a JSON string. For stricter input, implement `std.Json`
+with domain validation or wrap a refined type. The built-in `graphql.Date`
+accepts calendar dates, `graphql.UUID` wraps `std.Uuid`, `graphql.Decimal`
+retains digits and scale as a decimal string without an exponent, and
+`graphql.JSON` wraps `std.json.Value`. See [the codecs](../graphql/wire_scalars.blood).
+For mounted HTTP, `Execution.Scoped` and `ResponseCache.Typed` reuse the
+validated schema and reattach generated codec functions on checkout.
+Overlapping requests can build a separate schema while the slot is busy.
+See [reactor bindings](reactor.md#configured-listener) for `ReactorApi`.
 
 ### Input objects, enums and unions
 
@@ -246,6 +279,9 @@ pub layer Blog.Live: Blog needs { Posts, Authors } {
 `Posts` and `Authors` are application services. Bind them alongside `Blog.Live` and any request-specific viewer. Additional parameters after the parent become GraphQL arguments. Only selected relationships execute. See the [runnable example](../examples/greetings/main.blood).
 
 ### Automatic loader batching
+
+Outside GraphQL, [derive a standalone provider](../dataloader/README.md#generated-provider).
+For pending I/O, [return typed rows from reactor providers](reactor.md#typed-dataloader-on-the-reactor).
 
 **Optional compiler experiment:** [compile ordinary terminal reads](../design/loader-lowering/README.md)
 with a custom loader or the built-in cache. The source frontend runs separately
@@ -405,9 +441,18 @@ If the schema itself uses a custom scalar in defaults or annotations, register t
 
 To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives.
 
+### Streaming query results
+
+`fn posts() -> graphql.Stream<Post>` on a query or nested field exposes a
+list (`[Post!]!`). `Blog.Incremental` delivers it in windows when the client
+requests `@stream`. Each window can batch computed fields using private
+parent data and the same request-local DataLoader. See [lazy lists](realtime.md#lazy-lists)
+for producer ownership, cancellation and limits. `ReactorApi` also supports
+[resumable delivery](realtime.md#resumable-delivery) on the listener.
+
 ### Subscription streams
 
-Declare the event type on the service. `Stream<Post>` exposes `postCreated: Post!` on the GraphQL `Subscription` type. Both `Api` and `ConcurrentApi` generate `Blog.subscribe(request)`.
+Declare the event type on the service. `Stream<Post>` exposes `postCreated: Post!` on the GraphQL `Subscription` type. `Api`, `ConcurrentApi` and `ReactorApi` generate `Blog.subscribe(request)`. For idle subscribers on the reactor, use [resumable delivery](realtime.md#resumable-delivery).
 
 ```blood
 @derive(graphql.Api)
@@ -438,9 +483,9 @@ Run `blood run subscriptions.main` from this checkout. The [complete example](..
 {"data":{"postCreated":{"title":"Second","author":"Ada"}}}
 ```
 
-- For a finite source, return `graphql.Stream.from_values<Post>([first, second])`. For live events, create `graphql.Stream.new<Post>(64)` per subscriber and retain `stream.sink()` in the producer before returning the stream. Payloads must be portable across threads. Capacity defaults to 64 and is at least one.
+- For a small finite source, return `graphql.Stream.from_values<Post>([first, second])`. For live events, create `let (stream,writer) = graphql.Stream.pair<Post>(64)` per subscriber and retain the publisher in the producer. This lets the reactor wake on publication or closure. `Stream.new` and `stream.sink()` also work with timed checks. Payloads must be portable across threads. Capacity defaults to 64 and is at least one.
 - Send `move Result.Ok(post)` through the sink. `try_send` reports full and closed queues; the example removes slow readers. Release each sink when finished. Releasing the last sink closes the source after queued events. Sending `Result.Err` terminates the subscription with `graphql.SubscriptionError`, as does a resolver setup failure.
-- Each event gets fresh typed stores, DataLoaders and [execution budgets](plugins.md#execution-budgets). Nested field errors affect that response alone. `Stream<Option<Post>>` can emit a null event. The executor closes the receiver on every exit, including a limit error or `send` returning `false`.
+- Each event gets fresh typed stores, DataLoaders and [execution budgets](plugins.md#execution-budgets). Its deadline covers waiting for the event and resolving its fields. Nested field errors affect that response alone. `Stream<Option<Post>>` can emit a null event. The executor closes the receiver on every exit, including a limit error or `send` returning `false`.
 - For a custom host, [disconnect checks](plugins.md#client-disconnects) are opt-in. To wake a blocked reader, close its producer sink. See [WebSockets, SSE, Redis PubSub and incremental query delivery](realtime.md) and [configured HTTP workers](plugins.md#configured-http-workers).
 
 #### Manual subscriptions

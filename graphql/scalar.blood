@@ -1,0 +1,58 @@
+namespace graphql
+
+/// Use the application's JSON codec for both the GraphQL wire value and
+/// argument coercion. Declare the exposed scalar names on the API service.
+pub trait scalars {}
+
+@deriver(derive_scalar,outputs:["impl graphql.Output for {T}"],uses:[Output,scalar_value,internal.unprojected])
+pub trait Scalar {}
+
+pub fn scalar_value<T: std.Json>(value: T) -> std.json.Value {
+    std.json.Value.parse(std.json.encode(value)) ?? .Null
+}
+
+pub fn derive_scalar(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let b = std.meta.builder(s)
+        let ty = std.meta.push_ty(mut b,.Named {def:s.target,args:[]})
+        let value = std.meta.param(mut b,0)
+        let body = helper(s,mut b,"scalar_value",[std.meta.read_arg(value)],[ty])?
+        let absent = helper(s,mut b,"internal.unprojected",[])?
+        std.meta.items(b,[.Impl {trait_def:std.meta.declared_use(s,"graphql.Output")?,self_type:ty,fns:[
+            std.meta.ImplFn {name:"project",overflow:.Default,body},
+            std.meta.ImplFn {name:"project_member",overflow:.Default,body:absent},
+        ]}])
+    } catch { std.meta.Refused {field,reason} => .Refuse {field,reason} }
+}
+
+priv fn scalar_names(s: std.meta.Schema) -> Vec<str> {
+    let .Service {attrs,..} = std.meta.def_info(s,s.target).shape else { return [] }
+    for a in attrs {
+        if std.meta.def_info(s,a.by).path == "graphql.scalars" {
+            let text = std.meta.attr_str(a.args,"types","") ?? ""
+            return [part.trim() for part in text.split(",")]
+        }
+    }
+    []
+}
+
+priv fn checked_scalar<T: std.Json>(value: std.json.Value) -> Option<std.json.Value> {
+    let decoded = std.json.decode<T>(value.encode()) ?? return .None
+    .Some(scalar_value(decoded))
+}
+
+priv fn scalar_codec<T: std.Json + Output>(name: str) -> ScalarCodec {
+    let check: fn(std.json.Value) -> Option<std.json.Value> = |v: std.json.Value| { checked_scalar<T>(v) }
+    ScalarCodec {name:name.clone(),parse_value:check,serialize:check}
+}
+
+pub fn declare_scalar<T: std.Json + Output>(mut draft: internal.Draft, name: str) {
+    internal.declare(mut draft,name,"SCALAR")
+    internal.codec(mut draft,scalar_codec<T>(name))
+}
+
+pub fn bind_scalar<T: std.Json + Output>(mut schema: Schema, name: str) {
+    schema.codecs.push(scalar_codec<T>(name))
+}
+
+pub fn install_scalars(mut schema: Schema, move codecs: Vec<ScalarCodec>) { schema.codecs = move codecs }

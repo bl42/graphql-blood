@@ -60,10 +60,22 @@ def runners(directory):
     sp.run(["blood","build","bench.main","--release","--emit","ir","-o","ir"], cwd=directory,check=True)
     bodies = {"Direct": [], "Loaded": [], "Timed": []}
     pattern = re.compile(r"^define [^\n]*?@blood\$bench_bench\.(Direct|Loaded|Timed)\.Runner_[^\n]+\n.*?^\}", re.M|re.S)
+    stream_methods = set()
     for shard in (directory/"ir").glob("*.ll"):
-        for match in pattern.finditer(shard.read_text()):
+        text = shard.read_text()
+        for name in re.findall(r"^define .*?@blood\$graphql_graphql\.([A-Za-z0-9_.]+)", text, re.M):
+            if re.search(r"stream|patch|live_turn|list_delivery|read_rows|advance_lists|resume_live", name, re.I):
+                stream_methods.add(name)
+        for match in pattern.finditer(text):
             bodies[match[1]].append(re.sub(r"[a-f0-9]{16,}", "HASH", match[0]))
+    print(directory.name, "named GraphQL stream definitions:", sorted(stream_methods))
     return bodies
+
+
+def runner_body(definition):
+    """Compare instructions separately from linkage and bounds trap source locations."""
+    body = re.sub(r"^define (hidden|internal|available_externally) ", "define ", definition)
+    return re.sub(r"(__blood_trap_bounds\(ptr @\.site_\.fn_HASH_)\d+", r"\1SITE", body)
 
 
 def ordinary_fixture(fixture):
@@ -122,6 +134,8 @@ def main():
                     continue
                 print(name, len(bodies), len(right[name]), "matching normalized runner definitions:",
                       bool(bodies) and sorted(bodies) == sorted(right[name]))
+                print(name, "matching after ignoring linkage and bounds trap sites:",
+                      bool(bodies) and sorted(map(runner_body,bodies)) == sorted(map(runner_body,right[name])))
         writer = csv.writer(output,lineterminator="\n")
         writer.writerow(["revision","case","mode","round","cpu","iterations","elapsed_ns"] + (["lto"] if args.lto else []))
         for case,mode,count in CASES:

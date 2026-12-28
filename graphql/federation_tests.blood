@@ -29,6 +29,15 @@ test "a mounted subgraph retains SDL, keys and the _Any codec across requests" {
     }
 }
 
+test "federation cost and list size directives survive composition SDL without changing entity lookup" {
+    let g = Subgraph.parse(r#"type User @key(fields:"id") @cost(weight:2) {id:ID!}
+        type Query { users(first:Int):[User!]! @listSize(slicingArguments:["first"]) @cost(weight:3) }"#)?
+    assert g.sdl.contains("federation/v2.9") && g.sdl.contains("@listSize(") && g.sdl.contains("@cost(weight:2)")
+    let result = subgraph_call(g,Request {query:r#"{_entities(representations:[{__typename:"User",id:1}]){...on User{id}}}"#})
+    assert result.body == r#"{"data":{"_entities":[{"id":"1"}]}}"#
+    assert (try Subgraph.parse("type Query { ok:Boolean @cost(weight:true) }")).is_err()
+}
+
 test "federation exposes annotated SDL without execution-only definitions" {
     let g = Subgraph.parse("type Query { online:Boolean! }")?
     let res = subgraph_call(g,Request {query:"{_service{sdl}}"})

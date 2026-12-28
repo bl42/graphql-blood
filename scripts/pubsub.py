@@ -19,9 +19,28 @@ with tempfile.TemporaryDirectory() as home, ThreadPoolExecutor(2) as pool:
                     break
             except OSError:
                 time.sleep(.02)
-        for _ in range(2):
-            p = sp.Popen([sys.argv[1], "subscribe", str(count)], env=env, stdout=sp.PIPE)
+        sp.run([sys.argv[1], "cache-write"], env=env, check=True, timeout=5)
+        sp.run([sys.argv[1], "cache-read"], env=env, check=True, timeout=5)
+        print("Redis response cache shared and invalidated across processes")
+        replay = sp.Popen([sys.argv[1], "replay"], env=env, stdout=sp.PIPE, stdin=sp.PIPE)
+        readers.append(replay)
+        assert replay.stdout.readline() == b"checkpoint\n"
+        with socket.create_connection(("127.0.0.1",port), 2) as admin:
+            admin.sendall(b"CLIENT KILL TYPE normal SKIPME yes\r\n")
+            assert admin.recv(64) == b":2\r\n"
+        output, _ = replay.communicate(b"resume\n", timeout=10)
+        assert replay.returncode == 0
+        assert list(map(json.loads, output.splitlines())) == [{"data":{"sequence": i}} for i in (2, 2, 3)]
+        readers.remove(replay)
+        print("Redis replay across socket loss, redelivery, acknowledgement and trimming passed")
+        for mode in ("reconnect", "subscribe"):
+            p = sp.Popen([sys.argv[1], mode, str(count)], env=env, stdout=sp.PIPE)
             readers.append(p)
+            if mode == "reconnect":
+                assert p.stdout.readline() == b"subscribed\n"
+                with socket.create_connection(("127.0.0.1",port), 2) as admin:
+                    admin.sendall(b"CLIENT KILL TYPE pubsub SKIPME yes\r\n")
+                    assert admin.recv(64) == b":1\r\n"
             assert p.stdout.readline() == b"ready\n"
         outputs = [pool.submit(p.stdout.read) for p in readers]
         start = time.perf_counter()

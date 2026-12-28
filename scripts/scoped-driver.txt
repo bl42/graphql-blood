@@ -4,7 +4,14 @@ namespace consumer
 priv struct Post { pub id: str }
 
 @derive(graphql.ReactorApi)
+@graphql.scalars(types:"Date")
 priv service Blog {
+    @graphql.query
+    fn notices() -> graphql.Stream<str>
+    @graphql.mutation
+    fn finishNotices() -> bool
+    @graphql.query
+    fn day(value: graphql.Date) -> graphql.Date
     @graphql.query
     fn posts() -> Vec<Post>
     @graphql.query
@@ -57,7 +64,23 @@ priv fn answer(keys: Vec<str>) -> Vec<dataloader.Row<Option<str>,graphql.FieldEr
     [dataloader.Row {key:"x",result:.Ok(.Some(viewer()))}]
 }
 
-priv layer Blog.Live(state: std.sync.Mutex<State>): Blog needs { graphql.Context } {
+priv layer Blog.Live(state: std.sync.Mutex<State>, writers: std.sync.Channel<graphql.Publisher<str>>): Blog needs { graphql.Context } {
+    fn notices() -> graphql.Stream<str> {
+        let (stream,writer) = graphql.Stream.pair<str>(1)
+        assert writer.try_send(move Result.Ok(viewer())).is_ok()
+        match writers.try_send(move writer) {
+            .Ok(_) => {},
+            .Err(.Full {item}) => item.release(),
+            .Err(.Closed {item}) => item.release(),
+        }
+        stream
+    }
+    fn finishNotices() -> bool {
+        let .Ok(writer) = writers.try_recv() else { return false }
+        writer.release()
+        true
+    }
+    fn day(value: graphql.Date) -> graphql.Date { value.clone() }
     fn posts() -> Vec<Post> { [Post {id:"x"},Post {id:"x"}] }
     fn echo(value: str) -> str { "${viewer()}:$value" }
     fn stats() -> str {
@@ -132,7 +155,8 @@ priv layer Policy: graphql.Validation needs { graphql.Context } {
     }
 }
 
-priv layer Scoped(state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspended>): graphql.ReactorHandler
+priv layer Scoped(state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspended>,
+    writers: std.sync.Channel<graphql.Publisher<str>>): graphql.ReactorHandler
     needs { graphql.Documents, graphql.Errors, graphql.Cancellation } {
     fn attach(wake: http.OffloadWake) {
         state.with(|mut s: State| {
@@ -156,6 +180,7 @@ priv layer Scoped(state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspen
             })
         })
     }
+    fn bind_scalars(mut schema: graphql.Schema) { Blog.bind_scalars(mut schema) }
     fn authenticate(req: http.Request) -> std.json.Value fails { graphql.ValidationError } {
         let name = req.header("x-viewer") ?? fail graphql.ValidationError {
             response:graphql.Response.error(401,"Sign in","UNAUTHENTICATED")}
@@ -164,7 +189,7 @@ priv layer Scoped(state: std.sync.Mutex<State>, pool: graphql.Parked<Blog.Suspen
         .Object {keys:move keys.items,values:move values.items}
     }
     fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
-        provide { graphql.Context.Fixed(identity), Policy, Blog.Live(state), Blog.Turns(pool) } {
+        provide { graphql.Context.Fixed(identity), Policy, Blog.Live(state,writers), Blog.Turns(pool) } {
             graphql.proceed(schema,mut turn)
         }
     }
@@ -254,15 +279,18 @@ priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blo
     cancelled: Atomic<u64>, successful: Atomic<u64>, hits: Atomic<u64>)
     needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Env, std.sys.Random, std.sys.Fs, http.WorkerLane }
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, tls.ServerConfigError } {
-    provide { graphql.Context.Empty, Blog.Live(state) } {
+    let writers = std.sync.Channel.new<graphql.Publisher<str>>(1)
+    defer writers.close_drain(|move p: graphql.Publisher<str>| { p.release() })
+    provide { graphql.Context.Empty, Blog.Live(state,writers) } {
         let reply = Blog.execute(graphql.Request {query:"{posts{title}}"})
         assert reply.body.contains("direct")
     }
     provide { graphql.Errors.Public, graphql.Cancellation.Disabled, graphql.Documents.Direct,
         graphql.PersistedQueries.Memory(8), graphql.PersistedQueries.Automatic,
         graphql.DocumentCache.Reactor(32), Audit(cancelled,successful,hits), Headers,
-        graphql.Cors.Reactor(["https://app.example"],true), Stop(state), Scoped(state,pool) } {
-        let schema = Blog.schema()?.for_http()?
+        graphql.Cors.Reactor(["https://app.example"],true), Stop(state), Scoped(state,pool,writers),
+        graphql.ReactorHandler.Streams(move pool.readiness()) } {
+        let schema = Blog.schema()?.for_reactor()?
         let cfg = http.ServerConfig {port,max_conns:32,drain_ms:500,handshake_timeout_ms:250}
         let (server,handle) = if std.sys.Env.arg(1) == .Some("prebound") {
             let fd = http.listen_on(http.LOOPBACK,port)?

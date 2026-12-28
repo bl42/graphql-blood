@@ -1,0 +1,80 @@
+namespace graphql
+
+/// Owned by one realtime operation. The handler receives the same session
+/// on every entry; only the request's first turn builds and validates a plan.
+pub struct LiveTurn {
+    priv id: u64
+    pub kind: OperationKind = .Query
+    priv limit: u64
+    priv input: TurnInput
+    priv subscription: Option<Prepared> = .None
+    priv schema: Option<HttpSchema> = .None
+    priv recording: Recording = Recording {}
+    priv cancelled: bool = false
+    priv finished: bool = false
+    priv reply: Option<Response> = .None
+}
+
+pub fn LiveTurn.starting(turn: LiveTurn) -> bool { turn.input is .Start(_) && !turn.cancelled }
+pub fn LiveTurn.finished(turn: LiveTurn) -> bool { turn.finished }
+
+priv fn reject_live(mut turn: LiveTurn, move reply: Response) {
+    turn.reply = .Some(move reply)
+    turn.finished = true
+}
+
+pub fn resume_live(mut turn: LiveTurn, settings: Settings = Settings {}) needs { Turns, Cancellation } {
+    if turn.finished { return }
+    if turn.cancelled {
+        Turns.abandon(turn.id)
+        turn.finished = true
+        return
+    }
+    if turn.input is .Resume(f) && !expired(f.usage) && !Turns.ready(turn.id) {
+        if !f.watch || !Cancellation.disconnected() { return }
+        Turns.abandon(turn.id)
+        turn.finished = true
+        return
+    }
+    let schema = if turn.schema.take() is .Some(saved) {
+        let restored = restore_schema(move saved)
+        Turns.bind_scalars(mut restored)
+        restored
+    } else {
+        let initial = Turns.stream_schema() catch {
+            SchemaError {..} => { reject_live(mut turn,move internal.invalid_schema()); return },
+        }
+        if turn.kind == .Query { enable_patches(mut initial) }
+        initial
+    }
+    let frame = match std.mem.replace(mut turn.input,.Consumed) {
+        .Start(request) => {
+            request.settings = settings
+            let plan = if turn.kind == .Subscription {
+                let op = prepare_stream(schema,request) catch { e => { reject_live(mut turn,move e.response); return } }
+                if source_limit(op) is .Some(error) { reject_live(mut turn,move error); return }
+                turn.subscription = .Some(op.clone())
+                op.plan
+            } else { patch_plan(schema,request) catch { e => { reject_live(mut turn,move request_error(e)); return } } }
+            start(schema,move Prepared {settings:request.settings,plan},mut turn.recording)
+        },
+        .Resume(saved) => saved,
+        _ => { reject_live(mut turn,move internal.invalid_schema()); return },
+    }
+    match Turns.drive(schema,move frame,mut turn.recording,turn.id) {
+        .Hold(f) => { turn.input = .Resume(move f) },
+        .Patch {frame:f,response} => {
+            if turn.subscription is .Some(op) { f = start_event(schema,op,mut turn.recording) }
+            turn.input = .Resume(move f)
+            turn.reply = .Some(move response)
+        },
+        .Done(result) => {
+            turn.finished = true
+            // A ready source can race application cancellation inside drive.
+            // A disconnected peer receives no final error or data frame.
+            if result.status != 204 && result.status != 499 { turn.reply = .Some(move result) }
+            return
+        },
+    }
+    turn.schema = .Some(store_schema(move schema))
+}

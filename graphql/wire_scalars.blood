@@ -1,0 +1,57 @@
+namespace graphql
+
+// Decimal text stays exact, including significant trailing zeroes.
+priv fn valid_decimal(text: str) -> bool {
+    let start: u64 = if text.starts_with("-") { 1 } else { 0 }
+    if start == text.len() { return false }
+    let dot = false
+    for i in start..text.len() {
+        let c = text.byte(i)
+        if c == '.' && !dot && i > start && i+1 < text.len() { dot = true; continue }
+        if c < '0' || c > '9' { return false }
+    }
+    true
+}
+
+pub type DecimalText = str where valid_decimal(self)
+
+@derive(Scalar)
+pub struct Date { priv text: str }
+
+pub fn Date.parse(text: str) -> Date fails { std.Malformed } {
+    let _ = std.time.parse_date(text)?
+    Date {text:text.clone()}
+}
+
+pub fn Date.text(d: Date) -> str { d.text.clone() }
+
+impl std.Json for Date {
+    fn to_json(d: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out,mut at,d.text) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let text = std.json.get_str(bytes,mut at)?
+        Date.parse(text) ?? fail std.json.Bad {at,expected:"Date",found:.Str}
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.Json.from_json(bytes,mut at)? }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad {at:0,expected:"Date",found:.Missing} }
+}
+
+@derive(Copy, Scalar)
+pub struct UUID { pub value: std.Uuid }
+
+impl std.Json for UUID {
+    fn to_json(id: Self, mut out: [u8], mut at: u64) { std.json.put_str(mut out,mut at,id.value.text()) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let text = std.json.get_str(bytes,mut at)?
+        UUID {value:std.Uuid.parse(text) ?? fail std.json.Bad {at,expected:"UUID",found:.Str}}
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.Json.from_json(bytes,mut at)? }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad {at:0,expected:"UUID",found:.Missing} }
+}
+
+@derive(std.Json, Scalar)
+@std.Json(transparent)
+pub struct Decimal { pub value: DecimalText }
+
+@derive(std.Json, Scalar)
+@std.Json(transparent)
+pub struct JSON { pub value: std.json.Value }

@@ -1,5 +1,46 @@
 # Performance
 
+## Four GraphQL servers on the same PostgreSQL feed · 27 December 2026
+
+At 64 concurrent HTTP clients, graphql-blood served **17,780 requests/s**
+with **4.24 ms p99 latency** and **9.9 MiB peak RSS**. That was **5.2×** the throughput of
+async-graphql, the next fastest server in this run. Blood reached about
+the same throughput at 16 clients, where its p99 was 1.11 ms.
+
+Each server ran separately on one application CPU with four PostgreSQL
+connections. Clients rotated through 500 pages of 100 posts. Every five
+requests included one page of titles, three pages with ten recurring authors
+each, and one with 100 distinct authors. All four servers used request-local
+DataLoader batching.
+
+| Server | Path | Requests/s, range | Requests/s, median | p50 | p95 | p99 | Peak RSS |
+|---|---|---:|---:|---:|---:|---:|---:|
+| graphql-blood · Blood 0.0.23 | HTTP | 17,662–17,942 | 17,780 | 3.95 ms | 4.14 ms | 4.24 ms | 9.9 MiB |
+| async-graphql 7.2.1 | HTTP | 3,146–3,534 | 3,426 | 20.77 ms | 24.83 ms | 27.04 ms | 29.1 MiB |
+| Juniper 0.18.0 | HTTP | 1,584–1,780 | 1,670 | 45.40 ms | 48.26 ms | 50.23 ms | 34.6 MiB |
+| Apollo Server 6.0.1 | HTTP | 694–733 | 719 | 90.62 ms | 123.98 ms | 130.35 ms | 250.5 MiB |
+| graphql-blood | nginx HTTPS | 16,717–16,865 | 16,789 | 4.17 ms | 4.36 ms | 4.50 ms | 10.1 MiB |
+| async-graphql | nginx HTTPS | 2,986–3,489 | 3,305 | 21.45 ms | 25.10 ms | 27.28 ms | 29.0 MiB |
+| Juniper | nginx HTTPS | 1,422–1,776 | 1,597 | 47.27 ms | 50.39 ms | 55.50 ms | 34.6 MiB |
+| Apollo Server | nginx HTTPS | 683–723 | 717 | 91.12 ms | 126.79 ms | 131.41 ms | 253.8 MiB |
+
+Each row covers six rounds with 64 clients on a shared Linux host.
+The client measured the time within which 50%, 95% and 99% of requests
+completed in each round. The table shows the median of each percentile
+across rounds. Peak RSS is the median of the six application processes'
+peak resident memory, including startup and warmup. It excludes PostgreSQL,
+the load generator and nginx. nginx used a separate CPU.
+
+The results include HTTP, GraphQL execution, driver and pool behavior, SQL
+and JSON encoding. With its default batching delay, async-graphql averaged
+2.10 author queries per nested HTTP request at 64 clients. The other servers
+issued one each. Blood also reset its database session after every read.
+These differences limit how much of the gap can be attributed to GraphQL execution.
+
+[All client counts and reproduction](benchmarks/proxy.md#four-server-comparison) ·
+[First run](benchmarks/features-memory.csv) · [Repeat](benchmarks/features-repeat.csv) ·
+[In-memory engines without HTTP](#in-memory-graphql-engines--24-december-2026)
+
 ## Application-owned HTTP server · 26 December 2026
 
 The [shared HTTP server](README.md#one-http-server) lets GraphQL, REST and health checks
@@ -24,10 +65,7 @@ reactor wakeups, tail latency and ordinary execution with optional features disa
 
 ## PostgreSQL and other workloads
 
-The [paginated feed comparison](benchmarks/proxy.md) runs Blood, Apollo Server,
-Juniper and async-graphql directly and behind the same nginx TLS endpoint.
-It mixes title-only pages with nested DataLoader reads from PostgreSQL.
-The [mounted server results](benchmarks/proxy.md#mounted-server) cover
+The [26 December transport comparison](benchmarks/proxy.md#mounted-server) covers
 direct HTTP, nginx and native HTTPS on the same Blood application.
 With 64 clients, the mounted server handled 15,543 requests/s over HTTP,
 12,399 through nginx and 12,930 over native HTTPS. Host load varied
@@ -45,6 +83,29 @@ and a verified session reset after each read.
 The [earlier comparison](benchmarks/roadmap/README.md) includes compiled operations, the ordinary query path with optional features disabled, four-server engine and HTTP results, PostgreSQL reads, and instructions for verifying the raw samples.
 
 [Realtime and Federation measurements](benchmarks/realtime.md) include 32 alternating rounds of ordinary query execution with those features disabled, allocation counts and checked loopback results for all six additions.
+
+The [worker and reactor comparison](docs/realtime.md#worker-and-reactor-comparison) measures WebSocket, multipart and SSE delivery with the same server binary. The ordinary HTTP comparisons above predate resumable typed streams. [Three in-process comparisons](benchmarks/realtime.md#typed-streams) found unchanged allocations with streams disabled. Median execution time varied from 3.89% faster to 3.44% slower across workloads and builds.
+
+## Streaming over HTTP
+
+Four concurrent clients on loopback. Each SSE operation returns two events;
+each multipart operation streams a three-item list. Rates count **completed
+operations**. Latencies include the final frame. Medians across four runs:
+
+| Transport | Executor | Operations/s | p50 ms | p95 ms | p99 ms | Peak RSS MiB |
+|---|---|---:|---:|---:|---:|---:|
+| SSE | graphql-blood | 11,609 | 0.289 | 0.507 | 0.662 | 4.26 |
+| SSE | async-graphql | 34,363 | 0.072 | 0.188 | 0.306 | 6.37 |
+| SSE | Juniper | 39,349 | 0.068 | 0.151 | 0.275 | 5.89 |
+| SSE | GraphQL.js | 5,163 | 0.594 | 1.374 | 1.779 | 94.58 |
+| Multipart | graphql-blood | 11,186 | 0.308 | 0.565 | 0.686 | 4.24 |
+| Multipart | Apollo Server | 3,812 | 0.730 | 2.004 | 3.488 | 132.00 |
+
+The Rust servers led SSE throughput. Blood used the least peak memory and
+led multipart throughput. Apollo Server has no native SSE endpoint; the
+GraphQL.js row uses a separate adapter. The pinned Rust versions lack
+the tested multipart operation. [Method and reproduction](benchmarks/realtime.md#cross-server-streaming)
+· [Final series shown above](benchmarks/stream-comparison-final.csv) · [First](benchmarks/stream-comparison.csv) · [Repeat](benchmarks/stream-comparison-repeat.csv)
 
 ## PostgreSQL pipelining: Blood and Rust · 25 December 2026
 

@@ -1,7 +1,7 @@
 namespace graphql_redis
 
 @derive(Copy)
-pub enum EventError { InvalidTopic, Unavailable, InvalidEvent, SlowConsumer, Closed }
+pub enum EventError { InvalidTopic, Unavailable, InvalidEvent, SlowConsumer, Closed, HistoryLost }
 
 pub struct Topic { priv config: redis.Config, priv name: str }
 pub struct Publisher { priv client: redis.Client, priv name: str }
@@ -45,6 +45,15 @@ pub fn Topic.subscribe(t: Topic) -> Reader
 }
 
 pub fn Reader.close(move reader: Reader) needs { std.sys.Net, std.sys.Poll } { reader.client.close() }
+
+/// Explicit resubscription for ephemeral PubSub. Messages in the gap are lost.
+pub fn Reader.reconnect(mut reader: Reader)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { EventError } {
+    let replacement = reader.topic.subscribe()?
+    let previous = std.mem.replace(mut reader,move replacement)
+    previous.close()
+}
 
 priv fn text(value: redis.Value) -> str fails { EventError } {
     match value {

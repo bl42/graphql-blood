@@ -17,6 +17,7 @@ priv fn implementation(s: std.meta.Schema, contract: str, name: str, v: std.meta
     for item in bindings {
         if item.parent != parent || item.name != name { continue }
         let result = Definition {parent,name:name.clone(),type_name:api_type(s, item.result, false, mut types, 0)?}
+        if item.streaming { result.type_name = "[${result.type_name}]!" }
         for i in 1..item.sig.params.len() {
             let p = item.sig.params[i]
             result.arguments.push(Parameter {name:p.name.clone(),type_name:api_type(s, p.ty, true, mut types, 0)?})

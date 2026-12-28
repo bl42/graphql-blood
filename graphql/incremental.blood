@@ -9,12 +9,16 @@ pub service Incremental {
 priv struct Patch {
     parent: u64
     label: str
+    id: u64 = 0
+    cursor: bool = false
+    windows: u64 = 0
     discarded: bool = false
     start: Option<u64> = .None
     tasks: Vec<Task> = []
 }
 
 pub struct Patches {
+    priv serial: u64 = 0
     priv queue: Vec<Patch> = []
     priv groups: Map<str,u64> = Map.new()
     priv streams: Map<u64,u64> = Map.new()
@@ -247,7 +251,10 @@ priv fn pending_json(f: Frame, mut p: Patches) -> Option<str> {
         }
         let path = std.text.join(slot_path(f,p.queue[i].parent),",")
         if !spend(mut p.remaining,path.len()) { return .None }
-        items.push("{\"id\":\"$i\",\"path\":[$path]${p.queue[i].label}}")
+        let id = p.serial
+        p.serial += 1
+        p.queue[i].id = id
+        items.push("{\"id\":\"$id\",\"path\":[$path]${p.queue[i].label}}")
     }
     if items.is_empty() { .Some("") } else { .Some(",\"pending\":[${std.text.join(items,",")}]") }
 }
@@ -260,21 +267,18 @@ priv fn abort_patches(p: Patches, res: Response) needs { Subscriber } {
     for i in p.active - 1..p.announced {
         if p.queue[i].discarded { continue }
         let reason = if i == p.active - 1 { ",\"errors\":${errors.encode()}" } else { "" }
-        ids.push("{\"id\":\"$i\"$reason}")
+        ids.push("{\"id\":\"${p.queue[i].id}\"$reason}")
     }
     let _ = Subscriber.send(Response {status:200,body:"{\"completed\":[${std.text.join(ids,",")}],\"hasNext\":false}"})
 }
 
-priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Cancellation } {
-    if f.rejected is .Some(res) { abort_patches(p,res); return false }
-    if f.watch && Cancellation.disconnected() { return false }
-    let .Some(pending) = pending_json(f,mut p) else {
-        abort_patches(p,limit_response("patch plan"))
-        return false
-    }
+priv fn next_patch(p: Patches) -> u64 {
     let next = p.active
     while next < p.queue.len() && p.queue[next].discarded { next += 1 }
-    let more = next < p.queue.len()
+    next
+}
+
+priv fn patch_body(mut f: Frame, p: Patches, pending: str, more: bool) -> str {
     let errors = patch_errors(f.errors)
     let body = ""
     if p.active == 0 {
@@ -283,11 +287,11 @@ priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Ca
         body.push(errors)
         if more { body.push("$pending,\"hasNext\":true") }
     } else {
-        let id = p.active - 1
-        let patch = p.queue[id]
+        let patch = p.queue[p.active - 1]
+        let id = patch.id
         let done = errors
         body.push("{")
-        if live(f.slots,patch.parent) {
+        if !patch.cursor && live(f.slots,patch.parent) {
             let key = if patch.start.is_some() { "items" } else { "data" }
             body.push("\"incremental\":[{\"id\":\"$id\",\"$key\":")
             write_patch(f,p,patch.parent,mut body,true)
@@ -298,9 +302,10 @@ priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Ca
         if p.boundary_live { f.slots[patch.parent].dead = false }
     }
     body.push("}")
-    if !spend(mut f.usage.left.max_response_bytes,body.len()) { abort_patches(p,limit_response("response bytes")); return false }
-    if expired(f.usage) { abort_patches(p,limit_response("time")); return false }
-    if !Subscriber.send(Response {status:200,body}) || !more { return false }
+    body
+}
+
+priv fn start_patch(mut f: Frame, mut p: Patches, next: u64) {
     p.announced = p.queue.len()
     p.active = next
     p.first = f.slots.len()
@@ -314,17 +319,37 @@ priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Ca
     f.stack = std.mem.take(mut p.queue[p.active].tasks)
     f.stack.reverse()
     p.active += 1
+}
+
+priv fn flush_patch(mut f: Frame, mut p: Patches) -> bool needs { Subscriber, Cancellation } {
+    if f.rejected is .Some(res) { abort_patches(p,res); return false }
+    if f.watch && Cancellation.disconnected() { return false }
+    let .Some(pending) = pending_json(f,mut p) else {
+        abort_patches(p,limit_response("patch plan"))
+        return false
+    }
+    let next = next_patch(p)
+    let more = next < p.queue.len()
+    let body = patch_body(mut f,p,pending,more)
+    if !spend(mut f.usage.left.max_response_bytes,body.len()) { abort_patches(p,limit_response("response bytes")); return false }
+    if expired(f.usage) { abort_patches(p,limit_response("time")); return false }
+    if !Subscriber.send(Response {status:200,body}) || !more { return false }
+    start_patch(mut f,mut p,next)
     true
 }
 
 pub fn advance_patch(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patches) -> bool needs { Cancellation, Subscriber } {
+    while !next_patch_field(mut f,schema,mut r,mut p) {
+        if !flush_patch(mut f,mut p) { return false }
+    }
+    true
+}
+
+priv fn next_patch_field(mut f: Frame, schema: Schema, mut r: Recording, mut p: Patches) -> bool needs { Cancellation } {
     loop {
         discover_lists(mut f,mut p)
         p.scan = f.slots.len()
-        if !advance(mut f,schema,mut r) {
-            if !flush_patch(mut f,mut p) { return false }
-            continue
-        }
+        if !advance(mut f,schema,mut r) { return false }
         if f.cursor == 0 && !split_task(mut f,mut p) { continue }
         let .Some(t) = f.current else { return false }
         if t.field.argument_error is .Some(message) {

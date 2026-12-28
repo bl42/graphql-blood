@@ -8,18 +8,20 @@ pub trait provides {}
 pub trait r#shareable {}
 pub trait inaccessible {}
 pub trait override {}
+pub trait cost {}
+pub trait tag {}
 
 @deriver(derive_federated, attr_owner: interface,
     outputs:["fn {T}.schema","layer {T}.Resolver","layer {T}.Runner","fn {T}.execute",
         "fn {T}.subscribe","layer {T}.Incremental","fn {T}.subgraph","layer {T}.Entities"],
-    uses:[query,mutation,field,subscription,key,reference,external,r#requires,provides,r#shareable,inaccessible,override,
+    uses:[query,mutation,field,subscription,key,reference,external,r#requires,provides,r#shareable,inaccessible,override,cost,tag,
         Subgraph,Entities,generated_subgraph,ReferenceBatch,references_new,reference_rows,reference_matches,
         reference_ready,reference_load,reference_keys,reference_pending,reference_fill,reference_finish,
         dataloader.Load,dataloader.Row,internal.decode_value,Schema,Resolver,Request,Response,execute_prepared,run_direct,
         Cancellation,Cancellation.Disabled,internal.empty,internal.field,internal.Draft,internal.finish,internal.invalid_schema,
         internal.argument,internal.decode,internal.encode,internal.key,internal.property,
         internal.reject,internal.declare,internal.enum_value,internal.input_field,internal.Runner,
-        Subscriber,Prepared,Recording,prepare_stream,stream_name,stream_argument,stream_error,invalid_stream,
+        Subscriber,Prepared,Recording,prepare_stream,admit_stream,stream_name,stream_argument,stream_error,invalid_stream,
         next_event,event_recording,start_event,send_event,Stream.close,Incremental,advance_patch,run_patches,
         std.Vec,std.Option,std.json.Value,FieldError])
 pub trait Federated {}
@@ -127,10 +129,25 @@ priv fn references(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, mut objects: Ve
             let field = std.meta.attr_str(attr.args,"field","")?
             let member = public_member(s,def,field)?
             let tag = "$path:$field"
+            if path == "graphql.tag" {
+                let label = std.meta.attr_str(attr.args,"name","")?
+                if attr.args.len() != 2 || label.trim().is_empty() { fail bad }
+                tag.push(":$label")
+            }
             if seen.contains(tag) { fail bad }
             seen.push(tag)
             let directive = match path {
                 "graphql.external" if attr.args.len() == 1 => "external",
+                "graphql.tag" => {
+                    let label = std.meta.attr_str(attr.args,"name","")?
+                    "tag(name:${std.json.encode(label)})"
+                },
+                "graphql.cost" if attr.args.len() == 2 => {
+                    let weight = for arg in attr.args {
+                        if arg.key == "weight" && arg.value is .Int(n) && n >= 0 && n <= 2147483647 { break n }
+                    } else { fail bad }
+                    "cost(weight:$weight)"
+                },
                 "graphql.inaccessible" if attr.args.len() == 1 => "inaccessible",
                 "graphql.shareable" if attr.args.len() == 1 && !externals.contains(field) => "shareable",
                 "graphql.override" if attr.args.len() == 2 && !externals.contains(field) => {

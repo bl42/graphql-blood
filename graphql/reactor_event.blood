@@ -1,0 +1,84 @@
+namespace graphql
+
+pub fn event_open<T>(bank: Sources<T>) -> bool { !bank.active.is_empty() }
+pub fn open_events<T>(mut bank: Sources<T>, move stream: Stream<T>) {
+    bank.active.push_linear(move Source {list:0,stream})
+}
+
+pub fn fail_event<E: Error>(mut f: Frame, error: E) {
+    let .Some(t) = f.current else { f.rejected = .Some(internal.invalid_schema()); return }
+    let problem = field_problem(f.settings,E.public_error(error),[],.Some(t.field.location))
+    f.rejected = .Some(Response {status:400,body:"{\"errors\":[$problem]}"})
+}
+
+pub fn poll_event<T: std.Portable>(mut f: Frame, mut d: ListDelivery, bank: Sources<T>, mut paused: bool) -> Option<T> {
+    d.waiting = .None
+    if f.rejected.is_some() { return .None }
+    match bank.active[0].stream.events.try_recv() {
+        .Err(.Empty) => { d.waiting = .Some(0); paused = true },
+        .Err(.Closed) => { f.rejected = .Some(Response {status:204,body:""}) },
+        .Ok(.Err(e)) => fail_event(mut f,e),
+        .Ok(.Ok(value)) => { d.event = true; return .Some(move value) },
+    }
+    .None
+}
+
+pub fn event_complete(f: Frame, mut d: ListDelivery) -> bool needs { Cancellation } {
+    if !d.event || f.rejected.is_some() { return false }
+    let limited = f.usage.stopped
+    let response = serialize_frame(f,mut limited)
+    let more = !limited && response.status == 200
+    d.output = .Some(move response)
+    more
+}
+pub fn event_progress(move f: Frame, mut d: ListDelivery) -> Progress {
+    .Patch {frame:move f,response:d.output.take() ?? internal.invalid_schema()}
+}
+
+priv fn catch_event(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.Expr, ty: std.meta.Ty)
+    -> std.meta.Expr fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let e = std.meta.local(mut b,"err")
+    let reject = helper(s,mut b,"fail_event",[std.meta.inout_arg(frame),std.meta.read_arg(e)],[ty])?
+    let bind = std.meta.bind_pat(mut b,"err")
+    let arm = std.meta.arm(mut b,bind,reject)
+    std.meta.push_expr(mut b,.Try {body,arms:[arm],pass_on:false})
+}
+
+priv fn reactor_event_arm(s: std.meta.Schema, mut b: std.meta.Builder, item: Binding, typed: Vec<str>,
+    args: Vec<std.meta.CallArg>, steps: Vec<std.meta.Step>) -> std.meta.MatchArm fails { std.meta.Refused } {
+    let frame = std.meta.local(mut b,"frame")
+    let bank = std.meta.local(mut b,"sources_${item.sig.name}")
+    let lists = std.meta.local(mut b,"lists")
+    let paused = std.meta.local(mut b,"paused")
+    let raw = invoke(mut b,s.target,args,[],item.sig.name)
+    let stream = if item.sig.fails.is_empty() { raw } else { propagate(mut b,raw) }
+    let opened = helper(s,mut b,"open_events",[std.meta.inout_arg(bank),std.meta.CallArg {convention:.Move,value:stream}],[item.result])?
+    let open = opened
+    if !item.sig.fails.is_empty() {
+        let ty = std.meta.push_ty(mut b,.Named {def:item.sig.fails[0],args:[]})
+        open = catch_event(s,mut b,open,ty)?
+    }
+    // Argument decoding raises FieldError independently of the provider's
+    // declared error type. Both failures terminate before the first event.
+    if !steps.is_empty() {
+        let ty = std.meta.push_ty(mut b,.Named {def:std.meta.declared_use(s,"graphql.FieldError")?,args:[]})
+        let decode = std.meta.seq(mut b,steps,open)
+        open = catch_event(s,mut b,decode,ty)?
+    }
+    let exists = helper(s,mut b,"event_open",[std.meta.read_arg(bank)],[item.result])?
+    let unit = std.meta.unit(mut b)
+    let ensure = std.meta.if_expr(mut b,exists,unit,open)
+    let read = helper(s,mut b,"poll_event",[std.meta.inout_arg(frame),std.meta.inout_arg(lists),
+        std.meta.read_arg(bank),std.meta.inout_arg(paused)],[item.result])?
+    let event = std.meta.local(mut b,"event")
+    let complete = complete_value(s,mut b,typed,item.result,event,true)?
+    let accept = guard_resolver(s,mut b,complete)?
+    let some = variant(mut b,std.meta.declared_use(s,"std.Option")?,"Some","value","event",accept)
+    let wild = std.meta.wild_pat(mut b)
+    let none = std.meta.arm(mut b,wild,unit)
+    let receive = std.meta.match_expr(mut b,read,[some,none])
+    let body = std.meta.block_tail(mut b,[ensure],receive)
+    let tag = std.meta.str_pat(mut b,"Subscription.${item.name}")
+    std.meta.arm(mut b,tag,body)
+}

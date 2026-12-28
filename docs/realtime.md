@@ -6,9 +6,47 @@ Provide `std.tasks.PoolTasks`, the configured HTTP layers and a shareable `graph
 
 `run` binds request-specific services, `Delivery.Output(output)` and `Delivery.Watch(output,[.Query,.Subscription])` inside a worker. Select the operation with `request.operation_kind()?`. Keep `.Subscription` enabled for idle streams unless the producer guarantees closure. Add `.Mutation` to opt into cancelling later mutation fields. Provide `Blog.Runner` and call `graphql.run_direct(schema,request)` to respect that policy; the standalone `Blog.execute` always disables disconnect checks. Apply authorization and trusted settings in this layer. HTTP middleware does not automatically run on protocol messages.
 
-The listener checks idle sources at 2 ms intervals. `complete`, lost connections and shutdown cancel delivery and release sources, including idle ones. A blocking resolver must return before its worker can exit. Use client timeouts for backend work. A slow peer or a full output queue ends the connection with 1013. Outbound messages are FIFO per operation. Closing a subscription drops its mailbox, so reusing an ID cannot pick up later results from its old worker.
+The listener checks idle sources at 2 ms intervals. `complete`, lost connections and shutdown cancel delivery and release sources, including idle ones. A blocking resolver must return before its worker can exit. Use client timeouts for backend work. A WebSocket output queue overflow ends the connection with 1013. The listener drains one operation's mailbox at a time, rotating active IDs after each write. Messages stay in order within each operation. Closing a subscription drops its mailbox, so reusing an ID cannot pick up later results from its old worker.
 
-Defaults: 16 workers (one slot per operation, capped at `http.WorkerPool.max_workers()`), 256 WebSocket connections, eight operations per socket, 1 MiB per inbound message and per output queue, 3 seconds for initialization and a 60 second idle timeout. Control pings are sent halfway through the idle interval. Load beyond the worker limit gets `OVERLOADED`; zero workers disables admission. The nonblocking reactor scans active sockets every 2 ms; measure CPU at the intended connection count.
+Defaults: 16 workers (one slot per worker operation, capped at `http.WorkerPool.max_workers()`), 256 connections, eight operations per WebSocket, 1 MiB per inbound message and per output queue, 3 seconds for initialization and a 60 second idle timeout. Control pings are sent halfway through the idle interval. Load beyond the worker limit gets `OVERLOADED`; zero workers disables worker admission. The nonblocking reactor scans active sockets every 2 ms; measure CPU at the intended connection count.
+
+## Resumable delivery
+
+For a `graphql.ReactorApi` service with a query, field or subscription
+returning `graphql.Stream<T>`, allocate `graphql.parked<Blog.Suspended>()`
+once per listener. Pass it to the application's `Realtime` layer as `turns`.
+These methods opt queries and subscriptions into demand-driven delivery:
+
+```blood
+fn resumable(kind: graphql.OperationKind) -> bool {
+    kind == .Query || kind == .Subscription
+}
+fn resume(session: std.json.Value, mut turn: graphql.LiveTurn) {
+    provide { Blog.Live(session), graphql.Cancellation.Disabled, Blog.Turns(turns) } {
+        graphql.resume_live(mut turn,graphql.Settings {mask_internal_errors:true,
+            budget:graphql.Budget {max_list_items:10000,max_loader_keys:10000,
+                max_response_bytes:1048576,timeout_ms:30000}})
+    }
+}
+```
+
+Reinstall the authenticated session and call `resume_live` once on every
+entry, including cancellation. The exchange handles disconnects. It
+validates and opens the operation once, retains typed parents and pending
+reads, and requests another patch or event only as the socket drains. Each
+subscription event has fresh loaders and budgets. Its timeout includes
+waiting for that event. Use a suitable idle deadline for sparse sources.
+Queries keep one shared budget and loader cache through the final patch.
+Keep every resolver nonblocking, including source construction and cleanup.
+Use [polled loaders](reactor.md#typed-dataloader-on-the-reactor) for I/O.
+
+These operations use the connection and per-socket limits without taking a
+worker permit. Mutations and operation kinds left on workers use `run`.
+Keep `turns` alive until the exchange has closed all clients, then call
+`graphql.close_parked(move turns)`. The [example](../examples/realtime/main.blood)
+defaults to resumable delivery. Pass `workers` after the port to put
+subscriptions on workers while queries stay resumable. Pass `all-workers`
+to run both kinds on workers.
 
 ## Server-Sent Events
 
@@ -16,7 +54,7 @@ The same listener accepts GraphQL over SSE in **distinct connection mode**. Send
 
 ## Incremental query delivery
 
-Provide `Blog.Incremental` with `Blog`, `graphql.Cancellation` and `graphql.Subscriber`, then call `graphql.incremental(request)`. Both API derives generate this layer. The [listener example](../examples/realtime/main.blood) sends each result over SSE or WebSocket, followed by transport completion. Install a trusted settings policy first. The synchronous JSON endpoint retains its single-result contract.
+For worker delivery, provide `Blog.Incremental` with `Blog`, `graphql.Cancellation` and `graphql.Subscriber`, then call `graphql.incremental(request)`. All three API derives generate this layer. For [resumable delivery](#resumable-delivery), `resume_live` selects incremental execution for queries. Install a trusted settings policy first. The synchronous JSON endpoint retains its single-result contract.
 
 ```graphql
 query Feed($count: Int!) {
@@ -27,11 +65,144 @@ query Feed($count: Int!) {
 }
 ```
 
-Initial data announces pending IDs and paths. Subsequent results contain `incremental`, `completed` and `hasNext`, following the GraphQL.js 17 experimental format. Inactive directives can yield one ordinary result. Each list resolver returns its entire `Vec` once. The scheduler delays tail child resolution until after initial delivery and batches that tail into one `items` patch. Deferred fragments resolve per parent. All phases reuse one execution frame, loader cache and operation budget. Returning `false` from `Subscriber.send` cancels remaining phases. The scheduler limits groups to 4,096 and accounts for duplicated selections with a 16 MiB estimate.
+Initial data announces pending IDs and paths. Subsequent results contain `incremental`, `completed` and `hasNext`, following the GraphQL.js 17 experimental format. Inactive directives can yield one ordinary result. For a `Vec<T>` result the scheduler delays tail child resolution until after initial delivery and batches that tail into one `items` patch. Deferred fragments resolve per parent. All phases reuse one execution frame, loader cache and operation budget. Returning `false` from `Subscriber.send` cancels remaining phases. The scheduler limits groups to 4,096 and accounts for duplicated selections with a 16 MiB estimate.
 
-Queries also support [multipart HTTP](multipart.md). There is no lazy database cursor. Merged fields share one resolution; overlapping fragment selections may be delivered early. Labels must be unique literals. The client test checks the same `nums` and `online` payloads as GraphQL.js 17.1.0. `TRIALS=1000` delivered 2,000 checked incremental SSE payloads at 5,165 payloads/s on loopback.
+Queries also support [multipart HTTP](multipart.md). Merged fields share one resolution; overlapping fragment selections may be delivered early. Labels must be unique literals. The client test checks the same `nums` and `online` payloads as GraphQL.js 17.1.0.
 
-`RealtimeConfig.max_connections` applies across detached WebSockets, SSE and multipart HTTP together. New streaming requests receive 503 at capacity. Ordinary HTTP remains available for health checks. Each worker permit covers the whole operation. Size `max_queue_bytes` for both mailbox bursts and transport framing. Run the client driver with `CHURN=250 TRIALS=2000 BLOOD_THREADS=16` for a longer Linux stress check. It fills all eight workers, checks overload, drops every connection, verifies recovery, samples `/proc` and finally shuts down with an idle operation. In a local run, 2,000 forced disconnects increased RSS by 52 KiB (5,408 to 5,460 KiB); open descriptors dropped from 17 to 7. Allocator retention and idle keep-alive connections affect both figures.
+### Lazy lists
+
+With `graphql.Api`, `graphql.ConcurrentApi` or `graphql.ReactorApi`, return
+`graphql.Stream<T>` from a query or single-parent field. For example:
+
+```blood
+@derive(graphql.Api)
+pub service Blog {
+    @graphql.query
+    fn posts() -> graphql.Stream<Post>
+    @graphql.field
+    fn comments(parent: Post) -> graphql.Stream<Comment>
+    @graphql.field
+    fn author(parent: Post) -> dataloader.Load<str>
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<str,graphql.FieldError>>
+}
+```
+
+`posts` exposes `[Post!]!`. Use `Stream<Option<Post>>` for nullable items.
+The same type on a subscription still represents separate events. The
+[realtime example](../examples/realtime/main.blood) uses a private owner key
+on each streamed post and resolves `author` through the generated loader.
+The [client check](../scripts/realtime.mjs) verifies nested patches over
+WebSocket, Apollo multipart HTTP and SSE.
+
+For a live source, use `let (stream,writer) = graphql.Stream.pair<Post>(64)`.
+Return `stream` after handing the `graphql.Publisher<Post>` to an
+application-owned producer. `writer.try_send(move Result.Ok(post))` signals
+the waiting operation. Handle `Full` by retaining the returned row until
+capacity is available or stopping the producer. Only a background producer
+may block in `send`. Stop on `Closed`, release each writer (including any
+`share()` handles) and close backend resources on every exit. The last
+release finishes the list after buffered rows. A `Result.Err` terminates
+the source. Authorize before opening it.
+
+`Stream.new` plus `stream.sink()` remains available for existing raw channel
+providers. These use timed readiness checks. `Stream.from_values` queues
+the whole input and is useful for small fixtures.
+
+The executor reads up to `initialCount` items for the first response. After
+each accepted send it can read another window: one item, plus any already
+available rows up to 64 total. Child resolvers batch within the window and
+share cached keys across windows. After the initial response, an empty
+list lets ready siblings and deferred selections in the same group proceed.
+When several open producers have rows, the one with the fewest delivered
+windows goes first. Each list keeps its own row order and pending ID.
+The executor completes the initial prefixes before sending the first
+response and finishes each window's nested work before reclaiming its
+parents. A slow child can therefore delay the next parent window. The
+producer may buffer ahead up to its channel capacity. Returning `false`
+from `send` or cancelling the query releases the receivers. A field error
+that nulls a parent also closes its unannounced streams, even if other
+lists remain open.
+
+Set trusted limits for list items, loader keys, response bytes and time.
+The executor counts encoded scalar bytes as the prefix arrives, including
+escapes and separators. For objects it checks the selected fields at
+serialization. The query shares one byte limit across all payloads.
+The initial prefix, active channels and request cache also consume memory.
+Ordinary execution and inactive `@stream` directives collect the entire
+list, so these sources must finish. On the [configured HTTP reactor](reactor.md#stream-readiness)
+an empty channel parks that operation even while collecting a JSON response.
+
+### Pull callbacks for manual schemas
+
+`graphql.stream_lists` accepts several cursor-backed fields at any depth.
+Use schema coordinates so aliases, fragments and repeated parents can
+each receive the right source. For example:
+
+```graphql
+{
+  online
+  viewer {
+    posts @stream(initialCount: 10) {
+      title
+      comments @stream(initialCount: 3) { message }
+    }
+  }
+}
+```
+
+```blood
+graphql.stream_lists(schema, request, ["Viewer.posts", "Post.comments"], next_row)
+```
+
+`next_row(call: graphql.Call, id: u64, index: u64)` returns
+`Result<Option<std.json.Value>,graphql.FieldError>`. `call.source` holds
+the projected parent and `call.args` holds validated arguments. Key backend
+cursors by the request-local `id`, which distinguishes even two aliases
+of the same field. `index` starts at zero for each cursor. Return
+`.Ok(.Some(graphql.Output.project(row)))` for one typed row, `.Ok(.None)`
+at EOF and `.Err(error)` on failure. Authorize the read inside the source.
+
+Provide `graphql.Resolver` for all remaining fields. Pull callbacks use
+projected parents. Use the generated `Blog.Incremental` layer above for
+private parent data and typed DataLoader dispatch.
+
+Use `graphql.stream_list<Row>(schema,request,"rows",next)` in the authenticated
+operation scope to pull rows from a cursor. Supply `Subscriber`, `Cancellation`
+and a `Resolver` for child fields. `graphql.Resolver.Properties` with
+`graphql.Context.Empty` reads projected `graphql.Output` properties. `next`
+receives the validated `graphql.Call` with arguments and returns
+`Result<Option<Row>,graphql.FieldError>`: `.Ok(.Some(row))`, `.Ok(.None)`
+at EOF or `.Err(error)` on failure.
+
+The [PostgreSQL example](../examples/backend/cursor.blood) reads one row
+at a time. The initial response buffers up to `initialCount` rows. Each
+subsequent row is sent before the next pull. A rejected send or disconnect
+stops further pulls. Keep cursor cleanup in the caller and make blocking
+reads interruptible. The [live check](../scripts/backend.py) stops after
+two rows and verifies that the next unread database row is the third.
+
+`stream_list<T>` expects one root list. Use `stream_lists` for multiple
+sources. Each inactive or absent `@stream` buffers its list. The cursor
+limits each buffered prefix to an estimated 16 MiB. It also checks the
+encoded size of scalar items against the remaining response budget before
+pulling again. Operation budgets apply across parts. Late rows finish
+their nested work before the next pull. Sources run serially, so a long
+stream can delay a pending sibling.
+
+## Transport limits
+
+`RealtimeConfig.max_connections` applies across detached WebSockets, SSE
+and multipart HTTP together. New streaming requests receive 503 at
+capacity. Ordinary HTTP remains available for health checks. Each worker
+permit covers the whole operation. Size `max_queue_bytes` for both mailbox
+bursts and transport framing.
+
+Implement `Realtime.record(report: graphql.DeliveryReport)` to observe teardown
+once per operation. `payloads` and `bytes` count GraphQL results handed to
+framing, before socket writes. `duration_ns` includes waits; `resumable` identifies
+the execution mode. Outcomes distinguish completion, protocol failure, cancellation
+and mailbox overflow. Field errors can travel inside a completed result. Keep the
+callback nonblocking. These counts do not acknowledge receipt by a remote client.
 
 ## Redis PubSub
 
@@ -39,10 +210,83 @@ Use `graphql_redis.topic(url, scope, channel)?` with a trusted namespace and an 
 
 Subscriptions are acknowledged before returning. Redis PubSub is at-most-once: reconnect explicitly after failure; there is no replay or transparent retry. Payloads are capped at 1 MiB. The dedicated reader blocks until an event or a socket failure (default read timeout 60 seconds, adjustable via `read_timeout_ms`). Set that timeout to bound idle shutdown and resubscribe after a timeout. A transport cancellation releases the local receiver independently of that read. Use a trusted private connection; the runtime TLS implementation is pre-alpha.
 
-`blood build pubsub.main --release -o /tmp/pubsub` then `python3 scripts/pubsub.py /tmp/pubsub` (requires `redis-server`) checks every event through two independent GraphQL subscribers. A local Redis 8.12.2 loopback run delivered 4,000 ordered responses at 126,238 deliveries/s, including publisher startup and subscriber exit, excluding JSON verification.
+`blood build pubsub.main --release -o /tmp/pubsub` then `python3 scripts/pubsub.py /tmp/pubsub` (requires `redis-server`) checks every event through two independent GraphQL subscribers. The driver kills one PubSub connection and waits for resubscription before publishing. A local Redis 8.12.2 loopback run delivered 4,000 ordered responses at 126,635 deliveries/s, including publisher startup and subscriber exit, excluding JSON verification.
+
+### Retained events and replay
+
+For ordered replay use `writer.append(event, retain)?` and a separate
+`let log = topic.replay()` with `defer log.close()`. This uses a Redis
+Stream with exact `MAXLEN` trimming, separate from `publish` and `subscribe`.
+Run the synchronous calls outside the listener thread.
+
+```blood
+let log = topic.replay()
+defer log.close()
+if log.after<i32>(checkpoint)? is .Some(event) {
+    // Deliver event.value. Persist event.id only after acknowledgement.
+}
+```
+
+`"0-0"` starts at the earliest retained entry. Each call reads at most one
+successor or returns `.None` at the current end. The read retries a lost
+reused connection once. Checkpoint verification and lookup run atomically
+in Redis via `EVAL` and `XRANGE`. `.HistoryLost` means the checkpoint is
+absent; resynchronize from an authoritative snapshot. Keep checkpoints per
+authorized topic and consumer. At-least-once processing requires durable
+acknowledgements, retention through recovery and idempotent consumers.
+Redis persistence and replication remain deployment choices. An ambiguous
+append is never automatically retried. For ephemeral PubSub,
+`reader.reconnect()?` resubscribes with a possible gap.
 
 ## Verification
 
-Run the client step in [CI](../.github/workflows/test.yml) with `TRIALS=2000`. [The driver](../scripts/realtime.mjs) checks authentication, timeouts, duplicate initialization and operation IDs, ping/pong, multiplexing, cancellation, overload, recovery and exact responses. On one local loopback run, four concurrent two-event subscriptions delivered 4,000 checked events at **883 events/s** with a process high-water mark of **4,844 KiB**. This includes client startup per operation and the reactor interval. It measures short-lived subscriptions rather than sustained fan-out.
+The [client driver](../scripts/realtime.mjs) exercises ID reuse, incremental
+delivery alongside idle subscriptions, abrupt disconnects, recovery and
+shutdown. The default run cycles 16 idle connections at a time.
+`WORKER_SUBSCRIPTIONS=1` fills eight workers and verifies that a resumable
+query still runs. `WORKER_QUERIES=1` runs both kinds on workers and checks
+that a ninth operation gets `OVERLOADED`. Use `CHURN=250 TRIALS=2000 BLOOD_THREADS=16`
+for a longer Linux run. The driver samples server RSS and open descriptor
+counts from `/proc`. `SOAK_MS=180000` adds three minutes of paused WebSocket
+readers, disconnects and checked nested queries from an independent client.
+`CHURN_WARMUP` adds untimed disconnect cycles before measuring RSS growth.
+The default is zero. See [sanitizer results](../COMPATIBILITY.md#sanitizer-results)
+for the effects of warmup on instrumented builds.
 
-With `graphql-sse` 2.6.4, a separate run checked 4,000 events at **5,924 events/s** and a cumulative peak of **4,904 KiB** after the WebSocket checks. SSE requests wake the HTTP reactor directly. Detached WebSockets use the scan interval above. The test checks cancellation of an idle stream, denied access and validation errors.
+### Worker and reactor comparison
+
+Three runs per mode used the same release binary on a shared Linux host.
+The [client driver](../scripts/realtime.mjs) ran with `BLOOD_THREADS=16`,
+`TRIALS=1000`, `NESTED_TRIALS=1000` and `CHURN=25`. Both processes shared
+CPUs 12–19. The order was worker, reactor, reactor, worker, worker, reactor.
+Each workload ran four operations at a time. The first four rows count
+events or payloads (2,000 per run). The last three count complete nested
+queries (1,000 per run, seven payloads each).
+
+| Loopback workload | Workers, median/s | Reactor, median/s |
+|---|---:|---:|
+| WebSocket subscription events | 989 | 1,297 |
+| Apollo multipart query payloads | 3,555 | 5,089 |
+| SSE incremental query payloads | 3,767 | 6,555 |
+| SSE subscription events | 3,680 | 8,170 |
+| WebSocket nested queries | 492 | 486 |
+| Apollo multipart nested queries | 1,834 | 3,149 |
+| SSE nested queries | 1,889 | 4,337 |
+
+These rates include client setup per operation, parsing and validation.
+The simple queries use `nums`, a small materialized list. Nested queries
+stream posts and comments, resolve authors through DataLoader and check
+the full sequence against a verified response. WebSocket timings include
+the socket scan interval. During the subsequent disconnect checks, median
+maximum sampled RSS was 5,956 KiB for eight worker subscriptions and
+5,092 KiB for sixteen reactor subscriptions.
+Each run finished with seven descriptors, down from eight before the cycles.
+The [samples](../benchmarks/stream-nested.csv) also include one mixed-mode
+check, excluded from the medians. The [earlier runs](../benchmarks/stream-transports.csv)
+predate the WebSocket mailbox fix and did not time nested queries.
+
+Longer runs cycled idle subscriptions 250 times and verified query
+delivery after each group disconnected. Across 4,000 reactor disconnects,
+sampled RSS grew from 4,812 to 5,104 KiB. Across 2,000 worker disconnects,
+it grew from 5,476 to 5,536 KiB. Open descriptors fell from eight to seven
+in both runs. These checks do not establish sustained fan-out capacity.

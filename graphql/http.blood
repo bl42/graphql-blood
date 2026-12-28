@@ -99,7 +99,7 @@ pub layer HttpHandler.Manual(move schema: Schema): HttpHandler needs { Resolver 
     defer drop_schema_slot(move slot)
     fn run(req: http.Request, operation: Request) -> Response {
         let .Some(saved) = slot.with(|mut item: Option<HttpSchema>| { item.take() }) else { return internal.invalid_schema() }
-        let current = saved.into_schema()
+        let current = restore_schema(move saved)
         defer put_schema(slot,move current)
         execute(current, operation)
     }
@@ -175,6 +175,10 @@ priv fn decode_http(req: http.Request, configured: bool) -> Result<Request,HttpE
 }
 
 priv fn http_reply(move response: Response, media: str) -> http.Response {
+    if response.status == 200 && response.public_seconds > 0 {
+        return http.Response.text(200,move response.body).with_content_type(media)
+            .with_header("Vary","Accept").with_header("Cache-Control","public, max-age=${response.public_seconds}")
+    }
     if response.status == 405 {
         return http_json(405, move response.body, media).with_header("Allow", "POST")
     }

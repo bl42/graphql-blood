@@ -1,6 +1,74 @@
 # A paginated feed behind an HTTPS reverse proxy
 
-[Runner](proxy.py) · [Raw samples](proxy.csv) · [Database seed](postgres/seed.sql)
+[Runner](proxy.py) · [Run 1](features-memory.csv) · [Run 2](features-repeat.csv) · [Database seed](postgres/seed.sql)
+
+## Four-server comparison
+
+27 December 2026, `feature/native-providers-cache-stream-scalars`, based on
+[`d57423e`](https://github.com/bl42/graphql-blood/commit/d57423e1b39a63efec4f294c030391043dbbb924).
+The fixture uses the existing DataLoader implementation. The optional
+response cache, lazy streams and scalar codecs are disabled.
+Two runs of three rounds each covered 1,368,854 timed requests, 660,444
+warmups, 3,875,376 SQL reads and 2,578,373 resets. The [main performance
+table](../PERFORMANCE.md) combines all six rounds for every server.
+
+| Blood HTTP clients | Previous requests/s | Run 1 | Run 2 | Combined p99 (ms) | Combined peak RSS (MiB) |
+|---|---:|---:|---:|---:|---:|
+| 1 | 6,951 | 5,266 | 7,142 | 0.511 | 5.5 |
+| 16 | 17,959 | 17,986 | 17,843 | 1.110 | 6.6 |
+| 64 | 17,774 | 17,746 | 17,846 | 4.243 | 9.9 |
+
+At 64 clients, median HTTP throughput across the six rounds changed by
++0.03% and p99 went from 4.271 to 4.243 ms. Both throughput medians fall
+within the range of the earlier three rounds. With one client all four
+servers slowed in run 1, then returned close to baseline in run 2. The
+first run began while package verification was outstanding. Both runs
+are included. The shared host and short samples limit conclusions about
+small changes or the cost of actually using an optional feature.
+
+### Baseline before optional features
+
+27 December 2026, `d57423e`.
+The Blood fixture uses `http.BoundServer` and the single-threaded GraphQL
+reactor. All four stacks serve the [same mix of 100-post pages](#workload)
+from a warm PostgreSQL database on an AMD Ryzen AI MAX+ 395.
+
+Each cell gives **requests/s (p99 latency in ms)**. Both values are medians
+over three rounds. Higher throughput and lower latency are better.
+
+| Server | Path | 1 client | 16 clients | 64 clients |
+|---|---|---:|---:|---:|
+| graphql-blood · Blood 0.0.23 | HTTP | 6,951 (0.279) | 17,959 (1.104) | 17,774 (4.271) |
+| async-graphql 7.2.1 | HTTP | 952 (1.389) | 4,056 (5.336) | 3,480 (25.216) |
+| Juniper 0.18.0 | HTTP | 1,801 (0.744) | 2,077 (9.854) | 1,719 (49.295) |
+| Apollo Server 6.0.1 | HTTP | 1,339 (3.941) | 1,295 (38.744) | 721 (135.291) |
+| graphql-blood | nginx HTTPS | 5,562 (0.323) | 16,924 (1.173) | 16,771 (4.554) |
+| async-graphql | nginx HTTPS | 913 (1.470) | 3,972 (5.604) | 3,333 (29.068) |
+| Juniper | nginx HTTPS | 1,677 (0.787) | 2,059 (9.907) | 1,650 (52.666) |
+| Apollo Server | nginx HTTPS | 1,277 (4.326) | 1,318 (35.536) | 723 (144.151) |
+
+The 72 samples covered 697,339 timed responses and 339,380 warmups.
+PostgreSQL recorded 1,976,914 reads and 1,320,813 session resets.
+At 64 clients, async-graphql averaged 2.108 author queries per nested
+request over HTTP and 2.106 through nginx. Blood, Juniper and Apollo each
+issued one. The client checked every response and observed no reconnects.
+
+### Peak application memory
+
+Median peak resident set size (MiB) across three rounds. After the client
+finishes, the runner reads Linux `VmHWM` from `/proc/<pid>/status` for the
+application process. This includes the runtime, startup and warmup. PostgreSQL,
+nginx and the client run in separate processes and are excluded.
+
+| Server | HTTP · 1 client | HTTP · 16 clients | HTTP · 64 clients | nginx HTTPS · 64 clients |
+|---|---:|---:|---:|---:|
+| graphql-blood | 5.6 | 6.7 | 10.0 | 10.0 |
+| async-graphql | 7.9 | 14.2 | 28.9 | 29.1 |
+| Juniper | 7.0 | 13.6 | 34.5 | 34.6 |
+| Apollo Server | 177.1 | 194.8 | 236.4 | 248.5 |
+
+The [first run](mounted-comparison.csv) recorded throughput and latency
+only. All tables above use the [repeat with memory measurements](mounted-memory.csv).
 
 ## Mounted server
 
@@ -26,6 +94,8 @@ variable at low concurrency: one-client native HTTPS ranged from 686 to
 The spread prevents a reliable TLS ranking or a comparison across dates.
 
 ## Earlier four-server results
+
+These [earlier samples](proxy.csv) predate the move to `http.BoundServer`.
 
 Blood served **17,680 requests/s at 4.329 ms p99** through nginx with 64
 clients. Direct HTTP reached 18,536 requests/s at 4.274 ms p99. Throughput
@@ -161,6 +231,9 @@ database, certificate and private key. Run as an unprivileged user.
 ```sh
 python3 -B benchmarks/proxy.py --check
 python3 -B benchmarks/proxy.py --out local-proxy.csv
+python3 -B benchmarks/proxy.py --report benchmarks/features-memory.csv benchmarks/features-repeat.csv
+python3 -B benchmarks/proxy.py --report benchmarks/mounted-memory.csv
+python3 -B benchmarks/proxy.py --report benchmarks/mounted-comparison.csv
 python3 -B benchmarks/proxy.py --report benchmarks/proxy.csv
 python3 -B benchmarks/proxy.py --native --check
 python3 -B benchmarks/proxy.py --native --out local-native.csv

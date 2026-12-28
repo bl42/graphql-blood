@@ -1,5 +1,7 @@
 # Compatibility and verification
 
+See the [v0.1.0 release audit](docs/release-audit.md) for upgrade steps, local evidence and open risks.
+
 Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). The server runs on [Blood v0.0.23](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
 
 | Area | Development branch (after 0.0.1) | Remaining gaps |
@@ -7,9 +9,9 @@ Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). 
 | Schema | Code-first objects, typed IDs, input objects, enums, interfaces and unions with computed members, SDL parsing and printing, schema and type extensions, SDL interface inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives, [Federation 2 subgraphs](docs/federation.md) | Code-first interface inheritance, federation router |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
 | Validation | Standalone document validation, schema coordinates, field merging across unreachable fragments, variable compatibility, finite input construction, directive cycles, multiple diagnostics with source locations | Exhaustive diagnostic parity with GraphQL.js |
-| Execution | Synchronous and bounded parallel resolution, [compiled operations](docs/compiled.md), scalar conversion, partial data, error paths, non-null propagation, request context, automatic `Load<T>` batching and request caching, explicit parent batches, subscription cleanup, field error masking, [incremental queries](docs/realtime.md#incremental-query-delivery), [interruptible backend reads and PostgreSQL pipelines](docs/backend.md) | Lazy list sources, per-field plugin hooks |
+| Execution | Synchronous and bounded parallel resolution, [compiled operations](docs/compiled.md), scalar conversion, partial data, error paths, non-null propagation, request context, automatic `Load<T>` batching and request caching, explicit parent batches, subscription cleanup, field error masking, [incremental queries](docs/realtime.md#incremental-query-delivery), [typed lazy lists with loader batching](docs/realtime.md#lazy-lists), [resumable queries and subscriptions](docs/realtime.md#resumable-delivery), [interruptible backend reads and PostgreSQL pipelines](docs/backend.md) | Typed loaders inside manual JSON callbacks, per-field plugin hooks |
 | Transport | JSON POST, preflight-protected GET, operationName and variables, method restrictions, two JSON response media types, [shared HTTP routes](README.md#one-http-server), [native HTTPS or a reverse proxy](docs/reactor.md#native-https), optional CORS, automatic persisted queries, [disconnect cancellation by operation kind](docs/plugins.md#client-disconnects), response policy, graceful shutdown, [WebSocket and distinct-connection SSE](docs/realtime.md), [multipart query delivery](docs/multipart.md) | Native TLS WebSocket upgrades, configurable preflight headers, batch mode, landing page |
-| Operations | In-process execution, [settings and plugin layers](docs/plugins.md), `Cache-Control: no-store`, Prometheus counters, [diagnostics](docs/plugins.md#execution-diagnostics) for console, OpenTelemetry and Apollo Studio, document cache, memory and Redis query stores | Field cache hints, response caching, full Apollo signature and usage reporting parity, JS plugin compatibility |
+| Operations | In-process execution, [settings and plugin layers](docs/plugins.md), `Cache-Control: no-store` by default, Prometheus counters, [diagnostics](docs/plugins.md#execution-diagnostics) for console, OpenTelemetry and Apollo Studio, [plan reuse](docs/plugins.md#document-cache), [persisted operation allowlists](docs/plugins.md#persisted-operation-allowlist), memory and Redis query stores, [response caching and field hints](docs/plugins.md#response-cache), [Redis replay](docs/realtime.md#retained-events-and-replay) | Full Apollo signature and usage reporting parity, JS plugin compatibility, automatic client acknowledgements |
 
 HTTP validates `extensions` and passes it to the application. Only configured handlers support hash-only requests. Inputs larger than 64 KiB of query text or 1 MiB of expanded argument values are refused. Documents allow 512 field selections, 64 selection levels and 16 nested list wrappers in input syntax. Applications can lower the field-depth and complexity limits. Optional [execution budgets](docs/plugins.md#execution-budgets) cap resolver calls, result list items, unique loader keys, encoded response bytes and elapsed execution time. A running resolver can still exhaust resources. Authentication, authorization and request throttling belong to the host application.
 
@@ -19,9 +21,9 @@ The development branch supports named spreads and inline fragments with or witho
 
 Document validation reports up to 100 distinct errors. Independent invalid selections and operations can appear in one response. Conflicting fields identify both occurrences. Invalid parents can prevent checks of their descendants, so the executor suppresses dependent diagnostics such as unused variables when traversal is incomplete. Syntax, ambiguous definitions, resource limits and runtime variable coercion can stop at the first error. A rejected document never runs a resolver.
 
-`@derive(graphql.Api)` discovers `std.Json` input structs and enum arguments. Derive `graphql.Output` on unit enums and on unions of distinct output structs. [Typed interfaces](docs/guide.md#typed-unions-and-interfaces) use `@graphql.interface(fields: "id")` on a payload enum. Use SDL and a manual `Resolver` for interface inheritance, custom scalar codecs and custom field directives.
+`@derive(graphql.Api)` discovers `std.Json` input structs and enum arguments. Derive `graphql.Output` on unit enums and on unions of distinct output structs. [Typed interfaces](docs/guide.md#typed-unions-and-interfaces) use `@graphql.interface(fields: "id")` on a payload enum. [Code-first scalars](docs/guide.md#code-first-scalars) use the domain's JSON codec. Use SDL and a manual `Resolver` for interface inheritance and custom field directives.
 
-[Code-first subscriptions](docs/guide.md#subscription-streams) use `@graphql.subscription` and `graphql.Stream<T>`. `Api` and `ConcurrentApi` reserve `subscribe` for the generated method. It delivers ordered event responses to a `Subscriber` layer. `graphql.subscribe` remains a synchronous pull API for manual schemas with an `EventSource` layer. [Realtime transport](docs/realtime.md) is opt-in.
+[Code-first subscriptions](docs/guide.md#subscription-streams) use `@graphql.subscription` and `graphql.Stream<T>`. `Api`, `ConcurrentApi` and `ReactorApi` reserve `subscribe` for the generated method. It delivers ordered event responses to a `Subscriber` layer. `ReactorApi` also supports demand-driven events through `resume_live`. `graphql.subscribe` remains a synchronous pull API for manual schemas with an `EventSource` layer. [Realtime transport](docs/realtime.md) is opt-in.
 
 The 512 parsed selections include spreads. Collection also limits each operation to 512 expanded field visits, the document to 4,096 selection visits, and traversal to 64 levels including fragment boundaries. Skipped branches are checked. A repeated named spread is collected once per merged parent group; a skipped spread can be revisited when included later.
 
@@ -29,7 +31,7 @@ Following GraphQL.js, introspection rejects a third nested selection of `fields`
 
 [Typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. HTTP request arrays remain unsupported.
 
-**Breaking change:** the application now owns `http.BoundServer`. Generated listener methods and GraphQL binding functions have been removed. Use the [native HTTP mount](README.md#one-http-server) or the [reactor exchange](docs/reactor.md#configured-listener). Blood 0.0.23 cannot store function-valued scalar codecs in the server environment. `Schema.for_http()` rejects those schemas. Install custom codecs inside a request handler; the federation adapter reinstalls the built-in `_Any` codec automatically.
+**Breaking change:** the application now owns `http.BoundServer`. Generated listener methods and GraphQL binding functions have been removed. Use the [native HTTP mount](README.md#one-http-server) or the [reactor exchange](docs/reactor.md#configured-listener). Blood 0.0.23 cannot store function-valued scalar codecs in the server environment. Scoped runners and `Schema.for_reactor()` reuse validated schema data and reattach generated functions. `Schema.for_http()` rejects codecs. The federation adapter reinstalls the built-in `_Any` codec automatically.
 
 The optional [typed HTTP reactor](docs/reactor.md#typed-http-reactor) serves
 GET and POST queries and POST mutations on the host listener. It
@@ -44,8 +46,9 @@ checks isolation, targeted resumption, fallback polling, inline and worker route
 The reactor supports asynchronous built-in and custom DataLoader sources.
 [Configured providers](docs/reactor.md#waking-a-configured-operation) can
 register socket interests, deadlines and completion IDs. Only unsignalled
-operations and failed registrations need the 1 ms fallback. Direct execution, subscriptions and
-incremental delivery use their synchronous source methods.
+operations and failed registrations need the 1 ms fallback. Resumable
+queries and subscriptions can suspend while a loader batch is pending.
+Direct execution and worker delivery use synchronous source methods.
 The [standalone inbox](examples/inbox/README.md) exercises a bearer-token
 identity, paginated SQL reads, request-local joins, per-mailbox mutations
 and SIGTERM while a read is blocked. The [backend integration](scripts/backend.py)
@@ -83,7 +86,7 @@ Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
 
-With Blood 0.0.23 the full suite passed 347/347 with leak detection enabled,
+With Blood 0.0.23 the full suite passed 418/418 with leak detection enabled,
 including the [five scheduling cases](graphql/readiness_tests.blood).
 [Blood #929](https://github.com/anomalyco/blood/pull/929), first included in
 0.0.21, documents that the worker queues intentionally live for the process
@@ -109,6 +112,40 @@ and the same CPU affinity:
 ASAN_SYMBOLIZER_PATH="$(command -v llvm-symbolizer)" BLOOD_NO_VERDICT_CACHE=1 \
   taskset -c 0,1 blood test --engine native --release --asan
 ```
+
+During stream development, one 0.0.23 run reported a separate 112-byte
+allocation in `std.rt.pool_rescue_loop` at process exit in the OTLP
+shutdown test. Subsequent unsuppressed runs passed. The pinned runtime
+allocates one telemetry snapshot before the rescue loop and frees it when
+the thread exits (`std/rt/sync.blood`, `pool_rescue_free_snap`). The standalone
+probe again held at 2,532 KiB from 200,000 through 1,900,000 scopes, and
+all four ASan probe sizes passed. This is consistent with a pool-lifetime
+allocation. The intermittent exit report remains unexplained.
+
+The [realtime client](scripts/realtime.mjs) also checks that sampled RSS
+grows by at most 8 MiB during disconnect cycles. With the worker server
+under ASan, short warmups exceeded this release-build allowance. A
+1,200-cycle diagnostic reached 474,740 KiB at cycle 700 and 472,096 KiB
+at cycle 1,200. The server exited cleanly with no leak report; the RSS
+assertion still failed. A subsequent ASan run with `TRIALS=2000`,
+`NESTED_TRIALS=1000` and `CHURN=25` passed the same assertion, starting
+at 563,176 KiB and ending at 565,496 KiB. Use release binaries for
+application memory measurements.
+
+In the release audit, both short-warmup ASan runs exited normally but
+failed that same RSS check over 1,200 cycles. Reactor RSS rose from 149,112
+to 374,016 KiB and worker RSS from 224,012 to 478,844 KiB. The client now
+accepts an explicit `CHURN_WARMUP` (default zero) and prints the warmup
+peak separately. With `TRIALS=2000 NESTED_TRIALS=1000 CHURN_WARMUP=1400
+CHURN=400 BLOOD_THREADS=16 BLOOD_RT_LOCKDEP=1`, the reactor went from
+402,960 to 402,672 KiB (peak 403,192) and workers from 523,668 to 522,756
+KiB (peak 523,948) during measurement. Both kept seven descriptors and
+passed without suppressions. The 8 MiB threshold was unchanged.
+
+After moving prefix accounting out of `Frame`, the same warmed ASan check
+passed again. The reactor went from 398,900 to 399,608 KiB (peak 399,908);
+workers went from 522,544 to 521,756 KiB (peak 523,064). Both held seven
+descriptors over the measured 400 cycles and exited without leak reports.
 
 ### Apollo Server test correspondence
 

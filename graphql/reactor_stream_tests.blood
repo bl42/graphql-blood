@@ -1,0 +1,653 @@
+namespace graphql
+
+@derive(ReactorApi)
+priv service Readings {
+    @query
+    fn readings() -> Stream<i32>
+    @query
+    fn online() -> bool
+    @query
+    fn device() -> Option<Notice>
+    @field
+    fn samples(parent: Notice) -> Stream<i32>
+    @field
+    fn permitted(parent: Notice) -> bool fails { FieldError }
+}
+
+priv layer Readings.Live(handles: std.sync.Channel<Publisher<i32>>): Readings {
+    fn online() -> bool { true }
+    fn readings() -> Stream<i32> { reading_source(handles) }
+    fn device() -> Option<Notice> { .Some(Notice {id:1,owner:"A"}) }
+    fn samples(parent: Notice) -> Stream<i32> { reading_source(handles) }
+    fn permitted(parent: Notice) -> bool fails { FieldError } {
+        fail FieldError {message:"denied",code:"FORBIDDEN"}
+    }
+}
+
+priv fn reading_source(handles: std.sync.Channel<Publisher<i32>>) -> Stream<i32> {
+    let (stream,writer) = Stream.pair<i32>(2)
+    match handles.try_send(move writer) {
+        .Ok(_) => {},
+        .Err(.Closed {item}) => item.release(),
+        .Err(.Full {item}) => item.release(),
+    }
+    stream
+}
+
+test "a null parent releases its unannounced list while a live sibling keeps streaming" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(2)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let q = "{device {samples @stream permitted} readings @stream}"
+        let turn = LiveTurn {id:7,limit:4096,input:.Start(Request {query:q})}
+        resume_live(mut turn)
+        let .Some(first) = turn.reply.take() else { assert false; return }
+        assert first.body.contains(r#""data":{"device":null,"readings":[]}"#) && first.body.contains("FORBIDDEN")
+        assert first.body.contains(r#""pending":[{"id":"0","path":["readings"]}]"#)
+        let hidden = handles.recv()?
+        defer hidden.release()
+        let live = handles.recv()?
+        assert hidden.try_send(move Result.Ok(0)) is .Err(.Closed {..})
+        assert live.try_send(move Result.Ok(42)).is_ok()
+        live.release()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(rows) && rows.body.contains(r#""items":[42]"#)
+        resume_live(mut turn)
+        assert turn.finished && turn.reply is .Some(last) && last.body.ends_with(r#""hasNext":false}"#)
+    }
+}
+
+test "a failed deferred fragment closes only its own stream and preserves the announced sibling" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(2)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let q = "{device {a:samples @stream ... @defer {b:samples @stream permitted}}}"
+        let turn = LiveTurn {id:7,limit:4096,input:.Start(Request {query:q})}
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(first) && first.body.contains(r#""path":["device","a"]"#)
+        let a = handles.recv()?
+        defer a.release()
+        resume_live(mut turn)
+        let .Some(failed) = turn.reply.take() else { assert false; return }
+        assert failed.body.contains("FORBIDDEN") && failed.body.contains(r#""path":["device","permitted"]"#)
+        assert !failed.body.contains("pending") && failed.body.ends_with(r#""hasNext":true}"#)
+        let b = handles.try_recv()?
+        defer b.release()
+        assert b.try_send(move Result.Ok(0)) is .Err(.Closed {..})
+        assert a.try_send(move Result.Ok(42)).is_ok()
+        a.close()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(rows) && rows.body.contains(r#""id":"0","items":[42]"#)
+        resume_live(mut turn)
+        assert turn.finished && turn.reply is .Some(last) && last.body.ends_with(r#""hasNext":false}"#)
+    }
+}
+
+test "reactor suspends a partial prefix, serves another request and resumes only on publication" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    check_readings(pool,handles)?
+}
+
+priv fn check_readings(pool: Parked<Readings.Suspended>, handles: std.sync.Channel<Publisher<i32>>) fails { SchemaError, std.sync.ChannelClosed } {
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let schema = Readings.schema()?
+        let r = Recording {}
+        let .Hold(a) = bulletin_turn(schema,"{readings}",1) else { assert false; return }
+        let writer = handles.recv()?
+        defer writer.release()
+        assert !pool.ready(1)
+        assert writer.try_send(move Result.Ok(42)).is_ok() && pool.ready(1)
+        let .Hold(b) = Turns.drive(schema,move a,mut r,1) else { assert false; return }
+        assert !pool.ready(1)
+        let .Done(online) = bulletin_turn(schema,"{online}",2) else { assert false; return }
+        assert online.body == r#"{"data":{"online":true}}"#
+        writer.close()
+        assert pool.ready(1)
+        let .Done(result) = Turns.drive(schema,move b,mut r,1) else { assert false; return }
+        assert result.body == r#"{"data":{"readings":[42]}}"# && handles.len() == 0
+    }
+}
+
+test "reactor publishes just one patch per demand and closes paused sources on abandon" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(2)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    demand_test(pool,handles)?
+}
+
+test "idle list aliases wake independently and ready siblings take turns" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(2)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let request = Request {query:"{a:readings @stream b:readings @stream ... @defer {online}}"}
+        let turn = LiveTurn {id:7,limit:4096,input:.Start(request)}
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(first) && first.body.contains(r#""data":{"a":[],"b":[]}"#)
+        let a = handles.recv()?
+        defer a.release()
+        let b = handles.recv()?
+        defer b.release()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(data) && data.body.contains(r#""online":true"#)
+        resume_live(mut turn)
+        assert !pool.ready(7)
+        assert b.try_send(move Result.Ok(2)).is_ok() && pool.ready(7)
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(second) && second.body.contains(r#""id":"1","items":[2]"#)
+        assert b.try_send(move Result.Ok(3)).is_ok()
+        assert a.try_send(move Result.Ok(1)).is_ok()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(next) && next.body.contains(r#""id":"0","items":[1]"#)
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(third) && third.body.contains(r#""id":"1","items":[3]"#)
+        b.close()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(done) && done.body == r#"{"completed":[{"id":"1"}],"hasNext":true}"#
+        a.close()
+        resume_live(mut turn)
+        assert turn.finished && turn.reply is .Some(last) && last.body == r#"{"completed":[{"id":"0"}],"hasNext":false}"#
+    }
+}
+
+test "subscription source admission respects a zero resolver budget before opening" {
+    let pool = parked<FeedTurns.Suspended>()
+    defer close_parked(move pool)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    defer { let _ = log.into_inner() }
+    verify_admission(pool,log)
+}
+
+test "cancelling a suspended prefix releases its publisher and allows immediate ID reuse" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        for _ in 0..32 {
+            let turn = LiveTurn {id:5,limit:4096,input:.Start(Request {query:"{readings @stream(initialCount:2)}"})}
+            resume_live(mut turn)
+            let writer = handles.recv()?
+            defer writer.release()
+            assert writer.try_send(move Result.Ok(1)).is_ok()
+            resume_live(mut turn)
+            assert !turn.finished && turn.reply.is_none() && !pool.ready(5)
+            turn.cancelled = true
+            resume_live(mut turn)
+            assert turn.finished && turn.reply.is_none()
+            assert writer.try_send(move Result.Ok(2)) is .Err(.Closed {..})
+        }
+    }
+}
+
+test "an idle deadline after one sibling has completed reports the error on an open id" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let turn = LiveTurn {id:5,limit:4096,input:.Start(Request {query:"{readings @stream ... @defer {online}}"})}
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(first) && first.body.contains("pending")
+        let writer = handles.recv()?
+        defer writer.release()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(done) && done.body.contains(r#""completed":[{"id":"1"}]"#)
+        let .Resume(frame) = std.mem.replace(mut turn.input,.Consumed) else { assert false; return }
+        frame.usage.left.timeout_ms = 0
+        turn.input = .Resume(move frame)
+        resume_live(mut turn)
+        assert turn.finished && turn.reply is .Some(last) && last.body.contains("EXECUTION_LIMIT_EXCEEDED") &&
+            last.body.contains(r#""completed":[{"id":"0","errors":"#) && last.body.ends_with(r#""hasNext":false}"#)
+        assert writer.try_send(move Result.Ok(1)) is .Err(.Closed {..})
+    }
+}
+
+test "application cancellation silently closes an idle list even when a row races the disconnect" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    for ready in [false,true] {
+        cancel_readings(pool,handles,Atomic.new<i32>(0),ready)?
+    }
+}
+
+priv fn cancel_readings(pool: Parked<Readings.Suspended>, handles: std.sync.Channel<Publisher<i32>>,
+    gone: Atomic<i32>, ready: bool) fails { std.sync.ChannelClosed } {
+    provide { CursorPeer(gone), Readings.Live(handles), Readings.Turns(pool) } {
+        let turn = LiveTurn {id:3,limit:4096,input:.Start(Request {query:"{readings @stream}"})}
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(first) && first.body.contains("pending")
+        let writer = handles.recv()?
+        defer writer.release()
+        resume_live(mut turn)
+        assert !pool.ready(3)
+        if ready { assert writer.try_send(move Result.Ok(1)).is_ok() }
+        gone.store(1,.Relaxed)
+        resume_live(mut turn)
+        assert turn.finished && turn.reply.is_none()
+        assert writer.try_send(move Result.Ok(2)) is .Err(.Closed {..})
+    }
+}
+
+test "sibling prefixes share the response ceiling before either producer closes" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(2)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let turn = LiveTurn {id:4,limit:4096,input:.Start(Request {query:"{a:readings @stream(initialCount:1) b:readings @stream(initialCount:2)}"})}
+        resume_live(mut turn,Settings {budget:Budget {max_response_bytes:12}})
+        let a = handles.recv()?
+        defer a.release()
+        assert a.try_send(move Result.Ok(123456)).is_ok()
+        resume_live(mut turn)
+        let b = handles.recv()?
+        defer b.release()
+        assert b.try_send(move Result.Ok(123456)).is_ok()
+        resume_live(mut turn)
+        assert turn.finished && turn.reply is .Some(error) && error.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert a.try_send(move Result.Ok(2)) is .Err(.Closed {..}) && b.try_send(move Result.Ok(2)) is .Err(.Closed {..})
+    }
+}
+
+test "a partial prefix cannot reset its response byte limit between publications" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let turn = LiveTurn {id:4,limit:4096,input:.Start(Request {query:"{readings @stream(initialCount:100)}"})}
+        resume_live(mut turn,Settings {budget:Budget {max_response_bytes:64}})
+        let writer = handles.recv()?
+        defer writer.release()
+        // Ten six-digit items and their separators alone exceed 64 bytes.
+        // No further publications or producer close are needed to decide.
+        for _ in 0..10 {
+            if turn.finished { break }
+            assert turn.reply.is_none() && writer.try_send(move Result.Ok(123456)).is_ok()
+            resume_live(mut turn)
+        }
+        assert turn.finished && turn.reply is .Some(error) && error.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert writer.try_send(move Result.Ok(2)) is .Err(.Closed {..})
+    }
+}
+
+test "mixed raw and paired producers retain timed progress until only the paired list remains" {
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    let raw = std.sync.Channel.new<std.sync.Sink<Result<i32,FieldError>>>(1)
+    defer raw.close_drain(|move p: std.sync.Sink<Result<i32,FieldError>>| { p.release() })
+    let pool = parked<MixedReadings.Suspended>()
+    defer close_parked(move pool)
+    provide { Cancellation.Disabled, MixedReadings.Live(handles,raw), MixedReadings.Turns(pool) } {
+        let turn = LiveTurn {id:1,limit:4096,input:.Start(Request {query:"{paired @stream legacy @stream}"})}
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(first) && first.body.contains("pending")
+        let legacy = raw.recv()?
+        for i in 0..2 {
+            resume_live(mut turn)
+            let wait = ReactorWait {}
+            Turns.waiting(1,mut wait)
+            assert wait.due.is_some() && !turn.finished && turn.reply.is_none()
+            assert legacy.try_send(move Result.Ok(i.to_i32())).is_ok()
+            resume_live(mut turn)
+            assert turn.reply.take() is .Some(part) && part.body.contains("\"id\":\"1\",\"items\":[$i]")
+        }
+        legacy.release()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(done) && done.body.contains(r#""completed":[{"id":"1"}]"#)
+        resume_live(mut turn)
+        let wait = ReactorWait {}
+        Turns.waiting(1,mut wait)
+        assert wait.due.is_none() && !pool.ready(1)
+        handles.recv()?.release()
+        resume_live(mut turn)
+        assert turn.finished && turn.reply is .Some(last) && last.body.ends_with(r#""hasNext":false}"#)
+    }
+}
+
+@derive(ReactorApi)
+priv service MixedReadings {
+    @query
+    fn paired() -> Stream<i32>
+    @query
+    fn legacy() -> Stream<i32>
+}
+
+priv layer MixedReadings.Live(handles: std.sync.Channel<Publisher<i32>>,
+    raw: std.sync.Channel<std.sync.Sink<Result<i32,FieldError>>>): MixedReadings {
+    fn paired() -> Stream<i32> { reading_source(handles) }
+    fn legacy() -> Stream<i32> {
+        let (stream,writer) = Stream.pair<i32>(1)
+        let producer = stream.sink()
+        writer.release()
+        match raw.try_send(move producer) {
+            .Ok(_) => {},
+            .Err(.Full {item}) => item.release(),
+            .Err(.Closed {item}) => item.release(),
+        }
+        stream
+    }
+}
+
+priv fn verify_admission(pool: Parked<FeedTurns.Suspended>, log: std.sync.Mutex<Vec<str>>) {
+    provide { Cancellation.Disabled, FeedTurns.Test(log), FeedTurns.Turns(pool) } {
+        let request = Request {query:r#"subscription {updates(owner:"A"){id}}"#}
+        let turn = LiveTurn {id:1,kind:.Subscription,limit:4096,input:.Start(request)}
+        resume_live(mut turn,Settings {budget:Budget {max_resolver_calls:0}})
+        assert turn.finished && turn.reply is .Some(r) && r.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert log.with(|mut v: Vec<str>| { v.is_empty() })
+    }
+}
+
+test "concurrent publishers wake only their own operation and cancellation cannot wake a reused id" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(3)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let schema = Readings.schema()?
+        let r = Recording {}
+        assert bulletin_turn(schema,"{readings}",1) is .Hold(_)
+        let .Hold(second) = bulletin_turn(schema,"{readings}",2) else { assert false; return }
+        let stale = handles.recv()?
+        defer stale.release()
+        let writer = handles.recv()?
+        Turns.abandon(1)
+        assert bulletin_turn(schema,"{readings}",1) is .Hold(_)
+        assert stale.try_send(move Result.Ok(0)) is .Err(.Closed {..})
+        assert writer.try_send(move Result.Ok(3)).is_ok()
+        writer.release()
+        let ready = ReactorReady {}
+        pool.notifications(mut ready)
+        assert ready.operations.len() == 1 && ready.operations.contains(2)
+        let .Done(reply) = Turns.drive(schema,move second,mut r,2) else { assert false; return }
+        assert reply.body == r#"{"data":{"readings":[3]}}"#
+        Turns.abandon(1)
+    }
+}
+
+priv layer CustomWait: ReactorHandler {
+    fn authenticate(req: http.Request) -> std.json.Value { .Str("reader") }
+    fn run(identity: std.json.Value, schema: Schema, mut turn: ReactorTurn) -> Progress { .Done(internal.invalid_schema()) }
+    fn waiting(operation: u64, mut wait: ReactorWait) { wait.at(123) }
+    fn notifications(mut ready: ReactorReady) { ready.resume(42) }
+}
+
+test "a scoped reactor combines producer wakes with independent backend notifications" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool), CustomWait,
+              ReactorHandler.Streams(move pool.readiness()) } {
+        assert bulletin_turn(Readings.schema()?,"{readings}",7) is .Hold(_)
+        defer Turns.abandon(7)
+        let wait = ReactorWait {}
+        ReactorHandler.waiting(7,mut wait)
+        assert wait.due.is_none() && !wait.legacy
+        ReactorHandler.waiting(42,mut wait)
+        assert wait.due == .Some(123)
+        let sender = handles.recv()?
+        sender.release()
+        let ready = ReactorReady {}
+        ReactorHandler.notifications(mut ready)
+        assert ready.operations.contains(7) && ready.operations.contains(42)
+    }
+}
+
+test "stream-enabled reactors report ordinary execution rejections as limited" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { ReactorDefaults, Settings.Fixed(Settings {budget:Budget {max_resolver_calls:0}}),
+              Readings.Live(handles), Readings.Turns(pool), Capture(reports,1) } {
+        let turn = ReactorTurn {id:2,listener:7,input:.Start(Request {query:"{online}"}),recording:start_recording(Atomic.new<u64>(0))}
+        let .Done(result) = proceed(Readings.schema()?,mut turn) else { assert false; return }
+        assert result.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        report_recording(mut turn.recording,result.status)
+        let xs = take_reports(reports)
+        assert xs.len() == 1 && xs[0].outcome == .Limited && xs[0].errors == 1
+    }
+}
+
+test "a sleeping reactor receives a producer wake and a final close without polling" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { std.sys.Poll.Test, Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let poll = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poll) ?? () }
+        let wake = http.OffloadWake.from_waker(move poll.waker(std.sys.WAKE_TOKEN)?)
+        defer wake.release()
+        Turns.attach(wake)
+        let schema = Readings.schema()?
+        let r = Recording {}
+        let .Hold(a) = bulletin_turn(schema,"{readings}",7) else { assert false; return }
+        let wait = ReactorWait {}
+        Turns.waiting(7,mut wait)
+        assert !wait.legacy && wait.due.is_none()
+        let sender = handles.recv()?
+        assert sender.send(move Result.Ok(8)).is_ok()
+        let events: Vec<std.sys.PollEvent> = []
+        assert (std.sys.Poll.wait(mut poll,mut events,.None) ?? 0) == 1 && events[0].token == std.sys.WAKE_TOKEN
+        let ready = ReactorReady {}
+        Turns.notifications(mut ready)
+        assert ready.operations.contains(7)
+        let .Hold(b) = Turns.drive(schema,move a,mut r,7) else { sender.release(); assert false; return }
+        sender.release()
+        assert std.sys.Poll.wait(mut poll,mut events,.None)? == 1
+        let .Done(result) = Turns.drive(schema,move b,mut r,7) else { assert false; return }
+        assert result.body == r#"{"data":{"readings":[8]}}"#
+    }
+}
+
+test "a shared subscription publisher stays idle until the last writer closes" {
+    let pool = parked<Alerts.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Alerts.Live(handles), Alerts.Turns(pool) } {
+        let denied = LiveTurn {id:5,kind:.Subscription,limit:4096,input:.Start(Request {query:"subscription{alert(room:0)}"})}
+        resume_live(mut denied)
+        assert denied.finished && denied.reply is .Some(e) && e.status == 400 && e.body.contains("FORBIDDEN") &&
+            !e.body.contains("private") && handles.len() == 0
+        let turn = LiveTurn {id:5,kind:.Subscription,limit:4096,input:.Start(Request {query:"subscription{alert(room:1)}"})}
+        resume_live(mut turn)
+        let writer = handles.recv()?
+        let other = writer.share()
+        writer.release()
+        assert !pool.ready(5)
+        assert other.try_send(move Result.Ok(42)).is_ok()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(event) && event.body == r#"{"data":{"alert":42}}"#
+        resume_live(mut turn)
+        assert !pool.ready(5)
+        other.release()
+        resume_live(mut turn)
+        assert turn.finished && turn.reply.is_none()
+    }
+}
+
+@derive(ReactorApi)
+priv service Alerts {
+    @query
+    fn online() -> bool
+    @subscription
+    fn alert(room: i32) -> Stream<i32> fails { Denied }
+}
+
+priv layer Alerts.Live(handles: std.sync.Channel<Publisher<i32>>): Alerts {
+    fn online() -> bool { true }
+    fn alert(room: i32) -> Stream<i32> fails { Denied } {
+        if room == 0 { fail Denied {detail:"private"} }
+        let (stream,writer) = Stream.pair<i32>(1)
+        match handles.try_send(move writer) {
+            .Ok(_) => {},
+            .Err(.Closed {item}) => item.release(),
+            .Err(.Full {item}) => item.release(),
+        }
+        stream
+    }
+}
+
+test "reactor terminates an announced id on a late producer error without exposing details" {
+    let pool = parked<Readings.Suspended>()
+    defer close_parked(move pool)
+    let handles = std.sync.Channel.new<Publisher<i32>>(1)
+    defer handles.close_drain(|move p: Publisher<i32>| { p.release() })
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let turn = LiveTurn {id:7,limit:4096,input:.Start(Request {query:"{r:readings @stream}"})}
+        resume_live(mut turn,Settings {mask_internal_errors:true})
+        assert turn.reply.take() is .Some(first) && first.body.contains(r#""path":["r"]"#)
+        resume_live(mut turn)
+        assert !turn.finished && turn.reply.is_none()
+        let sender = handles.recv()?
+        defer sender.release()
+        assert sender.try_send(move Result.Ok(10)).is_ok()
+        assert sender.try_send(move Result.Err(FieldError {message:"private failure"})).is_ok()
+        resume_live(mut turn)
+        assert turn.reply.take() is .Some(items) && items.body.contains(r#""items":[10]"#)
+        resume_live(mut turn)
+        let .Some(last) = turn.reply else { assert false; return }
+        assert turn.finished && last.body.contains(r#""completed":[{"id":"0","errors":"#)
+        assert !last.body.contains("private failure") && last.body.ends_with(r#""hasNext":false}"#)
+        assert sender.try_send(move Result.Ok(11)) is .Err(.Closed {..})
+    }
+}
+
+priv fn demand_test(pool: Parked<Readings.Suspended>, handles: std.sync.Channel<Publisher<i32>>) fails { SchemaError, std.sync.ChannelClosed } {
+    provide { Cancellation.Disabled, Readings.Live(handles), Readings.Turns(pool) } {
+        let schema = Readings.schema()?
+        enable_patches(mut schema)
+        let req = Request {query:"{r:readings @stream(initialCount:1)}",settings:Settings {budget:Budget {max_resolver_calls:1}}}
+        let r = Recording {}
+        let plan = patch_plan(schema,req) catch { _ => { assert false; return } }
+        let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
+        let .Hold(a) = Turns.drive(schema,move frame,mut r,10) else { assert false; return }
+        let producer = handles.recv()?
+        defer producer.release()
+        assert producer.try_send(move Result.Ok(1)).is_ok()
+        assert producer.try_send(move Result.Ok(2)).is_ok()
+        let .Patch {frame:b,response:first} = Turns.drive(schema,move a,mut r,10) else { assert false; return }
+        assert first.body.contains(r#""r":[1]"#) && first.body.contains(r#""pending""#)
+        assert producer.try_send(move Result.Ok(3)).is_ok()
+        assert producer.try_send(move Result.Ok(4)) is .Err(.Full {..})
+        let .Patch {frame:c,response:items} = Turns.drive(schema,move b,mut r,10) else { assert false; return }
+        assert items.body.contains(r#""items":[2,3]"#)
+        assert Turns.drive(schema,move c,mut r,10) is .Hold(_)
+        assert !pool.ready(10)
+        Turns.abandon(10)
+        assert producer.try_send(move Result.Ok(4)) is .Err(.Closed {..})
+    }
+}
+
+@derive(ReactorApi)
+priv service FeedTurns {
+    @subscription
+    fn updates(owner: str) -> Stream<Notice> fails { FieldError }
+    @query
+    fn posts() -> Stream<Notice>
+    @field
+    fn author(parent: Notice) -> dataloader.Load<str>
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
+    fn poll_authors(job: BatchRequest, keys: Vec<str>) -> Option<Vec<dataloader.Row<str,FieldError>>>
+    fn cancel_authors(id: u64)
+    @field
+    fn replies(parent: Notice) -> Stream<str>
+}
+
+priv layer FeedTurns.Test(log: std.sync.Mutex<Vec<str>>): FeedTurns {
+    fn updates(owner: str) -> Stream<Notice> fails { FieldError } {
+        if owner == "secret" { fail FieldError {message:"access denied",code:"FORBIDDEN"} }
+        log.with(|mut v: Vec<str>| { v.push("open") })
+        Stream.from_values<Notice>([Notice {id:1,owner:owner.clone()},Notice {id:2,owner:owner.clone()}])
+    }
+    fn posts() -> Stream<Notice> {
+        Stream.from_values<Notice>([Notice {id:1,owner:"A"},Notice {id:2,owner:"B"},Notice {id:3,owner:"A"}])
+    }
+    fn author(parent: Notice) -> dataloader.Load<str> { .Key(parent.owner.clone()) }
+    fn authors(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> { [] }
+    fn poll_authors(job: BatchRequest, keys: Vec<str>) -> Option<Vec<dataloader.Row<str,FieldError>>> {
+        if job.first { log.with(|mut v: Vec<str>| { v.push("load:${std.text.join(keys,",")}") }); return .None }
+        .Some([dataloader.Row<str,FieldError> {key:k.clone(),result:.Ok(k.clone())} for k in keys])
+    }
+    fn cancel_authors(id: u64) { log.with(|mut v: Vec<str>| { v.push("cancel") }) }
+    fn replies(parent: Notice) -> Stream<str> { Stream.from_values<str>(["child:${parent.owner}"]) }
+}
+
+test "reactor subscriptions open once and isolate suspended loader results between events" {
+    let pool = parked<FeedTurns.Suspended>()
+    defer close_parked(move pool)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    defer { let _ = log.into_inner() }
+    verify_events(pool,log)
+}
+
+priv fn verify_events(pool: Parked<FeedTurns.Suspended>, log: std.sync.Mutex<Vec<str>>) {
+    provide { Cancellation.Disabled, FeedTurns.Test(log), FeedTurns.Turns(pool) } {
+        let request = Request {query:r#"subscription {u:updates(owner:"A"){id author replies}}"#}
+        let turn = LiveTurn {id:1,kind:.Subscription,limit:4096,input:.Start(request)}
+        let parts: Vec<str> = []
+        while !turn.finished {
+            resume_live(mut turn)
+            if turn.reply.take() is .Some(response) { parts.push(response.body) }
+        }
+        assert parts.len() == 2
+        assert parts[0] == r#"{"data":{"u":{"id":1,"author":"A","replies":["child:A"]}}}"#
+        assert parts[1] == r#"{"data":{"u":{"id":2,"author":"A","replies":["child:A"]}}}"#
+        assert log.with(|mut v: Vec<str>| { std.text.join(v,";") }) == "open;load:A;load:A"
+        let denied = Request {query:r#"subscription {updates(owner:"secret"){author}}"#}
+        let blocked = LiveTurn {id:1,kind:.Subscription,limit:4096,input:.Start(denied)}
+        resume_live(mut blocked)
+        assert blocked.finished && blocked.reply is .Some(e) && e.status == 400 && e.body.contains("FORBIDDEN")
+    }
+}
+
+test "reactor delivers nested lists and deferred data across suspended author batches" {
+    let pool = parked<FeedTurns.Suspended>()
+    defer close_parked(move pool)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    defer { let _ = log.into_inner() }
+    verify_feed(pool,log)?
+}
+
+priv fn verify_feed(pool: Parked<FeedTurns.Suspended>, log: std.sync.Mutex<Vec<str>>) fails { SchemaError } {
+    provide { Cancellation.Disabled, FeedTurns.Test(log), FeedTurns.Turns(pool) } {
+        let schema = FeedTurns.schema()?
+        enable_patches(mut schema)
+        let req = Request {query:"{posts @stream(initialCount:1){author replies @stream ... @defer {id}}}"}
+        let r = Recording {}
+        let plan = patch_plan(schema,req) catch { _ => { assert false; return } }
+        let frame = start(schema,move Prepared {settings:req.settings,plan},mut r)
+        let parts: Vec<str> = []
+        loop {
+            match Turns.drive(schema,move frame,mut r,23) {
+                .Hold(f) => { frame = move f },
+                .Patch {frame:f,response} => { frame = move f; parts.push(response.body) },
+                .Done(result) => { parts.push(result.body); break },
+            }
+        }
+        let body = std.text.join(parts,"\n")
+        assert parts[0].contains(r#""posts":[{"author":"A","replies":[]}]"#)
+        assert body.contains(r#""items":[{"author":"B","replies":[]},{"author":"A","replies":[]}]"#)
+        assert body.contains(r#""path":["posts",2,"replies"]"#) && body.contains(r#""items":["child:B"]"#)
+        assert body.contains(r#""data":{"id":3}"#) && parts[parts.len()-1].ends_with(r#""hasNext":false}"#)
+        assert log.with(|mut v: Vec<str>| { std.text.join(v,";") }) == "load:A;load:B"
+    }
+}
