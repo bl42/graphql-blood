@@ -1,20 +1,39 @@
 # Realtime transport
 
-Install `graphql.Realtime.Exchange(pool,"/graphql")` over an `http.App` that already serves GraphQL. It handles `graphql-transport-ws` upgrades and streaming responses on the selected path and delegates ordinary HTTP to the app. The application creates `graphql.LivePool.new(config)`, runs it in a scoped task and installs `WatchSockets`, `RealtimeLoop` and the exchange around `server.run()`. Set `tick_ms:.Some(2)` for WebSocket progress and idle stream checks. Close the pool and join its task before releasing it. For secure WebSockets terminate TLS at a trusted proxy: Blood 0.0.23 cannot detach an encrypted connection. Ordinary HTTP mounts allocate no streaming workers. The [example](../examples/realtime/main.blood) uses a fixed test token and a stop mutation for the integration test. Replace both before serving users.
+Install `graphql.Realtime.Exchange(pool,"/graphql")` over an `http.App` that already serves GraphQL. It handles `graphql-transport-ws` upgrades and streaming responses on the selected path and delegates ordinary HTTP to the app. The application runs `pool.run()` in a scoped task and installs `WatchSockets`, `RealtimeLoop` and the exchange around `server.run()`, in that order. Close the pool and join its task before releasing it. For secure WebSockets terminate TLS at a trusted proxy: Blood 0.0.23 cannot detach an encrypted connection. Ordinary HTTP mounts allocate no streaming workers. The [example](../examples/realtime/main.blood) uses a fixed test token and a stop mutation for the integration test. Replace both before serving users.
 
 Provide `std.tasks.PoolTasks`, the configured HTTP layers and a shareable `graphql.Realtime` layer. `authenticate` checks the `connection_init` payload and returns application-owned session data or `.None` (4403). Keep this check fast: it runs on the reactor. Explicitly list allowed browser origins in `RealtimeConfig.origins`. Requests without Origin still require authentication. Terminate TLS at a trusted proxy; Blood 0.0.23's WebSocket handshake primitives are pre-alpha.
 
 `run` binds request-specific services, `Delivery.Output(output)` and `Delivery.Watch(output,[.Query,.Subscription])` inside a worker. Select the operation with `request.operation_kind()?`. Keep `.Subscription` enabled for idle streams unless the producer guarantees closure. Add `.Mutation` to opt into cancelling later mutation fields. Provide `Blog.Runner` and call `graphql.run_direct(schema,request)` to respect that policy; the standalone `Blog.execute` always disables disconnect checks. Apply authorization and trusted settings in this layer. HTTP middleware does not automatically run on protocol messages.
 
-The listener checks idle sources at 2 ms intervals. `complete`, lost connections and shutdown cancel delivery and release sources, including idle ones. A blocking resolver must return before its worker can exit. Use client timeouts for backend work. A WebSocket output queue overflow ends the connection with 1013. The listener drains one operation's mailbox at a time, rotating active IDs after each write. Messages stay in order within each operation. Closing a subscription drops its mailbox, so reusing an ID cannot pick up later results from its old worker.
+`complete`, lost connections and shutdown cancel delivery and release sources, including idle ones. A blocking resolver must return before its worker can exit. Use client timeouts for backend work. A WebSocket output queue overflow ends the connection with 1013. The listener drains one operation's mailbox at a time, rotating active IDs after each write. Messages stay in order within each operation. Closing a subscription drops its mailbox, so reusing an ID cannot pick up later results from its old worker.
 
-Defaults: 16 workers (one slot per worker operation, capped at `http.WorkerPool.max_workers()`), 256 connections, eight operations per WebSocket, 1 MiB per inbound message and per output queue, 3 seconds for initialization and a 60 second idle timeout. Control pings are sent halfway through the idle interval. Load beyond the worker limit gets `OVERLOADED`; zero workers disables worker admission. The nonblocking reactor scans active sockets every 2 ms; measure CPU at the intended connection count.
+Defaults: 16 workers (one slot per worker operation, capped at `http.WorkerPool.max_workers()`), 256 connections, eight operations per WebSocket, 1 MiB per inbound message and per output queue, 3 seconds for initialization and a 60 second idle timeout. Control pings are sent halfway through the idle interval. Load beyond the worker limit gets `OVERLOADED`; zero workers disables worker admission.
 
 ## Resumable delivery
 
 For a `graphql.ReactorApi` service with a query, field or subscription
 returning `graphql.Stream<T>`, allocate `graphql.parked<Blog.Suspended>()`
-once per listener. Pass it to the application's `Realtime` layer as `turns`.
+once per listener. Pass it to the application's `Realtime` layer as `turns`,
+along with `plans` from the same scope:
+
+```blood
+let plans = graphql.LivePlans.new(128)
+defer plans.release()
+let pool = graphql.LivePool.new(config,.Some(move turns.readiness()))
+defer pool.release()
+```
+
+`LivePlans` lazily builds separate query and subscription schemas so only
+queries see `@defer` and `@stream`. Use one instance per immutable schema
+and scalar policy. A capacity of zero reuses schemas without retaining
+documents. A positive capacity retains up to that many operations, including
+query text and literals. `plans.stats()` reports hits, plan hits and misses.
+The transport parses each resumable request once for routing. A hit can
+reuse a fixed plan, rebind variables, or reevaluate a validated document
+with dynamic directives. Validation limits and the operation name separate
+entries. Each session still needs authentication and authorization.
+
 These methods opt queries and subscriptions into demand-driven delivery:
 
 ```blood
@@ -23,14 +42,14 @@ fn resumable(kind: graphql.OperationKind) -> bool {
 }
 fn resume(session: std.json.Value, mut turn: graphql.LiveTurn) {
     provide { Blog.Live(session), graphql.Cancellation.Disabled, Blog.Turns(turns) } {
-        graphql.resume_live(mut turn,graphql.Settings {mask_internal_errors:true,
+        plans.resume(mut turn,graphql.Settings {mask_internal_errors:true,
             budget:graphql.Budget {max_list_items:10000,max_loader_keys:10000,
                 max_response_bytes:1048576,timeout_ms:30000}})
     }
 }
 ```
 
-Reinstall the authenticated session and call `resume_live` once on every
+Reinstall the authenticated session and call `plans.resume` once on every
 entry, including cancellation. The exchange handles disconnects. It
 validates and opens the operation once, retains typed parents and pending
 reads, and requests another patch or event only as the socket drains. Each
@@ -48,7 +67,37 @@ defaults to resumable delivery. Pass `workers` after the port to put
 subscriptions on workers while queries stay resumable. Pass `all-workers`
 to run both kinds on workers.
 
+### Scheduling and multiple listeners
+
+With the listener's `turns.readiness()`, WebSockets use readable and writable
+socket events. Worker output and `Stream.pair` publishers wake the listener.
+Deadlines, initialization, pings and SSE heartbeats bound its wait. The
+HTTP runtime still visits active pulls on reactor turns. Raw sinks and
+providers without notifications use a 2 ms retry, as do explicit application
+cancellation watches. The example sets a 50 ms
+tick for its external shutdown flag. The original `LivePool.new(config)`
+keeps tick-based progress; set `tick_ms:.Some(2)` there. The original
+`graphql.resume_live` keeps schema data within one operation.
+
+On Linux, run `BLOOD_THREADS=32 /tmp/realtime 4317 reactor 8` for eight
+listeners on the same port using `SO_REUSEPORT`. The last argument defaults
+to one and accepts 1, 2, 4 or 8. The example divides eight workers evenly
+across listeners. Connection limits, worker admission, parked state and
+plan caches are local to each listener. The publication channel and stop
+flag are shared. A connection stays with its accepting listener, so a few
+busy clients can distribute unevenly. Size the runtime for at least
+`8 + 2 × listeners` carriers in this example when sharding.
+
+The [shard check](../scripts/realtime-shards.mjs) opens 24 SSE queries,
+waits for their first results, then publishes from a separate request and
+checks completion and shutdown. Run it with `BLOOD_THREADS=32 BLOOD_RT_LOCKDEP=1
+node scripts/realtime-shards.mjs /tmp/realtime`.
+
 ## Server-Sent Events
+
+Blood HTTP 0.0.23 sets `Connection: close` on streamed `Outcome.Pull`
+responses, including SSE and multipart. Each new operation needs another
+TCP connection. See the [connection comparison](../benchmarks/realtime.md#connection-reuse-and-reactor-scaling).
 
 The same listener accepts GraphQL over SSE in **distinct connection mode**. Send a JSON POST to `/graphql` with `Accept: text/event-stream` and `Content-Type: application/json`. Implement `Realtime.authenticate_http(req)` to return the session; the default denies access. For cross-origin requests, configure preflight with `Cors.Allow` and list the same origins in `RealtimeConfig.origins`. The listener emits `next` and `complete` events and a heartbeat every 15 seconds. Closing the HTTP stream cancels its operation. The optional single-connection token protocol is outside this implementation.
 

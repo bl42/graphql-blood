@@ -7,6 +7,7 @@ pub struct LiveTurn {
     pub kind: OperationKind = .Query
     priv limit: u64
     priv input: TurnInput
+    priv document: Option<Document> = .None
     priv subscription: Option<Prepared> = .None
     priv schema: Option<HttpSchema> = .None
     priv recording: Recording = Recording {}
@@ -23,39 +24,125 @@ priv fn reject_live(mut turn: LiveTurn, move reply: Response) {
     turn.finished = true
 }
 
-pub fn resume_live(mut turn: LiveTurn, settings: Settings = Settings {}) needs { Turns, Cancellation } {
-    if turn.finished { return }
+/// One instance per listener and immutable Turns schema. Never share across
+/// different schemas or scalar policies. Resolver layers remain request-local.
+pub struct LivePlans {
+    priv schemas: std.sync.Shared<std.sync.Mutex<LiveSchemas>>
+    priv cache: std.sync.Shared<std.sync.Mutex<PlanCache>>
+}
+priv struct LiveSchemas {
+    query: Option<HttpSchema> = .None
+    subscription: Option<HttpSchema> = .None
+}
+pub fn LivePlans.new(capacity: u64) -> LivePlans {
+    LivePlans {schemas:std.sync.Shared.new_mutex<LiveSchemas>(LiveSchemas {}),
+        cache:std.sync.Shared.new_mutex<PlanCache>(PlanCache {capacity})}
+}
+pub fn LivePlans.release(move plans: LivePlans) {
+    plans.schemas.release_mutex()
+    plans.cache.release_mutex()
+}
+pub fn LivePlans.stats(plans: LivePlans) -> CacheStats {
+    plans.cache.with_mutex(|mut c: PlanCache| { c.stats })
+}
+
+priv fn runnable(mut turn: LiveTurn) -> bool needs { Turns, Cancellation } {
+    if turn.finished { return false }
     if turn.cancelled {
         Turns.abandon(turn.id)
         turn.finished = true
-        return
+        return false
     }
     if turn.input is .Resume(f) && !expired(f.usage) && !Turns.ready(turn.id) {
-        if !f.watch || !Cancellation.disconnected() { return }
+        if !f.watch || !Cancellation.disconnected() { return false }
         Turns.abandon(turn.id)
         turn.finished = true
-        return
+        return false
     }
-    let schema = if turn.schema.take() is .Some(saved) {
-        let restored = restore_schema(move saved)
+    true
+}
+
+priv fn live_schema(move saved: Option<HttpSchema>, kind: OperationKind) -> Schema needs { Turns } fails { SchemaError } {
+    if move saved is .Some(data) {
+        let restored = restore_schema(move data)
         Turns.bind_scalars(mut restored)
         restored
     } else {
-        let initial = Turns.stream_schema() catch {
-            SchemaError {..} => { reject_live(mut turn,move internal.invalid_schema()); return },
-        }
-        if turn.kind == .Query { enable_patches(mut initial) }
+        let initial = Turns.stream_schema()?
+        if kind == .Query { enable_patches(mut initial) }
         initial
     }
+}
+
+pub fn LivePlans.resume(plans: LivePlans, mut turn: LiveTurn, settings: Settings = Settings {}) needs { Turns, Cancellation } {
+    if !runnable(mut turn) { return }
+    let query = turn.kind == .Query
+    let saved = plans.schemas.with_mutex(|mut slots: LiveSchemas| {
+        if query { slots.query.take() } else { slots.subscription.take() }
+    })
+    let schema = live_schema(move saved,turn.kind) ?? { reject_live(mut turn,move internal.invalid_schema()); return }
+    drive_live(schema,mut turn,settings,|s: Schema, request: Request, move doc: Option<Document>, sub: bool| {
+        try cached_live_plan(plans,s,request,move doc,sub)
+    })
+    let data = Option.Some(store_schema(move schema))
+    plans.schemas.with_mutex(|mut slots: LiveSchemas| {
+        if query { slots.query = data.take() } else { slots.subscription = data.take() }
+    })
+}
+
+pub fn resume_live(mut turn: LiveTurn, settings: Settings = Settings {}) needs { Turns, Cancellation } {
+    if !runnable(mut turn) { return }
+    let schema = live_schema(move turn.schema.take(),turn.kind) ?? { reject_live(mut turn,move internal.invalid_schema()); return }
+    drive_live(schema,mut turn,settings,|s: Schema, request: Request, move saved: Option<Document>, sub: bool| {
+        let doc = saved ?? (parse_request(request) catch { e => return .Err(e) })
+        try live_document(s,request,doc,sub,false)
+    })
+    if !turn.finished { turn.schema = .Some(store_schema(move schema)) }
+}
+
+priv fn live_document(schema: Schema, request: Request, doc: Document, sub: bool, validated: bool) -> Plan fails { Rejection } {
+    if sub { validate_document(schema,request,doc,true,false,validated)? }
+    else { patch_document(schema,request,doc,validated)? }
+}
+
+priv fn cached_live_plan(plans: LivePlans, schema: Schema, request: Request, move saved: Option<Document>, sub: bool)
+    -> Plan fails { Rejection } {
+    let key = document_key(request,move request.operation_name.clone())
+    let enabled = cacheable(request) && plans.cache.with_mutex(|mut c: PlanCache| { c.capacity != 0 })
+    if enabled {
+        let hit = plans.cache.with_mutex(|mut c: PlanCache| { find_program(mut c,key) })
+        if move hit is .Some(program) {
+            match move program {
+                .Fixed(plan) => return move plan,
+                .Bind {plan,operation,params} => return bind_plan(schema,move plan,operation,params,request.variables)?,
+                .Conditional(doc) => return live_document(schema,request,doc,sub,true)?,
+            }
+        }
+    }
+    let doc = saved ?? parse_request(request)?
+    let plan = live_document(schema,request,doc,sub,false)?
+    if enabled {
+        let program = cache_program(schema,move doc,plan)
+        plans.cache.with_mutex(|mut c: PlanCache| { save_program(mut c,key,program) })
+    }
+    plan
+}
+
+priv fn drive_live(schema: Schema, mut turn: LiveTurn, settings: Settings,
+    prepare: |Schema,Request,move Option<Document>,bool| -> Result<Plan,Rejection>) needs { Turns, Cancellation } {
     let frame = match std.mem.replace(mut turn.input,.Consumed) {
         .Start(request) => {
             request.settings = settings
-            let plan = if turn.kind == .Subscription {
-                let op = prepare_stream(schema,request) catch { e => { reject_live(mut turn,move e.response); return } }
+            let plan = match move prepare(schema,request,move turn.document.take(),turn.kind == .Subscription) {
+                .Err(e) => { reject_live(mut turn,move request_error(e)); return },
+                .Ok(p) => move p,
+            }
+            if turn.kind == .Subscription {
+                check_source(plan) catch { e => { reject_live(mut turn,move e.response); return } }
+                let op = Prepared {settings:request.settings,plan:plan.clone()}
                 if source_limit(op) is .Some(error) { reject_live(mut turn,move error); return }
-                turn.subscription = .Some(op.clone())
-                op.plan
-            } else { patch_plan(schema,request) catch { e => { reject_live(mut turn,move request_error(e)); return } } }
+                turn.subscription = .Some(move op)
+            }
             start(schema,move Prepared {settings:request.settings,plan},mut turn.recording)
         },
         .Resume(saved) => saved,
@@ -76,5 +163,4 @@ pub fn resume_live(mut turn: LiveTurn, settings: Settings = Settings {}) needs {
             return
         },
     }
-    turn.schema = .Some(store_schema(move schema))
 }

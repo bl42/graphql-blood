@@ -12,9 +12,11 @@ priv struct Peer {
     writing: u64 = 0
     closing: bool = false
     pinged: bool = false
+    interest: std.sys.Interest = std.sys.Interest.empty()
+    buffered: bool = false
 }
 
-priv fn Peer.close(move p: Peer) needs { std.sys.Net, Realtime } {
+priv fn close_peer(move p: Peer) needs { std.sys.Net, Realtime } {
     for op in move p.ops { close_operation(move op) }
     std.sys.Net.close_quiet(move p.fd)
 }
@@ -32,7 +34,7 @@ priv fn ws_write(mut p: Peer, config: RealtimeConfig, text: str) {
     http.ws_encode_frame_into(mut p.tx,true,1,text,.None)
 }
 
-priv fn ws_message(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, bytes: [u8]) -> u16 needs { Realtime } {
+priv fn ws_message(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, wake: http.OffloadWake, bytes: [u8]) -> u16 needs { Realtime } {
     let msg = std.json.Value.parse_bytes(bytes) ?? return 4400
     let kind = (msg.get("type") ?? .Null).as_str() ?? return 4400
     let payload = msg.get("payload") ?? .Null
@@ -64,11 +66,13 @@ priv fn ws_message(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<L
     if kind == "complete" { return 0 }
     if p.ops.len() >= config.max_operations { return 1013 }
     let req = decode_post("application/json",payload.encode()) ?? return 4400
-    p.ops.push_linear(move start_live(jobs,gate,config,session,move req,id))
+    let route = live_route(req,false)
+    p.ops.push_linear(move start_live(jobs,gate,config,wake,session,move req,id,move route))
     0
 }
 
-priv fn ws_read(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, now: u64) -> u16 needs { Realtime } {
+priv fn ws_read(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, wake: http.OffloadWake, now: u64) -> u16 needs { Realtime } {
+    p.buffered = false
     for _ in 0..32 {
         let frame = match http.ws_decode_frame(p.rx.view_of(),config.max_message_bytes) {
             .Incomplete => return 0,
@@ -94,24 +98,30 @@ priv fn ws_read(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<Live
             if frame.fin {
                 let message = std.mem.replace(mut p.fragment,std.bytes.Bytes.new())
                 if !std.bytes.is_valid_utf8(message.view_of()) { return 1007 }
-                let code = ws_message(mut p,config,jobs,gate,message.view_of())
+                let code = ws_message(mut p,config,jobs,gate,wake,message.view_of())
                 if code != 0 || p.closing { return code }
             }
         }
         if p.session.is_some() { p.deadline = now.saturating_add(config.idle_ms); p.pinged = false }
     }
+    p.buffered = !p.rx.is_empty()
     0
 }
 
-priv fn ws_results(mut p: Peer, config: RealtimeConfig) needs { Realtime } {
+priv fn ws_results(mut p: Peer, config: RealtimeConfig, source: Option<StreamReadiness>) needs { Realtime } {
     let i: u64 = 0
     // Drain one operation's mailbox per write. Several independent worker
     // batches can each fit the socket budget but overflow it together.
     while i < p.ops.len() && !p.closing && p.tx.is_empty() {
+        if source is .Some(s) && live_due(p.ops[i],s) > std.perf.now_ns() { i += 1; continue }
         let mail = next_mail(mut p.ops[i])
         if mail.overflow { ws_close(mut p,1013); return }
-        if mail.replies.is_empty() && !mail.done { i += 1; continue }
+        if mail.single.is_none() && mail.replies.is_empty() && !mail.done { i += 1; continue }
         let id = std.json.encode(p.ops[i].id)
+        if mail.single is .Some(reply) {
+            ws_write(mut p,config,"{\"id\":$id,\"type\":\"next\",\"payload\":${reply.body}}")
+            if p.closing { return }
+        }
         for reply in mail.replies {
             ws_write(mut p,config,"{\"id\":$id,\"type\":\"next\",\"payload\":${reply.body}}")
             if p.closing { return }
@@ -132,8 +142,9 @@ priv fn ws_results(mut p: Peer, config: RealtimeConfig) needs { Realtime } {
     }
 }
 
-priv fn ws_step(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, now: u64) -> bool
+priv fn ws_step(mut p: Peer, pool: LivePool, gate: http.OffloadGate, wake: http.OffloadWake, now: u64) -> bool
     needs { std.sys.Net, Realtime } {
+    let config = pool.config
     if !p.closing && now >= p.deadline { ws_close(mut p,if p.session.is_none() { 4408 } else { 1001 }) }
     if !p.closing {
         if p.session.is_some() && !p.pinged && p.deadline - now <= config.idle_ms / 2 {
@@ -144,14 +155,14 @@ priv fn ws_step(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<Live
             let read = try std.sys.Net.recv_upto(p.fd,mut p.rx,16384)
             if read is .Ok(0) || (read is .Err(e) && !(e.kind is .WouldBlock)) { return false }
         }
-        let code = ws_read(mut p,config,jobs,gate,now)
+        let code = ws_read(mut p,config,pool.jobs,gate,wake,now)
         if code != 0 { ws_close(mut p,code) }
     }
     // Give ready operations another turn only after the socket accepted
     // the previous bytes. Bound the work per peer even for a hot producer.
     let remaining = config.max_queue_bytes
     for _ in 0..16 {
-        if !p.closing && p.tx.is_empty() { ws_results(mut p,config) }
+        if !p.closing && p.tx.is_empty() { ws_results(mut p,config,pool.source) }
         if p.tx.is_empty() { break }
         if p.writing == 0 { p.writing = now }
         let sent = std.sys.Net.send_from(p.fd,p.tx,0) catch {
@@ -170,17 +181,19 @@ priv fn ws_step(mut p: Peer, config: RealtimeConfig, jobs: std.sync.Channel<Live
 pub struct LivePool {
     priv config: RealtimeConfig
     priv jobs: std.sync.Channel<LiveJob>
+    priv source: Option<StreamReadiness> = .None
 }
 
-pub fn LivePool.new(move config: RealtimeConfig) -> LivePool needs { std.tasks.Tasks } {
+pub fn LivePool.new(move config: RealtimeConfig, move source: Option<StreamReadiness> = .None) -> LivePool needs { std.tasks.Tasks } {
     config.workers = std.num.min(config.workers,http.WorkerPool.max_workers())
     let jobs = std.sync.Channel.new<LiveJob>(std.num.max(config.workers,1u64))
-    LivePool {config,jobs}
+    LivePool {config,jobs,source}
 }
 
 pub fn LivePool.close(pool: LivePool) { pool.jobs.close() }
 pub fn LivePool.release(move pool: LivePool) {
     pool.jobs.close_drain(|move job: LiveJob| { release_job(move job) })
+    if move pool.source is .Some(source) { release_readiness(move source) }
 }
 pub fn LivePool.run(pool: LivePool) needs { Realtime, std.tasks.Tasks } {
     live_pool(std.num.max(pool.config.workers,1u64),pool.jobs)
@@ -198,6 +211,7 @@ priv fn live_pool(width: u64, jobs: std.sync.Channel<LiveJob>) needs { Realtime,
 }
 
 priv struct Clients {
+    wake: http.OffloadWake = .None
     peers: Vec<Peer> = Vec.new_linear<Peer>()
     streams: Vec<StreamClient> = Vec.new_linear<StreamClient>()
 }
@@ -207,10 +221,24 @@ priv fn open_clients() -> std.sync.Mutex<Clients> needs { Lifecycle } {
     std.sync.Mutex.new(Clients {})
 }
 
+// Exchange is single-owner. Move the clients out before invoking application
+// callbacks: a callback can wake another listener or drop its last waker.
+priv fn take_clients(slot: std.sync.Mutex<Clients>) -> Clients {
+    slot.with(|mut c: Clients| { std.mem.replace(mut c,Clients {}) })
+}
+priv fn return_clients(slot: std.sync.Mutex<Clients>, move c: Clients) needs { std.sys.Net, Realtime } {
+    slot.with(|mut item: Clients| { std.mem.swap(mut item,mut c) })
+    discard_clients(move c)
+}
+
+priv fn discard_clients(move c: Clients) needs { std.sys.Net, Realtime } {
+    c.wake.release()
+    for stream in move c.streams { close_operation(move stream.op) }
+    for peer in move c.peers { close_peer(move peer) }
+}
+
 priv fn close_clients(move clients: std.sync.Mutex<Clients>) needs { std.sys.Net, Lifecycle, Realtime } {
-    let Clients {peers,streams} = clients.into_inner()
-    for stream in move streams { close_operation(move stream.op) }
-    for peer in move peers { peer.close() }
+    discard_clients(move clients.into_inner())
     Lifecycle.stop()
 }
 
@@ -237,8 +265,8 @@ priv fn upgrade(req: http.Request, config: RealtimeConfig) -> http.Outcome {
 }
 
 /// Wrap an application with streaming negotiation only on its GraphQL route.
-pub layer Realtime.Exchange(pool: LivePool, path: str): http.Exchange, http.Ticker
-    needs { http.App, std.sys.Net, std.sys.Clock, Cancellation, Sockets, Realtime, Lifecycle } {
+pub layer Realtime.Exchange(pool: LivePool, path: str): http.Exchange, http.Ticker, http.PipeLane
+    needs { http.App, std.sys.Net, std.sys.Poll, std.sys.Clock, Cancellation, Sockets, Realtime, Lifecycle, http.PipeLane } {
     let clients: std.sync.Mutex<Clients> = open_clients()
     defer close_clients(move clients)
     let gate: http.OffloadGate = stream_gate(pool)
@@ -249,11 +277,11 @@ pub layer Realtime.Exchange(pool: LivePool, path: str): http.Exchange, http.Tick
             let sse = (req.header("accept") ?? "").trim().eq_ignore_ascii_case("text/event-stream")
             let mime = !sse && response_media(req,true) == .Some("multipart/mixed")
             if req.head.is_upgrade() || (req.method() == .Post && (sse || mime)) {
-                return clients.with(|mut c: Clients| -> http.Outcome {
-                    if c.peers.len()+c.streams.len() >= pool.config.max_connections { return .Reply(http.Response.status(503)) }
-                    if req.head.is_upgrade() { return upgrade(req,pool.config) }
-                    begin_stream(req,meta.conn_id,mut c.streams,pool,gate,mime)
-                })
+                let c = take_clients(clients)
+                defer return_clients(clients,move c)
+                if c.peers.len()+c.streams.len() >= pool.config.max_connections { return .Reply(http.Response.status(503)) }
+                if req.head.is_upgrade() { return upgrade(req,pool.config) }
+                return begin_stream(req,meta.conn_id,mut c.streams,pool,gate,c.wake,mime)
             }
         }
         Cancellation.attach(Sockets.socket(meta.conn_id))
@@ -274,35 +302,69 @@ pub layer Realtime.Exchange(pool: LivePool, path: str): http.Exchange, http.Tick
         incoming
     }
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
-        clients.with(|mut c: Clients| -> http.PullStep {
-            for stream in mut c.streams {
-                if stream.id == meta.conn_id { return stream_step(mut stream,mut out) }
+        let c = take_clients(clients)
+        defer return_clients(clients,move c)
+        for stream in mut c.streams {
+            if stream.id == meta.conn_id {
+                if pool.source is .Some(source) && stream.op.retry_at != 0 {
+                    let now = std.perf.now_ns()
+                    if live_due(stream.op,source) > now && (stream.mime || stream.heartbeat > now) { return .Wait }
+                }
+                return stream_step(mut stream,mut out)
             }
-            .Abort
-        })
+        }
+        .Abort
     }
     fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
-        clients.with(|mut c: Clients| {
-            for i in 0..c.streams.len() {
-                if c.streams[i].id != meta.conn_id { continue }
-                let stream = c.streams.swap_remove(i) ?? return
-                close_operation(move stream.op)
-                return
-            }
-        })
+        let c = take_clients(clients)
+        defer return_clients(clients,move c)
+        for i in 0..c.streams.len() {
+            if c.streams[i].id != meta.conn_id { continue }
+            let stream = c.streams.swap_remove(i) ?? return
+            close_operation(move stream.op)
+            return
+        }
     }
     fn on_tick(now_ms: u64) -> http.TickAction {
         let stop = Lifecycle.stopping()
-        clients.with(|mut c: Clients| {
-            let i: u64 = 0
-            while i < c.peers.len() {
-                if stop { ws_close(mut c.peers[i],1001) }
-                if ws_step(mut c.peers[i],pool.config,pool.jobs,gate,now_ms) { i += 1; continue }
-                let peer = c.peers.swap_remove(i) ?? break
-                peer.close()
-            }
-        })
+        if !stop && pool.source.is_some() { return .Continue }
+        let c = take_clients(clients)
+        defer return_clients(clients,move c)
+        let i: u64 = 0
+        while i < c.peers.len() {
+            if stop { ws_close(mut c.peers[i],1001) }
+            if ws_step(mut c.peers[i],pool,gate,c.wake,now_ms) { i += 1; continue }
+            let peer = c.peers.swap_remove(i) ?? break
+            close_peer(move peer)
+        }
         if stop { .Stop } else { .Continue }
+    }
+    fn next_deadline_ns(id: u64) -> Option<u64> {
+        let base = http.PipeLane.next_deadline_ns(id)
+        let .Some(source) = pool.source else { return base }
+        clients.with(|mut c: Clients| { live_deadline(c,source,pool.config,base) })
+    }
+    fn step(id: u64, mut poll: std.sys.Poller, ready: [std.sys.PollEvent], ns: u64, mut out: Vec<http.PipeAction>) -> bool {
+        let more = http.PipeLane.step(id,mut poll,ready,ns,mut out)
+        let .Some(source) = pool.source else { return more }
+        let c = take_clients(clients)
+        defer return_clients(clients,move c)
+        drive_peers(mut c,pool,gate,source,mut poll,ready,ns)
+        more
+    }
+    fn is_active() -> bool { true }
+    fn claim_reactor(id: u64) -> bool { http.PipeLane.claim_reactor(id) }
+    fn release_reactor(id: u64, mut poll: std.sys.Poller) { http.PipeLane.release_reactor(id,mut poll) }
+    fn enqueue(id: u64, conn: http.ConnId, meta: http.RequestMeta, move upstream: http.ClientRequest,
+        flight: http.FlightId, head_only: bool, minor: u8) -> bool {
+        http.PipeLane.enqueue(id,conn,meta,move upstream,flight,head_only,minor)
+    }
+    fn cancel(id: u64, conn: http.ConnId) { http.PipeLane.cancel(id,conn) }
+    fn refill(id: u64, mut poll: std.sys.Poller, conns: [http.ConnId], ns: u64, mut aborts: Vec<http.ConnId>) -> bool {
+        http.PipeLane.refill(id,mut poll,conns,ns,mut aborts)
+    }
+    fn finish_conn(id: u64, mut poll: std.sys.Poller, conn: http.ConnId, abort: bool, ns: u64) {
+        http.PipeLane.finish_conn(id,mut poll,conn,abort,ns)
     }
 }
 

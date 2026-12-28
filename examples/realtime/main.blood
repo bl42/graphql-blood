@@ -40,7 +40,8 @@ priv service Updates {
     fn idle() -> graphql.Stream<str>
 }
 
-priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>, realtime: bool): Updates needs { std.sys.Clock } {
+priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+    realtime: bool, series: bool): Updates needs { std.sys.Clock } {
     fn viewer() -> Viewer { Viewer {owner:"reader"} }
     fn posts(parent: Viewer) -> graphql.Stream<Post> {
         graphql.Stream.from_values<Post>([Post {title:t.clone(),owner:parent.owner.clone()} for t in ["A","B"]])
@@ -88,7 +89,10 @@ priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>, writer
     fn active() -> i32 { active_count.load(.Relaxed) }
     fn nums() -> Vec<i32> { [1,2,3] }
     fn stop() -> bool { stopped.store(true,.Relaxed); true }
-    fn count() -> graphql.Stream<i32> { graphql.Stream.from_values<i32>([1,2]) }
+    fn count() -> graphql.Stream<i32> {
+        if series { return graphql.Stream.from_values<i32>([i.to_i32() for i in 1..=4096]) }
+        graphql.Stream.from_values<i32>([1,2])
+    }
     fn idle() -> graphql.Stream<str> { graphql.Stream.new<str>() }
 }
 
@@ -99,7 +103,7 @@ priv fn limits(kind: graphql.OperationKind) -> graphql.Settings {
 }
 
 priv layer Sessions(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
-    turns: graphql.Parked<Updates.Suspended>, mode: str): graphql.Realtime needs { std.sys.Clock } {
+    turns: graphql.Parked<Updates.Suspended>, plans: graphql.LivePlans, mode: str): graphql.Realtime needs { std.sys.Clock } {
     fn authenticate_http(req: http.Request) -> Option<std.json.Value> {
         if req.header("authorization") == .Some("Bearer test") { .Some(.Str("reader")) } else { .None }
     }
@@ -111,15 +115,15 @@ priv layer Sessions(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: s
     }
     fn resume(session: std.json.Value, mut turn: graphql.LiveTurn) {
         if turn.kind == .Subscription && turn.starting() { let _ = active_count.fetch_add(1,.Relaxed) }
-        provide { Updates.Live(active_count,stopped,writers,true), graphql.Cancellation.Disabled, Updates.Turns(turns) } {
-            graphql.resume_live(mut turn,limits(turn.kind))
+        provide { Updates.Live(active_count,stopped,writers,true,mode == "series"), graphql.Cancellation.Disabled, Updates.Turns(turns) } {
+            plans.resume(mut turn,limits(turn.kind))
         }
         if turn.kind == .Subscription && turn.finished() { let _ = active_count.fetch_add(-1,.Relaxed) }
     }
     fn run(request: graphql.Request, session: std.json.Value, output: graphql.Delivery) fails { graphql.SubscriptionError } {
         let _ = active_count.fetch_add(1,.Relaxed)
         defer { let _ = active_count.fetch_add(-1,.Relaxed) }
-        provide { Updates.Live(active_count,stopped,writers,true), graphql.Delivery.Output(output),
+        provide { Updates.Live(active_count,stopped,writers,true,false), graphql.Delivery.Output(output),
                   graphql.Delivery.Watch(output,[.Query,.Subscription]), Updates.Runner } {
             let kind = request.operation_kind()?
             let operation = request.clone()
@@ -143,13 +147,16 @@ priv layer Shutdown(stopped: Atomic<bool>): graphql.Lifecycle needs { graphql.Li
 }
 
 priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
-    turns: graphql.Parked<Updates.Suspended>, mode: str)
+    turns: graphql.Parked<Updates.Suspended>, mode: str, shards: u64)
     needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
-    provide { Updates.Live(active_count,stopped,writers,false), Updates.Runner, graphql.Production,
-              graphql.TypedServer, Shutdown(stopped), Sessions(active_count,stopped,writers,turns,mode) } {
-        let pool = graphql.LivePool.new(graphql.RealtimeConfig {workers:8,max_connections:40,init_ms:500,max_message_bytes:8192,max_queue_bytes:4096})
+    let plans = graphql.LivePlans.new(128)
+    defer plans.release()
+    provide { Updates.Live(active_count,stopped,writers,false,false), Updates.Runner, graphql.Production,
+              graphql.TypedServer, Shutdown(stopped), Sessions(active_count,stopped,writers,turns,plans,mode) } {
+        let pool = graphql.LivePool.new(graphql.RealtimeConfig {workers:8/shards,max_connections:40,init_ms:500,max_message_bytes:8192,max_queue_bytes:4096},
+            .Some(move turns.readiness()))
         defer pool.release()
-        let cfg = http.ServerConfig {port,tick_ms:.Some(2)}
+        let cfg = http.ServerConfig {port,reuseport:shards>1,tick_ms:.Some(50)}
         scope {
             let workers = fork { pool.run() }
             defer { pool.close(); workers.join_ok() }
@@ -162,6 +169,32 @@ priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>
     }
 }
 
+priv fn listener(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+    mode: str, shards: u64) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    let turns = graphql.parked<Updates.Suspended>()
+    defer graphql.close_parked(move turns)
+    // A failed bind or early exit must also stop the other listeners.
+    defer stopped.store(true,.Relaxed)
+    let result: Option<()> = try serve_events(port,active_count,stopped,writers,turns,mode,shards)
+    result.is_some()
+}
+
+priv fn serve_shards(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+    mode: str, shards: u64) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } {
+    if shards == 1 { return listener(port,active_count,stopped,writers,mode,shards) }
+    if std.tasks.Tasks.carrier_limit() < 2*shards+8 { return false }
+    scope {
+        let tasks = Vec.new_linear<std.tasks.Task<bool,std.tasks.NoError>>()
+        for _ in 1..shards {
+            let task: std.tasks.Task<bool,std.tasks.NoError> = fork { listener(port,active_count,stopped,writers,mode,shards) }
+            tasks.push_linear(move task)
+        }
+        let ok = listener(port,active_count,stopped,writers,mode,shards)
+        for task in move tasks { if !task.join_ok() { ok = false } }
+        ok
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Poll } {
     let args = std.os.args()
     if args.is_empty() { return 1 }
@@ -169,11 +202,12 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Pol
     if port > 65535 { return 1 }
     let active_count = Atomic.new<i32>(0)
     let stopped = Atomic.new<bool>(false)
-    let turns = graphql.parked<Updates.Suspended>()
-    defer graphql.close_parked(move turns)
+    let shards = if args.len()>2 { std.num.parse_u64(args[2]) ?? return 1 } else { 1u64 }
+    let widths: Vec<u64> = [1,2,4,8]
+    if !widths.contains(shards) || (shards>1 && port==0) { return 1 }
     let writers = std.sync.Channel.new<graphql.Publisher<i32>>(64)
     defer writers.close_drain(|move p: graphql.Publisher<i32>| { p.release() })
     let mode = if args.len() > 1 { args[1].clone() } else { "reactor" }
-    provide { std.tasks.PoolTasks } { serve_events(port.to_u16(),active_count,stopped,writers,turns,mode) ?? return 2 }
-    0
+    let ok = provide { std.tasks.PoolTasks } { serve_shards(port.to_u16(),active_count,stopped,writers,mode,shards) }
+    if ok { 0 } else { 2 }
 }

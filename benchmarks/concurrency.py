@@ -125,6 +125,8 @@ def verify():
     roadmap.native(HERE / "stream-ordinary-isolated.csv", ISOLATED, 29, BEFORE_STREAMS, rounds=16)
     roadmap.native(HERE / "stream-ordinary-isolated-full.csv", ISOLATED, 29, BEFORE_STREAMS, rounds=16, lto="full")
     roadmap.native(HERE / "stream-ordinary-isolated-repeat.csv", ISOLATED, 26, BEFORE_STREAMS, rounds=32)
+    roadmap.native(HERE / "stream-ordinary-ready.csv", "b5b1a7ad821cbcaeb30cbaa1d93812ff954036e1", 10,
+                   "9fed6f5557abf9a8fb0ec92ac3ad8c4800b5c1d6", rounds=16)
     modes = ("worker", "reactor", "reactor", "worker", "worker", "reactor")
     roadmap.grid(HERE / "stream-transports.csv", ("series", "run", "mode"),
                  {(s, str(i), mode) for s in ("earlier", "final") for i, mode in enumerate(modes, 1)})
@@ -132,6 +134,7 @@ def verify():
                  {(str(i), mode, "7") for i, mode in enumerate((*modes, "mixed"), 1)})
     for filename in ("stream-comparison.csv", "stream-comparison-repeat.csv", "stream-comparison-final.csv"):
         stream_comparison(HERE / filename)
+    stream_scaling()
     for name in ("postgres-reactor", "postgres-wake"):
         path = HERE / f"{name}.csv"
         roadmap.grid(path, ("authors", "pool", "clients", "mode", "round"),
@@ -153,6 +156,59 @@ def verify():
     saturation.report(HERE / "saturation-sustained.csv", saturation.MATCHED, 3, (16,), (1024, 10000), 5)
     print("typed")
     saturation.report(HERE / "saturation-typed.csv", saturation.TYPED, 3, (16,), (1024, 10000), 5)
+
+
+def stream_scaling():
+    allocations = HERE / "stream-allocations.csv"
+    roadmap.grid(allocations, ("version", "request"),
+                 {(v, str(i)) for v in ("base", "ready") for i in range(1, 33)})
+    with allocations.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for version in ("base", "ready"):
+        profiles = {tuple(int(r[k]) for k in ("first_allocs", "first_bytes", "second_allocs", "second_bytes"))
+                    for r in rows if r["version"] == version}
+        if len(profiles) != 1 or min(next(iter(profiles))) <= 0:
+            raise ValueError(f"inconsistent SSE allocation profile: {version}")
+        print("SSE pull allocations and bytes", version, *profiles.pop())
+    websocket = HERE / "stream-websocket.csv"
+    roadmap.grid(websocket, ("version", "round"),
+                 {(v, str(i)) for v in ("base", "ready") for i in range(1, 5)})
+    with websocket.open(newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    for v in ("base", "ready"):
+        group = [r for r in rows if r["version"] == v]
+        for metric in ("ping_ms", "events_s", "nested_s", "peak_kib"):
+            values = [float(r[metric]) for r in group]
+            if not all(n > 0 for n in values):
+                raise ValueError(f"invalid WebSocket measurement: {metric}")
+            print("WebSocket", v, metric, median(values))
+    stages = HERE / "stream-stages.csv"
+    comparison = HERE / "stream-scaling.csv"
+    columns = ("transport", "server", "round", "clients", "operations")
+    roadmap.grid(stages, columns, {("sse", name, str(i), "4", "4000")
+                                  for name in ("base", "schema", "plans", "frames", "wake") for i in range(1, 5)})
+    cases = (("default", "2", "4000"), ("fresh", "2", "4000"), ("default", "4096", "32"))
+    engines = ("blood", "baseline", "async-graphql", "juniper", "graphql-js")
+    roadmap.grid(comparison, ("cpus", "connections", "events", *columns),
+                 {(cpus, connections, events, "sse", engine, str(i), "4", count)
+                  for cpus in ("0", "0-7") for connections, events, count in cases
+                  for engine in (engines if cpus == "0" else (*engines, "single")) for i in range(1, 5)})
+    for path in (stages, comparison):
+        groups = {}
+        with path.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                if (not 0 < float(row["p50_ms"]) <= float(row["p95_ms"]) <= float(row["p99_ms"])
+                        or not float(row["ops_s"]) > 0 or int(row["peak_kib"]) <= 0):
+                    raise ValueError(f"invalid streaming result: {row}")
+                if path == comparison:
+                    reuse = row["connections"] == "default" and row["server"] in ("async-graphql", "juniper", "graphql-js")
+                    if int(row["reused"]) != (int(row["operations"]) if reuse else 0):
+                        raise ValueError(f"unexpected connection reuse: {row}")
+                key = tuple(row.get(k, "") for k in ("cpus", "connections", "events", "server"))
+                groups.setdefault(key, []).append(float(row["ops_s"]))
+        for key, samples in groups.items():
+            rate = median(samples)
+            print(*key, f"{rate*4096:,.0f} events/s" if key[2] == "4096" else f"{rate:,.0f} subscriptions/s")
 
 
 def stream_comparison(comparison):

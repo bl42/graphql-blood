@@ -107,7 +107,7 @@ priv layer TrackSockets: std.sys.Poll needs { std.sys.Poll, Sockets } {
     fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
         std.sys.Poll.register(mut p, fd, token, interest)?
         // Re-registering the listener must not replace the live peer in slot zero.
-        if token.raw != 0 { Sockets.register(token.raw, fd) }
+        if token.raw != 0 && token.raw >> 63 == 0 { Sockets.register(token.raw, fd) }
     }
     fn batch_capacity() -> u64 { std.sys.Poll.batch_capacity() }
     ..

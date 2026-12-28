@@ -93,8 +93,9 @@ The [driver](streams.mjs) uses Node's keep-alive HTTP client and four
 concurrent requests. Each of four rounds starts fresh processes in rotated
 order. Each server warms up with 400 operations after a readiness request,
 then serves 2,000 timed operations. Each series of 48,000 timed operations includes
-parsing, transport setup on reused connections and completion. The client
-checks every event or patch and terminal frame before reusing a slot.
+parsing, transport setup and completion. Blood's HTTP runtime closes
+the socket after each pull response even with keep-alive enabled. The client
+checks every event or patch and terminal frame before reusing a request slot.
 Latency runs from the request start to the last response byte. Throughput
 includes client checks. Memory is the server's Linux `VmHWM`. The client and
 server shared CPUs 16–23 in the [first series](stream-comparison.csv),
@@ -133,6 +134,109 @@ BLOOD_THREADS=8 TOKIO_WORKER_THREADS=8 ROUNDS=4 TRIALS=2000 taskset -c 0-7 \
   node benchmarks/streams.mjs /tmp/realtime benchmarks/rust/target/release/streams
 ```
 
+### Connection reuse and reactor scaling
+
+The [scaling series](stream-scaling.csv) isolates the server on CPU 0
+or CPUs 0–7 and runs the Node driver on CPUs 8–11. It checks 353,408
+subscriptions and 6,471,168 ordered events across 132 samples. Four
+clients run four rotated rounds. Each short sample measures 4,000
+subscriptions after 400 warmups. The sustained test uses 32 subscriptions
+of 4,096 events after eight warmups. Latencies cover whole subscriptions.
+Sources are immediately ready; this test excludes time waiting for external
+publications. Blood buffers the finite input; Rust and JS generate it as
+they iterate. Throughput includes client verification.
+
+| One server CPU | Default subscriptions/s | Fresh TCP subscriptions/s | Sustained events/s |
+|---|---:|---:|---:|
+| Blood `9fed6f5` | 14,157 | 14,523 | 237,629 |
+| Blood, one listener | 14,079 | 14,400 | 237,691 |
+| async-graphql | 35,427 | 14,525 | 670,597 |
+| Juniper | 35,822 | 14,629 | 677,786 |
+| GraphQL.js | 4,915 | 3,716 | 134,164 |
+
+The driver records Node's `request.reusedSocket` for every timed request.
+Blood 0.0.23 writes `Connection: close` in `exchange_write_pull_head`.
+The other servers reused every socket after warmup unless `FRESH=1`.
+On [eight CPUs](../PERFORMANCE.md#sse-with-and-without-connection-reuse),
+`blood` uses eight listeners and `single` runs the same executable with one.
+`baseline` always uses one listener. Blood ran with 32 runtime threads to
+leave room for listener tasks and eight total workers. Tokio used the
+number of CPUs assigned to the server. Both the client and the server
+can limit throughput. The last source edit after timing retained timed
+checks for application cancellation; the fixture disables that watch.
+
+To reproduce, build `/tmp/realtime-base` from `9fed6f5`. For
+`/tmp/realtime-series-base` change only `count()` in that checkout to
+return `graphql.Stream.from_values<i32>([i.to_i32() for i in 1..=4096])`.
+Build the current executables as above, then run:
+
+```sh
+export BLOOD_THREADS=32 ROUNDS=4
+for n in 1 8; do
+  export SHARDS=$n TOKIO_WORKER_THREADS=$n SERVER_CPUS=0
+  if [ "$n" = 8 ]; then export SERVER_CPUS=0-7; fi
+  for fresh in 0 1; do
+    BASELINE=/tmp/realtime-base FRESH=$fresh TRIALS=4000 EVENTS=2 taskset -c 8-11 \
+      node benchmarks/streams.mjs /tmp/realtime benchmarks/rust/target/release/streams
+  done
+  BASELINE=/tmp/realtime-series-base FRESH=0 TRIALS=32 EVENTS=4096 taskset -c 8-11 \
+    node benchmarks/streams.mjs /tmp/realtime benchmarks/rust/target/release/streams
+done
+```
+
+An earlier [cumulative comparison](stream-stages.csv) used CPU 0, four
+clients, 16 runtime threads and four rounds in alternating order. Each
+stage started a new Node process. Medians were 7,864 subscriptions/s at
+baseline, 7,847 after schema reuse, 7,919 after parsing and plan reuse,
+7,828 after removing the reactor mailbox allocation and writing SSE
+directly, and 7,880 after wiring wakeups. The differences are small and
+the driver warmup differs from the scaling series. No consistent short
+SSE speedup was established.
+
+### Allocations during SSE delivery
+
+The [allocation probe](stream_allocations.py) builds `9fed6f5` and the
+working tree in temporary directories. Run `python3 -B benchmarks/stream_allocations.py`
+with Blood 0.0.23. After one warmup, all [32 requests per build](stream-allocations.csv)
+gave the same counts. The listener snapshots `std.perf.heap_allocs()` and
+`heap_bytes()` around each pull through SSE framing, then appends the
+measurements in an SSE comment. The first pull includes source setup and
+plan preparation. The second resumes the open subscription. The counters
+exclude HTTP routing, initial document parsing for routing, socket writes
+and completion.
+
+| Pull | Baseline allocations | Current allocations | Baseline bytes | Current bytes |
+|---|---:|---:|---:|---:|
+| First event | 45 | 17 | 20,200 | 8,896 |
+| Second event | 7 | 5 | 3,152 | 2,984 |
+
+### Ordinary execution with realtime delivery disabled
+
+The [ordinary execution check](stream-ordinary-ready.csv) compared
+`9fed6f5` with disposable snapshot `b5b1a7a` over 4,288,000 operations on
+CPU 10. Direct and loader runner definitions matched after normalizing
+hashes. Neither build emitted named stream methods. All five allocation
+profiles matched, with zero buffer copies. Median changes ranged from
+−0.33% to +2.57%; the executable grew from 851,856 to 853,008 bytes.
+
+### WebSocket readiness
+
+Four [alternating rounds](stream-websocket.csv) compared `9fed6f5` with
+the event-driven example on CPUs 0–7, one listener each. The
+[client](../scripts/realtime.mjs) used `BLOOD_THREADS=16 BLOOD_RT_LOCKDEP=1
+TRIALS=1000 NESTED_TRIALS=400 CHURN=25`. Medians:
+
+| Measurement | 2 ms tick | Socket and producer readiness |
+|---|---:|---:|
+| Subscription events/s | 1,291 | 13,410 |
+| Nested queries/s (seven payloads each) | 487 | 6,302 |
+| Ping round across 32 connections, ms | 2.285 | 0.520 |
+| Server peak RSS through WS phase, KiB | 4,872 | 4,802 |
+
+These trials use an established WebSocket and include client verification.
+The example retains a 50 ms lifecycle check. Socket reads and writes,
+worker replies and paired publishers can all make progress between ticks.
+
 ## Ordinary queries with the optional features disabled
 
 Compared `8456e78` (typed subscriptions) and `4a8a575` (all six additions) on an AMD Ryzen AI Max+ 395, Linux CPU 31, Blood 0.0.19 release builds. Both revisions used the same benchmark fixture. The [driver](compare_native.py) alternates which revision runs first, warms each process for one fifth of its timed count, and checks the expected JSON for every sample. [320 samples](realtime.csv) cover 8,576,000 timed operations across the two revisions. Times include query text through JSON encoding in process.
@@ -170,7 +274,7 @@ These are individual local runs with different clients and units. They include c
 | Federation 2 | 1,000 gateway operations against two subgraphs | 1,156 operations/s |
 | Federation 2 direct | 1,000 requests of 100 representations | 199,958 entities/s |
 
-The [realtime client](../scripts/realtime.mjs) uses `TRIALS=2000`, `BLOOD_THREADS=16`. A ping round across 32 simultaneous connections took 2.55 ms. Peak native process memory was 5,148 KiB after the WebSocket portion and 5,248 KiB after SSE. WebSockets scan detached peers at 2 ms intervals, which affects short operations. GraphQL.js 17.1.0 independently produces the expected `@defer` and `@stream` envelopes for both transports.
+The [realtime client](../scripts/realtime.mjs) used `TRIALS=2000`, `BLOOD_THREADS=16`. A ping round across 32 simultaneous connections took 2.55 ms. Peak native process memory was 5,148 KiB after the WebSocket portion and 5,248 KiB after SSE. This earlier build scanned detached peers at 2 ms intervals. GraphQL.js 17.1.0 independently produces the expected `@defer` and `@stream` envelopes for both transports.
 
 The [Redis driver](../scripts/pubsub.py) checks ordering after timing delivery. The [worker driver](../scripts/configured_workers.py) uses `TRIALS=1000`, `BLOOD_THREADS=8`, and checks CORS and distinct variables for every response. The [gateway driver](../scripts/federation.mjs) uses `TRIALS=1000`; startup through composition took 91 ms. It invokes Apollo Server in process with real HTTP requests to the native subgraphs. Fixtures use in-memory application data. Production performance depends on connection lifetime, backend calls, network and deployment limits.
 

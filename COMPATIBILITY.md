@@ -86,7 +86,7 @@ Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
 
-With Blood 0.0.23 the full suite passed 418/418 with leak detection enabled,
+With Blood 0.0.23 the full suite passed 423/423 with leak detection enabled,
 including the [five scheduling cases](graphql/readiness_tests.blood).
 [Blood #929](https://github.com/anomalyco/blood/pull/929), first included in
 0.0.21, documents that the worker queues intentionally live for the process
@@ -146,6 +146,16 @@ After moving prefix accounting out of `Frame`, the same warmed ASan check
 passed again. The reactor went from 398,900 to 399,608 KiB (peak 399,908);
 workers went from 522,544 to 521,756 KiB (peak 523,064). Both held seven
 descriptors over the measured 400 cycles and exited without leak reports.
+
+With [event-driven delivery](docs/realtime.md#scheduling-and-multiple-listeners)
+and lock checking enabled, 1,400 warmup cycles and 400 measured cycles
+per mode passed again. Reactor RSS went from 396,804 to 397,176 KiB and
+worker RSS from 521,780 to 521,648 KiB (peak 522,552). Both kept seven
+descriptors and exited without a sanitizer report. The [multi-listener
+check](scripts/realtime-shards.mjs) passed under ASan with eight listeners,
+24 delayed SSE queries, publication from another request and clean shutdown.
+The original single-listener example from `9fed6f5` also built against the
+updated library and passed the live transport checks using its 2 ms tick.
 
 ### Apollo Server test correspondence
 

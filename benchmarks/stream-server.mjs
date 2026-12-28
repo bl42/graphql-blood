@@ -7,8 +7,7 @@ import {once} from 'node:events'
 const config = makeExecutableSchema({
   typeDefs:'type Query { nums:[Int!]! } type Subscription { count:Int! }',
   resolvers:{Query:{nums:()=>[1,2,3]},Subscription:{count:{async *subscribe(){
-    yield {count:1}
-    yield {count:2}
+    for(let count=1;count<=Number(process.env.EVENTS||2);count++) yield {count}
   }}}}
 }).toConfig()
 const schema=new GraphQLSchema({...config,directives:[...config.directives,GraphQLStreamDirective]})

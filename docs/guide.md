@@ -80,8 +80,9 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. When testing an unreleased checkout, use
-the same Git revision for all packages. The [external consumer test](../scripts/consumer.sh)
+The manifests below follow `main`. To install v0.1.0, replace `branch: "main"`
+with `tag: "v0.1.0"` in each graphql-blood Git dependency. Keep all packages
+on the same Git revision. The [external consumer test](../scripts/consumer.sh)
 does this with the local repository's committed `HEAD`.
 
 **Upgrading from the root package:** add `path: "graphql"` to the Git source.

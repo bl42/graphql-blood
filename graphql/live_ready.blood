@@ -1,0 +1,90 @@
+namespace graphql
+
+// A worker notifies on output and completion. A paired publisher wakes only
+// its own operation. Other providers keep the bounded retry interval.
+priv fn live_due(op: LiveOperation, source: StreamReadiness) -> u64 {
+    if op.output is .Some(d) {
+        if d.queue.with_mutex(|mut q: Mailbox| { q.done || q.overflow || !q.replies.is_empty() }) { return 0 }
+        return if op.timed_worker { op.retry_at } else { std.u64.MAX }
+    }
+    if op.retry_at == 0 { return 0 }
+    let turn = op.turns[0].turn
+    let next = source.signals.with_mutex(|mut q: Notifications| {
+        if q.ready.contains(turn.id) { return 0u64 }
+        if q.waiting.contains(turn.id) && !q.retry.contains(turn.id) { return std.u64.MAX }
+        op.retry_at
+    })
+    if turn.input is .Resume(f) {
+        // Application cancellation can change independently of the socket
+        // and publisher. Keep a bounded retry for opted-in checks.
+        if f.watch { next = std.num.min(next,op.retry_at) }
+        if f.usage.left.timeout_ms != std.u64.MAX {
+            next = std.num.min(next,f.usage.started.saturating_add(f.usage.left.timeout_ms.saturating_mul(1000000)))
+        }
+    }
+    next
+}
+
+priv fn peer_due(p: Peer, source: StreamReadiness, config: RealtimeConfig) -> u64 {
+    if p.interest.is_empty() { return 0 }
+    if p.closing { return p.writing.saturating_add(config.idle_ms).saturating_mul(1000000) }
+    if p.buffered { return 0 }
+    let due = p.deadline
+    if p.session.is_some() && !p.pinged { due = due.saturating_sub(config.idle_ms/2) }
+    if p.writing != 0 { due = std.num.min(due,p.writing.saturating_add(config.idle_ms)) }
+    let ns = due.saturating_mul(1000000)
+    if p.tx.is_empty() {
+        for op in p.ops { ns = std.num.min(ns,live_due(op,source)) }
+    }
+    ns
+}
+
+priv fn live_deadline(c: Clients, source: StreamReadiness, config: RealtimeConfig, base: Option<u64>) -> Option<u64> {
+    let due = base ?? std.u64.MAX
+    for p in c.peers { due = std.num.min(due,peer_due(p,source,config)) }
+    for s in c.streams {
+        if s.op.retry_at == 0 { continue }
+        if !s.mime { due = std.num.min(due,s.heartbeat) }
+        due = std.num.min(due,live_due(s.op,source))
+    }
+    if due == std.u64.MAX { .None } else { .Some(due) }
+}
+
+// Blood 0.0.23 reserves bit 63 for PipeLane sockets. A zero generation
+// distinguishes detached peers from HTTP's outbound client slots.
+priv fn peer_token(p: Peer) -> std.sys.Token {
+    std.sys.Token {raw:0x8000000000000000 | p.fd.borrow().raw_fd().to_u64()}
+}
+
+priv fn watch_peer(mut p: Peer, mut poll: std.sys.Poller) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let interest = if p.closing { std.sys.Interest.empty() } else { std.sys.Interest.of(.Readable) }
+    if !p.tx.is_empty() { interest = interest.with(.Writable) }
+    if p.interest == interest { return }
+    let fd = p.fd.borrow().raw_fd()
+    if p.interest.is_empty() { std.sys.Poll.register(mut poll,fd,peer_token(p),interest)? }
+    else { std.sys.Poll.modify(mut poll,fd,peer_token(p),interest)? }
+    p.interest = interest
+}
+
+priv fn drive_peers(mut c: Clients, pool: LivePool, gate: http.OffloadGate, source: StreamReadiness,
+    mut poll: std.sys.Poller, ready: [std.sys.PollEvent], ns: u64) needs { std.sys.Poll, std.sys.Net, Realtime } {
+    if c.wake is .None {
+        let waker = poll.waker(std.sys.WAKE_TOKEN) ?? return
+        let old = std.mem.replace(mut c.wake,http.OffloadWake.from_waker(move waker))
+        old.release()
+        stream_attach(source.signals,c.wake)
+    }
+    let i = 0u64
+    while i < c.peers.len() {
+        let active = peer_due(c.peers[i],source,pool.config) <= ns
+        if !active {
+            let token = peer_token(c.peers[i])
+            for ev in ready { if ev.token == token { active = true; break } }
+        }
+        if !active || (ws_step(mut c.peers[i],pool,gate,c.wake,ns/1000000) &&
+            (try watch_peer(mut c.peers[i],mut poll)).is_ok()) { i += 1; continue }
+        let peer = c.peers.swap_remove(i) ?? break
+        if !peer.interest.is_empty() { std.sys.Poll.deregister(mut poll,peer.fd.borrow().raw_fd()) ?? () }
+        close_peer(move peer)
+    }
+}

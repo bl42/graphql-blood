@@ -114,17 +114,31 @@ priv fn cache_program(schema: Schema, move doc: Document, plan: Plan) -> Program
     .Conditional(move doc)
 }
 
-priv fn lookup_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording,
-    move operation_key: str) -> Plan fails { Rejection } {
-    let key = DocumentKey { query:request.query.clone(), operation:operation_key,
+priv fn document_key(request: Request, move operation_key: str) -> DocumentKey {
+    DocumentKey { query:request.query.clone(), operation:operation_key,
         read_only:request.read_only, introspection:request.settings.introspection,
         depth:request.settings.max_depth, complexity:request.settings.max_complexity }
-    let hit: Option<Program> = cache.with(|mut c: PlanCache| -> Option<Program> {
-        let value = c.entries.lookup(key)
-        if value.is_some() { c.stats.hits += 1 } else { c.stats.misses += 1 }
-        if value is .Some(program) && !(program is .Conditional(_)) { c.stats.plan_hits += 1 }
-        move value
-    })
+}
+
+priv fn find_program(mut c: PlanCache, key: DocumentKey) -> Option<Program> {
+    let value = c.entries.lookup(key)
+    if value.is_some() { c.stats.hits += 1 } else { c.stats.misses += 1 }
+    if value is .Some(program) && !(program is .Conditional(_)) { c.stats.plan_hits += 1 }
+    move value
+}
+
+priv fn save_program(mut c: PlanCache, key: DocumentKey, program: Program) {
+    if c.capacity == 0 || c.entries.contains(key) { return }
+    if c.entries.len() >= c.capacity && c.order.pop_front() is .Some(old) { let _ = c.entries.remove(old) }
+    c.order.push_back(key.clone())
+    c.entries.insert(key.clone(),program.clone())
+    c.stats.entries = c.entries.len()
+}
+
+priv fn lookup_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording,
+    move operation_key: str) -> Plan fails { Rejection } {
+    let key = document_key(request,move operation_key)
+    let hit = cache.with(|mut c: PlanCache| { find_program(mut c,key) })
     if !r.active.is_empty() { r.active[0].cache_hit = hit.is_some() }
     if move hit is .Some(program) {
         match move program {
@@ -142,13 +156,6 @@ priv fn lookup_plan(schema: Schema, request: Request, cache: std.sync.Mutex<Plan
     let plan = observed_validation(schema, request, doc, mut r)?
     // Never retain a variable value, a resolver result or a request context.
     let program = cache_program(schema,move doc,plan)
-    cache.with(|mut c: PlanCache| {
-        if !c.entries.contains(key) {
-            if c.entries.len() >= c.capacity && c.order.pop_front() is .Some(old) { let _ = c.entries.remove(old) }
-            c.order.push_back(key.clone())
-            c.entries.insert(key.clone(),program.clone())
-            c.stats.entries = c.entries.len()
-        }
-    })
+    cache.with(|mut c: PlanCache| { save_program(mut c,key,program) })
     plan
 }

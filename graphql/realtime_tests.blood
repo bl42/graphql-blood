@@ -1,5 +1,30 @@
 namespace graphql
 
+test "a worker wakes a sleeping realtime listener on delivery" {
+    provide { std.sys.Poll.Test } {
+        let poll = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poll) ?? () }
+        let output = Delivery {queue:std.sync.Shared.new_mutex<Mailbox>(Mailbox {limit:1024}),
+            wake:http.OffloadWake.from_waker(move poll.waker(std.sys.WAKE_TOKEN)?)}
+        defer release_delivery(move output)
+        assert output.send(Response {status:200,body:"data"})
+        let events: Vec<std.sys.PollEvent> = []
+        assert std.sys.Poll.wait(mut poll,mut events,.Some(0))? == 1 && events[0].token == std.sys.WAKE_TOKEN
+        assert take_mail(output).replies[0].body == "data"
+    }
+}
+
+test "SSE frames preserve multiline JSON and multipart boundaries without altering escaped newlines" {
+    let out = std.bytes.Bytes.new()
+    let json = r#"{"data":{"text":"a\nb"}}"#
+    stream_next(mut out,false,json)
+    stream_next(mut out,false,"{\n\"data\":null\n}")
+    assert out.to_str()? == "event: next\ndata: $json\n\nevent: next\ndata: {\ndata: \"data\":null\ndata: }\n\n"
+    out.clear()
+    stream_next(mut out,true,json)
+    assert out.to_str()? == "\r\nContent-Type: application/json\r\n\r\n$json\r\n--graphql"
+}
+
 @derive(Api)
 priv service LiveWrites {
     @query
@@ -16,7 +41,7 @@ priv layer LiveWrites.Test: LiveWrites {
 test "a realtime disconnect cancels only the selected operation kinds" {
     let schema = LiveWrites.schema()?
     let output = Delivery {queue:std.sync.Shared.new_mutex<Mailbox>(Mailbox {limit:1024,stopped:true})}
-    defer output.queue.release_mutex()
+    defer release_delivery(move output)
     for kind in [OperationKind.Query,OperationKind.Mutation,OperationKind.Subscription] {
         provide { LiveWrites.Test, Delivery.Watch(output,[kind]), LiveWrites.Runner } {
             assert run_direct(schema,Request {query:"{online}"}).status == if kind == .Query { 499 } else { 200 }

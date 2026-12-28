@@ -24,7 +24,7 @@ priv fn multipart_range(item: str, at: u64, mut mime: Preference) {
 }
 
 priv fn begin_stream(req: http.Request, id: http.ConnId, mut streams: Vec<StreamClient>, pool: LivePool,
-    gate: http.OffloadGate, mime: bool) -> http.Outcome needs { Realtime } {
+    gate: http.OffloadGate, wake: http.OffloadWake, mime: bool) -> http.Outcome needs { Realtime } {
     let origin = req.header("origin") ?? ""
     if !origin.is_empty() && !pool.config.origins.contains(origin) { return .Reply(http.Response.status(403)) }
     let .Some(session) = Realtime.authenticate_http(req) else { return .Reply(http.Response.status(403)) }
@@ -32,7 +32,8 @@ priv fn begin_stream(req: http.Request, id: http.ConnId, mut streams: Vec<Stream
     let request = decode_post(req.header("content-type") ?? "",req.body_bytes()) catch {
         e => return .Reply(http.Response.status(e.status)),
     }
-    if mime && (request.operation_kind() ?? return .Reply(http.Response.status(400))) != .Query {
+    let route = live_route(request,mime)
+    if mime && !(route is .Some((.Query,_))) {
         return .Reply(http.Response.status(400))
     }
     let head = http.ResponseHead.sse()
@@ -42,14 +43,20 @@ priv fn begin_stream(req: http.Request, id: http.ConnId, mut streams: Vec<Stream
         head.headers.set("Content-Type","multipart/mixed; boundary=graphql; incrementalSpec=v0.2") ?? return .Abort
         head.headers.set("Cache-Control","no-store") ?? return .Abort
     } else { head.headers.set("X-Accel-Buffering","no") ?? return .Abort }
-    let op = start_live(pool.jobs,gate,pool.config,session,move request,"")
+    let op = start_live(pool.jobs,gate,pool.config,wake,session,move request,"",move route)
     streams.push_linear(move StreamClient {id,op,mime,heartbeat:std.perf.now_ns()+15000000000})
     .Pull {head}
 }
 
 priv fn stream_next(mut out: std.bytes.Bytes, mime: bool, data: str) {
     if mime {
-        out.push_str("\r\nContent-Type: application/json\r\n\r\n$data\r\n--graphql")
+        out.push_str("\r\nContent-Type: application/json\r\n\r\n")
+        out.push_str(data)
+        out.push_str("\r\n--graphql")
+    } else if !data.contains("\n") && !data.contains("\r") {
+        out.push_str("event: next\ndata: ")
+        out.push_str(data)
+        out.push_str("\n\n")
     } else {
         out.push_str("event: next\n")
         for line in data.lines() { out.push_str("data: $line\n") }
@@ -62,6 +69,7 @@ priv fn stream_step(mut client: StreamClient, mut out: std.bytes.Bytes) -> http.
     if mail.overflow { return .Abort }
     if client.first && client.mime { out.push_str("\r\n--graphql") }
     client.first = false
+    if mail.single is .Some(reply) { stream_next(mut out,client.mime,reply.body) }
     for reply in mail.replies { stream_next(mut out,client.mime,reply.body) }
     if mail.done {
         if mail.failure is .Some(err) { stream_next(mut out,client.mime,err.body) }

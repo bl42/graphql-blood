@@ -591,6 +591,85 @@ priv layer FeedTurns.Test(log: std.sync.Mutex<Vec<str>>): FeedTurns {
     fn replies(parent: Notice) -> Stream<str> { Stream.from_values<str>(["child:${parent.owner}"]) }
 }
 
+test "reused live schemas keep subscription and incremental directives separate across rejected requests" {
+    let pool = parked<FeedTurns.Suspended>()
+    defer close_parked(move pool)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    defer { let _ = log.into_inner() }
+    verify_live_schemas(pool,log)
+}
+
+priv fn verify_live_schemas(pool: Parked<FeedTurns.Suspended>, log: std.sync.Mutex<Vec<str>>) {
+    let plans = LivePlans.new(2)
+    defer plans.release()
+    provide { Cancellation.Disabled, FeedTurns.Test(log), FeedTurns.Turns(pool) } {
+        for _ in 0..2 {
+            let q = LiveTurn {id:1,limit:4096,input:.Start(Request {query:"{posts @stream {id}}"})}
+            plans.resume(mut q)
+            assert q.reply is .Some(first) && first.body.contains("pending")
+            q.cancelled = true
+            plans.resume(mut q)
+            let bad = Request {query:r#"subscription{updates(owner:"A"){replies @stream}}"#}
+            let s = LiveTurn {id:2,kind:.Subscription,limit:4096,input:.Start(bad)}
+            plans.resume(mut s)
+            assert s.finished && s.reply is .Some(error) && error.status == 400
+        }
+        assert log.with(|mut v: Vec<str>| { v.is_empty() })
+    }
+}
+
+test "live plans rebind subscription variables and enforce admission and authorization on hits" {
+    let pool = parked<FeedTurns.Suspended>()
+    defer close_parked(move pool)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    defer { let _ = log.into_inner() }
+    verify_live_cache(pool,log)?
+}
+
+test "cached live directives recheck stream counts and select the named operation" {
+    let plans = LivePlans.new(2)
+    defer plans.release()
+    let schema = FeedTurns.schema()?
+    enable_patches(mut schema)
+    let query = r"query A($n:Int!){posts @stream(initialCount:$n){id}} query B{other:posts{id}}"
+    for n in [0i32,-1,2] {
+        let req = Request {query:query.clone(),operation_name:"A",variables:std.json.Value.parse("{\"n\":$n}")?}
+        let result = try cached_live_plan(plans,schema,req,.None,false)
+        if n < 0 { assert result is .Err(e) && e.message.contains("nonnegative") }
+        else { assert result is .Ok(plan) && plan.fields[0].key == "posts" }
+    }
+    let other = Request {query,operation_name:"B"}
+    assert (try cached_live_plan(plans,schema,other,.None,false)) is .Ok(p) && p.fields[0].key == "other"
+    let stats = plans.stats()
+    assert stats.hits == 2 && stats.plan_hits == 0 && stats.entries == 2
+}
+
+priv fn verify_live_cache(pool: Parked<FeedTurns.Suspended>, log: std.sync.Mutex<Vec<str>>) fails { std.json.Bad } {
+    let plans = LivePlans.new(1)
+    defer plans.release()
+    provide { Cancellation.Disabled, FeedTurns.Test(log), FeedTurns.Turns(pool) } {
+        let query = r"subscription Read($o:String!){updates(owner:$o){author}}"
+        for owner in ["A","secret","B","limited","deep"] {
+            let req = Request {query:query.clone(),variables:std.json.Value.parse("{\"o\":\"$owner\"}")?}
+            let turn = LiveTurn {id:3,kind:.Subscription,limit:4096,input:.Start(req)}
+            let settings = Settings {}
+            if owner == "limited" { settings.budget.max_resolver_calls = 0 }
+            if owner == "deep" { settings.max_depth = 1 }
+            let replies: Vec<str> = []
+            while !turn.finished {
+                plans.resume(mut turn,settings)
+                if turn.reply.take() is .Some(response) { replies.push(response.body) }
+            }
+            if owner == "secret" { assert replies.len() == 1 && replies[0].contains("FORBIDDEN") }
+            else if owner == "limited" { assert replies.len() == 1 && replies[0].contains("EXECUTION_LIMIT_EXCEEDED") }
+            else if owner == "deep" { assert replies.len() == 1 && replies[0].contains("errors") }
+            else { assert replies.len() == 2 && replies[0].contains("\"author\":\"$owner\"") }
+        }
+        let stats = plans.stats()
+        assert stats.plan_hits == 3 && stats.misses == 2 && stats.entries == 1
+    }
+}
+
 test "reactor subscriptions open once and isolate suspended loader results between events" {
     let pool = parked<FeedTurns.Suspended>()
     defer close_parked(move pool)

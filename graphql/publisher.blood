@@ -126,10 +126,10 @@ pub fn Parked.attach<T: ?Discard>(p: Parked<T>, wake: http.OffloadWake) {
     stream_attach(p.signals,wake)
 }
 priv fn stream_attach(signals: std.sync.Shared<std.sync.Mutex<Notifications>>, wake: http.OffloadWake) {
-    signals.with_mutex(|mut q: Notifications| {
-        let prior = std.mem.replace(mut q.wake,.Some(wake.share()))
-        if move prior is .Some(old) { old.release() }
+    let prior = signals.with_mutex(|mut q: Notifications| {
+        std.mem.replace(mut q.wake,.Some(wake.share()))
     })
+    if move prior is .Some(old) { old.release() }
 }
 // A resolver can publish to a sibling while the listener owns its lane.
 // The listener always drains notifications after that turn, before sleeping.

@@ -88,6 +88,11 @@ The [worker and reactor comparison](docs/realtime.md#worker-and-reactor-comparis
 
 ## Streaming over HTTP
 
+The table below predates listener sharding. Blood HTTP closed each streamed
+connection, while the other servers could reuse sockets. See the
+[matched fresh-connection results](#sse-with-and-without-connection-reuse)
+for the effect on short subscriptions.
+
 Four concurrent clients on loopback. Each SSE operation returns two events;
 each multipart operation streams a three-item list. Rates count **completed
 operations**. Latencies include the final frame. Medians across four runs:
@@ -106,6 +111,38 @@ led multipart throughput. Apollo Server has no native SSE endpoint; the
 GraphQL.js row uses a separate adapter. The pinned Rust versions lack
 the tested multipart operation. [Method and reproduction](benchmarks/realtime.md#cross-server-streaming)
 · [Final series shown above](benchmarks/stream-comparison-final.csv) · [First](benchmarks/stream-comparison.csv) · [Repeat](benchmarks/stream-comparison-repeat.csv)
+
+### SSE with and without connection reuse
+
+Four clients, eight server CPUs. The first two columns count complete
+two-event subscriptions per second. The last two measure 4,096 ordered
+events per subscription with a keep-alive client. The client observed
+**zero** socket reuse for Blood and **100%** reuse for Rust and GraphQL.js
+after warmup. Fresh connections narrow the short-subscription gap considerably.
+
+| Executor | Default /s | Fresh TCP /s | Sustained events/s | Sustained peak MiB |
+|---|---:|---:|---:|---:|
+| Blood `9fed6f5` | 14,293 | 15,260 | 238,182 | 8.14 |
+| Blood, one listener | 14,161 | 15,380 | 245,555 | 8.10 |
+| Blood, eight listeners | 13,797 | 14,646 | 693,330 | 12.63 |
+| async-graphql | 35,021 | 15,052 | 726,405 | 6.38 |
+| Juniper | 34,279 | 15,016 | 737,505 | 5.76 |
+| GraphQL.js | 6,219 | 4,449 | 139,407 | 154.45 |
+
+Eight listeners increased sustained throughput 2.82× over one listener,
+at a cost of 4.53 MiB peak RSS. The example buffers the finite input in
+`Stream.from_values`; the Rust engines iterate a range. Short subscriptions
+did best with one listener. This is an end-to-end comparison on one host.
+[One-CPU controls and reproduction](benchmarks/realtime.md#connection-reuse-and-reactor-scaling)
+· [All samples, latency percentiles and RSS](benchmarks/stream-scaling.csv)
+
+With a warm plan cache, [heap allocations during SSE delivery](benchmarks/realtime.md#allocations-during-sse-delivery)
+fell from 45 to 17 for the first event and from seven to five for the second.
+These counts cover the GraphQL pull and framing on the listener thread.
+
+On an established WebSocket, [readiness-based delivery](benchmarks/realtime.md#websocket-readiness)
+raised the median from 1,291 to 13,410 subscription events/s. One listener
+handled both runs. The ping round across 32 clients fell from 2.285 to 0.520 ms.
 
 ## PostgreSQL pipelining: Blood and Rust · 25 December 2026
 

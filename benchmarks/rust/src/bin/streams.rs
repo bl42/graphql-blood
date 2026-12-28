@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{convert::Infallible, pin::Pin, sync::Arc};
 
 struct Query;
-struct Events;
+struct Events(i32);
 #[Object]
 impl Query {
     async fn nums(&self) -> Vec<i32> {
@@ -19,11 +19,11 @@ impl Query {
 #[Subscription]
 impl Events {
     async fn count(&self) -> impl Stream<Item = i32> {
-        stream::iter([1, 2])
+        stream::iter(1..=self.0)
     }
 }
 struct JRoot;
-struct JEvents;
+struct JEvents(i32);
 #[graphql_object]
 impl JRoot {
     fn nums() -> Vec<i32> {
@@ -33,8 +33,8 @@ impl JRoot {
 type Counts = Pin<Box<dyn Stream<Item = i32> + Send>>;
 #[graphql_subscription]
 impl JEvents {
-    async fn count() -> Counts {
-        Box::pin(stream::iter([1, 2]))
+    async fn count(&self) -> Counts {
+        Box::pin(stream::iter(1..=self.0))
     }
 }
 type Juniper = juniper::RootNode<JRoot, juniper::EmptyMutation<()>, JEvents>;
@@ -108,9 +108,14 @@ async fn events(engine: Arc<Engine>, headers: HeaderMap, body: Value) -> axum::r
 #[tokio::main]
 async fn main() {
     let args: Vec<_> = std::env::args().collect();
+    let count = args.get(3).map_or(2, |n| n.parse().unwrap());
     let engine = Arc::new(match args[2].as_str() {
-        "juniper" => Engine::Juniper(Juniper::new(JRoot, juniper::EmptyMutation::new(), JEvents)),
-        "async-graphql" => Engine::Async(Schema::new(Query, EmptyMutation, Events)),
+        "juniper" => Engine::Juniper(Juniper::new(
+            JRoot,
+            juniper::EmptyMutation::new(),
+            JEvents(count),
+        )),
+        "async-graphql" => Engine::Async(Schema::new(Query, EmptyMutation, Events(count))),
         _ => panic!(),
     });
     let app = Router::new().route(

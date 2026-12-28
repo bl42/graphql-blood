@@ -135,6 +135,8 @@ sed '/^pub fn main()/,$d' original.txt > main.blood
 sed -n '/^@derive(http.Api)/,/^```$/p' "$root/README.md" | sed '/^```/d' >> main.blood
 sed -n '/^pub fn main() needs { std.sys.Net/,/^```$/p' "$guide" | sed '/^```/d' >> main.blood
 blood build consumer.main --release -o mounted-site
+sed 's/^namespace realtime$/namespace consumer/' "$root/examples/realtime/main.blood" > main.blood
+blood build consumer.main --release -o realtime-site
 cp "$root/scripts/reactor-driver.txt" main.blood
 blood build consumer.main --release -o typed-reactor
 python3 -B "$root/scripts/reactor.py" ./typed-reactor

@@ -31,11 +31,22 @@ pub fn Request.is_subscription(request: Request) -> bool fails { SubscriptionErr
 
 pub fn Request.operation_kind(request: Request) -> OperationKind fails { SubscriptionError } {
     let doc = parse_request(request) catch { e => fail SubscriptionError {response:request_error(e)} }
+    document_kind(doc,request)?
+}
+
+priv fn document_kind(doc: Document, request: Request) -> OperationKind fails { SubscriptionError } {
     let index = select_operation(doc.operations, request.operation_name) catch {
         e => fail SubscriptionError {response:request_error(e)},
     }
     let kind = doc.operations[index].kind
     if kind == "Subscription" { .Subscription } else if kind == "Mutation" { .Mutation } else { .Query }
+}
+
+priv fn live_route(request: Request, mime: bool) -> Option<(OperationKind,Document)> needs { Realtime } {
+    if !mime && !Realtime.resumable(.Query) && !Realtime.resumable(.Subscription) { return .None }
+    let doc = parse_request(request) ?? return .None
+    let kind = document_kind(doc,request) ?? return .None
+    .Some((kind,move doc))
 }
 
 priv struct Mailbox {
@@ -45,16 +56,20 @@ priv struct Mailbox {
     overflow: bool = false
     done: bool = false
     failure: Option<Response> = .None
+    single: Option<Response> = .None
     replies: Vec<Response> = []
 }
 
-pub struct Delivery { priv queue: std.sync.Shared<std.sync.Mutex<Mailbox>> }
+pub struct Delivery {
+    priv queue: std.sync.Shared<std.sync.Mutex<Mailbox>>
+    priv wake: http.OffloadWake = .None
+}
 
-priv fn Delivery.release(move d: Delivery) { d.queue.release_mutex() }
+priv fn release_delivery(move d: Delivery) { d.queue.release_mutex(); d.wake.release() }
 priv fn Delivery.stop(d: Delivery) { d.queue.with_mutex(|mut q: Mailbox| { q.stopped = true }) }
 pub fn Delivery.cancelled(d: Delivery) -> bool { d.queue.with_mutex(|mut q: Mailbox| { q.stopped }) }
 pub fn Delivery.send(d: Delivery, response: Response) -> bool {
-    d.queue.with_mutex(|mut q: Mailbox| {
+    let sent = d.queue.with_mutex(|mut q: Mailbox| {
         if q.stopped || q.done { false }
         else if response.body.len() + 64 > q.limit - q.bytes {
             q.overflow = true
@@ -72,6 +87,8 @@ pub fn Delivery.send(d: Delivery, response: Response) -> bool {
             true
         }
     })
+    d.wake.signal()
+    sent
 }
 
 pub layer Delivery.Output(d: Delivery): Subscriber needs { std.sys.Clock } {
@@ -85,7 +102,7 @@ pub layer Delivery.Watch(d: Delivery, kinds: Vec<OperationKind>): Cancellation {
 }
 
 priv struct LiveJob { request: Request, session: std.json.Value, output: Delivery, permit: http.OffloadPermit }
-priv fn release_job(move job: LiveJob) { job.output.release(); job.permit.release() }
+priv fn release_job(move job: LiveJob) { release_delivery(move job.output); job.permit.release() }
 
 priv fn operate(job: LiveJob) needs { Realtime } {
     if job.output.cancelled() { return }
@@ -97,6 +114,7 @@ priv fn operate(job: LiveJob) needs { Realtime } {
         }
         q.done = true
     })
+    job.output.wake.signal()
 }
 
 priv fn live_worker(jobs: std.sync.Channel<LiveJob>) needs { Realtime } {
@@ -124,6 +142,7 @@ pub struct DeliveryReport {
 priv fn account_delivery(mut report: DeliveryReport, mail: Mailbox) {
     if mail.overflow { report.outcome = .Overflow; return }
     report.payloads += mail.replies.len()
+    if mail.single is .Some(reply) { report.payloads += 1; report.bytes += reply.body.len() }
     for reply in mail.replies { report.bytes += reply.body.len() }
     if mail.failure.is_some() { report.outcome = .Failed }
     else if mail.done { report.outcome = .Completed }
@@ -131,14 +150,15 @@ priv fn account_delivery(mut report: DeliveryReport, mail: Mailbox) {
 
 priv struct LiveOperation {
     id: str
-    output: Delivery
+    output: Option<Delivery> = .None
     turns: Vec<LiveSession> = []
+    retry_at: u64 = 0
+    timed_worker: bool = false
     started: u64
     report: DeliveryReport = DeliveryReport {}
 }
 priv fn close_operation(move op: LiveOperation) needs { Realtime } {
-    op.output.stop()
-    op.output.release()
+    if move op.output is .Some(output) { output.stop(); release_delivery(move output) }
     op.report.resumable = !op.turns.is_empty()
     op.report.duration_ns = std.perf.now_ns() - op.started
     Realtime.record(op.report)
@@ -155,21 +175,26 @@ priv fn close_operation(move op: LiveOperation) needs { Realtime } {
 // patch is handed to the socket per call, even for a preloaded source.
 priv fn next_mail(mut op: LiveOperation) -> Mailbox needs { Realtime } {
     let mail = pull_mail(mut op)
+    op.retry_at = if mail.single.is_none() && mail.replies.is_empty() && !mail.done {
+        std.perf.now_ns()+2000000
+    } else { 0u64 }
     account_delivery(mut op.report,mail)
     mail
 }
 
 priv fn pull_mail(mut op: LiveOperation) -> Mailbox needs { Realtime } {
-    let job = op.turns.pop() ?? return take_mail(op.output)
-    let LiveSession {session,turn} = move job
-    Realtime.resume(session,mut turn)
-    let mail = Mailbox {limit:turn.limit,done:turn.finished}
-    if turn.reply.take() is .Some(reply) {
+    if op.output is .Some(output) { return take_mail(output) }
+    pull_session(mut op.turns[0])
+}
+
+priv fn pull_session(mut job: LiveSession) -> Mailbox needs { Realtime } {
+    Realtime.resume(job.session,mut job.turn)
+    let mail = Mailbox {limit:job.turn.limit,done:job.turn.finished}
+    if move job.turn.reply.take() is .Some(reply) {
         if reply.body.len()+64 > mail.limit { mail.overflow = true }
         else if reply.status >= 400 { mail.failure = .Some(move reply) }
-        else { mail.replies.push(move reply) }
+        else { mail.single = .Some(move reply) }
     }
-    op.turns.push(move LiveSession {session,turn})
     mail
 }
 
@@ -180,26 +205,25 @@ priv fn busy(output: Delivery) {
     })
 }
 
-priv fn start_live(jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, config: RealtimeConfig, session: std.json.Value,
-                   move request: Request, id: str) -> LiveOperation needs { Realtime } {
+priv fn start_live(jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, config: RealtimeConfig, wake: http.OffloadWake, session: std.json.Value,
+                   move request: Request, id: str, move route: Option<(OperationKind,Document)>) -> LiveOperation needs { Realtime } {
     let started = std.perf.now_ns()
+    if move route is .Some((kind,doc)) && kind != .Mutation && Realtime.resumable(kind) {
+        let turn = LiveTurn {id:std.sync.next_unique_id(),kind,limit:config.max_queue_bytes,input:.Start(move request),document:.Some(move doc)}
+        return LiveOperation {id:id.clone(),started,turns:[LiveSession {session:session.clone(),turn}]}
+    }
     let output = Delivery {queue:std.sync.Shared.new_mutex<Mailbox>(Mailbox {limit:config.max_queue_bytes})}
-    if (Realtime.resumable(.Query) || Realtime.resumable(.Subscription)) &&
-        (try request.operation_kind()) is .Ok(kind) && kind != .Mutation && Realtime.resumable(kind) {
-        let turn = LiveTurn {id:std.sync.next_unique_id(),kind,limit:config.max_queue_bytes,input:.Start(move request)}
-        return LiveOperation {id:id.clone(),started,output,turns:[LiveSession {session:session.clone(),turn}]}
-    }
     let permit = gate.try_acquire() catch {
-        http.Overloaded {..} => { busy(output); return LiveOperation {id:id.clone(),started,output} },
+        http.Overloaded {..} => { busy(output); return LiveOperation {id:id.clone(),started,output:.Some(move output)} },
     }
-    let job = LiveJob {request,session:session.clone(),output:Delivery {queue:output.queue.share()},permit}
+    let job = LiveJob {request,session:session.clone(),output:Delivery {queue:output.queue.share(),wake:wake.share()},permit}
     let ok = match jobs.try_send(move job) {
         .Ok(_) => true,
         .Err(.Closed {item}) => { release_job(move item); false },
         .Err(.Full {item}) => { release_job(move item); false },
     }
     if !ok { busy(output) }
-    LiveOperation {id:id.clone(),started,output}
+    LiveOperation {id:id.clone(),started,output:.Some(move output),timed_worker:wake is .None}
 }
 
 priv fn take_mail(d: Delivery) -> Mailbox {

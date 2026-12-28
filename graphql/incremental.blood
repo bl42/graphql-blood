@@ -84,7 +84,11 @@ priv fn check_streams(fields: Vec<Selection>) fails { Rejection } {
 
 priv fn patch_plan(schema: Schema, request: Request) -> Plan fails { Rejection } {
     let doc = parse_request(request)?
-    let plan = validate_document(schema,request,doc,false,false)?
+    patch_document(schema,request,doc,false)?
+}
+
+priv fn patch_document(schema: Schema, request: Request, doc: Document, validated: bool) -> Plan fails { Rejection } {
+    let plan = validate_document(schema,request,doc,false,false,validated)?
     if plan.kind != .Query { fail Rejection {message:"Incremental delivery requires a query."} }
     let labels: Set<str> = Set.new()
     for op in doc.operations { check_labels(op.fields,mut labels)? }
