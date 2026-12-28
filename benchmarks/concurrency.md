@@ -490,7 +490,7 @@ checks the worker, single-reactor, manual and typed sharded responses and runs t
 typed readiness example on an available CPU. CI does not require a speedup.
 
 On Linux with the stated CPU IDs, enough file descriptors, Go and Rust
-installed, choose unused filenames. Use Blood 0.0.23 for the current
+installed, choose unused filenames. Use Blood 0.0.25 for the current
 workspace and 0.0.19 for the historical comparisons below that build
 older lockfiles. Each collection is separate.
 

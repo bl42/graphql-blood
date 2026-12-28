@@ -65,8 +65,8 @@ test "sampled phase and field spans share a request, exclude client data and mar
     let spans = queue.drain_all()
     assert spans.len() == 6 && spans[0].name == "graphql.request" && spans[0].status.code == .Error
     for i in 1..spans.len() {
-        assert spans[i].context.trace_id == spans[0].context.trace_id
-        assert spans[i].parent_span_id == spans[0].context.span_id
+        assert spans[i].context.span.trace_id == spans[0].context.span.trace_id
+        assert spans[i].parent_span_id == .Some(spans[0].context.span.span_id)
         assert spans[i].start_time_unix_nano >= spans[0].start_time_unix_nano
         assert spans[i].end_time_unix_nano <= spans[0].end_time_unix_nano
     }
@@ -92,9 +92,10 @@ test "OpenTelemetry ends one failed span per operation without collecting client
     }
     let spans = queue.drain_all()
     assert spans.len() == 2
+    assert spans[0].context.span.trace_id != spans[1].context.span.trace_id
     for span in spans {
         assert span.name == "graphql.request"
-        assert span.status.code == .Error && span.context.is_valid()
+        assert span.status.code == .Error && span.parent_span_id.is_none()
         assert span.attributes.len() == 1 && span.attributes[0].key == "graphql.response.status"
     }
 }

@@ -80,9 +80,10 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.1.0, replace `branch: "main"`
-with `tag: "v0.1.0"` in each graphql-blood Git dependency. Keep all packages
-on the same Git revision. The [external consumer test](../scripts/consumer.sh)
+The manifests below follow `main`. Use Blood 0.0.25 for this checkout.
+For v0.1.0, use Blood 0.0.23 and replace `branch: "main"` with `tag: "v0.1.0"`
+in each graphql-blood Git dependency. Keep all packages on the same Git
+revision. The [external consumer test](../scripts/consumer.sh)
 does this with the local repository's committed `HEAD`.
 
 **Upgrading from the root package:** add `path: "graphql"` to the Git source.
@@ -417,7 +418,7 @@ Use `Profiles` as the `HttpHandler` in the [mounted app](#serving-graphql). Use 
 
 ### Manual schemas and effects
 
-- `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or install `graphql.HttpHandler.Manual(move schema)` with your `Resolver` on one HTTP loop. For function-valued scalar codecs, construct the schema and register the codecs inside `HttpHandler.run` before calling `graphql.execute`. Blood 0.0.23 cannot capture those functions in `BoundServer.run`'s service environment.
+- `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or install `graphql.HttpHandler.Manual(move schema)` with your `Resolver` on one HTTP loop. For function-valued scalar codecs, construct the schema and register the codecs inside `HttpHandler.run` before calling `graphql.execute`. This keeps those functions out of `BoundServer.run`'s service environment.
 - Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name`, `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](../graphql/execute_tests.blood) show nested fields, lists, errors and variables.
 - Return a JSON value or fail with `graphql.FieldError { message: "Access denied", code: "FORBIDDEN" }`. Both strings are public. Keep diagnostics and credentials out of errors.
 

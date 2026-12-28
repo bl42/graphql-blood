@@ -6,7 +6,7 @@ priv fn shared_tracer(move value: otel.Tracer) -> std.sync.Shared<std.sync.Mutex
 
 priv fn start_span(state: std.sync.Shared<std.sync.Mutex<otel.Tracer>>) -> otel.Span needs { std.sys.Clock } {
     std.sync.Shared.with_mutex(state, |mut t: otel.Tracer| {
-        t.start_now("graphql.request", .Server, otel.SpanContext.invalid())
+        t.start_now("graphql.request", .Server)
     })
 }
 

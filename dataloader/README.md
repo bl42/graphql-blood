@@ -1,6 +1,6 @@
 # dataloader
 
-Request-local bulk reads for Blood 0.0.23. This package has no dependencies.
+Request-local bulk reads for Blood 0.0.25. This package has no dependencies.
 Add just this entry to `deps` and run `blood pkg lock`:
 
 ```blood

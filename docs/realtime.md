@@ -1,8 +1,8 @@
 # Realtime transport
 
-Install `graphql.Realtime.Exchange(pool,"/graphql")` over an `http.App` that already serves GraphQL. It handles `graphql-transport-ws` upgrades and streaming responses on the selected path and delegates ordinary HTTP to the app. The application runs `pool.run()` in a scoped task and installs `WatchSockets`, `RealtimeLoop` and the exchange around `server.run()`, in that order. Close the pool and join its task before releasing it. For secure WebSockets terminate TLS at a trusted proxy: Blood 0.0.23 cannot detach an encrypted connection. Ordinary HTTP mounts allocate no streaming workers. The [example](../examples/realtime/main.blood) uses a fixed test token and a stop mutation for the integration test. Replace both before serving users.
+Install `graphql.Realtime.Exchange(pool,"/graphql")` over an `http.App` that already serves GraphQL. It handles `graphql-transport-ws` upgrades and streaming responses on the selected path and delegates ordinary HTTP to the app. The application runs `pool.run()` in a scoped task and installs `WatchSockets`, `RealtimeLoop` and the exchange around `server.run()`, in that order. Close the pool and join its task before releasing it. For secure WebSockets terminate TLS at a trusted proxy: Blood 0.0.25 cannot detach an encrypted connection. Ordinary HTTP mounts allocate no streaming workers. The [example](../examples/realtime/main.blood) uses a fixed test token and a stop mutation for the integration test. Replace both before serving users.
 
-Provide `std.tasks.PoolTasks`, the configured HTTP layers and a shareable `graphql.Realtime` layer. `authenticate` checks the `connection_init` payload and returns application-owned session data or `.None` (4403). Keep this check fast: it runs on the reactor. Explicitly list allowed browser origins in `RealtimeConfig.origins`. Requests without Origin still require authentication. Terminate TLS at a trusted proxy; Blood 0.0.23's WebSocket handshake primitives are pre-alpha.
+Provide `std.tasks.PoolTasks`, the configured HTTP layers and a shareable `graphql.Realtime` layer. `authenticate` checks the `connection_init` payload and returns application-owned session data or `.None` (4403). Keep this check fast: it runs on the reactor. Explicitly list allowed browser origins in `RealtimeConfig.origins`. Requests without Origin still require authentication. Blood's WebSocket handshake primitives are pre-alpha.
 
 `run` binds request-specific services, `Delivery.Output(output)` and `Delivery.Watch(output,[.Query,.Subscription])` inside a worker. Select the operation with `request.operation_kind()?`. Keep `.Subscription` enabled for idle streams unless the producer guarantees closure. Add `.Mutation` to opt into cancelling later mutation fields. Provide `Blog.Runner` and call `graphql.run_direct(schema,request)` to respect that policy; the standalone `Blog.execute` always disables disconnect checks. Apply authorization and trusted settings in this layer. HTTP middleware does not automatically run on protocol messages.
 
@@ -95,7 +95,7 @@ node scripts/realtime-shards.mjs /tmp/realtime`.
 
 ## Server-Sent Events
 
-Blood HTTP 0.0.23 sets `Connection: close` on streamed `Outcome.Pull`
+Blood HTTP 0.0.25 still sets `Connection: close` on streamed `Outcome.Pull`
 responses, including SSE and multipart. Each new operation needs another
 TCP connection. See the [connection comparison](../benchmarks/realtime.md#connection-reuse-and-reactor-scaling).
 

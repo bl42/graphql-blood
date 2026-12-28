@@ -75,7 +75,7 @@ would need separate testing before production use.
 
 ## Reproduce
 
-Use Linux, Python 3.10+, `taskset`, Blood 0.0.23, Clang, Rust/Cargo and
+Use Linux, Python 3.10+, `taskset`, Blood 0.0.25, Clang, Rust/Cargo and
 PostgreSQL 17 with `pg_stat_statements`. Run as an unprivileged user from
 the checkout root. Adjust the CPU assignments to suit your host.
 

@@ -11,7 +11,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PIN = "f3fc22cb0beab5bef698feaf274a7d472deb61af"
+PIN = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
 CASES = [(1, 1, 20000), (100, 10, 3000), (100, 100, 3000)]
 
 

@@ -2,7 +2,7 @@
 
 See the [v0.1.0 release audit](docs/release-audit.md) for upgrade steps, local evidence and open risks.
 
-Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). The server runs on [Blood v0.0.23](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
+Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). This checkout targets [Blood v0.0.25](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
 
 | Area | Development branch (after 0.0.1) | Remaining gaps |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ checks the server's certificate and DNS name. Blood TLS is unaudited.
 
 ### Reproduce the configured execution checks
 
-From a committed checkout with Blood 0.0.23, run the following on Linux
+From a committed checkout with Blood 0.0.25, run the following on Linux
 with Node, npm, Python, `taskset`, Git, OpenSSL and PostgreSQL development tools
 including `pg_stat_statements`. The database checks require a non-root user.
 The external consumer scripts resolve dependencies from the local Git commit.
@@ -173,7 +173,7 @@ The comparisons cover observable behavior. JavaScript AST input, `rootValue` cal
 
 The [Apollo integration testing guide](https://www.apollographql.com/docs/apollo-server/testing/testing) exercises operations through the request pipeline. Here `execute` returns the wire status and JSON body, so assertions can cover the public result without a socket. HTTP tests additionally use Blood's `http.call_req` to exercise routing and content types. See [Apollo error handling](https://www.apollographql.com/docs/apollo-server/data/errors) for the reference error categories. Error wording, status choices and validation order may differ.
 
-The parser and schema routines have no host effects. `validate_request` checks the document before any mutation resolver runs. `Resolver` is a Blood service, and `Properties` is one possible implementation. On the development branch, resolvers can depend on `Context` directly. The HTTP handler binds request-specific providers before execution. The effect boundary allows test layers and production layers to share the same execution path. See Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.23/docs/blood-style.md), [HTTP package](https://github.com/anomalyco/blood/tree/v0.0.23/pkg/http), `blood guide effects`, `blood guide packages`, and `blood guide testing`.
+The parser and schema routines have no host effects. `validate_request` checks the document before any mutation resolver runs. `Resolver` is a Blood service, and `Properties` is one possible implementation. On the development branch, resolvers can depend on `Context` directly. The HTTP handler binds request-specific providers before execution. The effect boundary allows test layers and production layers to share the same execution path. See Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/blood-style.md), [HTTP package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/http), `blood guide effects`, `blood guide packages`, and `blood guide testing`.
 
 ## Reproduce the checks
 

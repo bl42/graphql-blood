@@ -1,6 +1,6 @@
 # Concurrency in native Blood
 
-The library targets Blood 0.0.23. All server code uses
+The library targets Blood 0.0.25. All server code uses
 Blood services, layers, tasks and networking. Tokio only runs the two
 Rust competitors in [the benchmarks](../benchmarks/concurrency.md).
 Keep these experiments on loopback. Applications call `Blog.execute(request)` directly or mount GraphQL on an
@@ -223,7 +223,7 @@ Behind a trusted reverse proxy use `server.run()` on a private address.
 For native HTTPS, configure `tls.TlsServer` in the application and call
 `server.run_tls(move secure)` in the same provider scope. The default bind
 address is IPv4 loopback. There is no plaintext fallback.
-Blood 0.0.23's TLS and cryptography are unaudited; keep native TLS out of
+Blood 0.0.25's TLS and cryptography are unaudited; keep native TLS out of
 production.
 
 Starting with the [direct HTTP dependencies](guide.md#request-scoped-http),
@@ -253,7 +253,7 @@ Use a certificate valid for the name the client verifies. The example
 offers one identity, including for clients without SNI. Set `drain_ms`
 and `handshake_timeout_ms` on `http.ServerConfig`. Blood owns all handshakes,
 transport timeouts, connections and writes. This endpoint supports HTTP/1.1
-over TLS 1.3. Blood 0.0.23 rejects detached TLS upgrades with 501.
+over TLS 1.3. Blood 0.0.25 rejects detached TLS upgrades with 501.
 
 Both transports use the same `WorkerLane` queue and `PipeLane.step` hook
 after disconnect handling. For blocking REST work, install
@@ -266,7 +266,7 @@ to GraphQL. Keep inline handlers short, since blocking the event loop delays
 every request on the listener.
 A `std.sys.Poll` layer adds
 backend interests to the server's wait and consumes their public timer
-tokens before HTTP dispatch. This relies on Blood 0.0.23 using ordinary
+tokens before HTTP dispatch. This relies on Blood 0.0.25 using ordinary
 `Poll.wait` for the listener; recheck token use when upgrading Blood.
 An outbound HTTP client can still probe its private poller without blocking.
 Certificate processing, SCRAM and synchronous callbacks can occupy the

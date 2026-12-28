@@ -1,7 +1,7 @@
 namespace graphql
 
 /// GraphQL projection is independent of JSON rename and omission policies.
-@deriver(derive_output, outputs: ["default", "impl graphql.internal.Derived for {T}"],
+@deriver(derive_output, attr_owner: interface, outputs: ["default", "impl graphql.internal.Derived for {T}"],
     uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put, internal.Derived,
         internal.member, internal.type_member, internal.unprojected, internal.enum_output, internal.union_output])
 pub trait Output {

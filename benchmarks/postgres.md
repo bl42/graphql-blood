@@ -287,7 +287,7 @@ Short samples are sensitive to scheduling, clock speeds and garbage collection.
 
 ## Reproduce
 
-Run as an unprivileged user with Linux `taskset`, Python 3.10+, Blood 0.0.23,
+Run as an unprivileged user with Linux `taskset`, Python 3.10+, Blood 0.0.25,
 Clang, Node.js 22, npm, Go, Rust/Cargo and PostgreSQL 17 with
 `pg_stat_statements`. The runner creates a temporary cluster and needs no
 existing database or credentials. Adjust the CPU lists to fit your machine.

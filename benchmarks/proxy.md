@@ -223,7 +223,7 @@ exactly one author read per nested selection and one reset per read.
 
 ## Reproduce
 
-Use Linux with Blood 0.0.23, Go 1.27.4, Node 22.24.0, npm, Rust 1.99.1,
+Use Linux with Blood 0.0.25, Go 1.27.4, Node 22.24.0, npm, Rust 1.99.1,
 PostgreSQL 18.7 with `pg_stat_statements`, nginx 1.30.8 with the HTTP SSL
 module, OpenSSL and Python 3.11+. The runner creates a temporary local
 database, certificate and private key. Run as an unprivileged user.

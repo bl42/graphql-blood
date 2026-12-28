@@ -35,7 +35,7 @@ pub fn with_worker<R: ?Discard>(q: otel.SharedBatchProcessor, config: otel.OtlpH
     }
 }
 
-priv fn phase(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, parent: otel.SpanContext,
+priv fn phase(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, parent: Option<otel.TraceContext>,
     start: u64, name: str, interval: Option<graphql.Interval>, failed: bool) {
     let .Some(t) = interval else { return }
     let span = tracer.start_span(name, .Internal, parent, start + t.start_ns)
@@ -44,7 +44,7 @@ priv fn phase(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, parent:
 }
 
 priv fn emit(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, trace: graphql.OperationTrace, start: u64) {
-    let root = tracer.start_span("graphql.request", .Server, otel.SpanContext.invalid(), start)
+    let root = tracer.start_span("graphql.request", .Server, .None, start)
     if !root.is_recording() { return }
     root.set_str("graphql.operation.type", trace.operation())
     root.set_str("graphql.outcome", trace.result())
@@ -58,7 +58,7 @@ priv fn emit(mut tracer: otel.Tracer, queue: otel.SharedBatchProcessor, trace: g
     root.set_int("graphql.loader.unique_keys",cost.unique_keys.to_i64())
     root.set_int("graphql.loader.batches",cost.batches.to_i64())
     if trace.outcome != .Success { root.set_status(.Error) }
-    let parent = root.context.clone()
+    let parent = Option.Some(root.context.clone())
     if !queue.end_span(move root, start + trace.duration_ns) { return }
     phase(mut tracer, queue, parent, start, "graphql.parse", trace.parse, trace.outcome == .ParseError)
     phase(mut tracer, queue, parent, start, "graphql.validation", trace.validation, trace.outcome == .ValidationError)

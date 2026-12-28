@@ -93,12 +93,12 @@ for all error and cancellation schedules remain open. See the
 
 ## Reproduce
 
-Use Linux, Blood 0.0.23, Clang 16+, Python 3.10+, Git and `taskset`. From
+Use Linux, Blood 0.0.25, Clang 16+, Python 3.10+, Git and `taskset`. From
 the branch root:
 
 ```sh
 work=$(mktemp -d)
-git clone --depth 1 --branch v0.0.23 https://github.com/anomalyco/blood.git "$work/blood"
+git clone --depth 1 --branch v0.0.25 https://github.com/anomalyco/blood.git "$work/blood"
 python3 -B design/loader-lowering/run.py "$work/blood"
 python3 -B design/loader-lowering/run.py "$work/blood" --cpu 28 --out "$work/28.csv"
 python3 -B design/loader-lowering/run.py "$work/blood" --cpu 15 --out "$work/15.csv"
@@ -107,7 +107,7 @@ python3 -B design/loader-lowering/verify.py
 ```
 
 Choose CPUs available on your machine. The first invocation builds and tests
-without timing. Each run checks out `f3fc22cb0beab5bef698feaf274a7d472deb61af`
+without timing. Each run checks out `427981f4d5a53da52eaa1f70b75170bd23c2de46`
 in a temporary directory, runs [parser acceptance and refusal tests](lower_tests.blood),
 and builds two native applications. Private declarations share a source file
 in each generated application. Python orchestrates builds and checks JSON;
