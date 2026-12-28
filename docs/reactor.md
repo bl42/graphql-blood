@@ -146,6 +146,12 @@ after HTTP decoding. A rejection carries a public `ValidationError.response`.
 the identity and its dependent layers together. Keep backend resources
 outside this block: a new layer instance is constructed on each entry.
 
+With [HTTP batching](guide.md#http-operation-batching), `authenticate`
+still runs once per HTTP request. Each operation starts a fresh turn with
+its own policy check and provider ID. Suspending a read parks the remaining
+entries with it; a disconnect discards those entries and cancels the active
+operation under the original identity.
+
 For [code-first scalars](guide.md#code-first-scalars), use
 `Blog.schema()?.for_reactor()?` inside the same `ReactorHandler` scope as
 the listener. `ReactorHandler.Typed` supplies the generated bindings.

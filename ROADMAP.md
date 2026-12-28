@@ -41,14 +41,14 @@ Avoid keeping a second API solely for compatibility.
 
 ### 3. Opt-in HTTP batching
 
-- [ ] Accept bounded arrays of operations when explicitly enabled. Keep
+- [x] Accept [bounded arrays of operations](docs/guide.md#http-operation-batching) when explicitly enabled. Keep
   the default single-operation contract. Document limits, status codes,
   headers and unsupported streaming combinations against Apollo Server.
-- [ ] Keep authorization, variables, errors, loader caches and execution
+- [x] Keep authorization, variables, errors, loader caches and execution
   budgets separate per operation. Respect mutation ordering, cancellation
   and response positions. Test mixed success and failure in one request.
-- [ ] Check that ordinary requests retain their allocation profile and
-  throughput when batching is disabled.
+- [x] Check that ordinary requests retain their [allocation profile and
+  throughput](docs/apollo-server.md#http-operation-batches) when batching is disabled.
 
 ## After v0.3.0
 

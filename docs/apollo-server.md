@@ -41,6 +41,53 @@ Blood checks `Accept` **before** handing a request to application code. The [nat
 
 [Bounded concurrency](plugins.md#concurrent-query-roots) is opt-in for independent typed query roots. The caller joins workers and emits one response. Nested selections within a root and top-level mutations retain the serial scheduler.
 
+## HTTP operation batches
+
+The v0.3.0 development branch adds [bounded POST arrays](guide.md#http-operation-batching).
+Both configured Blood listeners matched Apollo Server 6.0.1 in **544/544**
+cases each with batching enabled: 29 HTTP cases, 500 Accept combinations,
+four configured checks and 11 additional array cases. The unbatched reactor
+still matched **533/533**. The comparison checks status, response media type,
+ordered data and error codes, plus `Cache-Control` for array responses.
+
+Both implementations reject empty arrays and malformed envelopes with a
+single error. A valid query alongside a GraphQL validation failure returns
+both entries with HTTP 400. [Apollo Client 4.3.12](../scripts/batch-client.mjs)
+delivered the successful entries on either side of that failure using its
+default `BatchHttpLink` headers. Forcing `Accept: application/json` can turn
+the same 400 into a transport error for every entry in Apollo Client.
+
+There are intentional differences. [Apollo](https://github.com/apollographql/apollo-server/blob/e0f069fb47dfdcfd440bee63bbc97011b788f6d4/packages/server/src/httpBatching.ts)
+starts operations concurrently with a shared response head. Blood requires
+an explicit operation limit, checks all envelopes before any writes, and
+executes in order. The last non-200 status wins and the host applies headers
+to the combined response. The [native tests](../graphql/http_batch_tests.blood)
+cover mutation order, authorization and limits; [the scoped listener](../scripts/scoped.py)
+exercises suspension, cancellation and clean shutdown.
+
+To repeat the comparison, install the server references under `work` as in
+[Reproduce](#reproduce). Run the configured example in another terminal with
+`GRAPHQL_BATCH_MAX=10 blood run configured.main -- 4001 0 reactor`.
+For synchronous HTTP omit `reactor` and `--reactor` below.
+
+```sh
+node "$work/apollo-http.mjs" --batch --reactor
+mkdir -p "$work/clients"
+cp scripts/batch-client.mjs "$work/clients/"
+npm install --prefix "$work/clients" --no-save --ignore-scripts --no-audit graphql@16.15.0 @apollo/client@4.3.12 rxjs@7.8.2
+node "$work/clients/batch-client.mjs"
+```
+
+With batching disabled, the [in-process HTTP check](../benchmarks/http-single.txt)
+measured **70 allocations and 8,768 bytes per request** on both `2207aac`
+and `d9654a1`. Median throughput was 389,233 and 388,551 requests/s
+respectively (−0.18%). This includes routing and response construction;
+it excludes sockets. To reproduce, replace `examples/greetings/main.blood`
+in disposable copies of both revisions with the same fixture and run
+`blood pkg fetch` and `blood build greetings.main -o single` on Blood 0.0.25.
+Run the binaries in alternating ABBA order five times on one CPU. Each
+process warms up 1,000 times and checks 50,000 timed responses.
+
 ## Follow-up on the Apollo review
 
 The original priorities below led to [interruptible backend reads](backend.md), [multipart HTTP](multipart.md), [WebSockets and SSE](realtime.md), and [Federation 2 subgraphs](federation.md). Cancellation requires cooperative adapters. Apollo Gateway still handles composition and routing. See the [current compatibility table](../COMPATIBILITY.md) for remaining gaps.

@@ -33,7 +33,7 @@ The 512 parsed selections include spreads. Collection also limits each operation
 
 Following GraphQL.js, introspection rejects a third nested selection of `fields`, `interfaces`, `possibleTypes` or `inputFields` along one path. Aliases and fragment boundaries preserve this count. Standard introspection queries can still traverse type wrappers via `ofType`.
 
-[Typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. HTTP request arrays remain unsupported.
+[Typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. The v0.3.0 development branch also supports [opt-in HTTP operation arrays](docs/guide.md#http-operation-batching) on configured servers, mounts and reactors. See the [Apollo comparison](docs/apollo-server.md#http-operation-batches).
 
 **Breaking change:** the application now owns `http.BoundServer`. Generated listener methods and GraphQL binding functions have been removed. Use the [native HTTP mount](README.md#one-http-server) or the [reactor exchange](docs/reactor.md#configured-listener). Blood 0.0.23 cannot store function-valued scalar codecs in the server environment. Scoped runners and `Schema.for_reactor()` reuse validated schema data and reattach generated functions. `Schema.for_http()` rejects codecs. The federation adapter reinstalls the built-in `_Any` codec automatically.
 

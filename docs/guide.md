@@ -1,6 +1,6 @@
 # Using graphql-blood
 
-[Install the package](#use-as-a-package) · [Typed services](#typed-services) · [DataLoader](#automatic-loader-batching) · [Request context](#request-context) · [Subscriptions](#subscription-streams)
+[Install the package](#use-as-a-package) · [HTTP batching](#http-operation-batching) · [Typed services](#typed-services) · [DataLoader](#automatic-loader-batching) · [Request context](#request-context) · [Subscriptions](#subscription-streams)
 
 ## Serving GraphQL
 
@@ -55,6 +55,80 @@ For clients that return a handle to an in-flight read, [return `graphql.Async<T,
 [Settings and plugin guide](plugins.md) · [Runnable server with Redis, console and OpenTelemetry](../examples/configured/main.blood) · [Request-scoped HTTP](#request-scoped-http)
 
 For [execution diagnostics](plugins.md#execution-diagnostics), install `graphql_otel.Diagnostics.OpenTelemetry`, `graphql_studio.Diagnostics.Studio`, `graphql_console.Diagnostics.Console`, or a custom `graphql.Diagnostics` layer. They share phase timings, selection groups and DataLoader counters. Collection is off by default. The [offline example](../examples/diagnostics/main.blood) moves formatting and span construction to a bounded worker and captures both network exports locally.
+
+### HTTP operation batching
+
+Add `graphql.HttpBatching(10)` to accept up to ten operations in one JSON
+POST. The default is off. Set the client's `batchMax` at or below the
+server limit. A single object still gets a single response.
+
+```blood
+provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
+          graphql.HttpBatching(10), graphql.AppExchange } {
+    let (server,handle) = http.BoundServer.bind(http.ServerConfig {port:4000})?
+    defer handle.release()
+    server.run()?
+}
+```
+
+Install the layer in the same `provide` as `graphql.Server`,
+`graphql.TypedServer` or `graphql.Transport`. On a [mounted route](#serving-graphql),
+add it after `graphql.ResponsePolicy.Default` alongside `Site.Live`. On a
+[reactor](reactor.md#configured-listener), add it after `graphql.ReactorDefaults`.
+The layer wraps `ResponsePolicy`; put it after custom response policies.
+The minimal `HttpHandler.App`, `Worker.Dispatch` and `Polled` adapters
+accept single operations only.
+
+Try the [configured example](../examples/configured/main.blood) with
+`GRAPHQL_BATCH_MAX=10 blood run configured.main -- 4001 0 reactor`:
+
+```sh
+curl -sS http://127.0.0.1:4001/graphql \
+  -H 'Content-Type: application/json' \
+  -d '[{"query":"{hello}"},{"query":"{hello(name:\"Ada\")}"}]'
+```
+
+```json
+[{"data":{"hello":"Hello, world!"}},{"data":{"hello":"Hello, Ada!"}}]
+```
+
+**Order and isolation.** The server checks all envelopes before dispatch,
+then completes each operation in array order. Later reads can observe
+earlier writes. Each operation gets its own authorization decision,
+variables, errors, execution budget, trace and [DataLoader](#automatic-loader-batching)
+cache. The HTTP credentials are shared. A reactor authenticates once and
+reinstalls the identity on each turn. Configured synchronous handlers receive
+one decoded operation per call. Check access for that operation, including
+on document cache hits.
+
+**Failures and retries.** An array of one still gets an array response.
+If a document fails validation, the other operations can still run. A batch
+has no transaction or rollback. **Avoid retrying a whole batch containing
+mutations** after an HTTP error or lost connection. A detected disconnect
+stops remaining work; a write may already have committed.
+
+| Condition | HTTP response |
+| --- | --- |
+| Disabled, empty, nested, malformed JSON or invalid envelope | 400, one error object; no operations run |
+| More entries than the configured maximum | 413, one error object; no operations run |
+| Non-JSON POST or no acceptable JSON response type | 415 or 406 respectively, before execution |
+| Valid envelopes, including field errors or partial data | Ordered array; 200 unless an operation sets a different status |
+| GraphQL parse, validation or variable coercion failure | Error in its own position, normally 400 for the HTTP response |
+
+The last non-200 status in request order wins. The server negotiates
+`application/json` or `application/graphql-response+json` once, sets
+`Vary: Accept` and `Cache-Control: no-store`, then applies the host's
+response policy once. Apollo Client 4's `BatchHttpLink` prefers
+`application/graphql-response+json`; keep that preference so it can read
+individual results on a 400. See the [Apollo comparison](apollo-server.md#http-operation-batches).
+
+Only complete JSON results are supported. Send subscriptions and incremental
+`@defer` or `@stream` operations through their [streaming transports](realtime.md)
+separately. A finite `graphql.Stream<T>` list can finish as ordinary JSON.
+One slow operation delays the array. Set HTTP body limits and
+[per-operation budgets](plugins.md#execution-budgets) with the batch size in
+mind: the server buffers all results, and each operation gets its own timeout
+and byte allowance. Count operations when rate limiting.
 
 ### Fragments and merged fields
 
