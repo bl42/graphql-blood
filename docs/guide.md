@@ -450,7 +450,11 @@ Return a JSON object with a concrete `__typename` for each interface or union re
 
 If the schema itself uses a custom scalar in defaults or annotations, register the codec during parsing: `graphql.Schema.parse(source, [graphql.ScalarCodec { name: "Email", parse_value: parse_email, serialize: serialize_email }])?`. Later registration only affects future coercion.
 
-To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives. See [when directives help](services-and-effects.md#when-directives-help).
+To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives.
+
+### Why no custom directives in the code-first API?
+
+Use Blood services to enforce business rules and test their effects directly. [Directives and resolver policy](directives.md) follows a publishing mutation from an `@ownerOnly` declaration to a working ownership check, then tests it with two viewers and a fresh in-memory draft.
 
 ### Streaming query results
 

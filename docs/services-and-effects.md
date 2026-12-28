@@ -4,17 +4,8 @@ Suppose only the author may publish a draft. The decision depends on two
 facts: who made the request and who owns this draft. A resolver can ask for
 both through Blood services and check ownership before writing.
 
-## Why we keep this rule in Blood
-
-An SDL annotation such as `@auth(role: EDITOR)` can tell a schema tool that
-a field has a policy. It cannot tell whether the current editor owns a
-particular draft. Someone still has to load the draft, check the viewer and
-decide what to do on failure.
-
-For code-first APIs, put that check beside the operation it protects. If
-GraphQL, REST and a background job all publish drafts, move the rule and
-write into one application service and call it from each entry point. This
-keeps the rule testable without running a server or interpreting annotations.
+For the design decision behind this example, see
+[Why no custom directives in the code-first API?](directives.md).
 
 ## Declare the dependencies
 
@@ -61,28 +52,24 @@ priv layer Publishing.Live: Publishing needs { Viewer, Draft } {
 ## Test the rule and the GraphQL response separately
 
 Keep `Publishing.Live` in the test. Supply a known viewer and a fresh
-in-memory draft. Calling the service directly exercises the same resolver
-body that handles the mutation.
+in-memory draft using these two layers:
 
 ```blood
-test "another user cannot publish the author's draft" {
-    provide { Viewer.Fixed("lin"), Draft.Memory("ada"), Publishing.Live } {
-        assert (try Publishing.publish()) is .Err(graphql.FieldError {code:"FORBIDDEN",..})
-        assert !Draft.published()
-    }
+priv layer Viewer.Fixed(user: str): Viewer {
+    fn id() -> str { user.clone() }
 }
 
-test "the author can publish a draft" {
-    provide { Viewer.Fixed("ada"), Draft.Memory("ada"), Publishing.Live } {
-        assert Publishing.publish()?
-        assert Draft.published()
-    }
+priv layer Draft.Memory(author: str): Draft {
+    let live: Atomic<bool> = Atomic.new(false)
+    fn owner() -> str { author.clone() }
+    fn published() -> bool { live.load(.Acquire) }
+    fn publish() { live.store(true, .Release) }
 }
 ```
 
-The first test checks the error **and** the resulting state. It catches a
-resolver that writes before denying access. The second changes only the
-viewer. Both tests run without a database, HTTP listener or GraphQL document.
+The [two service tests](directives.md#how-blood-services-change-the-test)
+call `Publishing.publish()` directly. Each `provide` scope creates its own
+`Draft.Memory` layer, so a successful publication cannot affect another test.
 
 The [third test](../examples/greetings/publishing_tests.blood) sends
 `mutation { release: publish }` through `Publishing.execute`. It verifies
@@ -107,14 +94,3 @@ blood test examples/greetings/publishing_tests.blood --engine native
 - **Response caching:** a hit skips resolver code. Authorize before cache
   lookup and scope entries to the viewer and permission version, or leave
   the response uncached. See [response cache](plugins.md#response-cache).
-
-## When directives help
-
-Use directives when another consumer needs to read a fact from the schema.
-For example, `@deprecated` tells client tooling that a field is being retired,
-and Federation's `@key` tells a router how to identify an entity.
-
-Custom directives remain available through [SDL](guide.md#sdl-and-introspection).
-For example, `schema.annotations_at("Mutation.publish")` returns the applied
-schema metadata. The application supplies any behavior. The code-first API
-leaves custom policy enforcement to Blood services.
