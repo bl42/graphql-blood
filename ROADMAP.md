@@ -6,6 +6,10 @@ easier to build and operate. The library remains experimental.
 
 ## v0.3.0
 
+Breaking changes to the Blood API are welcome when they simplify application
+code or catch mistakes earlier. Migrate the examples and document the change.
+Avoid keeping a second API solely for compatibility.
+
 ### 1. Production hardening — in progress
 
 - [x] Exercise repeated [saturation, disconnects and recovery](docs/realtime.md#verification)
@@ -28,7 +32,8 @@ easier to build and operate. The library remains experimental.
 ### 2. Code-first schemas
 
 - [ ] Express interface inheritance and custom schema directives in typed
-  declarations. Preserve existing public annotations.
+  declarations. Prefer type references and typed arguments over lists of
+  field names and directive arguments embedded in strings.
 - [ ] Validate inherited fields and directive locations. Compare generated
   SDL, introspection and execution with the equivalent manual schema and
   the [pinned references](docs/conformance.md).
