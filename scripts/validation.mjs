@@ -296,6 +296,26 @@ for (const [i,row] of operations.entries()) {
 }
 console.log(`${operations.length} execution cases; ${mismatches} total unexpected mismatches`)
 const introspection = getIntrospectionQuery({typeDepth:12, inputValueDeprecation:true, directiveIsRepeatable:true, schemaDescription:true, specifiedByUrl:true, oneOf:true})
+{
+  const schema = `interface Node { id: ID! }
+    interface Content implements Node { id: ID! title: String! }
+    type Post implements Node & Content { id: ID! title: String! }
+    type Author implements Node { id: ID! name: String! }
+    type Query { nodes: [Node!]! }`
+  const reference = buildSchema(schema)
+  const root = {nodes: [{__typename:'Post', id:'1', title:'Ink'}, {__typename:'Author', id:'2', name:'Ada'}]}
+  const query = '{nodes{__typename id ... on Content{title} ... on Author{name}}}'
+  const [sdl, types, typed, manual] = run([
+    {directory:true}, {directory:true, execute:introspection}, {directory:true, execute:query},
+    {schema, root, execute:query}
+  ])
+  const canonical = s => printSchema(lexicographicSortSchema(s))
+  assert.equal(canonical(buildSchema(sdl)), canonical(reference))
+  assert.equal(canonical(buildClientSchema(types.data)), canonical(reference))
+  assert.deepEqual(typed, manual)
+  assert.deepEqual(typed, JSON.parse(JSON.stringify(graphqlSync({schema:reference, source:query, rootValue:root}))))
+  console.log('Typed interface inheritance: SDL, introspection and execution matched GraphQL.js and manual execution')
+}
 const checks = [...new Set([fixture, schemaText, abstract, argumentSchema, ...rows.filter(r => !r.query && r.valid).map(r => r.schema)])]
 const responses = run(checks.map(schema => ({schema, execute:introspection, identity:/\bscalar Custom\b/.test(schema) ? 'Custom' : undefined})))
 for (const [i,sdl] of checks.entries()) {

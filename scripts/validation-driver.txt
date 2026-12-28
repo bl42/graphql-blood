@@ -1,5 +1,30 @@
 namespace greetings
 
+@derive(graphql.Output)
+priv struct Post { pub id: graphql.ID, pub title: str }
+@derive(graphql.Output)
+priv struct Author { pub id: graphql.ID, pub name: str }
+priv trait Node.Fields { fn id() -> graphql.ID }
+priv trait Content.Fields { fn title() -> str }
+@derive(graphql.Output)
+priv enum Node { Content(Content), Author(Author) }
+@derive(graphql.Output)
+priv enum Content { Post(Post) }
+
+@derive(graphql.Api)
+@graphql.interface(Node: Node.Fields, Content: Content.Fields)
+priv service Directory {
+    @graphql.query
+    fn nodes() -> Vec<Node>
+}
+
+priv layer Directory.Sample: Directory {
+    fn nodes() -> Vec<Node> {
+        [.Content(.Post(Post {id:graphql.ID {value:"1"},title:"Ink"})),
+         .Author(Author {id:graphql.ID {value:"2"},name:"Ada"})]
+    }
+}
+
 priv fn identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
 
 priv layer Events: graphql.SourceStream needs { graphql.Context } {
@@ -58,12 +83,24 @@ priv fn replay(move schema: graphql.Schema, req: graphql.Request) -> graphql.Res
 }
 
 /// Standalone test driver: one JSON object per line, with no application services.
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, graphql.SchemaError } {
     let input = std.bytes.Bytes.new()
     while std.sys.Stdio.read_in(mut input)? > 0 {}
     for line in input.to_str()?.lines() {
         if line.is_empty() { continue }
         let row = std.json.Value.parse(line)?
+        if row.get_view("directory").is_some() {
+            if row.get_view("execute") is .Some(q) {
+                provide { Directory.Sample } {
+                    let response = Directory.execute(graphql.Request {query:q.as_str() ?? ""})
+                    std.sys.Stdio.write_out("${response.body}\n")?
+                }
+            } else {
+                let schema = Directory.schema()?
+                std.sys.Stdio.write_out("${std.json.encode(schema.sdl())}\n")?
+            }
+            continue
+        }
         let sdl = (row.get("schema") ?? .Null).as_str() ?? ""
         // Match GraphQL.js buildSchema's identity behavior for custom scalars.
         let codecs: Vec<graphql.ScalarCodec> = []

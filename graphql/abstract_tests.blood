@@ -7,11 +7,12 @@ priv struct Reporter { pub id: ID, pub name: str }
 @derive(Output)
 priv enum NewsHit { Article(Story), Person(Reporter) }
 
+priv trait NewsNode.Fields { fn id() -> ID }
 @derive(Output)
-@interface(fields: "id")
 priv enum NewsNode { Story(Story), Reporter(Reporter) }
 
 @derive(Api)
+@interface(NewsNode: NewsNode.Fields)
 priv service Archive {
     @query
     fn node() -> Option<NewsNode>
@@ -123,11 +124,15 @@ test "abstract results charge only selected resolvers, source rows and unique ke
     }
 }
 
+priv trait Edited.Fields {
+    fn id() -> ID
+    fn editor() -> str
+}
 @derive(Output)
-@interface(fields: "id, editor")
 priv enum Edited { Story(Story), Reporter(Reporter) }
 
 @derive(Api)
+@interface(Edited: Edited.Fields)
 priv service Desk {
     @query
     fn entries() -> Vec<Edited>
@@ -157,14 +162,18 @@ test "a shared interface loader batches across concrete types and cached plans" 
     }
 }
 
+priv trait Labeled.Fields {
+    fn id() -> ID
+    fn label(prefix: str) -> Option<str>
+}
 @derive(Output)
-@interface(fields: "id, label")
 priv enum Labeled { Person(Reporter), Article(Story) }
 
 @derive(Output)
 priv struct Edition { pub items: Vec<Option<Labeled>> }
 
 @derive(Api)
+@interface(NewsNode: NewsNode.Fields, Labeled: Labeled.Fields)
 priv service Library {
     @query
     fn edition() -> Edition
@@ -267,6 +276,7 @@ test "recursive stored unions preserve parents for later selections" {
 }
 
 @derive(Api)
+@interface(NewsNode: NewsNode.Fields)
 priv service Wire {
     @query
     fn lookup(id: str) -> dataloader.Load<Option<NewsNode>>
@@ -297,16 +307,17 @@ test "deferred interface values retain their variant across aliases and nullable
 priv struct WithTags { pub tags: Vec<Option<str>> }
 @derive(Output)
 priv struct MaybeTags { pub tags: Option<Vec<str>> }
+priv trait Tagged.Fields { fn tags() -> Option<Vec<Option<str>>> }
 @derive(Output)
-@interface(fields:"tags")
 priv enum Tagged { A(WithTags), B(MaybeTags) }
 @derive(Api)
+@interface(Tagged: Tagged.Fields)
 priv service Tags {
     @query
     fn tagged() -> Vec<Tagged>
 }
 
-test "interface list contracts infer outer and element nullability independently" {
+test "interface list contracts permit stronger list and element nullability independently" {
     let schema = Tags.schema()?
     assert schema.coordinate("Tagged.tags")? is .Some(field) && field.type_name == "[String]"
     assert schema.coordinate("WithTags.tags")? is .Some(a) && a.type_name == "[String]!"

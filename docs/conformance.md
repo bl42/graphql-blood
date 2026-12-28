@@ -4,6 +4,8 @@
 
 Run `blood test --engine native --release` and `bash scripts/validation.sh` from the repository root. The second command pins the [specification](https://github.com/graphql/graphql-spec/tree/ef3debf9f734bc3e3363877dd7c95e3d2e4340bb) and [GraphQL.js](https://github.com/graphql/graphql-js/tree/a58e1fb9c38e3483ee7ac9380e11cd1715ebe5e6) by commit. Node runs the comparison process only.
 
+The [code-first directory fixture](../scripts/validation-driver.txt) derives `Content implements Node`. The driver compares the generated SDL and the schema reconstructed from introspection to the canonical GraphQL.js schema. It also compares a mixed `Post` and `Author` query across the derived API, manual Blood execution and GraphQL.js.
+
 | Area | Evidence | Limits of the comparison |
 | --- | --- | --- |
 | §2 Language and Appendix C | [Parser tests](../graphql/document_tests.blood) exercise token boundaries, strings, escapes, numbers and selection syntax. [Coordinate tests](../graphql/coordinates_tests.blood) cover schema elements and invalid paths. | Executable and SDL parsing have separate entry points. The comparison observes acceptance and execution, without comparing parser trees. |

@@ -1,13 +1,129 @@
 namespace graphql
 
-// Resolve against the public GraphQL coordinate, including renamed, batched
-// and deferred fields after their transport wrappers have been removed.
-priv fn implementation(s: std.meta.Schema, contract: str, name: str, v: std.meta.Variant,
+priv fn nested_variants(s: std.meta.Schema, v: std.meta.Variant) -> Option<Vec<std.meta.Variant>> {
+    if v.fields.len() == 1 && std.meta.ty_node(s, v.fields[0].ty) is .Named {def,..} &&
+        std.meta.def_info(s, def).shape is .Enum {variants,..} { return .Some(variants.clone()) }
+    .None
+}
+
+// The schema and the typed dispatcher assign the same index to every path
+// to a concrete object. The order is the first occurrence in the enum tree.
+priv fn branch_index(mut names: Vec<str>, name: str) -> u64 {
+    for i in 0..names.len() { if names[i] == name { return i } }
+    names.push(name.clone())
+    names.len() - 1
+}
+
+priv fn collect_members(s: std.meta.Schema, variants: Vec<std.meta.Variant>, mut members: Vec<str>,
+    mut descendants: Vec<str>, depth: u64) fails { std.meta.Refused } {
+    for v in variants {
+        let name = union_member(s, v)?
+        if nested_variants(s, v) is .Some(children) {
+            if depth >= 32 { fail std.meta.Refused {field:name,reason:"Interface nesting too deep"} }
+            if descendants.contains(name) { continue }
+            descendants.push(name.clone())
+            collect_members(s, children, mut members, mut descendants, depth+1)?
+        } else {
+            let _ = branch_index(mut members, name)
+        }
+    }
+}
+
+priv fn interface_bindings(s: std.meta.Schema) -> Map<str,Vec<std.meta.FnSig>> fails { std.meta.Refused } {
+    let result = Map.new<str,Vec<std.meta.FnSig>>()
+    let .Service {attrs,ops,..} = std.meta.def_info(s,s.target).shape else { return result }
+    for op in ops {
+        for a in op.attrs {
+            if std.meta.def_info(s,a.by).path == "graphql.interface" {
+                fail std.meta.Refused {field:op.sig.name.clone(),reason:"Apply @graphql.interface to the API service"}
+            }
+        }
+    }
+    for a in attrs {
+        if std.meta.def_info(s,a.by).path != "graphql.interface" { continue }
+        if a.args.is_empty() { fail std.meta.Refused {field:"",reason:"Expected @graphql.interface(Node: Node.Fields)"} }
+        for arg in a.args {
+            let .Fn {def} = arg.value else { fail std.meta.Refused {field:arg.key.clone(),reason:"Expected a field trait"} }
+            let .Trait {fns} = std.meta.def_info(s,def).shape else {
+                fail std.meta.Refused {field:arg.key.clone(),reason:"Expected a field trait"}
+            }
+            result.insert(arg.key.clone(), fns.clone())
+        }
+    }
+    result
+}
+
+// A covariant implementation may return a concrete object while only the
+// contract refers to its abstract result. Walk both edges from reachable enums.
+priv fn interface_results(s: std.meta.Schema, contracts: Map<str,Vec<std.meta.FnSig>>, name: str,
+    mut outputs: Vec<std.meta.Def>) fails { std.meta.Refused } {
+    if contracts.get_view(name) is .Some(fields) {
+        for f in fields { let _ = api_type(s,f.return_type,false,mut outputs,0)? }
+    }
+}
+
+// Build only the abstract type relationships needed by output_subtype.
+// Every registered interface must be reachable from this particular service.
+priv fn interface_schema(s: std.meta.Schema, contracts: Map<str,Vec<std.meta.FnSig>>,
+    outputs: Vec<std.meta.Def>, mut inputs: Vec<std.meta.Def>) -> Schema fails { std.meta.Refused } {
+    let schema = Schema {fields:[]}
+    let parents = Map.new<str,Vec<str>>()
+    let known = outputs.clone()
+    for d in outputs {
+        let info = std.meta.def_info(s,d)
+        let .Enum {variants,..} = info.shape else { continue }
+        if variants.is_empty() || variants[0].fields.is_empty() { continue }
+        let bound = contracts.contains(info.name)
+        let kind = if bound { "INTERFACE" } else { "UNION" }
+        let t = TypeDefinition {name:info.name.clone(),kind}
+        let descendants: Vec<str> = []
+        collect_members(s,variants,mut t.values,mut descendants,0)?
+        for child in descendants {
+            if !bound || !contracts.contains(child) {
+                fail std.meta.Refused {field:info.name,reason:"Nested enums must both be registered interfaces: $child"}
+            }
+            let list = parents.remove(child) ?? []
+            list.push(info.name.clone())
+            parents.insert(child.clone(),move list)
+        }
+        schema.types.push(move t)
+    }
+    for name in contracts.keys_view() {
+        if named_type(schema,name).is_none() {
+            fail std.meta.Refused {field:name.clone(),reason:"Expected a reachable payload enum"}
+        }
+    }
+    for t in mut schema.types {
+        if t.kind != "INTERFACE" { continue }
+        t.parents = parents.remove(t.name) ?? []
+        if t.parents.contains(t.name) { fail std.meta.Refused {field:t.name.clone(),reason:"Interface cycle"} }
+        let .Some(fns) = contracts.get_view(t.name) else { continue }
+        if fns.is_empty() && t.parents.is_empty() { fail std.meta.Refused {field:t.name.clone(),reason:"Empty interface"} }
+        for f in fns {
+            let site = "${t.name}.${f.name}"
+            if !schema_name(f.name) || !f.fails.is_empty() {
+                fail std.meta.Refused {field:site,reason:"Expected a public GraphQL signature without resolver errors"}
+            }
+            let output = api_type(s,f.return_type,false,mut known,0)?
+            let field = Definition {parent:t.name.clone(),name:f.name.clone(),type_name:output}
+            for p in f.params {
+                if !schema_name(p.name) || !std.meta.is_read(p.convention) {
+                    fail std.meta.Refused {field:site,reason:"Expected a named borrowed argument"}
+                }
+                field.arguments.push(Parameter {name:p.name.clone(),type_name:api_type(s,p.ty,true,mut inputs,0)?})
+            }
+            schema.fields.push(move field)
+        }
+    }
+    schema
+}
+
+// Resolve the public coordinate after removing loader, stream and batch wrappers.
+priv fn implementation(s: std.meta.Schema, contract: str, name: str, info: std.meta.DefInfo,
     bindings: Vec<Binding>) -> Definition fails { std.meta.Refused } {
-    let parent = union_member(s, v)?
+    let parent = info.name.clone()
     let types: Vec<std.meta.Def> = []
-    if std.meta.ty_node(s, v.fields[0].ty) is .Named {def,..} &&
-        std.meta.def_info(s, def).shape is .Struct {fields,..} {
+    if info.shape is .Struct {fields,..} {
         for f in fields {
             if f.name != name { continue }
             if f.private { fail std.meta.Refused {field:"$parent.$name",reason:"Private fields cannot implement $contract.$name"} }
@@ -27,68 +143,48 @@ priv fn implementation(s: std.meta.Schema, contract: str, name: str, v: std.meta
     fail std.meta.Refused {field:parent,reason:"Missing interface field $contract.$name"}
 }
 
-// Infer the least restrictive nullability at each level of the list.
-priv fn shared_output(a: str, b: str) -> Option<str> {
-    if a == b { return .Some(a.clone()) }
-    let x = nullable(a)
-    let y = nullable(b)
-    if x == y { return .Some(x) }
-    if x.starts_with("[") && y.starts_with("[") &&
-        shared_output(x[1..x.len()-1].clone(), y[1..y.len()-1].clone()) is .Some(inner) {
-        let suffix = if a.ends_with("!") && b.ends_with("!") { "!" } else { "" }
-        return .Some("[$inner]$suffix")
+priv fn require_signature(schema: Schema, actual: Definition, required: Definition) fails { std.meta.Refused } {
+    check_implementation(schema,actual,required) catch {
+        CoercionError {message} => fail std.meta.Refused {field:"${actual.parent}.${actual.name}",reason:message}
     }
-    .None
-}
-
-// Arguments are invariant. Extra optional arguments belong only to the
-// concrete object; required arguments must be shared.
-priv fn shared_arguments(contract: str, current: Definition, other: Definition) -> Vec<Parameter> fails { std.meta.Refused } {
-    let site = "${other.parent}.${other.name}"
-    let common: Vec<Parameter> = []
-    for arg in current.arguments {
-        let found = false
-        for candidate in other.arguments {
-            if candidate.name != arg.name { continue }
-            if candidate.type_name != arg.type_name {
-                fail std.meta.Refused {field:site,reason:"Incompatible $contract argument ${arg.name}"}
-            }
-            found = true
-            common.push(arg.clone())
-        }
-        if !found && arg.type_name.ends_with("!") {
-            fail std.meta.Refused {field:site,reason:"Missing $contract argument ${arg.name}"}
-        }
-    }
-    for arg in other.arguments {
-        if !arg.type_name.ends_with("!") { continue }
-        let found = for c in common { if c.name == arg.name { break true } } else { false }
-        if !found { fail std.meta.Refused {field:site,reason:"Extra required $contract argument ${arg.name}"} }
-    }
-    common
 }
 
 priv fn describe_interface(s: std.meta.Schema, mut b: std.meta.Builder, mut stmts: Vec<std.meta.Expr>,
-    contract: str, names: str, variants: Vec<std.meta.Variant>, bindings: Vec<Binding>) fails { std.meta.Refused } {
-    let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
-    let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
-    let seen: Vec<str> = []
-    for raw in names.split(",") {
-        let name = raw.trim()
-        if !schema_name(name) || seen.contains(name) {
-            fail std.meta.Refused {field:contract.clone(),reason:"Invalid or duplicate interface field '$name'"}
-        }
-        seen.push(name.clone())
-        let def = implementation(s, contract, name, variants[0], bindings)?
-        for i in 1..variants.len() {
-            let other = implementation(s, contract, name, variants[i], bindings)?
-            let .Some(output) = shared_output(def.type_name, other.type_name) else {
-                fail std.meta.Refused {field:"${other.parent}.$name",reason:"Incompatible $contract.$name: ${def.type_name} and ${other.type_name}"}
+    schema: Schema, t: TypeDefinition, outputs: Vec<std.meta.Def>, bindings: Vec<Binding>) fails { std.meta.Refused } {
+    stmts.push(describe(mut b,std.meta.declared_use(s,"graphql.internal.declare")?,[t.name.clone(),"INTERFACE"]))
+    for member in t.values {
+        stmts.push(describe(mut b,std.meta.declared_use(s,"graphql.internal.enum_value")?,[member.clone()]))
+    }
+    let order = t.parents.clone()
+    for parent in t.parents {
+        stmts.push(describe(mut b,std.meta.declared_use(s,"graphql.internal.inherit")?,[parent.clone()]))
+    }
+    order.push(t.name.clone())
+    let fields = Map.new<str,Definition>()
+    for owner in order {
+        for f in schema.fields {
+            if f.parent != owner { continue }
+            // An explicit child declaration can narrow the inherited result.
+            let chosen = lookup(schema,t.name,f.name) ?? f.clone()
+            if fields.get_view(f.name) is .Some(previous) {
+                if owner != t.name && (try check_implementation(schema,previous,chosen)).is_ok() { continue }
+                require_signature(schema,chosen,previous)?
             }
-            def.type_name = output
-            def.arguments = shared_arguments("$contract.$name", def, other)?
+            require_signature(schema,chosen,f)?
+            fields.insert(f.name.clone(),move chosen)
         }
-        stmts.push(describe(mut b, field_fn, [contract.clone(),name,def.type_name.clone()]))
-        for arg in def.arguments { stmts.push(describe(mut b, arg_fn, [arg.name.clone(),arg.type_name.clone()])) }
+    }
+    for name in fields.keys_view() {
+        let .Some(f) = fields.get_view(name) else { continue }
+        for d in outputs {
+            let info = std.meta.def_info(s,d)
+            if !t.values.contains(info.name) { continue }
+            let actual = implementation(s,f.parent,name,info,bindings)?
+            require_signature(schema,actual,f)?
+        }
+        stmts.push(describe(mut b,std.meta.declared_use(s,"graphql.internal.field")?,[t.name.clone(),name.clone(),f.type_name.clone()]))
+        for arg in f.arguments {
+            stmts.push(describe(mut b,std.meta.declared_use(s,"graphql.internal.argument")?,[arg.name.clone(),arg.type_name.clone()]))
+        }
     }
 }

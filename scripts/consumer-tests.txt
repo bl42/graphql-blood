@@ -89,7 +89,7 @@ priv layer Directory.Test: Directory {
     }
     fn nodes() -> Vec<Node> {
         [.Author(Author {id:graphql.ID {value:"2"},name:"Ada"}),
-         .Post(Post {id:graphql.ID {value:"1"},title:"Ink",author_id:"2"})]
+         .Content(.Post(Post {id:graphql.ID {value:"1"},title:"Ink",author_id:"2"}))]
     }
     fn author(parent: Post) -> Author {
         Author {id:graphql.ID {value:parent.author_id.clone()},name:"Ada"}
@@ -98,7 +98,7 @@ priv layer Directory.Test: Directory {
 
 test "consumer resolves the README union and interface with typed parents" {
     provide { Directory.Test } {
-        let res = Directory.execute(graphql.Request {query:"{search{__typename ... on Post{title author{id name}} ... on Author{name}} nodes{id ... on Post{title}}}"})
+        let res = Directory.execute(graphql.Request {query:"{search{__typename ... on Post{title author{id name}} ... on Author{name}} nodes{id ... on Content{title}}}"})
         assert res.body == r#"{"data":{"search":[{"__typename":"Post","title":"Ink","author":{"id":"2","name":"Ada"}},{"__typename":"Author","name":"Ada"}],"nodes":[{"id":"2"},{"id":"1","title":"Ink"}]}}"#
     }
 }

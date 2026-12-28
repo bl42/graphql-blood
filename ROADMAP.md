@@ -31,12 +31,13 @@ Avoid keeping a second API solely for compatibility.
 
 ### 2. Code-first schemas
 
-- [ ] Express interface inheritance and custom schema directives in typed
-  declarations. Prefer type references and typed arguments over lists of
-  field names and directive arguments embedded in strings.
-- [ ] Validate inherited fields and directive locations. Compare generated
-  SDL, introspection and execution with the equivalent manual schema and
-  the [pinned references](docs/conformance.md).
+- [x] Express [interface inheritance](docs/guide.md#typed-unions-and-interfaces)
+  with field traits and nested enums. Validate inherited fields, including
+  narrower results and multiple inheritance. Compare SDL, introspection and
+  execution with a manual schema and [GraphQL.js](docs/conformance.md).
+- [ ] Express custom schema directives with typed arguments. Validate
+  locations and compare SDL, introspection and execution with the equivalent
+  manual schema and the [pinned references](docs/conformance.md).
 
 ### 3. Opt-in HTTP batching
 

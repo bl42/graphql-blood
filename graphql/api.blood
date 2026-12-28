@@ -14,10 +14,8 @@ pub trait mutation {}
 pub trait subscription {}
 pub trait field {}
 
-pub struct InterfaceOptions { pub fields: str }
-
-/// The comma-separated public fields shared by an output enum's members.
-@deriver(attrs: InterfaceOptions, expand_derives: [Output])
+/// Service-level bindings from reachable payload enums to field traits.
+/// A nested interface variant inherits its enclosing interface's fields.
 pub trait interface {}
 
 /// Derive a schema and a resolver layer from a typed service.
@@ -39,7 +37,7 @@ pub trait interface {}
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
-        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field,
+        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field, internal.inherit, internal.nested,
         field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
@@ -73,7 +71,7 @@ pub trait Api {}
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
-        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field,
+        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field, internal.inherit, internal.nested,
         field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
@@ -113,7 +111,7 @@ pub fn derive_reactor_api(s: std.meta.Schema) -> std.meta.DerivePlan {
         Schema, Resolver, Request, Response, execute_prepared, run_direct, Cancellation, Cancellation.Disabled, internal.empty, internal.field,
         internal.Draft, internal.finish, internal.invalid_schema,
         internal.argument, internal.decode, internal.encode, internal.key, internal.property, internal.reject,
-        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field,
+        scalars, declare_scalar, bind_scalar, internal.declare, internal.enum_value, internal.input_field, internal.inherit, internal.nested,
         field, internal.store, internal.retain, internal.retain_owned, internal.concrete, internal.projected, internal.snapshot, source_index, internal.Items, internal.items, internal.append,
         internal.array, internal.absent, internal.batch, internal.finish_typed, std.Vec, std.Option, std.Result,
         internal.Runner, Frame, start, advance, begin_resolver, next_parent, coordinate, parents, whole_store, accept, accept_list, accept_object, failed, item_error, check_count, finish_frame,
@@ -146,9 +144,6 @@ priv fn api_type(s: std.meta.Schema, ty: std.meta.Ty, input: bool, mut objects: 
         .Named { def, .. } => {
             let info = std.meta.def_info(s, def)
             if info.path == "graphql.ID" { return "ID!" }
-            if !std.meta.def_attrs(s, def).is_empty() && !(info.shape is .Enum) {
-                fail std.meta.Refused {field:info.name,reason:"Apply @graphql.interface to a payload enum"}
-            }
             if !info.generic_path.is_empty() || !schema_name(info.name) || is_scalar(info.name) || info.name == "Query" || info.name == "Mutation" || info.name == "Subscription" {
                 fail std.meta.Refused { field: info.name, reason: "Expected a named GraphQL output object" }
             }
@@ -181,11 +176,11 @@ priv fn union_member(s: std.meta.Schema, v: std.meta.Variant) -> str fails { std
     if v.private || !v.positional || v.fields.len() != 1 { fail error }
     let .Named { def, args } = std.meta.ty_node(s, v.fields[0].ty) else { fail error }
     let info = std.meta.def_info(s, def)
-    if !args.is_empty() || !(info.shape is .Struct { .. }) || info.path == "graphql.ID" { fail error }
+    if !args.is_empty() || !(info.shape is .Struct | .Enum) || info.path == "graphql.ID" { fail error }
     info.name
 }
 
-priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec<std.meta.Def>,
+priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec<std.meta.Def>, interfaces_by_name: Map<str,Vec<std.meta.FnSig>>,
     mut inputs: Vec<std.meta.Def>, mut stmts: Vec<std.meta.Expr>, bindings: Vec<Binding> = []) -> std.meta.Expr fails { std.meta.Refused } {
     let declare = std.meta.declared_use(s, "graphql.internal.declare")?
     let member = std.meta.declared_use(s, "graphql.internal.input_field")?
@@ -193,6 +188,7 @@ priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec
     let names = scalar_names(s)
     let declared: Vec<str> = []
     let codecs: Vec<std.meta.Expr> = []
+    let contracts = interface_schema(s, interfaces_by_name, outputs, mut inputs)?
     for d in outputs {
         let info = std.meta.def_info(s, d)
         if info.shape is .Enum { .. } || names.contains(info.name) {
@@ -220,13 +216,10 @@ priv fn describe_types(s: std.meta.Schema, mut b: std.meta.Builder, outputs: Vec
         match info.shape {
             .Enum { variants, .. } => {
                 let payload = !variants.is_empty() && !variants[0].fields.is_empty()
-                let attrs = std.meta.def_attrs(s, def)
                 let kind = if payload { "UNION" } else { "ENUM" }
-                if !attrs.is_empty() {
-                    if !payload { fail std.meta.Refused {field:info.name,reason:"An interface requires concrete object variants"} }
-                    let names = std.meta.attr_str(attrs, "fields", "")?
-                    describe_interface(s, mut b, mut stmts, info.name, names, variants, bindings)?
-                    kind = "INTERFACE"
+                if named_type(contracts, info.name) is .Some(t) && t.kind == "INTERFACE" {
+                    describe_interface(s, mut b, mut stmts, contracts, t, outputs, bindings)?
+                    continue
                 }
                 stmts.push(describe(mut b, declare, [info.name.clone(), kind]))
                 for v in variants {
@@ -369,11 +362,13 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false, federated: bool =
         arms.push(std.meta.arm(mut b, pat, tail))
     }
     if !has_query { fail std.meta.Refused { field: "", reason: "Define at least one query field" } }
+    let contracts = interface_bindings(s)?
     let i: u64 = 0
     while i < objects.len() {
         let info = std.meta.def_info(s, objects[i])
         i += 1
-        if info.shape is .Enum { .. } || scalar_names(s).contains(info.name) { continue }
+        if info.shape is .Enum { interface_results(s,contracts,info.name,mut objects)?; continue }
+        if scalar_names(s).contains(info.name) { continue }
         let .Struct { fields, .. } = info.shape else {
             fail std.meta.Refused { field: info.name, reason: "Expected a JSON output struct" }
         }
@@ -389,7 +384,7 @@ priv fn api_plan(s: std.meta.Schema, concurrent: bool = false, federated: bool =
         }
         if count == 0 { fail std.meta.Refused { field: info.name, reason: "Output object needs public fields" } }
     }
-    let codecs = describe_types(s, mut b, objects, mut inputs, mut stmts)?
+    let codecs = describe_types(s, mut b, objects, contracts, mut inputs, mut stmts)?
     let wildcard = std.meta.wild_pat(mut b)
     let fallback = invoke(mut b, std.meta.declared_use(s, "graphql.internal.property")?, [std.meta.read_arg(call)])
     let missing = propagate(mut b, fallback)

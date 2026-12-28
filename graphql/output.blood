@@ -3,7 +3,7 @@ namespace graphql
 /// GraphQL projection is independent of JSON rename and omission policies.
 @deriver(derive_output, attr_owner: interface, outputs: ["default", "impl graphql.internal.Derived for {T}"],
     uses: [std.json.ObjectBuilder, std.json.object, std.json.ObjectBuilder.finish, internal.put, internal.Derived,
-        internal.member, internal.type_member, internal.unprojected, internal.enum_output, internal.union_output])
+        internal.member, internal.type_member, internal.unprojected, internal.enum_output, internal.union_output, internal.encode])
 pub trait Output {
     fn project(value: Self) -> std.json.Value
     /// Derived objects can supply a selected member without building the entire
@@ -52,9 +52,13 @@ pub fn derive_output(s: std.meta.Schema) -> std.meta.DerivePlan {
                 if !v.fields.is_empty() {
                     let name = union_member(s, v)?
                     let member = std.meta.local(mut b, "member")
-                    let label = std.meta.str_lit(mut b, name)
-                    let result = invoke(mut b, std.meta.declared_use(s, "graphql.internal.union_output")?,
-                        [std.meta.read_arg(label), std.meta.read_arg(member)], [v.fields[0].ty])
+                    // Only the leaf object supplies __typename.
+                    let result = if nested_variants(s, v).is_some() {
+                        helper(s, mut b, "internal.encode", [std.meta.read_arg(member)], [v.fields[0].ty])?
+                    } else {
+                        let label = std.meta.str_lit(mut b, name)
+                        helper(s, mut b, "internal.union_output", [std.meta.read_arg(label), std.meta.read_arg(member)], [v.fields[0].ty])?
+                    }
                     arms.push(variant(mut b, s.target, v.name, v.fields[0].name, "member", result))
                     continue
                 }

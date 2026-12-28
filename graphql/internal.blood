@@ -43,6 +43,11 @@ pub fn enum_value(mut draft: Draft, name: str) {
     draft.types[i].values.push(name.clone())
 }
 
+pub fn inherit(mut draft: Draft, name: str) {
+    let i = draft.types.len() - 1
+    draft.types[i].parents.push(name.clone())
+}
+
 pub fn enum_output(name: str) -> std.json.Value { .Str(name.clone()) }
 
 pub fn union_output<T: graphql.Output>(name: str, member: T) -> std.json.Value {
@@ -69,6 +74,8 @@ pub enum Stored {
 
 // Require derived traversal for the enum too: a custom Output projection
 // may redact data that matching its variants directly would disclose.
+pub fn nested<T: Derived>(move item: Stored) -> Stored { item }
+
 pub fn concrete<U: Derived,T: Derived>(branch: u64, mut values: Vec<T>, move value: T) -> Stored {
     let index = values.len()
     values.push(value)

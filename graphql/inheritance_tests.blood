@@ -1,0 +1,125 @@
+namespace graphql
+
+priv trait NewsEntry.Fields { fn id() -> ID }
+priv trait Titled.Fields { fn title() -> str }
+priv trait Reviewed.Fields { fn reviewer() -> str }
+priv trait Feature.Fields { fn caption(prefix: str) -> str }
+
+@derive(Output)
+priv enum NewsEntry { Person(Reporter), Titled(Titled), Reviewed(Reviewed) }
+@derive(Output)
+priv enum Titled { Feature(Feature) }
+@derive(Output)
+priv enum Reviewed { Feature(Feature) }
+@derive(Output)
+priv enum Feature { Story(Story) }
+
+@derive(Api)
+@interface(Feature: Feature.Fields, Reviewed: Reviewed.Fields, NewsEntry: NewsEntry.Fields, Titled: Titled.Fields)
+priv service Newsroom {
+    @query
+    fn entries() -> Vec<NewsEntry>
+    @field
+    fn caption(parent: Story, prefix: str) -> str
+    @field
+    fn reviewer(parent: Story) -> dataloader.Load<str>
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>>
+}
+
+priv layer Newsroom.Test: Newsroom {
+    fn entries() -> Vec<NewsEntry> {
+        [.Reviewed(.Feature(.Story(story("1","A")))), .Person(reporter("B")),
+         .Titled(.Feature(.Story(story("2","A"))))]
+    }
+    fn caption(parent: Story, prefix: str) -> str { "$prefix${parent.title}" }
+    fn reviewer(parent: Story) -> dataloader.Load<str> { .Key(parent.writer.clone()) }
+    fn names(keys: Vec<str>) -> Vec<dataloader.Row<str,FieldError>> {
+        assert keys == ["A"]
+        [dataloader.Row {key:"A",result:.Ok("Ada")}]
+    }
+}
+
+test "a diamond exposes every ancestor and each possible object once" {
+    let schema = Newsroom.schema()?
+    let _ = Schema.parse(schema.sdl())?
+    provide { Newsroom.Test } {
+        let types = Newsroom.execute(Request {query:r#"{root:__type(name:"NewsEntry"){possibleTypes{name}} leaf:__type(name:"Feature"){interfaces{name} fields{name}}}"#})
+        assert types.body == r#"{"data":{"root":{"possibleTypes":[{"name":"Reporter"},{"name":"Story"}]},"leaf":{"interfaces":[{"name":"NewsEntry"},{"name":"Titled"},{"name":"Reviewed"}],"fields":[{"name":"id"},{"name":"title"},{"name":"reviewer"},{"name":"caption"}]}}}"#
+        assert Newsroom.execute(Request {query:"{entries{title}}"}).status == 400
+    }
+}
+
+test "both paths to a diamond dispatch the same concrete fields and share loader keys" {
+    provide { Newsroom.Test, Newsroom.Runner, Execution.Typed, Production, DocumentCache.Memory(1) } {
+        for _ in 0..2 {
+            let result = Handler.run(Request {query:r#"{entries{__typename id ... on Titled{title} ... on Reviewed{reviewer} ... on Feature{caption(prefix:"*")} ... on Reporter{name}}}"#})
+            assert result.body == r#"{"data":{"entries":[{"__typename":"Story","id":"1","title":"News 1","reviewer":"Ada","caption":"*News 1"},{"__typename":"Reporter","id":"B","name":"Writer B"},{"__typename":"Story","id":"2","title":"News 2","reviewer":"Ada","caption":"*News 2"}]}}"#
+        }
+    }
+}
+
+@derive(Api)
+@interface(Titled: Titled.Fields, Feature: NewsEntry.Fields)
+priv service Headlines {
+    @query
+    fn articles() -> Vec<Titled>
+}
+
+priv layer Headlines.Test: Headlines {
+    fn articles() -> Vec<Titled> { [.Feature(.Story(story("3","A")))] }
+}
+
+test "projected interface values report the leaf object and respect the service contract" {
+    provide { Headlines.Test } {
+        let result = Headlines.execute(Request {query:"{articles{__typename title ... on Feature{id}}}"})
+        assert result.body == r#"{"data":{"articles":[{"__typename":"Story","title":"News 3","id":"3"}]}}"#
+    }
+}
+
+priv trait Written.Fields {
+    fn writerInfo() -> Option<NewsNode>
+    fn related() -> NewsEntry
+}
+priv trait Signed.Fields {
+    fn writerInfo() -> Reporter
+    fn related() -> Titled
+}
+@derive(Output)
+priv enum Written { Signed(Signed) }
+@derive(Output)
+priv enum Signed { Story(Story) }
+
+@derive(ReactorApi)
+@interface(Written: Written.Fields, Signed: Signed.Fields, NewsNode: NewsEntry.Fields,
+    NewsEntry: NewsEntry.Fields, Titled: Titled.Fields, Reviewed: Titled.Fields, Feature: Titled.Fields)
+priv service Credits {
+    @query
+    fn latest() -> Written
+    @field
+    fn writerInfo(parent: Story) -> Reporter
+    @field
+    fn related(parent: Story) -> Titled
+}
+
+priv layer Credits.Test: Credits {
+    fn latest() -> Written { .Signed(.Story(story("4","A"))) }
+    fn writerInfo(parent: Story) -> Reporter { reporter(parent.writer) }
+    fn related(parent: Story) -> Titled { .Feature(.Story(story("5","B"))) }
+}
+
+test "a narrowed interface result dispatches by the returned enum's member order" {
+    provide { Credits.Test } {
+        let response = Credits.execute(Request {query:"{latest{related{__typename id ... on Story{title}}}}"})
+        assert response.body == r#"{"data":{"latest":{"related":{"__typename":"Story","id":"5","title":"News 5"}}}}"#
+    }
+}
+
+test "a narrower inherited field preserves its parent's abstract return type in the schema" {
+    let schema = Credits.schema()?
+    assert schema.coordinate("Written.writerInfo")? is .Some(parent) && parent.type_name == "NewsNode"
+    assert schema.coordinate("Signed.writerInfo")? is .Some(child) && child.type_name == "Reporter!"
+    provide { Credits.Test } {
+        let response = Credits.execute(Request {query:"{latest{writerInfo{__typename id} ... on Signed{by:writerInfo{name}}}}"})
+        assert response.body == r#"{"data":{"latest":{"writerInfo":{"__typename":"Reporter","id":"A"},"by":{"name":"Writer A"}}}}"#
+    }
+}

@@ -189,7 +189,7 @@ pub service Library {
 
 ### Typed unions and interfaces
 
-Derive `graphql.Output` on an enum whose variants each wrap one distinct output struct. This gives you a union. Add `@graphql.interface(fields: "id")` to expose a shared field directly. For several fields, use a comma-separated string such as `"id, label"`.
+Derive `graphql.Output` on an enum of distinct output structs for a union. To expose shared fields, define their signatures in a trait and bind the enum to that trait on the service. Nesting `Content` inside `Node` makes `Content` inherit `Node.id`.
 
 ```blood
 @derive(graphql.Output)
@@ -200,11 +200,15 @@ pub struct Author { pub id: graphql.ID, pub name: str }
 @derive(graphql.Output)
 pub enum SearchResult { Post(Post), Author(Author) }
 
+pub trait Node.Fields { fn id() -> graphql.ID }
+pub trait Content.Fields { fn title() -> str }
 @derive(graphql.Output)
-@graphql.interface(fields: "id")
-pub enum Node { Post(Post), Author(Author) }
+pub enum Node { Content(Content), Author(Author) }
+@derive(graphql.Output)
+pub enum Content { Post(Post) }
 
 @derive(graphql.Api)
+@graphql.interface(Node: Node.Fields, Content: Content.Fields)
 pub service Directory {
     @graphql.query
     fn search() -> Vec<SearchResult>
@@ -215,7 +219,7 @@ pub service Directory {
 }
 ```
 
-When decoding a database row, your repository chooses `.Post(post)` or `.Author(author)` using the row's discriminator. The payload struct supplies `__typename`. `Directory` can return mixed lists in database order. Only matching fragments run, and a selected `Post.author` receives the original post with its private key.
+`search()` returns `.Post(post)` or `.Author(author)`. For `nodes()`, return `.Content(.Post(post))` or `.Author(author)`. In both lists the concrete struct supplies `__typename`. Only matching fragments run, and a selected `Post.author` receives the original post with its private key.
 
 If your database layer returns owned rows, consume each row to reuse its string buffers:
 
@@ -247,11 +251,13 @@ For a materialized `Vec<SearchRow>`, reserve `Vec.with_capacity<SearchResult>(ro
 ```graphql
 {
   search { __typename ... on Post { title author { name } } ... on Author { name } }
-  nodes { id ... on Post { title } }
+  nodes { id ... on Content { title } }
 }
 ```
 
-Both `Post` and `Author` implement `Node`. A type can occur in multiple reachable interface enums. Shared fields may be stored, computed or loaded in batches. The derive checks names and signatures and infers nullability from all members. See the [typed contract](typed-fields.md#derive-contract) and [working examples](../graphql/abstract_tests.blood).
+`Post` implements both `Node` and `Content`. `Author` implements only `Node`. A trait describes the GraphQL signature; the concrete struct and its resolvers supply the values. No Blood `impl` is required. For a computed field such as `fn label(prefix: str) -> Option<str>`, omit the resolver's parent parameter, loader wrapper and error type.
+
+**Migrating from v0.2:** remove `@graphql.interface(fields: "id")` from the enum. Keep `@derive(graphql.Output)`, declare the field trait, and register it on each API that exposes the interface. State nullability explicitly with `Option`. An unregistered enum of objects remains a union. See the [typed contract](typed-fields.md#derive-contract) and [inheritance examples](../graphql/inheritance_tests.blood).
 
 ### Nested field resolvers
 

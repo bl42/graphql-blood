@@ -261,6 +261,29 @@ priv fn output_subtype(schema: Schema, actual: str, required: str) -> bool {
     implements_type(schema, a, b)
 }
 
+// Both SDL validation and code-first derivation check the public signature.
+priv fn check_implementation(schema: Schema, actual: Definition, required: Definition) fails { CoercionError } {
+    let site = "${actual.parent}.${actual.name}"
+    if actual.deprecated.is_some() && required.deprecated.is_none() {
+        fail CoercionError { message: "$site cannot deprecate an active interface field" }
+    }
+    if !output_subtype(schema, actual.type_name, required.type_name) {
+        fail CoercionError { message: "Incompatible $site: expected ${required.parent}.${required.name}: ${required.type_name}, got ${actual.type_name}" }
+    }
+    for param in required.arguments {
+        let found = for arg in actual.arguments {
+            if arg.name == param.name && arg.type_name == param.type_name { break true }
+        } else { false }
+        if !found { fail CoercionError { message: "Missing compatible $site(${param.name})" } }
+    }
+    for arg in actual.arguments {
+        // SDL declarations are checked before their defaults are coerced.
+        if !arg.type_name.ends_with("!") || arg.default_value.is_some() || !arg.default_literal.is_empty() { continue }
+        let found = for original in required.arguments { if original.name == arg.name { break true } } else { false }
+        if !found { fail CoercionError { message: "Extra required argument $site(${arg.name})" } }
+    }
+}
+
 /// Input types can be recursive. Reject only paths back to the starting directive.
 priv fn check_directive_dependencies(schema: Schema, name: str) fails { CoercionError } {
     let start = "@$name"
@@ -360,24 +383,7 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
                     for f in schema.fields {
                         if f.parent != t.name { continue }
                         let .Some(actual) = lookup(schema, n, f.name) else { fail CoercionError { message: "$n must implement ${t.name}.${f.name}" } }
-                        if actual.deprecated.is_some() && f.deprecated.is_none() {
-                            fail CoercionError { message: "$n.${f.name} cannot deprecate an active interface field" }
-                        }
-                        if !output_subtype(schema, actual.type_name, f.type_name) { fail CoercionError { message: "Incompatible $n.${f.name}" } }
-                        for required in f.arguments {
-                            let found = false
-                            for arg in actual.arguments {
-                                if arg.name == required.name && arg.type_name == required.type_name { found = true }
-                            }
-                            if !found { fail CoercionError { message: "Missing compatible $n.${f.name}(${required.name})" } }
-                        }
-                        for arg in actual.arguments {
-                            // SDL declarations are checked before their defaults are coerced.
-                            if !arg.type_name.ends_with("!") || arg.default_value.is_some() || !arg.default_literal.is_empty() { continue }
-                            let found = false
-                            for original in f.arguments { if original.name == arg.name { found = true } }
-                            if !found { fail CoercionError { message: "Extra required argument $n.${f.name}(${arg.name})" } }
-                        }
+                        check_implementation(schema, actual, f)?
                     }
                 }
             }

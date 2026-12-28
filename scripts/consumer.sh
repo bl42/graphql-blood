@@ -242,16 +242,48 @@ reject $'@graphql.field\n    fn name(parent: Row) -> str' 'Unreachable field par
 reject $'@graphql.query\n    fn custom() -> Custom\n    @graphql.field\n    fn label(parent: Custom) -> str' 'graphql.internal.Derived'
 
 abstract=$'@graphql.query\n    fn search() -> Vec<Hit>'
-reject $'@graphql.query\n    fn invalid(arg: Hit) -> str' 'GraphQL unions and interfaces are output types' '@derive(graphql.Output) @graphql.interface(fields:"title") pub enum Hit { A(Row) }'
+reject $'@graphql.query\n    fn invalid(arg: Hit) -> str' 'GraphQL unions and interfaces are output types' '@derive(graphql.Output) pub enum Hit { A(Row) }'
 reject "$abstract" 'Duplicate member Row' '@derive(graphql.Output) pub enum Hit { A(Row), B(Row) }'
 reject "$abstract"$'\n    @graphql.field fn label(parent: Row) -> str' 'graphql.internal.Derived' 'pub enum Hit { A(Row) }
 impl graphql.Output for Hit { fn project(value: Self) -> std.json.Value { .Null } }'
 reject "$abstract" 'Union variants require one concrete object' '@derive(graphql.Output) pub enum Hit { A(str) }'
-reject "$abstract" 'Private fields cannot implement Hit.key' '@derive(graphql.Output) @graphql.interface(fields:"key") pub enum Hit { A(Row) }'
-reject "$abstract" 'Missing interface field Hit.title' '@derive(graphql.Output) @graphql.interface(fields:"title") pub enum Hit { A(Row), B(Custom) }'
-reject "$abstract" 'Invalid or duplicate interface field' '@derive(graphql.Output) @graphql.interface(fields:"title,title") pub enum Hit { A(Row) }'
-reject "$abstract" 'Invalid or duplicate interface field' '@derive(graphql.Output) @graphql.interface(fields:"") pub enum Hit { A(Row) }'
-reject "$abstract" 'Incompatible Hit.title' '@derive(graphql.Output) pub struct Other { pub title: i32 }
-@derive(graphql.Output) @graphql.interface(fields:"title") pub enum Hit { A(Row), B(Other) }'
-reject "$abstract"$'\n    @graphql.field(name:"price") fn first(parent:Row, units:i32) -> str\n    @graphql.field(name:"price") fn second(parent:Other, units:str) -> str' 'Incompatible Hit.price argument units' '@derive(graphql.Output) pub struct Other { pub title: str }
-@derive(graphql.Output) @graphql.interface(fields:"price") pub enum Hit { A(Row), B(Other) }'
+hit='@derive(graphql.Output) pub enum Hit { A(Row) }'
+reject "$abstract" 'Expected a field trait' "$hit
+@graphql.interface(Hit: Row)"
+reject "$abstract" 'Expected a reachable payload enum' "$hit
+pub trait Fields { fn title() -> str }
+@graphql.interface(Typo: Fields)"
+reject "$abstract" 'Empty interface' "$hit
+pub trait Fields {}
+@graphql.interface(Hit: Fields)"
+reject "$abstract" 'Private fields cannot implement Hit.key' "$hit
+pub trait Fields { fn key() -> str }
+@graphql.interface(Hit: Fields)"
+reject "$abstract" 'Missing interface field Hit.title' '@derive(graphql.Output) pub enum Hit { A(Row), B(Custom) }
+pub trait Fields { fn title() -> str }
+@graphql.interface(Hit: Fields)'
+reject "$abstract" 'Incompatible Row.title' "$hit
+pub trait Fields { fn title() -> i32 }
+@graphql.interface(Hit: Fields)"
+reject "$abstract"$'\n    @graphql.field fn price(parent:Row, units:str) -> str' 'Missing compatible Row.price(units)' "$hit
+pub trait Fields { fn price(units: i32) -> str }
+@graphql.interface(Hit: Fields)"
+reject "$abstract"$'\n    @graphql.field fn price(parent:Row, units:i32) -> str' 'Extra required argument Row.price(units)' "$hit
+pub trait Fields { fn price() -> str }
+@graphql.interface(Hit: Fields)"
+nested='@derive(graphql.Output) pub enum Hit { Child(Child) }
+@derive(graphql.Output) pub enum Child { A(Row) }
+pub trait Fields { fn title() -> str }'
+reject "$abstract" 'Nested enums must both be registered interfaces' "$nested
+@graphql.interface(Hit: Fields)"
+reject "$abstract" 'Nested enums must both be registered interfaces' "$nested
+@graphql.interface(Child: Fields)"
+reject "$abstract" 'Incompatible Child.title' "$nested
+pub trait Weaker { fn title() -> Option<str> }
+@graphql.interface(Hit: Fields, Child: Weaker)"
+reject "$abstract"$'\n    @graphql.field fn price(parent:Row) -> i32' 'graphql.internal.Derived' '
+pub enum Hit { Child(Child) }
+impl graphql.Output for Hit { fn project(value: Self) -> std.json.Value { .Null } }
+@derive(graphql.Output) pub enum Child { A(Row) }
+pub trait Fields { fn title() -> str }
+@graphql.interface(Hit: Fields, Child: Fields)'

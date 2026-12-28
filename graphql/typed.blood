@@ -106,6 +106,27 @@ priv fn add_prefix(mut f: Frame, name: str, first: bool, count: u64) {
 // Paths only need the quoted name, without the delimiter and colon.
 priv fn path_key(key: str) -> str { key[1..key.len() - 1].clone() }
 
+// Validation collects all possible types of the declared interface. A
+// concrete resolver can return a narrower enum (with its own branch order)
+// or a plain object (with no enum tag at all).
+priv fn narrow_result(schema: Schema, mut field: Selection) {
+    let result = base_type(field.output)
+    if named_type(schema,result) is .Some(t) && (t.kind == "INTERFACE" || t.kind == "UNION") {
+        for i in 0..t.values.len() {
+            for j in i..field.branches.len() {
+                if field.branches[j].name != t.values[i] { continue }
+                if i != j { field.branches.swap(i,j) }
+                break
+            }
+        }
+        field.branches.truncate(t.values.len())
+    } else {
+        for branch in move std.mem.take(mut field.branches) {
+            if branch.name == result { field.children = move branch.fields; break }
+        }
+    }
+}
+
 priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents, gather: bool = true) {
     if parents.count == 0 { return }
     let first = f.stack.len()
@@ -115,6 +136,7 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
     let single_member = fields.len() == 1 && parents.first != 0 && !schema.incremental
     while !fields.is_empty() {
         let field = fields.pop() catch { NotFound { .. } => return }
+        if field.abstract_parent && !field.branches.is_empty() { narrow_result(schema,mut field) }
         let coordinate = "$parent.${field.name}"
         let batch = schema.batches.contains(coordinate)
         let key = f.keys.len()

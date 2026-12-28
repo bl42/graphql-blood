@@ -20,7 +20,7 @@ pub trait tag {}
         dataloader.Load,dataloader.Row,internal.decode_value,Schema,Resolver,Request,Response,execute_prepared,run_direct,
         Cancellation,Cancellation.Disabled,internal.empty,internal.field,internal.Draft,internal.finish,internal.invalid_schema,
         internal.argument,internal.decode,internal.encode,internal.key,internal.property,
-        internal.reject,internal.declare,internal.enum_value,internal.input_field,internal.Runner,
+        internal.reject,internal.declare,internal.enum_value,internal.input_field,internal.inherit,internal.Runner,
         Subscriber,Prepared,Recording,prepare_stream,admit_stream,stream_name,stream_argument,stream_error,invalid_stream,
         next_event,event_recording,start_event,send_event,Stream.close,Incremental,advance_patch,run_patches,
         std.Vec,std.Option,std.json.Value,FieldError])

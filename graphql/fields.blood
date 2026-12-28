@@ -225,11 +225,13 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
     }
     if !query_root { fail std.meta.Refused { field: "", reason: "Define at least one query field" } }
     // Walk only from roots. Computed edges may introduce further computed parents.
+    let contracts = interface_bindings(s)?
     let i: u64 = 0
     while i < objects.len() {
         let info = std.meta.def_info(s, objects[i])
         i += 1
-        if info.shape is .Enum { .. } || scalar_names(s).contains(info.name) { continue }
+        if info.shape is .Enum { interface_results(s,contracts,info.name,mut objects)?; continue }
+        if scalar_names(s).contains(info.name) { continue }
         let .Struct { fields, .. } = info.shape else { fail std.meta.Refused { field: info.name, reason: "Expected an output struct" } }
         let count: u64 = 0
         for f in fields {
@@ -291,7 +293,7 @@ priv fn typed_plan(s: std.meta.Schema, ops: Vec<std.meta.OpSig>, concurrent: boo
             reactive = true
         }
     }
-    generate_fields(s, bindings, objects, typed, fetches, concurrent, reactive, reactor)?
+    generate_fields(s, bindings, objects, contracts, typed, fetches, concurrent, reactive, reactor)?
 }
 
 priv fn leaf_def(s: std.meta.Schema, ty: std.meta.Ty) -> Option<std.meta.Def> {
@@ -308,14 +310,15 @@ priv fn leaf_name(s: std.meta.Schema, ty: std.meta.Ty) -> str {
 
 // A stored list can append to its own parent store directly or through a
 // concrete variant. Snapshot only these edges before traversing the value.
-priv fn stores_parent(s: std.meta.Schema, ty: std.meta.Ty, parent: std.meta.Def) -> bool {
+priv fn stores_parent(s: std.meta.Schema, ty: std.meta.Ty, parent: std.meta.Def) -> bool fails { std.meta.Refused } {
     let .Some(def) = leaf_def(s, ty) else { return false }
     if def.id == parent.id { return true }
     if std.meta.def_info(s, def).shape is .Enum {variants,..} {
-        for v in variants {
-            if !v.fields.is_empty() && std.meta.ty_node(s, v.fields[0].ty) is .Named {def:member,..} &&
-                member.id == parent.id { return true }
-        }
+        if variants.is_empty() || variants[0].fields.is_empty() { return false }
+        let members: Vec<str> = []
+        let descendants: Vec<str> = []
+        collect_members(s, variants, mut members, mut descendants, 0)?
+        return members.contains(std.meta.def_info(s, parent).name)
     }
     false
 }
@@ -365,16 +368,34 @@ priv fn pack(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: s
         let body = std.meta.block_tail(mut b, [collect], output)
         return std.meta.let_expr(mut b, list, list_ty, init, body)
     }
-    if std.meta.ty_node(s, ty) is .Named {def,..} && std.meta.def_info(s, def).shape is .Enum {variants,..} {
-        // describe_types and the planner preserve declaration order, even
-        // for branches with no selected fields. Dispatch on the variant once.
-        let arms: Vec<std.meta.MatchArm> = []
-        for i in 0..variants.len() {
-            let v = variants[i]
-            let member = union_member(s, v)?
-            let payload = std.meta.local(mut b, local)
-            let branch = std.meta.u64_lit(mut b, i)
-            let result = if typed.contains(member) {
+    if std.meta.ty_node(s, ty) is .Named {def,..} && std.meta.def_info(s, def).shape is .Enum {
+        let members: Vec<str> = []
+        return pack_variants(s,mut b,typed,ty,value,owned,mut members,0)?
+    }
+    let store = std.meta.local(mut b, "store_$name")
+    if owned {
+        return helper(s, mut b, "internal.retain_owned", [std.meta.inout_arg(store), std.meta.CallArg { convention: .Move, value }], [ty])?
+    }
+    helper(s, mut b, "internal.retain", [std.meta.inout_arg(store), std.meta.read_arg(value)], [ty])?
+}
+
+priv fn pack_variants(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: std.meta.Ty,
+    value: std.meta.Expr, owned: bool, mut members: Vec<str>, depth: u64) -> std.meta.Expr fails { std.meta.Refused } {
+    let err = std.meta.Refused {field:leaf_name(s,ty),reason:"Expected a finite tree of interface variants"}
+    if depth > 32 { fail err }
+    let .Named {def,..} = std.meta.ty_node(s,ty) else { fail err }
+    let .Enum {variants,..} = std.meta.def_info(s,def).shape else { fail err }
+    let local = "item_${ty.id}"
+    let arms: Vec<std.meta.MatchArm> = []
+    for v in variants {
+        let member = union_member(s,v)?
+        let payload = std.meta.local(mut b,local)
+        let result = if nested_variants(s,v).is_some() {
+            let inner = pack_variants(s,mut b,typed,v.fields[0].ty,payload,owned,mut members,depth+1)?
+            helper(s,mut b,"internal.nested",[std.meta.CallArg {convention:.Move,value:inner}],[ty])?
+        } else {
+            let branch = std.meta.u64_lit(mut b,branch_index(mut members,member))
+            if typed.contains(member) {
                 let store = std.meta.local(mut b, "store_$member")
                 let item = if owned { payload } else { helper(s, mut b, "internal.snapshot", [std.meta.read_arg(payload)], [v.fields[0].ty])? }
                 helper(s, mut b, "internal.concrete", [std.meta.read_arg(branch), std.meta.inout_arg(store),
@@ -382,16 +403,11 @@ priv fn pack(s: std.meta.Schema, mut b: std.meta.Builder, typed: Vec<str>, ty: s
             } else {
                 helper(s, mut b, "internal.projected", [std.meta.read_arg(branch), std.meta.read_arg(payload)], [v.fields[0].ty])?
             }
-            arms.push(variant(mut b, def, v.name, v.fields[0].name, local, result))
         }
-        let input = if owned { std.meta.push_expr(mut b, .Move { value }) } else { value }
-        return std.meta.match_expr(mut b, input, arms)
+        arms.push(variant(mut b, def, v.name, v.fields[0].name, local, result))
     }
-    let store = std.meta.local(mut b, "store_$name")
-    if owned {
-        return helper(s, mut b, "internal.retain_owned", [std.meta.inout_arg(store), std.meta.CallArg { convention: .Move, value }], [ty])?
-    }
-    helper(s, mut b, "internal.retain", [std.meta.inout_arg(store), std.meta.read_arg(value)], [ty])?
+    let input = if owned { std.meta.push_expr(mut b, .Move { value }) } else { value }
+    std.meta.match_expr(mut b, input, arms)
 }
 
 priv fn projected_object(s: std.meta.Schema, typed: Vec<str>, ty: std.meta.Ty) -> Option<std.meta.Ty> {
@@ -745,7 +761,9 @@ priv fn for_parents(s: std.meta.Schema, mut b: std.meta.Builder, body: std.meta.
     std.meta.push_expr(mut b, .TailLoop { inits: [], body: step })
 }
 
-priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>, typed: Vec<str>, fetches: Vec<Fetch>, concurrent: bool, reactive: bool, reactor: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
+priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec<std.meta.Def>,
+    contracts: Map<str,Vec<std.meta.FnSig>>, typed: Vec<str>, fetches: Vec<Fetch>,
+    concurrent: bool, reactive: bool, reactor: bool) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let b = std.meta.builder(s)
     let field_fn = std.meta.declared_use(s, "graphql.internal.field")?
     let arg_fn = std.meta.declared_use(s, "graphql.internal.argument")?
@@ -894,7 +912,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             if !typed.contains(info.name) { continue }
             let src = source_expr(s, mut b, info.name)?
             let value = std.meta.field_expr(mut b, src, f.name)
-            let recursive = stores_parent(s, f.ty, d)
+            let recursive = stores_parent(s, f.ty, d)?
             if recursive {
                 value = helper(s, mut b, "internal.snapshot", [std.meta.read_arg(value)], [f.ty])?
             }
@@ -904,7 +922,7 @@ priv fn generate_fields(s: std.meta.Schema, bindings: Vec<Binding>, objects: Vec
             arms.push(std.meta.arm(mut b, pat, body))
         }
     }
-    let codecs = describe_types(s, mut b, objects, mut inputs, mut stmts, bindings)?
+    let codecs = describe_types(s, mut b, objects, contracts, mut inputs, mut stmts, bindings)?
     let fallback = helper(s, mut b, "projected_property", [std.meta.read_arg(frame)])?
     let projected = propagate(mut b, fallback)
     let local = std.meta.local(mut b, "property")
