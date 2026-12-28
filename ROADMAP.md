@@ -8,18 +8,21 @@ easier to build and operate. The library remains experimental.
 
 ### 1. Production hardening — in progress
 
-- [ ] Exercise repeated saturation, disconnects and recovery on a running
-  server. A cancelled client must free capacity. Healthy clients must keep
-  receiving ordered results, and overload must be explicit.
-- [ ] Exercise shutdown with work in flight across multiple listeners.
-  Bound shutdown time and verify that active operations, listeners and
-  backend sessions are released.
+- [x] Exercise repeated [saturation, disconnects and recovery](docs/realtime.md#verification)
+  on a running server. Cancelled clients free capacity, healthy clients
+  receive ordered results and overload is explicit.
+- [x] Bound shutdown with idle subscriptions and unfinished lists across
+  multiple listeners. Verify active operations and listeners are released.
+- [x] Verify [backend shutdown](docs/backend.md#typed-dataloader-providers)
+  with four active PostgreSQL reads, two queued reads and a stalled HTTP
+  request. Only the fixture's operator can initiate shutdown.
 - [ ] Repeat PostgreSQL and Redis failures under load. Check timeouts,
   cancellation, session isolation, recovery and replay without duplicating
   writes or crossing authorization boundaries.
-- [ ] Keep a short, deterministic CI check and a longer soak procedure.
-  Record warmup, duration, active operations, descriptors and RSS. Repeat
-  under AddressSanitizer and lock checking before release.
+- [x] Keep a short CI check and a longer [soak procedure](docs/realtime.md#verification).
+  Record warmup, duration, active operations, descriptors and RSS.
+- [ ] Repeat the soak under AddressSanitizer and lock checking on the
+  release candidate.
 
 ### 2. Code-first schemas
 

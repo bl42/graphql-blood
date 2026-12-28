@@ -157,6 +157,10 @@ priv struct LiveOperation {
     started: u64
     report: DeliveryReport = DeliveryReport {}
 }
+priv fn resumable_subscription(op: LiveOperation) -> bool {
+    !op.turns.is_empty() && op.turns[0].turn.kind == .Subscription
+}
+
 priv fn close_operation(move op: LiveOperation) needs { Realtime } {
     if move op.output is .Some(output) { output.stop(); release_delivery(move output) }
     op.report.resumable = !op.turns.is_empty()

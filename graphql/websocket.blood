@@ -211,6 +211,7 @@ priv fn live_pool(width: u64, jobs: std.sync.Channel<LiveJob>) needs { Realtime,
 }
 
 priv struct Clients {
+    stopping: bool = false
     wake: http.OffloadWake = .None
     peers: Vec<Peer> = Vec.new_linear<Peer>()
     streams: Vec<StreamClient> = Vec.new_linear<StreamClient>()
@@ -304,8 +305,15 @@ pub layer Realtime.Exchange(pool: LivePool, path: str): http.Exchange, http.Tick
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
         let c = take_clients(clients)
         defer return_clients(clients,move c)
+        let stopping = c.stopping
         for stream in mut c.streams {
             if stream.id == meta.conn_id {
+                // Resumable subscriptions can wait forever. Finish the SSE body
+                // and let on_close cancel the source. Finite queries still drain.
+                if stopping && resumable_subscription(stream.op) {
+                    out.push_str("event: complete\ndata:\n\n")
+                    return .Done
+                }
                 if pool.source is .Some(source) && stream.op.retry_at != 0 {
                     let now = std.perf.now_ns()
                     if live_due(stream.op,source) > now && (stream.mime || stream.heartbeat > now) { return .Wait }
@@ -330,6 +338,7 @@ pub layer Realtime.Exchange(pool: LivePool, path: str): http.Exchange, http.Tick
         if !stop && pool.source.is_some() { return .Continue }
         let c = take_clients(clients)
         defer return_clients(clients,move c)
+        c.stopping = stop
         let i: u64 = 0
         while i < c.peers.len() {
             if stop { ws_close(mut c.peers[i],1001) }

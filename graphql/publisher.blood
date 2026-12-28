@@ -10,11 +10,15 @@ priv struct Notifications {
     driving: bool = false
 }
 priv struct Registration { id: u64, queue: std.sync.Shared<std.sync.Mutex<Notifications>> }
-priv struct Signal { registration: Option<Registration> = .None, raw: bool = false, writers: u64 = 1 }
+priv struct Signal {
+    registration: Option<Registration> = .None
+    raw: bool = false
+    receiver_closed: bool = false
+    writers: u64 = 1
+}
 priv fn drop_notifications(move q: Notifications) {
     if move q.wake is .Some(w) { w.release() }
 }
-priv fn disarm(mut s: Signal) { release_registration(move s.registration.take()) }
 priv fn drop_signal(move s: Signal) { release_registration(move s.registration) }
 priv fn release_registration(move registration: Option<Registration>) {
     if move registration is .Some(reg) {
@@ -53,6 +57,12 @@ priv fn notify_stream(signal: std.sync.Shared<std.sync.Mutex<Signal>>, releasing
     })
     // Blood requires releasing all tracked locks before waking a poller.
     if move notification is .Some(wake) { wake.signal(); wake.release() }
+}
+
+/// True once the paired stream has been released. A live receiver can
+/// disconnect after this check, so sends must still handle Closed.
+pub fn Publisher.receiver_closed<T: std.Portable>(p: Publisher<T>) -> bool {
+    p.signal.with_mutex(|mut s: Signal| { s.receiver_closed })
 }
 
 pub fn Publisher.try_send<T: std.Portable>(p: Publisher<T>, move value: Result<T,FieldError>)

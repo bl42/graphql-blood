@@ -269,14 +269,19 @@ def batches(server, env, reject_tls=False, stalled_tls=None):
         with peer() as upstream:
             also_held = [send("author","slow") for _ in range(3)]
             sessions(4)
+            queued = [send("author","slow") for _ in range(2)]
+            assert read(send("author"))["errors"][0]["extensions"]["code"] == "OVERLOADED"
+            assert read(request("mutation{shutdown}", "reader")) == {"data":{"shutdown":False}}
+            sessions(4)
             assert read(request("mutation{shutdown}", "operator")) == {"data":{"shutdown":True}}
             assert proc.wait(timeout=2) == 0
             assert upstream.recv(1) == b''
             sessions(0)
-        held.close()
-        for conn in also_held:
+        for conn in [held, *also_held, *queued]:
             conn.close()
-        assert not idle(), "shutdown left an idle connection"
+        deadline = time.monotonic()+1
+        while sql("SELECT count(*) FROM pg_stat_activity WHERE usename='reader'") != "0":
+            assert time.monotonic() < deadline, "shutdown left a database session"
         print("Typed DataLoader: live HTTP + PostgreSQL, duplicate keys, overlap, overload, selective cancellation, timeout and shutdown passed")
     finally:
         if proc.poll() is None:

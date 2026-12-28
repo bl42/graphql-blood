@@ -25,11 +25,13 @@ priv service Updates {
     fn finish_slow(until: u64) -> bool fails { graphql.FieldError }
     fn cancel_slow(until: u64)
     @graphql.query
-    fn live() -> graphql.Stream<i32>
+    fn live() -> graphql.Stream<i32> fails { graphql.FieldError }
     @graphql.mutation
     fn publish() -> bool
     @graphql.query
     fn active() -> i32
+    @graphql.query
+    fn readers() -> i32
     @graphql.query
     fn nums() -> Vec<i32>
     @graphql.mutation
@@ -40,7 +42,36 @@ priv service Updates {
     fn idle() -> graphql.Stream<str>
 }
 
-priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+priv struct Writers { pending: Vec<graphql.Publisher<i32>> }
+
+priv fn shutting_down() -> graphql.FieldError {
+    graphql.FieldError {message:"Server shutting down",code:"SHUTTING_DOWN"}
+}
+
+priv fn take_writers(mut w: Writers) -> Vec<graphql.Publisher<i32>> {
+    std.mem.replace(mut w.pending,Vec.new_linear<graphql.Publisher<i32>>())
+}
+
+priv fn open_live(mut writers: Writers) -> Option<graphql.Stream<i32>> {
+    // Reclaim a disconnected reader without sending a probe to a healthy one.
+    if writers.pending.len() == 64 {
+        for i in 0..writers.pending.len() {
+            if writers.pending[i].receiver_closed() {
+                let stale = writers.pending.swap_remove(i) ?? break
+                stale.release()
+                break
+            }
+        }
+        if writers.pending.len() == 64 { return .None }
+    }
+    // A concurrent publish can arrive before the first item is consumed.
+    let (stream,writer) = graphql.Stream.pair<i32>(2)
+    let _ = writer.try_send(move Result.Ok(1))
+    writers.pending.push_linear(move writer)
+    .Some(move stream)
+}
+
+priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Mutex<Writers>,
     realtime: bool, series: bool): Updates needs { std.sys.Clock } {
     fn viewer() -> Viewer { Viewer {owner:"reader"} }
     fn posts(parent: Viewer) -> graphql.Stream<Post> {
@@ -67,28 +98,45 @@ priv layer Updates.Live(active_count: Atomic<i32>, stopped: Atomic<bool>, writer
         true
     }
     fn cancel_slow(until: u64) { let _ = active_count.fetch_add(-1,.Relaxed) }
-    fn live() -> graphql.Stream<i32> {
+    fn live() -> graphql.Stream<i32> fails { graphql.FieldError } {
         if !realtime { return graphql.Stream.from_values<i32>([1,2]) }
-        let (stream,writer) = graphql.Stream.pair<i32>(1)
-        let _ = writer.try_send(move Result.Ok(1))
-        match writers.try_send(move writer) {
-            .Ok(_) => {},
-            .Err(.Full {item}) => item.release(),
-            .Err(.Closed {item}) => item.release(),
-        }
-        stream
+        let stream = writers.with(|mut w: Writers| -> Option<graphql.Stream<i32>> {
+            if stopped.load(.Relaxed) { .None } else { open_live(mut w) }
+        })
+        if move stream is .Some(s) { return move s }
+        if stopped.load(.Relaxed) { fail shutting_down() }
+        fail graphql.FieldError {message:"Too many live readers",code:"OVERLOADED"}
     }
     fn publish() -> bool {
         let published = false
-        while writers.try_recv() is .Ok(writer) {
+        // Wake listeners outside the lock. Later readers wait for the next publish.
+        let batch = writers.with(take_writers)
+        for writer in move batch {
             if writer.try_send(move Result.Ok(2)).is_ok() { published = true }
             writer.release()
         }
         published
     }
     fn active() -> i32 { active_count.load(.Relaxed) }
+    fn readers() -> i32 {
+        writers.with(|mut w: Writers| {
+            let count = 0i32
+            for writer in w.pending { if !writer.receiver_closed() { count += 1 } }
+            count
+        })
+    }
     fn nums() -> Vec<i32> { [1,2,3] }
-    fn stop() -> bool { stopped.store(true,.Relaxed); true }
+    fn stop() -> bool {
+        let batch = writers.with(|mut w: Writers| {
+            stopped.store(true,.Relaxed)
+            take_writers(mut w)
+        })
+        for writer in move batch {
+            let _ = writer.try_send(move Result.Err(shutting_down()))
+            writer.release()
+        }
+        true
+    }
     fn count() -> graphql.Stream<i32> {
         if series { return graphql.Stream.from_values<i32>([i.to_i32() for i in 1..=4096]) }
         graphql.Stream.from_values<i32>([1,2])
@@ -102,7 +150,7 @@ priv fn limits(kind: graphql.OperationKind) -> graphql.Settings {
         timeout_ms:timeout,max_list_items:10000,max_loader_keys:10000,max_response_bytes:1048576}}
 }
 
-priv layer Sessions(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+priv layer Sessions(active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Mutex<Writers>,
     turns: graphql.Parked<Updates.Suspended>, plans: graphql.LivePlans, mode: str): graphql.Realtime needs { std.sys.Clock } {
     fn authenticate_http(req: http.Request) -> Option<std.json.Value> {
         if req.header("authorization") == .Some("Bearer test") { .Some(.Str("reader")) } else { .None }
@@ -146,7 +194,7 @@ priv layer Shutdown(stopped: Atomic<bool>): graphql.Lifecycle needs { graphql.Li
     fn stop() {}
 }
 
-priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Mutex<Writers>,
     turns: graphql.Parked<Updates.Suspended>, mode: str, shards: u64)
     needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
     let plans = graphql.LivePlans.new(128)
@@ -156,7 +204,8 @@ priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>
         let pool = graphql.LivePool.new(graphql.RealtimeConfig {workers:8/shards,max_connections:40,init_ms:500,max_message_bytes:8192,max_queue_bytes:4096},
             .Some(move turns.readiness()))
         defer pool.release()
-        let cfg = http.ServerConfig {port,reuseport:shards>1,tick_ms:.Some(50)}
+        // Idle subscriptions have no natural end. Bound the host's drain window.
+        let cfg = http.ServerConfig {port,reuseport:shards>1,tick_ms:.Some(50),drain_ms:500}
         scope {
             let workers = fork { pool.run() }
             defer { pool.close(); workers.join_ok() }
@@ -169,7 +218,7 @@ priv fn serve_events(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>
     }
 }
 
-priv fn listener(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+priv fn listener(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Mutex<Writers>,
     mode: str, shards: u64) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } {
     let turns = graphql.parked<Updates.Suspended>()
     defer graphql.close_parked(move turns)
@@ -179,7 +228,7 @@ priv fn listener(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, wr
     result.is_some()
 }
 
-priv fn serve_shards(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Channel<graphql.Publisher<i32>>,
+priv fn serve_shards(port: u16, active_count: Atomic<i32>, stopped: Atomic<bool>, writers: std.sync.Mutex<Writers>,
     mode: str, shards: u64) -> bool needs { std.tasks.Tasks, std.sys.Clock, std.sys.Net, std.sys.Poll } {
     if shards == 1 { return listener(port,active_count,stopped,writers,mode,shards) }
     if std.tasks.Tasks.carrier_limit() < 2*shards+8 { return false }
@@ -205,9 +254,13 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Net, std.sys.Pol
     let shards = if args.len()>2 { std.num.parse_u64(args[2]) ?? return 1 } else { 1u64 }
     let widths: Vec<u64> = [1,2,4,8]
     if !widths.contains(shards) || (shards>1 && port==0) { return 1 }
-    let writers = std.sync.Channel.new<graphql.Publisher<i32>>(64)
-    defer writers.close_drain(|move p: graphql.Publisher<i32>| { p.release() })
+    let writers = std.sync.Mutex.new<Writers>(Writers {pending:Vec.new_linear<graphql.Publisher<i32>>()})
     let mode = if args.len() > 1 { args[1].clone() } else { "reactor" }
     let ok = provide { std.tasks.PoolTasks } { serve_shards(port.to_u16(),active_count,stopped,writers,mode,shards) }
-    if ok { 0 } else { 2 }
+    let remaining = writers.into_inner()
+    for writer in move remaining.pending {
+        if !writer.receiver_closed() { ok = false }
+        writer.release()
+    }
+    if ok && active_count.load(.Relaxed) == 0 { 0 } else { 2 }
 }

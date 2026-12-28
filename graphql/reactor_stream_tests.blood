@@ -548,11 +548,15 @@ priv fn demand_test(pool: Parked<Readings.Suspended>, handles: std.sync.Channel<
         assert first.body.contains(r#""r":[1]"#) && first.body.contains(r#""pending""#)
         assert producer.try_send(move Result.Ok(3)).is_ok()
         assert producer.try_send(move Result.Ok(4)) is .Err(.Full {..})
+        assert !producer.receiver_closed()
         let .Patch {frame:c,response:items} = Turns.drive(schema,move b,mut r,10) else { assert false; return }
         assert items.body.contains(r#""items":[2,3]"#)
         assert Turns.drive(schema,move c,mut r,10) is .Hold(_)
         assert !pool.ready(10)
+        let other = producer.share()
+        defer other.release()
         Turns.abandon(10)
+        assert producer.receiver_closed() && other.receiver_closed()
         assert producer.try_send(move Result.Ok(4)) is .Err(.Closed {..})
     }
 }

@@ -56,8 +56,11 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   live test with one Blood thread and a private PostgreSQL cluster. It
   checks overlapping reads, duplicate keys, reordered SQL rows, overload,
   selective disconnect, timeout, subsequent admission, session reset,
-  changed credentials, database termination and graceful shutdown
-  with both backends active. The fixture's `shutdown` mutation and viewer
+  changed credentials and database termination. At shutdown the test holds
+  four PostgreSQL leases, two queued reads and a stalled HTTP request.
+  It checks that a reader cannot stop the service, an operator can, the
+  upstream socket closes and no reader sessions remain in PostgreSQL.
+  The fixture's `shutdown` mutation and viewer
   header are test controls; keep them out of deployed schemas.
   Set `BATCH_ABORTS=1000` for a longer disconnect run. On PostgreSQL 18.7,
   a query for 1,024 distinct authors exceeded its 500 ms deadline with

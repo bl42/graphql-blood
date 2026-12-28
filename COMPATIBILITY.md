@@ -167,6 +167,32 @@ check](scripts/realtime-shards.mjs) passed under ASan with eight listeners,
 The original single-listener example from `9fed6f5` also built against the
 updated library and passed the live transport checks using its 2 ms tick.
 
+### v0.3.0 work in progress: saturation and shutdown
+
+On Blood 0.0.25, the [shard check](docs/realtime.md#verification) filled
+64 live lists, verified overload, disconnected 32 readers and replaced
+them before publication in every round. Both builds ran on a shared Linux
+host with lock checking, 32 runtime threads, a 30-second warmup and a
+60-second measurement. The counts below exclude warmup.
+
+| Build | Listeners | Rounds | FDs before → after | RSS KiB before → after |
+|---|---:|---:|---:|---:|
+| Release | 4 | 5,738 | 15 → 15 | 7,916 → 8,020 |
+| Release with ASan | 8 | 4,425 | 27 → 27 | 503,076 → 505,912 |
+
+Both runs ended with zero active operations and zero waiting readers.
+The initial ASan run with just one warmup round went from 94,200 to
+506,060 KiB. The longer warmup reduced measured growth to 2,836 KiB.
+No sanitizer errors were reported. These endpoints cover one minute;
+longer deployments still need monitoring.
+
+Separate shutdown checks with one, two, four and eight listeners finished
+in 337–357 ms. Sixteen idle SSE subscriptions received `complete`, eight
+unfinished live lists received `SHUTTING_DOWN`, and a 300 ms query returned
+its result. The [backend test](docs/backend.md#typed-dataloader-providers)
+also confirmed that all PostgreSQL reader sessions closed under load over
+plain HTTP, with database TLS and with TLS on both connections.
+
 ### Apollo Server test correspondence
 
 The [Apollo Server 6.0.1 review](docs/apollo-server.md) compares both live listeners across 29 HTTP cases and 500 `Accept` combinations, and records two differences separately. These checks cover a different surface from the native tests below.

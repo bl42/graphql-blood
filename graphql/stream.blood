@@ -28,7 +28,10 @@ pub fn Stream.from_values<T: std.Portable>(move values: Vec<T>) -> Stream<T> {
 pub fn Stream.close<T: std.Portable>(move stream: Stream<T>) {
     stream.events.release()
     if move stream.signal is .Some(signal) {
-        signal.with_mutex(|mut s: Signal| { disarm(mut s) })
+        signal.with_mutex(|mut s: Signal| {
+            s.receiver_closed = true
+            release_registration(move s.registration.take())
+        })
         signal.release_mutex_with(drop_signal)
     }
 }

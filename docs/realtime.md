@@ -83,15 +83,24 @@ On Linux, run `BLOOD_THREADS=32 /tmp/realtime 4317 reactor 8` for eight
 listeners on the same port using `SO_REUSEPORT`. The last argument defaults
 to one and accepts 1, 2, 4 or 8. The example divides eight workers evenly
 across listeners. Connection limits, worker admission, parked state and
-plan caches are local to each listener. The publication channel and stop
+plan caches are local to each listener. The pending publishers and stop
 flag are shared. A connection stays with its accepting listener, so a few
 busy clients can distribute unevenly. Size the runtime for at least
 `8 + 2 × listeners` carriers in this example when sharding.
 
-The [shard check](../scripts/realtime-shards.mjs) opens 24 SSE queries,
-waits for their first results, then publishes from a separate request and
-checks completion and shutdown. Run it with `BLOOD_THREADS=32 BLOOD_RT_LOCKDEP=1
-node scripts/realtime-shards.mjs /tmp/realtime`.
+The example allows 64 live lists to wait for the next `publish` mutation.
+When full, it reclaims a disconnected reader's slot before accepting a new
+reader. If all 64 receivers are still open, `live` returns `OVERLOADED`
+before emitting the first item. The example buffers two items per reader
+so a concurrent publish can arrive before the prefix has been consumed.
+The example's `readers` query counts live receivers awaiting publication.
+
+On shutdown, `Realtime.Exchange` sends `complete` to resumable SSE
+subscriptions and cancels their sources. Queries and mutations retain the
+host's drain window. The example sets `drain_ms:500` and ends unfinished
+live lists with a `SHUTTING_DOWN` error. A blocked socket can still exceed
+the drain window and be closed by the host. Worker-backed operations need
+cooperative cancellation and bounded backend waits.
 
 ## Server-Sent Events
 
@@ -152,6 +161,11 @@ may block in `send`. Stop on `Closed`, release each writer (including any
 `share()` handles) and close backend resources on every exit. The last
 release finishes the list after buffered rows. A `Result.Err` terminates
 the source. Authorize before opening it.
+
+`writer.receiver_closed()` is true after the paired `Stream` is released.
+Use it to reclaim a slot without sending a probe event. A full queue can
+still have a live receiver. Always handle `Closed` on send because the
+reader can leave after the check.
 
 `Stream.new` plus `stream.sink()` remains available for existing raw channel
 providers. These use timed readiness checks. `Stream.from_values` queues
@@ -288,6 +302,29 @@ append is never automatically retried. For ephemeral PubSub,
 `reader.reconnect()?` resubscribes with a possible gap.
 
 ## Verification
+
+The Linux [shard check](../scripts/realtime-shards.mjs) verifies publication
+to 24 SSE queries. With four or eight listeners it then fills all 64 live
+list slots, checks overload, disconnects half the readers and replaces them
+before publishing. Each round checks ordered completion and the return to
+the idle descriptor count. Shutdown must finish within three seconds with
+16 idle subscriptions, eight unfinished lists and a 300 ms query. The
+finite query must finish successfully. The process checks its active
+count before exiting and the driver verifies that all listeners close.
+
+```sh
+blood build realtime.main --release -o /tmp/realtime
+BLOOD_THREADS=32 BLOOD_RT_LOCKDEP=1 node scripts/realtime-shards.mjs /tmp/realtime
+blood build realtime.main --release --asan -o /tmp/realtime-asan
+SHARDS=8 WARMUP_MS=30000 SOAK_MS=60000 BLOOD_THREADS=32 BLOOD_RT_LOCKDEP=1 \
+  node scripts/realtime-shards.mjs /tmp/realtime-asan
+```
+
+The CI run measures one round after one warmup round. Set `WARMUP_MS` and
+`SOAK_MS` to extend each phase. Compare the reported elapsed time, active
+operations, waiting readers, descriptor counts and RSS
+between runs with the same allocator. AddressSanitizer retains freed memory
+in quarantine, so its RSS can grow during warmup.
 
 The [client driver](../scripts/realtime.mjs) exercises ID reuse, incremental
 delivery alongside idle subscriptions, abrupt disconnects, recovery and
