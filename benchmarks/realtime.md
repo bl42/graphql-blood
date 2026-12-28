@@ -89,6 +89,10 @@ returned the expected JSON. Changes in median ns/op versus the baseline:
 
 ## Cross-server streaming
 
+For graphql-blood v0.2.0 on Blood 0.0.25, see the [updated results](../PERFORMANCE.md#streaming-over-http)
+and [reproduction steps](blood-025/README.md#streaming). The measurements
+below used Blood 0.0.23.
+
 The [driver](streams.mjs) uses Node's keep-alive HTTP client and four
 concurrent requests. Each of four rounds starts fresh processes in rotated
 order. Each server warms up with 400 operations after a readiness request,
@@ -107,7 +111,7 @@ the shared host could compete for physical cores through SMT. Blood's
 first SSE sample was substantially slower in all three series. The first
 two series had medians of 15,209 and 14,563 SSE operations/s, and 14,763
 and 11,935 multipart operations/s for Blood. Use the final series'
-[median table](../PERFORMANCE.md#streaming-over-http)
+[median table](https://github.com/bl42/graphql-blood/blob/v0.1.0/PERFORMANCE.md#streaming-over-http)
 as a local workload comparison; the client, adapters and warmup affect it.
 
 The SSE request `subscription{n:count}` returns 1 then 2. The
@@ -157,7 +161,7 @@ they iterate. Throughput includes client verification.
 The driver records Node's `request.reusedSocket` for every timed request.
 Blood 0.0.23 writes `Connection: close` in `exchange_write_pull_head`.
 The other servers reused every socket after warmup unless `FRESH=1`.
-On [eight CPUs](../PERFORMANCE.md#sse-with-and-without-connection-reuse),
+On [eight CPUs](https://github.com/bl42/graphql-blood/blob/v0.1.0/PERFORMANCE.md#sse-with-and-without-connection-reuse),
 `blood` uses eight listeners and `single` runs the same executable with one.
 `baseline` always uses one listener. Blood ran with 32 runtime threads to
 leave room for listener tasks and eight total workers. Tokio used the

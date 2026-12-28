@@ -49,12 +49,12 @@ curl http://127.0.0.1:4000/api/graphql --json '{"query":"{hello}"}'
 
 | Server | Requests/s | p50 | p95 | p99 | Peak memory |
 |---|---:|---:|---:|---:|---:|
-| **graphql-blood** | **17,780** | **3.95 ms** | **4.14 ms** | **4.24 ms** | **9.9 MiB** |
-| async-graphql | 3,426 | 20.77 ms | 24.83 ms | 27.04 ms | 29.1 MiB |
-| Juniper | 1,670 | 45.40 ms | 48.26 ms | 50.23 ms | 34.6 MiB |
-| Apollo Server | 719 | 90.62 ms | 123.98 ms | 130.35 ms | 250.5 MiB |
+| **graphql-blood** | **18,509** | **3.80 ms** | **3.97 ms** | **4.08 ms** | **9.4 MiB** |
+| async-graphql | 3,182 | 22.57 ms | 25.74 ms | 29.42 ms | 29.2 MiB |
+| Juniper | 1,710 | 43.89 ms | 48.84 ms | 51.77 ms | 34.6 MiB |
+| Apollo Server | 708 | 92.06 ms | 129.51 ms | 144.21 ms | 264.1 MiB |
 
-Medians of six rounds on a shared host before typed streaming landed. Latency is measured at the client; memory is peak RSS of the application process. async-graphql averaged 2.10 author queries per nested request; the other servers issued one each. [Setup and raw samples](PERFORMANCE.md) · [SSE and multipart comparisons](PERFORMANCE.md#streaming-over-http)
+Six-round medians on a shared host with graphql-blood v0.2.0 and Blood 0.0.25. Latency is measured at the client; memory is peak application RSS. async-graphql averaged 2.11 author queries per nested request; the other servers issued one each. [Setup and raw samples](PERFORMANCE.md) · [SSE and multipart comparisons](PERFORMANCE.md#streaming-over-http)
 
 ## Documentation
 

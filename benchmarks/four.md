@@ -1,6 +1,8 @@
 # Blood, Apollo Server, Juniper and async-graphql
 
-For real SQL reads with a limited connection pool, see the [PostgreSQL comparison](postgres.md).
+For v0.2.0 with Blood 0.0.25, see the [new in-process results](../PERFORMANCE.md#in-memory-graphql-engines--28-december-2026)
+and [reproduction instructions](blood-025/README.md#postgresql-and-in-memory-queries).
+For real SQL reads with a limited connection pool, see the [PostgreSQL comparison](proxy.md#four-server-comparison).
 
 Local Linux measurements, 24 December 2026. All four resolved the same
 `{posts{title author{name}}}` query. Each operation constructed 100 posts

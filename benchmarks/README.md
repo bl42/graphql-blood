@@ -1,5 +1,7 @@
 # GraphQL benchmarks
 
+**[Four servers on the v0.2.0 workloads](../PERFORMANCE.md)** covers the PostgreSQL feed over HTTP and nginx HTTPS, in-memory queries, SSE and multipart responses. [Reproduce the runs](blood-025/README.md#four-server-comparison).
+
 **[Blood 0.0.25 upgrade](blood-025/README.md)** compares this checkout with v0.1.0 on Blood 0.0.23 across ordinary execution, PostgreSQL, SSE, multipart and WebSockets.
 
 **[Application-owned HTTP server](mount.md)** measures CPU per request and throughput across the HTTP mount change. [Mounted PostgreSQL feed](proxy.md#mounted-server) covers direct HTTP, nginx and native HTTPS.

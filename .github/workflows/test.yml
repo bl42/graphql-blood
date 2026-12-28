@@ -41,13 +41,16 @@ jobs:
       - name: Verify benchmark round completeness and expected backend reads
         run: |
           python3 -B benchmarks/engines.py --report benchmarks/engines.csv
+          python3 -B benchmarks/engines.py --report benchmarks/blood-025/engines.csv
           python3 -B benchmarks/report.py benchmarks/four.csv
+          python3 -B benchmarks/report.py benchmarks/blood-025/http.csv
           python3 -B benchmarks/report.py benchmarks/workers.csv
           python3 -B benchmarks/postgres.py --report benchmarks/postgres.csv
           python3 -B benchmarks/proxy.py --report benchmarks/proxy.csv
           python3 -B benchmarks/proxy.py --report benchmarks/mounted-comparison.csv
           python3 -B benchmarks/proxy.py --report benchmarks/mounted-memory.csv
           python3 -B benchmarks/proxy.py --report benchmarks/features-memory.csv benchmarks/features-repeat.csv
+          python3 -B benchmarks/proxy.py --report benchmarks/blood-025/feed.csv benchmarks/blood-025/feed-repeat.csv
           python3 -B benchmarks/proxy.py --native --report benchmarks/native-https.csv benchmarks/native-https-repeat.csv
           python3 -B benchmarks/proxy.py --native --report benchmarks/mounted-https.csv
           python3 -B benchmarks/mount.py --report benchmarks/mount.csv

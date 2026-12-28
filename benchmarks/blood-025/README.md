@@ -6,8 +6,8 @@ host. Each pair alternated which version ran first. The comparison includes
 the compiler, its standard library, the locked packages and the GraphQL
 changes needed to compile with them. Times and rates are medians.
 
-**Recommendation:** adopt 0.0.25 for the next release. Ordinary execution
-improved in both runs and PostgreSQL improved in the isolated run. Streaming
+The upgrade shipped in [v0.2.0](https://github.com/bl42/graphql-blood/releases/tag/v0.2.0).
+Ordinary execution improved in both runs and PostgreSQL improved in the isolated run. Streaming
 results were mixed: short requests slowed slightly and eight-listener SSE
 p99 increased by 1.57 ms. Keep monitoring these workloads.
 
@@ -90,3 +90,108 @@ CPU placement and increased sample length. Compare versions within a run.
 
 Run `python3 -B benchmarks/concurrency.py` from the repository root to
 verify the archived rounds, operation counts and SQL accounting offline.
+
+## Four-server comparison
+
+The [28 December results](../../PERFORMANCE.md) use [graphql-blood v0.2.0](https://github.com/bl42/graphql-blood/commit/e27812c7fc34b0d015c934a80b66d8ad66cf26d2)
+with Blood 0.0.25, async-graphql 7.2.1, Juniper 0.18.0 and Apollo Server
+6.0.1. The shared Linux host used an AMD Ryzen AI MAX+ 395, Clang 21,
+Rust 1.99.1, Node 22.24.0, Go 1.27.4, PostgreSQL 18.7 and nginx 1.30.8.
+Each suite ran one timed server at a time. The in-memory suites and the
+PostgreSQL benchmarks overlapped on separate physical cores. The streaming
+measurements ran separately.
+
+### PostgreSQL and in-memory queries
+
+From the repository root, with the [database prerequisites](../proxy.md#reproduce):
+
+```sh
+python3 -B benchmarks/proxy.py --out feed.csv
+python3 -B benchmarks/proxy.py --out feed-repeat.csv
+python3 -B benchmarks/proxy.py --report feed.csv feed-repeat.csv
+python3 -B benchmarks/engines.py --cpu 14 --rounds 5 --out engines.csv
+python3 -B benchmarks/run.py --four --cases hello repeated unique work \
+  --rounds 3 --seconds 1 --cpu 6 --load-cpus 4,7,12 --out http.csv
+```
+
+- [Feed](feed.csv) and [repeat](feed-repeat.csv): two independent clusters,
+  each seeded with the same data. The [driver](../proxy.py) checks the
+  JSON, request mix, connection reuse, SQL statements, row counts and
+  Blood's session resets. The [workload](../proxy.md#workload) rotates
+  through 500 pages. The application uses CPU 13, PostgreSQL 0–3, nginx 5
+  and the client 8–11. Each run uses the same seeded shuffle of servers
+  and transports across three rounds at 1, 16 and 64 clients.
+- [In-process engines](engines.csv): five timed loops on CPU 14 with a
+  separate GraphQL.js 17.1.0 control. [HTTP](http.csv): three rounds with
+  16 clients on CPUs 4, 7 and 12 and the application on CPU 6. See the
+  [fixture descriptions](../four.md#n1-what-the-loaders-changed) for batching
+  policy, request checks and the simulated CPU workload.
+
+The in-memory HTTP driver checked 3,505,554 timed responses across 96 samples
+with no reconnects during measurement. These are median requests per second.
+The greeting never fetches authors, even with the loader installed.
+
+| Query | graphql-blood | Juniper | async-graphql | Apollo Server |
+|---|---:|---:|---:|---:|
+| Greeting | 139,832 | 123,432 | 110,007 | 29,941 |
+| Greeting with loader installed | 148,435 | 117,824 | 116,118 | 29,571 |
+| 100 posts, ten authors | 71,720 | 6,477 | 9,541 | 6,157 |
+| Same with DataLoader | 62,126 | 2,205 | 5,439 | 2,077 |
+| 100 posts, 100 authors | 71,955 | 6,556 | 8,989 | 6,153 |
+| Same with DataLoader | 60,171 | 2,058 | 4,123 | 2,122 |
+| Ten authors, 25 µs per read | 396 | 375 | 381 | 343 |
+| Same with DataLoader | 26,596 | 1,976 | 4,960 | 2,033 |
+
+Run `python3 -B benchmarks/report.py benchmarks/blood-025/http.csv` for p50
+and p95. This driver records neither p99 nor memory; the PostgreSQL feed
+records both. Use `python3 -B benchmarks/engines.py --report benchmarks/blood-025/engines.csv`
+for the in-process results, including simulated waits.
+
+### Streaming
+
+The [short comparison](stream-comparison.csv) repeats the [SSE and
+multipart setup](../realtime.md#cross-server-streaming) with four clients
+and four rotated rounds. The [scaling comparison](stream-scaling.csv)
+separates the client from the server and records socket reuse. `baseline`
+is v0.1.0 on Blood 0.0.23 with one listener. `blood` is v0.2.0 using
+one listener on CPU 0 or eight on CPUs 0–7. `single` runs v0.2.0 with
+one listener on CPUs 0–7. Both releases use the same event sequences.
+
+The short comparison checked 48,000 operations. The scaling comparison
+checked 353,408 subscriptions and 6,471,168 ordered events. Across the
+four eight-CPU samples, each Blood configuration reused zero sockets for
+16,000 short subscriptions. The Rust and GraphQL.js adapters reused all
+16,000 with keep-alive enabled. [Upstream issue](https://github.com/anomalyco/blood/issues/10755).
+
+For sustained streams, p50, p95 and p99 cover **all 4,096 events** in a
+subscription. Four rounds with 32 timed subscriptions per server per round
+give coarse tail estimates. The eight-listener Blood samples ranged from
+558,940 to 736,256 events/s. The table reports medians on eight server CPUs.
+
+| Server | Events/s | p50 ms | p95 ms | p99 ms | Peak RSS MiB |
+|---|---:|---:|---:|---:|---:|
+| graphql-blood v0.1.0, one listener | 247,583 | 71.457 | 77.304 | 77.369 | 8.14 |
+| graphql-blood v0.2.0, one listener | 241,193 | 70.474 | 73.921 | 73.984 | 7.81 |
+| graphql-blood v0.2.0, eight listeners | 716,943 | 18.875 | 35.112 | 36.477 | 12.53 |
+| async-graphql | 752,660 | 18.253 | 28.204 | 31.683 | 6.31 |
+| Juniper | 690,463 | 15.825 | 32.051 | 36.801 | 5.78 |
+| GraphQL.js SSE adapter | 144,773 | 108.991 | 119.753 | 121.570 | 147.73 |
+
+Build the v0.1.0 realtime example with Blood 0.0.23 in a separate checkout
+as `/tmp/realtime-010`. Then, in the v0.2.0 checkout with Blood 0.0.25:
+
+```sh
+npm ci --prefix benchmarks --ignore-scripts
+cargo build --manifest-path benchmarks/rust/Cargo.toml --locked --release --bin streams
+blood build realtime.main --release -o /tmp/realtime-020
+export NODE_ENV=production ROUNDS=4 CLIENTS=4
+BLOOD_THREADS=8 TOKIO_WORKER_THREADS=8 TRIALS=2000 taskset -c 0-7 \
+  node benchmarks/streams.mjs /tmp/realtime-020 benchmarks/rust/target/release/streams
+```
+
+For the scaling run, use the [same CPU and connection matrix](../realtime.md#connection-reuse-and-reactor-scaling)
+with `/tmp/realtime-020` as the candidate and `/tmp/realtime-010` as
+the short baseline. For the sustained baseline, pass an executable wrapper
+that runs `exec /tmp/realtime-010 "$1" series 1`. Keep one header when
+combining the six CSV outputs. Validate the archived data offline with
+`python3 -B benchmarks/concurrency.py`.

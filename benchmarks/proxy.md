@@ -1,16 +1,40 @@
 # A paginated feed behind an HTTPS reverse proxy
 
-[Runner](proxy.py) · [Run 1](features-memory.csv) · [Run 2](features-repeat.csv) · [Database seed](postgres/seed.sql)
+[Runner](proxy.py) · [Run 1](blood-025/feed.csv) · [Run 2](blood-025/feed-repeat.csv) · [Database seed](postgres/seed.sql)
 
 ## Four-server comparison
+
+28 December 2026, [v0.2.0](https://github.com/bl42/graphql-blood/releases/tag/v0.2.0).
+Each cell shows **requests/s (p99 ms)**, taking the median of six rounds
+for each metric. The two runs covered 1,417,237 timed responses, 690,307
+warmups, 4,010,387 SQL reads and 2,718,494 session resets. The driver
+detected no reconnects during measurement.
+
+| Server | Path | 1 client | 16 clients | 64 clients |
+|---|---|---:|---:|---:|
+| graphql-blood · Blood 0.0.25 | HTTP | 7,137 (0.255) | 18,554 (1.084) | 18,509 (4.079) |
+| async-graphql 7.2.1 | HTTP | 947 (1.397) | 4,044 (5.390) | 3,182 (29.420) |
+| Juniper 0.18.0 | HTTP | 1,812 (0.733) | 2,074 (10.219) | 1,710 (51.769) |
+| Apollo Server 6.0.1 | HTTP | 1,288 (4.158) | 1,271 (37.618) | 708 (144.205) |
+| graphql-blood | nginx HTTPS | 5,533 (0.326) | 17,464 (1.154) | 17,409 (4.401) |
+| async-graphql | nginx HTTPS | 906 (1.472) | 3,993 (5.573) | 3,095 (28.958) |
+| Juniper | nginx HTTPS | 1,700 (0.832) | 2,120 (9.690) | 1,662 (53.608) |
+| Apollo Server | nginx HTTPS | 1,234 (4.268) | 1,268 (36.391) | 704 (134.381) |
+
+At 64 clients, the two direct HTTP runs had medians of 18,304 and 18,713
+requests/s for Blood. Both runs count equally. See [latency, ranges and
+peak RSS](../PERFORMANCE.md) and [reproduction](blood-025/README.md#four-server-comparison).
+
+### Before typed streaming
 
 27 December 2026, `feature/native-providers-cache-stream-scalars`, based on
 [`d57423e`](https://github.com/bl42/graphql-blood/commit/d57423e1b39a63efec4f294c030391043dbbb924).
 The fixture uses the existing DataLoader implementation. The optional
 response cache, lazy streams and scalar codecs are disabled.
 Two runs of three rounds each covered 1,368,854 timed requests, 660,444
-warmups, 3,875,376 SQL reads and 2,578,373 resets. The [main performance
-table](../PERFORMANCE.md) combines all six rounds for every server.
+warmups, 3,875,376 SQL reads and 2,578,373 resets. The [27 December
+table](../PERFORMANCE.md#four-graphql-servers-on-the-same-postgresql-feed--27-december-2026)
+combines all six rounds for every server.
 
 | Blood HTTP clients | Previous requests/s | Run 1 | Run 2 | Combined p99 (ms) | Combined peak RSS (MiB) |
 |---|---:|---:|---:|---:|---:|
@@ -68,7 +92,7 @@ nginx and the client run in separate processes and are excluded.
 | Apollo Server | 177.1 | 194.8 | 236.4 | 248.5 |
 
 The [first run](mounted-comparison.csv) recorded throughput and latency
-only. All tables above use the [repeat with memory measurements](mounted-memory.csv).
+only. The two baseline tables use the [repeat with memory measurements](mounted-memory.csv).
 
 ## Mounted server
 
@@ -231,6 +255,7 @@ database, certificate and private key. Run as an unprivileged user.
 ```sh
 python3 -B benchmarks/proxy.py --check
 python3 -B benchmarks/proxy.py --out local-proxy.csv
+python3 -B benchmarks/proxy.py --report benchmarks/blood-025/feed.csv benchmarks/blood-025/feed-repeat.csv
 python3 -B benchmarks/proxy.py --report benchmarks/features-memory.csv benchmarks/features-repeat.csv
 python3 -B benchmarks/proxy.py --report benchmarks/mounted-memory.csv
 python3 -B benchmarks/proxy.py --report benchmarks/mounted-comparison.csv

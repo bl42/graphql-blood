@@ -161,6 +161,7 @@ def verify():
 
 def verify_blood_025():
     folder = HERE / "blood-025"
+    stream_comparison(folder / "stream-comparison.csv")
     for name in ("native.csv", "native-repeat.csv"):
         roadmap.native(folder / name, "5dcc7acf03cd45dae40c1e9031edcf54a526a5e5", 6,
                        "a74e58d3a7beb229db4288288a45fbe32f64ab5d", rounds=24)
@@ -223,24 +224,26 @@ def stream_scaling():
     verify_allocations(HERE / "stream-allocations.csv", ("base", "ready"))
     verify_websocket(HERE / "stream-websocket.csv", ("base", "ready"), 4)
     stages = HERE / "stream-stages.csv"
-    comparison = HERE / "stream-scaling.csv"
+    comparisons = (HERE / "stream-scaling.csv", HERE / "blood-025/stream-scaling.csv")
     columns = ("transport", "server", "round", "clients", "operations")
     roadmap.grid(stages, columns, {("sse", name, str(i), "4", "4000")
                                   for name in ("base", "schema", "plans", "frames", "wake") for i in range(1, 5)})
     cases = (("default", "2", "4000"), ("fresh", "2", "4000"), ("default", "4096", "32"))
     engines = ("blood", "baseline", "async-graphql", "juniper", "graphql-js")
-    roadmap.grid(comparison, ("cpus", "connections", "events", *columns),
-                 {(cpus, connections, events, "sse", engine, str(i), "4", count)
-                  for cpus in ("0", "0-7") for connections, events, count in cases
-                  for engine in (engines if cpus == "0" else (*engines, "single")) for i in range(1, 5)})
-    for path in (stages, comparison):
+    for comparison in comparisons:
+        roadmap.grid(comparison, ("cpus", "connections", "events", *columns),
+                     {(cpus, connections, events, "sse", engine, str(i), "4", count)
+                      for cpus in ("0", "0-7") for connections, events, count in cases
+                      for engine in (engines if cpus == "0" else (*engines, "single")) for i in range(1, 5)})
+    for path in (stages, *comparisons):
+        print(path.relative_to(HERE))
         groups = {}
         with path.open(newline="") as stream:
             for row in csv.DictReader(stream):
                 if (not 0 < float(row["p50_ms"]) <= float(row["p95_ms"]) <= float(row["p99_ms"])
                         or not float(row["ops_s"]) > 0 or int(row["peak_kib"]) <= 0):
                     raise ValueError(f"invalid streaming result: {row}")
-                if path == comparison:
+                if path in comparisons:
                     reuse = row["connections"] == "default" and row["server"] in ("async-graphql", "juniper", "graphql-js")
                     if int(row["reused"]) != (int(row["operations"]) if reuse else 0):
                         raise ValueError(f"unexpected connection reuse: {row}")
@@ -252,7 +255,7 @@ def stream_scaling():
 
 
 def stream_comparison(comparison):
-    print(comparison.name)
+    print(comparison)
     workloads = {"sse": ("blood", "async-graphql", "juniper", "graphql-js"), "multipart": ("blood", "apollo")}
     roadmap.grid(comparison, ("transport", "server", "round", "clients", "operations"),
                  {(transport, server, str(i), "4", "2000") for transport, servers in workloads.items()
