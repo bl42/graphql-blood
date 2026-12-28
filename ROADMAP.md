@@ -1,8 +1,8 @@
 # graphql-blood roadmap
 
-Baseline: [v0.2.0](https://github.com/bl42/graphql-blood/releases/tag/v0.2.0)
-on Blood 0.0.25. The goal for v0.3.0 is to make a substantial application
-easier to build and operate. The library remains experimental.
+Version 0.3.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
+and [verification results](COMPATIBILITY.md#sanitizer-results). The library
+remains experimental.
 
 ## v0.3.0
 
@@ -10,7 +10,7 @@ Breaking changes to the Blood API are welcome when they simplify application
 code or catch mistakes earlier. Migrate the examples and document the change.
 Avoid keeping a second API solely for compatibility.
 
-### 1. Production hardening — in progress
+### 1. Production hardening
 
 - [x] Exercise repeated [saturation, disconnects and recovery](docs/realtime.md#verification)
   on a running server. Cancelled clients free capacity, healthy clients
@@ -26,7 +26,7 @@ Avoid keeping a second API solely for compatibility.
   after reconnect and lost write acknowledgements without duplicate appends.
 - [x] Keep a short CI check and a longer [soak procedure](docs/realtime.md#verification).
   Record warmup, duration, active operations, descriptors and RSS.
-- [ ] Repeat the soak under AddressSanitizer and lock checking on the
+- [x] Repeat the [soak under AddressSanitizer and lock checking](COMPATIBILITY.md#sanitizer-results) on the
   release candidate.
 
 ### 2. Code-first schemas

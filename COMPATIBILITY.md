@@ -91,6 +91,35 @@ Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
 
+For v0.3.0 on Blood 0.0.25, all 440 tests passed in release, guarded and
+unsuppressed AddressSanitizer builds with `BLOOD_RT_LOCKDEP=1`. The
+[saturation check](docs/realtime.md#verification) ran on a shared Linux
+host with 32 Blood threads, a 30-second warmup and 60 seconds of measurement.
+Both runs returned to zero active operations and zero waiting readers every
+round. Shutdown drained a finite query with 16 idle subscriptions and eight
+unfinished lists still connected.
+
+| Build | Listeners | Warmup rounds | Measured rounds | Idle descriptors | RSS after warmup → end (KiB) | Shutdown |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Release | 4 | 2,431 | 4,640 | 15 | 7,936 → 8,040 | 414 ms |
+| ASan | 8 | 1,759 | 3,462 | 27 | 504,196 → 506,368 | 458 ms |
+
+An initial worker disconnect run timed out waiting for eight subscriptions.
+Delaying a worker after it signalled completion reproduced a window where
+the next operation could receive `OVERLOADED`. The worker now returns its
+slot before reporting completion or a validation error. The [client test](scripts/realtime.mjs)
+keeps seven workers busy and reuses the eighth for 128 successive requests.
+The original worker run passed on the fix. With `BLOOD_THREADS=16`,
+`TRIALS=2000`, `NESTED_TRIALS=1000`, `CHURN_WARMUP=1400` and `CHURN=400`,
+ASan also passed 6,400 measured reactor disconnects and 3,200 worker
+disconnects. Both modes held seven descriptors. RSS went from 395,584
+to 392,544 KiB for the reactor and 520,716 to 521,348 KiB for workers.
+
+The [PostgreSQL check](docs/backend.md#recovery-under-load) recovered from
+100 connection losses under saturation and 30 more over TLS. The
+[Redis check](docs/realtime.md#redis-recovery-under-load) lost 100 append
+replies, including 50 timeouts, and verified replay without duplicate appends.
+
 For v0.2.0 on Blood 0.0.25, release, guarded and unsuppressed ASan runs each passed
 423/423 tests. Lock checking passed 76 focused tests. The eight-listener
 ASan check passed, and both live ASan runs kept seven descriptors across
