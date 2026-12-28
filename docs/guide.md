@@ -138,6 +138,8 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 
 Mark roots with `@graphql.query`, `@graphql.mutation` or [`@graphql.subscription`](#subscription-streams). Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `subscribe` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](../graphql/api_tests.blood).
 
+For an authorization example, see [Resolver policy with Blood services and effects](services-and-effects.md). It tests the same mutation with two viewers, verifies that a denied write leaves the draft unchanged, and checks the GraphQL error path separately.
+
 ### Code-first scalars
 
 Use `graphql.Scalar` to project a domain value through its `std.Json`
@@ -448,7 +450,7 @@ Return a JSON object with a concrete `__typename` for each interface or union re
 
 If the schema itself uses a custom scalar in defaults or annotations, register the codec during parsing: `graphql.Schema.parse(source, [graphql.ScalarCodec { name: "Email", parse_value: parse_email, serialize: serialize_email }])?`. Later registration only affects future coercion.
 
-To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives.
+To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives. See [when directives help](services-and-effects.md#when-directives-help).
 
 ### Streaming query results
 

@@ -35,9 +35,9 @@ Avoid keeping a second API solely for compatibility.
   with field traits and nested enums. Validate inherited fields, including
   narrower results and multiple inheritance. Compare SDL, introspection and
   execution with a manual schema and [GraphQL.js](docs/conformance.md).
-- [ ] Express custom schema directives with typed arguments. Validate
-  locations and compare SDL, introspection and execution with the equivalent
-  manual schema and the [pinned references](docs/conformance.md).
+- [x] Document [resolver policy with Blood services and effects](docs/services-and-effects.md).
+  Test authorization with different viewers, including the state of a draft
+  after a denied mutation.
 
 ### 3. Opt-in HTTP batching
 
@@ -69,6 +69,9 @@ Avoid keeping a second API solely for compatibility.
   upgrade support and independent review of Blood's TLS and cryptography.
 - Keep HTTP ownership with the application, batching explicit and custom
   loaders replaceable. Keep compiler experiments isolated.
+- Defer generic code-first custom directives until a concrete schema consumer
+  needs them. Keep custom SDL directives, standard metadata and Federation
+  support. Put business rules in resolvers or shared application services.
 - Field-level middleware, a federation router, experimental language
   extensions and further micro-optimizations are outside this milestone.
   Leave the small streaming tail-latency differences alone.

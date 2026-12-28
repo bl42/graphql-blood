@@ -1,0 +1,64 @@
+namespace greetings
+
+priv service Viewer { fn id() -> str }
+priv service Draft {
+    fn owner() -> str
+    fn published() -> bool
+    fn publish()
+}
+
+@derive(graphql.Api)
+priv service Publishing {
+    @graphql.query
+    fn published() -> bool
+    @graphql.mutation
+    fn publish() -> bool fails { graphql.FieldError }
+}
+
+priv layer Publishing.Live: Publishing needs { Viewer, Draft } {
+    fn published() -> bool { Draft.published() }
+    fn publish() -> bool fails { graphql.FieldError } {
+        if Viewer.id() != Draft.owner() {
+            fail graphql.FieldError {message:"Only the author can publish",code:"FORBIDDEN"}
+        }
+        Draft.publish()
+        Draft.published()
+    }
+}
+
+priv layer Viewer.Fixed(user: str): Viewer {
+    fn id() -> str { user.clone() }
+}
+
+priv layer Draft.Memory(author: str): Draft {
+    let live: Atomic<bool> = Atomic.new(false)
+    fn owner() -> str { author.clone() }
+    fn published() -> bool { live.load(.Acquire) }
+    fn publish() { live.store(true, .Release) }
+}
+
+test "another user cannot publish the author's draft" {
+    provide { Viewer.Fixed("lin"), Draft.Memory("ada"), Publishing.Live } {
+        assert (try Publishing.publish()) is .Err(graphql.FieldError {code:"FORBIDDEN",..})
+        assert !Draft.published()
+    }
+}
+
+test "the author can publish a draft" {
+    provide { Viewer.Fixed("ada"), Draft.Memory("ada"), Publishing.Live } {
+        assert Publishing.publish()?
+        assert Draft.published()
+    }
+}
+
+test "GraphQL reports a denied publication at the requested alias" {
+    provide { Viewer.Fixed("lin"), Draft.Memory("ada"), Publishing.Live } {
+        let response = Publishing.execute(graphql.Request {query:"mutation { release: publish }"})
+        let body = std.json.Value.parse(response.body)?
+        assert body.get("data")?.is_null()
+        let error = body.get("errors")?.at(0)?
+        assert error.get("extensions")?.get("code")?.as_str() == .Some("FORBIDDEN")
+        assert error.get("path")?.at(0)?.as_str() == .Some("release")
+        assert !Draft.published()
+    }
+}
