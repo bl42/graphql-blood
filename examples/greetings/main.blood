@@ -70,6 +70,16 @@ test "a native HTTP mount preserves neighboring routes and GraphQL request polic
     }
 }
 
+test "HTTP batches on a GraphQL mount leave neighboring routes and GET alone" {
+    provide { App, graphql.HttpBatching(2) } {
+        let request = http.TestReq.post("/api/graphql").body_json(r#"[{"query":"{hello}"},{"query":"{hello(name:\"Ada\")}"}]"#)
+        assert http.call_req(request).body_text()? == r#"[{"data":{"hello":"Hello, world!"}},{"data":{"hello":"Hello, Ada!"}}]"#
+        assert http.call_req(http.TestReq.get("/health")).body_text()? == "ok"
+        let read = http.TestReq.get("/api/graphql?query=%7Bhello%7D").header("Apollo-Require-Preflight","true")
+        assert http.call_req(read).body_text()? == r#"{"data":{"hello":"Hello, world!"}}"#
+    }
+}
+
 test "greeting example defaults to world" {
     provide { Greetings.Live } {
         assert Greetings.execute(graphql.Request { query: "{hello}" }).body == r#"{"data":{"hello":"Hello, world!"}}"#

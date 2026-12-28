@@ -6,12 +6,15 @@ import { request } from 'node:http'
 import { ApolloServer } from '@apollo/server'
 import { startStandaloneServer } from '@apollo/server/standalone'
 
+const batching = process.argv.includes('--batch')
 const server = new ApolloServer({
+  allowBatchedHttpRequests: batching,
   typeDefs: 'type Query { hello(name: String): String! }',
   resolvers: { Query: { hello: (_, { name }) => `Hello, ${name ?? 'world'}!` } },
 })
 const { url } = await startStandaloneServer(server, { listen: { host: '127.0.0.1', port: 0 } })
-const configured = process.argv[2] === '--reactor'
+const reactor = process.argv.includes('--reactor')
+const configured = batching || reactor
 const blood = configured ? 'http://127.0.0.1:4001' : 'http://127.0.0.1:4000'
 const json = 'application/json'
 const gql = 'application/graphql-response+json'
@@ -33,10 +36,13 @@ async function send(base, [method, path, headers, body]) {
   for await (const chunk of response) text += chunk
   const media = response.headers['content-type']?.split(';')[0]
   const result = text && [json, gql].includes(media) ? JSON.parse(text) : {}
-  return {
-    status: response.statusCode, media, data: result.data,
-    errors: result.errors?.map(error => error.extensions?.code),
+  const summary = value => ({
+    data: value.data, errors: value.errors?.map(error => error.extensions?.code),
+  })
+  if (Array.isArray(result)) {
+    return { status: response.statusCode, media, entries: result.map(summary), cache: response.headers['cache-control'] }
   }
+  return { status: response.statusCode, media, ...summary(result) }
 }
 
 const cases = [
@@ -68,11 +74,27 @@ const cases = [
   ['validation error', post({ query: '{unknown}' })],
   ['variable error', post({ query: 'query($n:String!){hello(name:$n)}' })],
   ['multiple operations', post({ query: 'query A{hello} query B{hello}' })],
-  ['batched POST disabled', post([{ query }])],
+  [batching ? 'batched POST enabled' : 'batched POST disabled', post([{ query }])],
+]
+const named = { query: 'query Q($n:String!){hello(name:$n)}', operationName: 'Q' }
+const valid = { ...named, variables: { n: 'Ada' } }
+const invalid = { query: '{unknown}' }
+const batchCases = [
+  ['empty array', post([])],
+  ['non-object', post([{ query }, null])],
+  ['nested array', post([[{ query }]])],
+  ['invalid variables envelope', post([{ query }, { query, variables: [] }])],
+  ['fresh variables', post([valid, { ...named, variables: { n: 'Lin' } }])],
+  ['validation first', post([invalid, valid])],
+  ['validation last', post([valid, invalid])],
+  ['syntax error', post([valid, { query: '{' }, valid])],
+  ['missing variable', post([valid, named, valid])],
+  ['negotiated array', post([valid, valid], { accept: gql })],
+  ['APQ hits', post([{ extensions: { persistedQuery: persisted } }, valid])],
 ]
 const differences = [
   ['APQ miss', post({ extensions: { persistedQuery: persisted } })],
-  ['CORS preflight', ['OPTIONS', '/graphql', { origin: 'https://example.org', 'access-control-request-method': 'POST' }]],
+  ['CORS preflight', ['OPTIONS', '/graphql', { origin: reactor ? 'https://example.org' : 'https://app.example', 'access-control-request-method': 'POST' }]],
 ]
 
 // Test both orders: an exact exclusion takes precedence over a wildcard,
@@ -110,11 +132,12 @@ try {
   await compare('HTTP', cases)
   await compare('Accept', acceptCases())
   if (configured) {
-    await compare('configured reactor', [
+    await compare('configured listener', [
       ...differences,
       ['APQ registration', post({ query, extensions: { persistedQuery: persisted } })],
       ['APQ hit', post({ extensions: { persistedQuery: persisted } })],
     ])
+    if (batching) await compare('batched POST', batchCases)
   } else {
     for (const [label, input] of differences) {
       console.log(label, JSON.stringify({ blood: await send(blood, input), apollo: await send(url, input) }))

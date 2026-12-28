@@ -42,6 +42,7 @@ pub layer ReactorHandler.Typed: ReactorHandler needs { Documents, Validation, Er
 /// Apply the same origin policy as Cors.Allow on the exchange listener.
 pub layer Cors.Reactor(origins: Vec<str>, credentials: bool): ResponsePolicy needs { ResponsePolicy } {
     let config: http.CorsConfig = cors_config(origins,credentials)
+    fn max_batch_operations() -> u64 { ResponsePolicy.max_batch_operations() }
     fn apply(req: http.Request, move reply: http.Response) -> http.Response {
         if req.method() == .Options && reply.status == 405 {
             if req.cors_preflight(config) is .Some(preflight) { return ResponsePolicy.apply(req,move preflight) }
@@ -105,6 +106,7 @@ priv struct ScopedRequest {
     req: http.Request
     identity: std.json.Value
     turn: ReactorTurn
+    batch: Option<HttpBatch>
 }
 
 priv fn abandon_scoped(schema: Schema, requests: Parked<ScopedRequest>, id: u64)
@@ -116,32 +118,46 @@ priv fn abandon_scoped(schema: Schema, requests: Parked<ScopedRequest>, id: u64)
     }
 }
 
+priv fn new_turn(mut s: Schedule, listener: u64, move operation: Request, move recording: Recording) -> ReactorTurn {
+    s.last_operation += 1
+    ReactorTurn {id:s.last_operation,listener,input:.Start(move operation),recording}
+}
+
 priv fn drive_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Parked<ScopedRequest>,
-    conn: http.ConnId, media: str, move saved: ScopedRequest)
+    conn: http.ConnId, media: str, counter: Atomic<u64>, move saved: ScopedRequest)
     needs { ReactorHandler, Diagnostics, ResponsePolicy } {
-    let id = saved.turn.id
-    match ReactorHandler.run(saved.identity,schema,mut saved.turn) {
-        .Patch {..} => {
-            saved.turn.input = .Cancel
-            let _ = ReactorHandler.run(saved.identity,schema,mut saved.turn)
-            respond(mut q,conn,move http.Response.status(500))
-        },
-        .Hold(frame) => {
-            let wait = ReactorWait {}
-            ReactorHandler.waiting(id,mut wait)
-            suspend_operation(mut s,id,conn,frame.usage,move wait)
-            park(requests,id,move saved)
-            q.active.insert(conn.raw(),Held {conn,id,media:media.clone(),ticket:0,frame})
-        },
-        .Done(reply) => {
-            report_recording(mut saved.turn.recording,reply.status)
-            respond(mut q,conn,move ResponsePolicy.apply(saved.req,move http_reply(move reply,media)))
-        },
+    loop {
+        let id = saved.turn.id
+        match ReactorHandler.run(saved.identity,schema,mut saved.turn) {
+            .Patch {..} => {
+                saved.turn.input = .Cancel
+                let _ = ReactorHandler.run(saved.identity,schema,mut saved.turn)
+                respond(mut q,conn,move http.Response.status(500))
+                return
+            },
+            .Hold(frame) => {
+                let wait = ReactorWait {}
+                ReactorHandler.waiting(id,mut wait)
+                suspend_operation(mut s,id,conn,frame.usage,move wait)
+                park(requests,id,move saved)
+                q.active.insert(conn.raw(),Held {conn,id,media:media.clone(),ticket:0,frame})
+                return
+            },
+            .Done(reply) => {
+                report_recording(mut saved.turn.recording,reply.status)
+                if advance_batch(mut saved.batch,mut reply) is .Some(next) {
+                    saved.turn = new_turn(mut s,saved.turn.listener,move next,start_recording(counter))
+                    continue
+                }
+                respond(mut q,conn,move ResponsePolicy.apply(saved.req,move http_reply(move reply,media)))
+                return
+            },
+        }
     }
 }
 
 priv fn submit_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Parked<ScopedRequest>,
-    conn: http.ConnId, id: u64, move req: http.Request, counter: Atomic<u64>, listener: u64)
+    conn: http.ConnId, move req: http.Request, counter: Atomic<u64>, listener: u64)
     needs { ReactorHandler, Diagnostics, ResponsePolicy } {
     if req.method() != .Get && req.method() != .Post {
         respond(mut q,conn,move ResponsePolicy.apply(req,move http.Response.wrong_method("GET, POST")))
@@ -152,7 +168,10 @@ priv fn submit_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Pa
         respond(mut q,conn,move ResponsePolicy.apply(req,move http_reply(move error,"application/json")))
         return
     }
-    let operation = match decode_http(req,true) {
+    let batch: Option<HttpBatch> = .None
+    let limit = ResponsePolicy.max_batch_operations()
+    let input = if limit != 0 && array_post(req) { try decode_batch(req,limit,mut batch) } else { decode_http(req,true) }
+    let operation = match move input {
         .Err(e) => {
             let error = Response.error(e.status,e.message,"BAD_REQUEST")
             respond(mut q,conn,move ResponsePolicy.apply(req,move http_reply(move error,media)))
@@ -168,8 +187,8 @@ priv fn submit_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Pa
             return
         },
     }
-    let turn = ReactorTurn {id,listener,input:.Start(move operation),recording}
-    drive_scoped(mut q,mut s,schema,requests,conn,media,move ScopedRequest {req,identity,turn})
+    let turn = new_turn(mut s,listener,move operation,move recording)
+    drive_scoped(mut q,mut s,schema,requests,conn,media,counter,move ScopedRequest {req,identity,turn,batch})
 }
 
 priv fn pump_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Parked<ScopedRequest>, counter: Atomic<u64>,
@@ -192,16 +211,16 @@ priv fn pump_scoped(mut q: Lane, mut s: Schedule, schema: Schema, requests: Park
         let .Some(job) = q.active.remove(key) else { continue }
         let .Some(saved) = restore(requests,job.id) else { assert false; continue }
         saved.turn.input = .Resume(move job.frame)
-        drive_scoped(mut q,mut s,schema,requests,job.conn,job.media,move saved)
+        drive_scoped(mut q,mut s,schema,requests,job.conn,job.media,counter,move saved)
     }
     run.clear()
     s.ready.operations = move run
     let incoming = [key for key in q.incoming.keys_view()]
     for key in incoming {
-        let .Some((conn,id,req)) = q.incoming.remove(key) else { continue }
+        let .Some((conn,_,req)) = q.incoming.remove(key) else { continue }
         if until != 0 {
             respond(mut q,conn,move ResponsePolicy.apply(req,move http.Response.status(503)))
-        } else { submit_scoped(mut q,mut s,schema,requests,conn,id,move req,counter,listener) }
+        } else { submit_scoped(mut q,mut s,schema,requests,conn,move req,counter,listener) }
     }
     (!q.ready.is_empty(),q.active.is_empty())
 }

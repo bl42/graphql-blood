@@ -1,7 +1,14 @@
 namespace graphql
 
 pub service ResponsePolicy {
+    fn max_batch_operations() -> u64 { 0 }
     fn apply(req: http.Request, move reply: http.Response) -> http.Response
+}
+
+/// Opt into ordered JSON POST arrays. Zero keeps the single-operation contract.
+pub layer HttpBatching(max_operations: u64): ResponsePolicy needs { ResponsePolicy } {
+    fn max_batch_operations() -> u64 { max_operations }
+    ..
 }
 
 pub layer ResponsePolicy.Default: ResponsePolicy {
@@ -18,7 +25,7 @@ pub layer Server.App: http.App needs { HttpHandler, ResponsePolicy } {
         graphql_routes(mut b)?
     }
     fn handle(mut req: http.Request) -> http.Response {
-        ResponsePolicy.apply(req, move handle_graphql(req, true))
+        ResponsePolicy.apply(req, move handle_graphql(req, true, ResponsePolicy.max_batch_operations()))
     }
 }
 

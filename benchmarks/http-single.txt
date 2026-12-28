@@ -1,0 +1,34 @@
+namespace greetings
+
+// Replace examples/greetings/main.blood in a disposable checkout. Include
+// the HTTP envelope, routing and response policy in the measurement.
+@derive(graphql.Api)
+priv service Greeting {
+    @graphql.query
+    fn hello(name: str) -> str
+}
+
+priv layer Greeting.Live: Greeting {
+    fn hello(name: str) -> str { "Hello, $name!" }
+}
+
+priv fn post() needs { http.App } fails { http.RouteConflict, std.Malformed } {
+    let req = http.TestReq.post("/graphql").body_json(r#"{"query":"query Hello($n:String!){hello(name:$n)}","variables":{"n":"Ada"}}"#)
+    let res = http.call_req(req)
+    assert res.status == 200 && res.body_text()? == r#"{"data":{"hello":"Hello, Ada!"}}"#
+}
+
+pub fn main() needs { std.sys.Stdio } fails { graphql.SchemaError, http.RouteConflict, std.Malformed, std.sys.IoError } {
+    provide { Greeting.Live, Greeting.Runner, graphql.Production, graphql.TypedServer, graphql.DocumentCache.Memory(1) } {
+        for _ in 0..1000 { post()? }
+        let n = 50000u64
+        let allocations = std.perf.heap_allocs()
+        let bytes = std.perf.heap_bytes()
+        let start = std.perf.now_ns()
+        for _ in 0..n { post()? }
+        let elapsed = std.perf.now_ns() - start
+        let a = (std.perf.heap_allocs()-allocations)/n
+        let b = (std.perf.heap_bytes()-bytes)/n
+        std.sys.Stdio.write_out("${n*1000000000/elapsed} ops/s, $a allocations, $b bytes per request\n")?
+    }
+}

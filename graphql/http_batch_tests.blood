@@ -1,0 +1,102 @@
+namespace graphql
+
+@derive(Api)
+priv service Ledger {
+    @query
+    fn balance() -> i32
+    @mutation
+    fn deposit(amount: i32) -> i32
+}
+
+priv layer Ledger.Test: Ledger {
+    let total: Atomic<i32> = Atomic.new(0)
+    fn balance() -> i32 { total.load(.Relaxed) }
+    fn deposit(amount: i32) -> i32 { total.fetch_add(amount,.Relaxed) + amount }
+}
+
+test "HTTP arrays require opt-in and preflight every envelope before a write" {
+    let write = r#"{"query":"mutation{deposit(amount:1)}"}"#
+    provide { Ledger.Test, Ledger.Runner, Production, Execution.Scoped } {
+        provide { Server } {
+            assert http.call_req(http.TestReq.post("/graphql").body_json("[$write]")).status == 400
+        }
+        provide { Server, HttpBatching(2) } {
+            for bad in ["[]","[$write,null]","[$write,[]]","[$write,{}]","[$write,]","[$write] {}",
+                        "[$write,{\"query\":\"{balance}\",\"variables\":[]}]"] {
+                let reply = http.call_req(http.TestReq.post("/graphql").body_json(bad))
+                assert reply.status == 400 && reply.body_text()?.starts_with("{\"errors\"")
+            }
+            let full = http.TestReq.post("/graphql").body_json("[$write,$write,$write]")
+            assert http.call_req(full).status == 413
+            let stream = http.TestReq.post("/graphql").header("Accept","multipart/mixed").body_json("[$write]")
+            assert http.call_req(stream).status == 406
+            assert http.call_req(http.TestReq.post("/graphql").body_text("[$write]")).status == 415
+            assert Ledger.balance() == 0
+            let read = r#"{"query":"{balance}"}"#
+            assert http.call_req(http.TestReq.post("/graphql").body_json(read)).body_text()? == r#"{"data":{"balance":0}}"#
+            assert http.call_req(http.TestReq.post("/graphql").body_json(" \n [$read] ")).body_text()? == r#"[{"data":{"balance":0}}]"#
+        }
+    }
+}
+
+test "a batch preserves writes and result positions across a validation failure" {
+    provide { Ledger.Test, Ledger.Runner, Production, TypedServer, AddHeader, HttpBatching(4) } {
+        let body = r#"[{"query":"mutation{deposit(amount:2)}"},{"query":"{missing}"},{"query":"mutation{deposit(amount:3)}"},{"query":"{balance}"}]"#
+        let req = http.TestReq.post("/graphql").body_json(body).header("Accept","application/graphql-response+json")
+        let reply = http.call_req(req)
+        assert reply.status == 400 && reply.header("Cache-Control") == .Some("no-store")
+        assert reply.header("Vary") == .Some("Accept") && reply.header("X-API") == .Some("public")
+        assert reply.content_type() == .Some("application/graphql-response+json")
+        let rows = std.json.Value.parse(reply.body_text()?)?
+        assert rows.at(0)?.encode() == r#"{"data":{"deposit":2}}"#
+        assert rows.at(1)?.encode().contains("GRAPHQL_VALIDATION_FAILED")
+        assert rows.at(2)?.encode() == r#"{"data":{"deposit":5}}"#
+        assert rows.at(3)?.encode() == r#"{"data":{"balance":5}}"#
+    }
+}
+
+test "subscription and incremental requests fail in place on a JSON batch" {
+    provide { Ledger.Test, Ledger.Runner, Production, TypedServer, HttpBatching(3) } {
+        let body = r#"[{"query":"subscription{balance}"},{"query":"{... @defer {balance}}"},{"query":"{balance}"}]"#
+        let reply = http.call_req(http.TestReq.post("/graphql").body_json(body))
+        assert reply.status == 400
+        let rows = std.json.Value.parse(reply.body_text()?)?
+        assert rows.at(0)?.encode().contains("GRAPHQL_VALIDATION_FAILED")
+        assert rows.at(1)?.encode().contains("GRAPHQL_VALIDATION_FAILED")
+        assert rows.at(2)?.encode() == r#"{"data":{"balance":0}}"#
+    }
+}
+
+test "HTTP batching reauthorizes persisted operations and binds fresh variables" {
+    let text = r"query Ready($text:String!){echo(text:$text)}"
+    let hash = std.enc.hex_32(std.crypto.sha256(text))
+    let ext = "\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}"
+    let schema = Schema.parse("type Query { echo(text:String!):String }")?
+    provide { PublicApi, Plugins, Execution.Manual(schema), Server, PersistedQueries.Memory(2),
+              PersistedQueries.Automatic, PreparedPolicy, DocumentCache.Memory(2), HttpBatching(3) } {
+        let first = "{\"operationName\":\"Ready\",\"query\":${std.json.encode(text)},\"variables\":{\"text\":\"one\"},\"extensions\":{$ext,\"allow\":true}}"
+        let deny = "{\"operationName\":\"Ready\",\"extensions\":{$ext}}"
+        let last = "{\"operationName\":\"Ready\",\"variables\":{\"text\":\"two\"},\"extensions\":{$ext,\"allow\":true}}"
+        let reply = http.call_req(http.TestReq.post("/graphql").body_json("[$first,$deny,$last]"))
+        assert reply.status == 403
+        let rows = std.json.Value.parse(reply.body_text()?)?
+        assert rows.at(0)?.encode() == r#"{"data":{"echo":"one"}}"#
+        assert rows.at(1)?.encode().contains("FORBIDDEN")
+        assert rows.at(2)?.encode() == r#"{"data":{"echo":"two"}}"#
+    }
+}
+
+priv layer CancelBatch: HttpHandler needs { Ledger } {
+    fn run(req: http.Request, operation: Request) -> Response {
+        if operation.query == "{balance}" { return disconnected_response() }
+        Ledger.execute(operation)
+    }
+}
+
+test "a disconnected batch never starts later mutations" {
+    provide { Ledger.Test, CancelBatch, Transport, HttpBatching(2) } {
+        let body = r#"[{"query":"{balance}"},{"query":"mutation{deposit(amount:3)}"}]"#
+        assert http.call_req(http.TestReq.post("/graphql").body_json(body)).status == 499
+        assert Ledger.balance() == 0
+    }
+}

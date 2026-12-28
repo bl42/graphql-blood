@@ -64,6 +64,34 @@ priv layer Feed.Test: Feed needs { Trace } {
     }
 }
 
+test "loader caches and key budgets are scoped to one batch entry" {
+    let read = r#"{"query":"{writer(id:\"A\"){name}}"}"#
+    let limited = r#"{"query":"{articles{author{name}}}"}"#
+    provide { Trace.Test, Feed.Test, Feed.Runner, Production, TypedServer, HttpBatching(4),
+              Limits.Execution(Budget {max_loader_keys:1}), DocumentCache.Memory(2) } {
+        let reply = http.call_req(http.TestReq.post("/graphql").body_json("[$read,$read,$limited,$read]"))
+        assert reply.status == 200
+        let rows = std.json.Value.parse(reply.body_text()?)?
+        for i in [0u64,1u64,3u64] { assert rows.at(i)?.encode() == r#"{"data":{"writer":{"name":"A"}}}"# }
+        assert rows.at(2)?.encode().contains("EXECUTION_LIMIT_EXCEEDED")
+        assert std.text.join(Trace.list(),",") == "A,A,A"
+    }
+}
+
+test "a partial result keeps its field error path inside the affected HTTP batch entry" {
+    provide { Trace.Test, Feed.Test, Feed.Runner, Production, TypedServer, HttpBatching(2) } {
+        let body = r#"[{"query":"{x:writer(id:\"denied\"){name} y:writer(id:\"A\"){name}}"},{"query":"{x:writer(id:\"A\"){name}}"}]"#
+        let reply = http.call_req(http.TestReq.post("/graphql").body_json(body))
+        assert reply.status == 200
+        let rows = std.json.Value.parse(reply.body_text()?)?
+        assert rows.at(0)?.get("data")?.encode() == r#"{"x":null,"y":{"name":"A"}}"#
+        let error = rows.at(0)?.get("errors")?.at(0)?
+        assert error.get("path")?.encode() == r#"["x"]"#
+        assert error.get("extensions")?.get("code")?.as_str() == .Some("FORBIDDEN")
+        assert rows.at(1)?.encode() == r#"{"data":{"x":{"name":"A"}}}"#
+    }
+}
+
 priv layer LostAfterEvents(count: u64): Cancellation needs { Cancellation, Trace } {
     fn disconnected() -> bool { Trace.list().len() >= count }
     ..

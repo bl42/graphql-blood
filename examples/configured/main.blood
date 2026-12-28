@@ -49,14 +49,14 @@ priv layer Public(pool: graphql.Parked<Blog.Suspended>): graphql.ReactorHandler
     }
 }
 
-priv fn reactor(port: u16, milliseconds: u64)
+priv fn reactor(port: u16, milliseconds: u64, batch_limit: u64)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio }
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError } {
     let pool = graphql.parked<Blog.Suspended>()
     defer graphql.close_parked(move pool)
     provide { graphql.ReactorDefaults, graphql.PersistedQueries.Memory(128), graphql.PersistedQueries.Automatic,
               graphql.DocumentCache.Reactor(128), graphql.Cors.Reactor(["https://example.org"],true),
-              StopAfter(std.sys.Clock.now(),milliseconds), Public(pool) } {
+              graphql.HttpBatching(batch_limit), StopAfter(std.sys.Clock.now(),milliseconds), Public(pool) } {
         let schema = Blog.schema()?.for_reactor()?
         let cfg = http.ServerConfig {port,max_conns:128}
         let (server,handle) = http.BoundServer.bind(cfg.clone())?
@@ -70,14 +70,14 @@ priv fn reactor(port: u16, milliseconds: u64)
     }
 }
 
-priv fn serve(port: u16, milliseconds: u64)
+priv fn serve(port: u16, milliseconds: u64, batch_limit: u64)
     needs { graphql.QueryStore, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, std.os.Errno } {
     let resource = otel.Resource.with_service_name("configured")
     let queue = otel.SharedBatchProcessor.new(resource.clone())
     defer queue.release()
     let tracer = otel.Tracer.new(otel.TracerConfig {})?
-    provide { Application, StopAfter(std.sys.Clock.now(), milliseconds), graphql.Cors.Allow(["https://app.example"], true),
+    provide { Application, graphql.HttpBatching(batch_limit), StopAfter(std.sys.Clock.now(), milliseconds), graphql.Cors.Allow(["https://app.example"], true),
               graphql.Cancellation.OnDisconnect([.Query]),
               graphql_otel.Tracing.OpenTelemetry(move tracer, queue) } {
         let cfg = http.ServerConfig {port,tick_ms:.Some(100)}
@@ -97,16 +97,17 @@ pub fn main() -> u8
     fails { std.sys.IoError, http.RouteConflict, graphql.SchemaError, std.os.Errno, graphql_redis.InvalidStore } {
     let port = std.num.parse_u64(std.sys.Env.arg(0) ?? "4001") ?? return 1
     let duration = std.num.parse_u64(std.sys.Env.arg(1) ?? "0") ?? return 1
+    let batch_limit = std.num.parse_u64(std.sys.Env.var("GRAPHQL_BATCH_MAX") ?? "0") ?? return 1
     if port > 65535 { return 1 }
     if std.sys.Env.arg(2) == .Some("reactor") {
-        reactor(port.to_u16(),duration)?
+        reactor(port.to_u16(),duration,batch_limit)?
         return 0
     }
     if std.sys.Env.var("GRAPHQL_REDIS_URL") is .Some(url) {
         let store = graphql_redis.options(url, "demo", 300)?
-        provide { graphql_redis.PersistedQueries.Redis(store) } { serve(port.to_u16(), duration)? }
+        provide { graphql_redis.PersistedQueries.Redis(store) } { serve(port.to_u16(), duration,batch_limit)? }
     } else {
-        provide { graphql.PersistedQueries.Memory(128) } { serve(port.to_u16(), duration)? }
+        provide { graphql.PersistedQueries.Memory(128) } { serve(port.to_u16(), duration,batch_limit)? }
     }
     0
 }

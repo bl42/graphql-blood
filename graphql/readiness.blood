@@ -86,6 +86,9 @@ priv layer ProviderPoll(changes: std.sync.Mutex<Changes>): std.sys.Poll needs { 
 }
 
 priv struct Schedule {
+    // Zero identifies maintenance watches. Each operation, including each
+    // member of an HTTP batch, needs a distinct provider notification ID.
+    last_operation: u64 = 0
     timers: std.sys.TimerHeap = std.sys.TimerHeap.new()
     slots: Map<u64,u64> = Map.new()
     connections: Map<u64,http.ConnId> = Map.new()

@@ -29,7 +29,7 @@ def send(viewer, query, extensions=None, accept="application/json", variables=No
     headers = {"Content-Type": "application/json", "Accept": accept, "Origin": "https://app.example"}
     if viewer:
         headers["X-Viewer"] = viewer
-    body = {"query": query} if query else {}
+    body = query if isinstance(query, list) else ({"query": query} if query else {})
     if extensions:
         body["extensions"] = extensions
     if variables is not None:
@@ -118,12 +118,27 @@ try:
         echo = "query($v:String!){echo(value:$v)}"
         assert read(send(viewer, echo, variables={"v":value})) == {"data":{"echo":viewer+":"+value}}
     read(send("second", echo, variables={"v":None}), 400)
+    operations = [{"query":echo,"variables":{"v":"one"}}, {"query":echo,"variables":{"v":None}},
+                  {"query":echo,"variables":{"v":"two"}}]
+    read(send(None, operations), 401)
+    read(send("reader", operations * 2), 413)
+    batch = read(send("reader", operations), 400)
+    assert batch[0] == {"data":{"echo":"reader:one"}} and "errors" in batch[1] and batch[2] == {"data":{"echo":"reader:two"}}
+    # A failed registration must never overwrite a previous operation's APQ text.
+    def persisted(text):
+        return {"persistedQuery":{"version":1,"sha256Hash":hashlib.sha256(text.encode()).hexdigest()}}
+    registration = {"query":echo,"extensions":persisted(echo),"variables":{"v":"one"}}
+    lookup = {"extensions":persisted(echo),"variables":{"v":"two"}}
+    invalid = {"query":"{missing}","extensions":persisted("{missing}")}
+    registered, failed, found, absent = read(send("reader", [registration,invalid,lookup,{"extensions":invalid["extensions"]}]), 400)
+    assert registered == batch[0] and "errors" in failed and found == batch[2]
+    assert absent["errors"][0]["extensions"]["code"] == "PERSISTED_QUERY_NOT_FOUND"
     read(send(None, "{notices}"), 401)
-    notices = send("subscriber", "{notices}")
+    notices = send("subscriber", [{"query":"{stats}"}, {"query":"{notices}"}, {"query":"{stats}"}])
     for _ in range(50):
         if read(send("publisher", "mutation{finishNotices}"))["data"]["finishNotices"]:
             break
-    assert read(notices) == {"data":{"notices":["subscriber"]}}
+    assert read(notices) == [{"data":{"stats":"0/0/0/0/0"}}, {"data":{"notices":["subscriber"]}}, {"data":{"stats":"0/0/0/0/0"}}]
     query = "{posts{author title copy:author}}"
     ext = {"persistedQuery":{"version":1, "sha256Hash":hashlib.sha256(query.encode()).hexdigest()}}
     read(send(None, "mutation{edit{id}}"), 401)
@@ -162,17 +177,20 @@ try:
     assert read(send("fast", query, ext)) == {"data":{"posts":[{"author":"fast","title":"title-fast","copy":"fast"}]*2}}
     assert read(send("other", None, ext))["data"]["posts"][0]["author"] == "other"
     expect("6/5/0/12/0")
-    dropped = send("slow", "{posts{author}}")
+    dropped = send("slow", [{"query":"{posts{author}}"}, {"query":"mutation{edit{id}}"}])
     expect("7/5/0/14/0")
     dropped.close()
     expect("7/5/1/14/0")
-    expired = read(send("expires", "{posts{author}}"))
+    expired, after = read(send("expires", [{"query":"{posts{author}}"}, {"query":"{stats}"}]))
     assert expired["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED", expired
+    assert after == {"data":{"stats":"8/5/2/16/0"}}
     expect("8/5/2/16/0")
-    writes = send("slow", "mutation{a:edit{author} b:edit{author}}")
+    writes = send("slow", [{"query":"mutation{a:edit{author} b:edit{author}}"}, {"query":"{stats}"}])
     expect("9/5/2/17/1")
     assert read(send("fast", "mutation{release}"))["data"]["release"]
-    assert read(writes) == {"data":{"a":{"author":"slow"},"b":{"author":"slow"}}}
+    edited, stats = read(writes)
+    assert edited == {"data":{"a":{"author":"slow"},"b":{"author":"slow"}}}
+    assert stats["data"]["stats"].endswith("/2")
     row = read(slow)["data"]["posts"][0]
     assert list(row) == ["author","title","copy"] and row == {"author":"slow","title":"title-slow","copy":"slow"}
     expect("10/8/2/18/2")
@@ -201,7 +219,7 @@ try:
         elapsed = time.monotonic() - start
         assert .45 <= elapsed < .85, ("expected a single drain deadline", elapsed)
     held.close()
-    print(f"Scoped reactor ({mode}): CORS, identities, cached plans, APQ, masking, deduplication, cancellation, budgets, mutation barriers, tracing and shutdown passed")
+    print(f"Scoped reactor ({mode}): HTTP batches, CORS, identities, cached plans, APQ, masking, deduplication, cancellation, budgets, mutation barriers, tracing and shutdown passed")
 finally:
     if proc.poll() is None:
         proc.terminate()

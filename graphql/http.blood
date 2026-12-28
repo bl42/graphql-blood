@@ -22,6 +22,10 @@ priv fn decode_post(content_type: str, body: [u8], configured: bool = false) -> 
     if !is_json_type(content_type) {
         fail HttpError { status: 415, message: "Expected application/json" }
     }
+    decode_envelope(body,configured)?
+}
+
+priv fn decode_envelope(body: [u8], configured: bool) -> Request fails { HttpError } {
     let .Ok(obj) = try std.json.Value.parse_bytes(body) else { fail HttpError {} }
     let .Object { keys, values } = move obj else { fail HttpError {} }
     let req = Request { query: "" }
@@ -140,7 +144,7 @@ impl http.ApiTable for Routes {
 }
 
 pub fn handle(mut r: http.At<Routes>) -> http.Response needs { HttpHandler, ResponsePolicy } {
-    ResponsePolicy.apply(r.req,move handle_graphql(r.req,true))
+    ResponsePolicy.apply(r.req,move handle_graphql(r.req,true,ResponsePolicy.max_batch_operations()))
 }
 
 // Keep the host's other methods. Blood adds implicit HEAD to GET routes;
@@ -150,7 +154,7 @@ priv fn wrong_graphql_method(req: http.Request) -> http.Response {
     http.Response.wrong_method(req.allow.replace(", HEAD",""))
 }
 
-priv fn handle_graphql(req: http.Request, configured: bool = false) -> http.Response needs { HttpHandler } {
+priv fn handle_graphql(req: http.Request, configured: bool = false, limit: u64 = 0) -> http.Response needs { HttpHandler } {
     if req.match_status == 405 { return wrong_graphql_method(req) }
     if http.unmatched_response(req) is .Some(res) { return res }
     if req.method() != .Post && req.method() != .Get { return http.Response.wrong_method("GET, POST") }
@@ -158,6 +162,9 @@ priv fn handle_graphql(req: http.Request, configured: bool = false) -> http.Resp
     let .Some(media) = response_media(req) else {
         let error = Response.error(406, "Accept must allow application/json or application/graphql-response+json", "BAD_REQUEST")
         return http_json(error.status, move error.body, "application/json")
+    }
+    if limit != 0 && array_post(req) {
+        return http_reply(run_batch(req,limit),media)
     }
     let response = match decode_http(req,configured) {
         .Err(err) => Response.error(err.status, err.message, "BAD_REQUEST"),
@@ -172,6 +179,65 @@ priv fn decode_http(req: http.Request, configured: bool) -> Result<Request,HttpE
         _ => try decode_get(req.header("apollo-require-preflight") ?? "", std.bytes.to_str(req.query()) ?? "",
                             req.header("x-apollo-operation-name") ?? "", req.header("content-type"), configured),
     }
+}
+
+priv fn array_post(req: http.Request) -> bool {
+    req.method() == .Post && (try std.json.Cursor.new(req.body_bytes()).kind()) is .Ok(.Array)
+}
+
+priv struct HttpBatch {
+    pending: Vec<Request>
+    body: str = "["
+    status: u16 = 200
+}
+
+// Decode every envelope before dispatching any writes. Pull stops at the
+// configured count without constructing a JSON tree for the whole array.
+priv fn decode_batch(req: http.Request, limit: u64, mut batch: Option<HttpBatch>) -> Request fails { HttpError } {
+    let content = req.header("content-type") ?? ""
+    if !is_json_type(content) { fail HttpError {status:415,message:"Expected application/json"} }
+    let parser = std.json.Pull.new(req.body_bytes())
+    parser.enter_array() ?? fail HttpError {}
+    let pending: Vec<Request> = []
+    while (parser.next_elem_kind() ?? fail HttpError {}) is .Some(kind) {
+        if pending.len() >= limit { fail HttpError {status:413,message:"Batch exceeds $limit operations."} }
+        if kind != .Object { fail HttpError {} }
+        pending.push(decode_envelope(parser.read_raw() ?? fail HttpError {},true)?)
+    }
+    if !parser.at_end() { fail HttpError {} }
+    pending.reverse()
+    let first = pending.pop() ?? fail HttpError {message:"No operations found in request."}
+    batch = .Some(HttpBatch {pending})
+    first
+}
+
+// Both HTTP drivers use the same serial mutation barrier. A disconnect
+// terminates the whole request; other failures occupy their normal slot.
+priv fn advance_batch(mut batch: Option<HttpBatch>, mut reply: Response) -> Option<Request> {
+    if reply.status == 499 { return .None }
+    let .Some(b) = batch.take() else { return .None }
+    if reply.status != 200 { b.status = reply.status }
+    b.body.push(reply.body)
+    if b.pending.try_pop() is .Some(next) {
+        b.body.push(",")
+        batch = .Some(move b)
+        return .Some(move next)
+    }
+    b.body.push("]")
+    reply = Response {status:b.status,body:move b.body}
+    .None
+}
+
+priv fn run_batch(req: http.Request, limit: u64) -> Response needs { HttpHandler } {
+    let batch: Option<HttpBatch> = .None
+    let first = decode_batch(req,limit,mut batch) catch {
+        err => return Response.error(err.status,err.message,"BAD_REQUEST"),
+    }
+    let reply = HttpHandler.run_owned(req,move first)
+    while advance_batch(mut batch,mut reply) is .Some(next) {
+        reply = HttpHandler.run_owned(req,move next)
+    }
+    reply
 }
 
 priv fn http_reply(move response: Response, media: str) -> http.Response {

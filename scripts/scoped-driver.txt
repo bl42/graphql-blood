@@ -288,7 +288,7 @@ priv fn listen(port: u16, state: std.sync.Mutex<State>, pool: graphql.Parked<Blo
     provide { graphql.Errors.Public, graphql.Cancellation.Disabled, graphql.Documents.Direct,
         graphql.PersistedQueries.Memory(8), graphql.PersistedQueries.Automatic,
         graphql.DocumentCache.Reactor(32), Audit(cancelled,successful,hits), Headers,
-        graphql.Cors.Reactor(["https://app.example"],true), Stop(state), Scoped(state,pool,writers),
+        graphql.Cors.Reactor(["https://app.example"],true), graphql.HttpBatching(4), Stop(state), Scoped(state,pool,writers),
         graphql.ReactorHandler.Streams(move pool.readiness()) } {
         let schema = Blog.schema()?.for_reactor()?
         let cfg = http.ServerConfig {port,max_conns:32,drain_ms:500,handshake_timeout_ms:250}
