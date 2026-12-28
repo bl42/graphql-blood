@@ -43,7 +43,7 @@ Blood checks `Accept` **before** handing a request to application code. The [nat
 
 ## HTTP operation batches
 
-The v0.3.0 development branch adds [bounded POST arrays](guide.md#http-operation-batching).
+Version 0.3.0 adds [bounded POST arrays](guide.md#http-operation-batching).
 Both configured Blood listeners matched Apollo Server 6.0.1 in **544/544**
 cases each with batching enabled: 29 HTTP cases, 500 Accept combinations,
 four configured checks and 11 additional array cases. The unbatched reactor

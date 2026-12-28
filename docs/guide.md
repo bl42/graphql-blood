@@ -154,12 +154,16 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.2.0, use Blood 0.0.25
-and replace `branch: "main"` with `tag: "v0.2.0"` in every graphql-blood
+The manifests below follow `main`. To install v0.3.0, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.3.0"` in every graphql-blood
 Git dependency. Run `blood pkg lock` and rebuild your application.
 If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
 The [external consumer test](../scripts/consumer.sh) checks the packages
 together at the local repository's committed `HEAD`.
+
+**Upgrading from v0.2.0:** migrate [code-first interfaces](#typed-unions-and-interfaces)
+to field traits registered on the API service. HTTP batching stays off
+unless you install [`graphql.HttpBatching`](#http-operation-batching).
 
 **Upgrading from the root package:** add `path: "graphql"` to the Git source.
 The [standalone DataLoader package](../dataloader/README.md) lives in `dataloader/`.

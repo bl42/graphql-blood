@@ -26,7 +26,7 @@ priv layer Site.Live: Site needs { graphql.HttpHandler, graphql.ResponsePolicy }
 
 ## Try the example
 
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16+ for graphql-blood v0.2.0. For Blood 0.0.23, use [v0.1.0](https://github.com/bl42/graphql-blood/releases/tag/v0.1.0). Run from the repository root:
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16+ for graphql-blood v0.3.0. For Blood 0.0.23, use [v0.1.0](https://github.com/bl42/graphql-blood/releases/tag/v0.1.0). Run from the repository root:
 
 ```sh
 blood pkg fetch
@@ -58,4 +58,4 @@ Six-round medians on a shared host with graphql-blood v0.2.0 and Blood 0.0.25. L
 
 ## Documentation
 
-[Installation](docs/guide.md#use-as-a-package) · [HTTP setup](docs/guide.md#serving-graphql) · [Typed resolvers](docs/guide.md#typed-services) · [DataLoader](docs/guide.md#automatic-loader-batching) · [Async I/O](docs/reactor.md) · [Streams and subscriptions](docs/realtime.md) · [Federation](docs/federation.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md)
+[Installation](docs/guide.md#use-as-a-package) · [HTTP setup](docs/guide.md#serving-graphql) · [HTTP batching](docs/guide.md#http-operation-batching) · [Typed resolvers](docs/guide.md#typed-services) · [DataLoader](docs/guide.md#automatic-loader-batching) · [Async I/O](docs/reactor.md) · [Streams and subscriptions](docs/realtime.md) · [Federation](docs/federation.md) · [Compatibility](COMPATIBILITY.md) · [Roadmap](ROADMAP.md)

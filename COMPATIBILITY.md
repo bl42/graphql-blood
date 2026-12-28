@@ -1,18 +1,19 @@
 # Compatibility and verification
 
-For v0.2.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
-and [Blood 0.0.25 comparison](benchmarks/blood-025/README.md).
+For v0.3.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
+and [HTTP batching comparison](docs/apollo-server.md#http-operation-batches).
+The [Blood 0.0.25 comparison](benchmarks/blood-025/README.md) covers v0.2.0.
 The [v0.1.0 release audit](docs/release-audit.md) covers the previous toolchain.
 
 Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). This checkout targets [Blood v0.0.25](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
 
-| Area | v0.2.0 | Remaining gaps |
+| Area | v0.3.0 | Remaining gaps |
 | --- | --- | --- |
-| Schema | Code-first objects, typed IDs, input objects, enums, interfaces and unions with computed members, SDL parsing and printing, schema and type extensions, SDL interface inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives, [Federation 2 subgraphs](docs/federation.md) | Code-first interface inheritance, federation router |
+| Schema | Code-first objects, typed IDs, input objects, enums, interfaces and unions with computed members, SDL parsing and printing, schema and type extensions, [typed interface inheritance](docs/guide.md#typed-unions-and-interfaces) and SDL inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives in SDL, [Federation 2 subgraphs](docs/federation.md) | Federation router |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
 | Validation | Standalone document validation, schema coordinates, field merging across unreachable fragments, variable compatibility, finite input construction, directive cycles, multiple diagnostics with source locations | Exhaustive diagnostic parity with GraphQL.js |
 | Execution | Synchronous and bounded parallel resolution, [compiled operations](docs/compiled.md), scalar conversion, partial data, error paths, non-null propagation, request context, automatic `Load<T>` batching and request caching, explicit parent batches, subscription cleanup, field error masking, [incremental queries](docs/realtime.md#incremental-query-delivery), [typed lazy lists with loader batching](docs/realtime.md#lazy-lists), [resumable queries and subscriptions](docs/realtime.md#resumable-delivery), [interruptible backend reads and PostgreSQL pipelines](docs/backend.md) | Typed loaders inside manual JSON callbacks, per-field plugin hooks |
-| Transport | JSON POST, preflight-protected GET, operationName and variables, method restrictions, two JSON response media types, [shared HTTP routes](README.md#one-http-server), [native HTTPS or a reverse proxy](docs/reactor.md#native-https), optional CORS, automatic persisted queries, [disconnect cancellation by operation kind](docs/plugins.md#client-disconnects), response policy, graceful shutdown, [WebSocket and distinct-connection SSE](docs/realtime.md), [multipart query delivery](docs/multipart.md) | Native TLS WebSocket upgrades, configurable preflight headers, batch mode, landing page |
+| Transport | JSON POST, [bounded operation arrays](docs/guide.md#http-operation-batching), preflight-protected GET, operationName and variables, method restrictions, two JSON response media types, [shared HTTP routes](README.md#one-http-server), [native HTTPS or a reverse proxy](docs/reactor.md#native-https), optional CORS, automatic persisted queries, [disconnect cancellation by operation kind](docs/plugins.md#client-disconnects), response policy, graceful shutdown, [WebSocket and distinct-connection SSE](docs/realtime.md), [multipart query delivery](docs/multipart.md) | Native TLS WebSocket upgrades, configurable preflight headers, landing page |
 | Operations | In-process execution, [settings and plugin layers](docs/plugins.md), `Cache-Control: no-store` by default, Prometheus counters, [diagnostics](docs/plugins.md#execution-diagnostics) for console, OpenTelemetry and Apollo Studio, [plan reuse](docs/plugins.md#document-cache), [persisted operation allowlists](docs/plugins.md#persisted-operation-allowlist), memory and Redis query stores, [response caching and field hints](docs/plugins.md#response-cache), [Redis replay](docs/realtime.md#retained-events-and-replay) | Full Apollo signature and usage reporting parity, JS plugin compatibility, automatic client acknowledgements |
 
 HTTP validates `extensions` and passes it to the application. Only configured handlers support hash-only requests. Inputs larger than 64 KiB of query text or 1 MiB of expanded argument values are refused. Documents allow 512 field selections, 64 selection levels and 16 nested list wrappers in input syntax. Applications can lower the field-depth and complexity limits. Optional [execution budgets](docs/plugins.md#execution-budgets) cap resolver calls, result list items, unique loader keys, encoded response bytes and elapsed execution time. A running resolver can still exhaust resources. Authentication, authorization and request throttling belong to the host application.
@@ -25,7 +26,7 @@ Document validation reports up to 100 distinct errors. Independent invalid selec
 
 `@derive(graphql.Api)` discovers `std.Json` input structs and enum arguments. Derive `graphql.Output` on unit enums and on unions of distinct output structs. [Code-first scalars](docs/guide.md#code-first-scalars) use the domain's JSON codec. Use SDL and a manual `Resolver` for custom field directives.
 
-**v0.3.0 development change:** [typed interfaces](docs/guide.md#typed-unions-and-interfaces) replace v0.2.0's enum field list with `@graphql.interface(Node: Node.Fields, Content: Content.Fields)` on the API service. Nested enums express inheritance. Field traits declare arguments and nullability. The [inheritance tests](graphql/inheritance_tests.blood) cover diamonds, covariant results, concrete dispatch and shared loader keys.
+**Breaking change in v0.3.0:** [typed interfaces](docs/guide.md#typed-unions-and-interfaces) replace v0.2.0's enum field list with `@graphql.interface(Node: Node.Fields, Content: Content.Fields)` on the API service. Nested enums express inheritance. Field traits declare arguments and nullability. The [inheritance tests](graphql/inheritance_tests.blood) cover diamonds, covariant results, concrete dispatch and shared loader keys.
 
 [Code-first subscriptions](docs/guide.md#subscription-streams) use `@graphql.subscription` and `graphql.Stream<T>`. `Api`, `ConcurrentApi` and `ReactorApi` reserve `subscribe` for the generated method. It delivers ordered event responses to a `Subscriber` layer. `ReactorApi` also supports demand-driven events through `resume_live`. `graphql.subscribe` remains a synchronous pull API for manual schemas with an `EventSource` layer. [Realtime transport](docs/realtime.md) is opt-in.
 
@@ -33,7 +34,7 @@ The 512 parsed selections include spreads. Collection also limits each operation
 
 Following GraphQL.js, introspection rejects a third nested selection of `fields`, `interfaces`, `possibleTypes` or `inputFields` along one path. Aliases and fragment boundaries preserve this count. Standard introspection queries can still traverse type wrappers via `ofType`.
 
-[Typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. The v0.3.0 development branch also supports [opt-in HTTP operation arrays](docs/guide.md#http-operation-batching) on configured servers, mounts and reactors. See the [Apollo comparison](docs/apollo-server.md#http-operation-batches).
+[Typed computed fields](docs/typed-fields.md) support private parent data and explicit per-selection batching. This groups resolver inputs within one operation. Version 0.3.0 also supports [opt-in HTTP operation arrays](docs/guide.md#http-operation-batching) on configured servers, mounts and reactors. See the [Apollo comparison](docs/apollo-server.md#http-operation-batches).
 
 **Breaking change:** the application now owns `http.BoundServer`. Generated listener methods and GraphQL binding functions have been removed. Use the [native HTTP mount](README.md#one-http-server) or the [reactor exchange](docs/reactor.md#configured-listener). Blood 0.0.23 cannot store function-valued scalar codecs in the server environment. Scoped runners and `Schema.for_reactor()` reuse validated schema data and reattach generated functions. `Schema.for_http()` rejects codecs. The federation adapter reinstalls the built-in `_Any` codec automatically.
 
@@ -90,7 +91,7 @@ Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
 
-On Blood 0.0.25, release, guarded and unsuppressed ASan runs each passed
+For v0.2.0 on Blood 0.0.25, release, guarded and unsuppressed ASan runs each passed
 423/423 tests. Lock checking passed 76 focused tests. The eight-listener
 ASan check passed, and both live ASan runs kept seven descriptors across
 400 measured disconnect cycles per mode after 1,400 warmup cycles.

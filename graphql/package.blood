@@ -1,6 +1,6 @@
 Package {
     name: "graphql"
-    version: "0.2.0"
+    version: "0.3.0"
     deps: [
         Dep { name: "dataloader" }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
