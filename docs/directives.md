@@ -1,5 +1,16 @@
 # Why no custom directives in the code-first API?
 
+- **Keep business rules visible.** A resolver or shared service can check
+  permissions right where it performs a write.
+- **Make dependencies explicit.** Blood's `needs` clause shows which
+  services a resolver uses. `fails` declares the errors it can return.
+- **Test the real resolver.** Use `provide` to change the viewer and supply
+  an in-memory store. Check both the result and what changed in the store.
+- **Use directives where they help.** Standard GraphQL directives, Federation
+  and custom SDL metadata remain available to clients and schema tools.
+
+## What an authorization directive leaves out
+
 Consider a rule: **only the author may publish a draft**. You could describe
 it in a GraphQL schema like this:
 
