@@ -123,3 +123,35 @@ test "a narrower inherited field preserves its parent's abstract return type in 
         assert response.body == r#"{"data":{"latest":{"writerInfo":{"__typename":"Reporter","id":"A"},"by":{"name":"Writer A"}}}}"#
     }
 }
+
+priv trait SectionItem.Fields { fn label() -> str }
+priv trait GroupItem.Fields { fn items() -> Vec<SectionItem> }
+@derive(Output)
+priv enum SectionItem { Group(GroupItem) }
+@derive(Output)
+priv enum GroupItem { Folder(Folder) }
+@derive(Output)
+priv struct Folder { priv code: str, pub items: Vec<SectionItem> }
+
+@derive(Api)
+@interface(SectionItem: SectionItem.Fields, GroupItem: GroupItem.Fields)
+priv service Outline {
+    @query
+    fn root() -> Folder
+    @field
+    fn label(parent: Folder) -> str
+}
+
+priv layer Outline.Test: Outline {
+    fn root() -> Folder {
+        Folder {code:"top",items:[.Group(.Folder(Folder {code:"sub",items:[]}))]}
+    }
+    fn label(parent: Folder) -> str { parent.code.clone() }
+}
+
+test "recursive interface lists preserve stored parents across repeated selections" {
+    provide { Outline.Test } {
+        let result = Outline.execute(Request {query:"{root{items{label ... on GroupItem{items{label}}} again:items{label} label}}"})
+        assert result.body == r#"{"data":{"root":{"items":[{"label":"sub","items":[]}],"again":[{"label":"sub"}],"label":"top"}}}"#
+    }
+}
