@@ -71,6 +71,29 @@ implementations as well. See [the source contract](reactor.md#typed-dataloader-o
   the PostgreSQL connection, including encrypted cancellation. The two
   hops use independent test identities. See [native HTTPS](reactor.md#native-https).
 
+### Recovery under load
+
+The [live driver](../scripts/backend.py) terminates one active PostgreSQL
+session with all four leases occupied and both queue positions taken.
+The interrupted request must report a read failure. A queued request
+changes `search_path` on the replacement connection. A second queued
+request with a different database role or password must be rejected.
+The next reader must see the normal author rows on that same replacement
+connection. PostgreSQL must count exactly two author queries. The driver
+then disconnects the three remaining clients and checks that their slow
+queries stop before the next round.
+
+CI runs three rounds per configuration. To repeat against a private,
+temporary PostgreSQL cluster with lock checking and AddressSanitizer:
+
+```sh
+blood build backend.main --release --asan -o /tmp/backend-asan
+BLOOD_RT_LOCKDEP=1 RECOVERY_ROUNDS=100 BATCH_SAMPLES=1000 \
+  python3 -B scripts/backend.py /tmp/backend-asan --batches-only
+BLOOD_RT_LOCKDEP=1 RECOVERY_ROUNDS=30 \
+  python3 -B scripts/backend.py /tmp/backend-asan --https --tls
+```
+
 ## Verified PostgreSQL TLS
 
 Before starting the listener, resolve a trusted database address and read the

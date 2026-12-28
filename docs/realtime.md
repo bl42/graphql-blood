@@ -301,6 +301,28 @@ Redis persistence and replication remain deployment choices. An ambiguous
 append is never automatically retried. For ephemeral PubSub,
 `reader.reconnect()?` resubscribes with a possible gap.
 
+### Redis recovery under load
+
+The [Redis driver](../scripts/pubsub.py) runs three recovery rounds in CI.
+Each round appends one event through a loopback relay. Once Redis answers,
+the relay either closes the connection or holds the reply past the writer's
+250 ms deadline. The writer reports `Unavailable`. The driver verifies the
+retained event count and checks that the reader can replay the same event
+ID and value after losing its connection before acknowledgement.
+
+The affected process also loses its PubSub subscription. A second process
+must receive all 16 messages published during the gap. After explicit
+resubscription both must receive the next message, and a publication in
+another scope must reach neither. Checkpoints here are in memory. The
+test covers connection loss while Redis stays up; persistence across
+server restarts depends on the deployment.
+
+```sh
+blood build pubsub.main --release --asan -o /tmp/pubsub-asan
+BLOOD_RT_LOCKDEP=1 RECOVERY_ROUNDS=100 EVENTS=10000 \
+  python3 -B scripts/pubsub.py /tmp/pubsub-asan
+```
+
 ## Verification
 
 The Linux [shard check](../scripts/realtime-shards.mjs) verifies publication

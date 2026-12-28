@@ -36,6 +36,43 @@ priv fn deliver(value: i32) -> bool needs { std.sys.Stdio } {
     }
 }
 
+// The loopback driver drops each append acknowledgement and disconnects
+// both readers between delivery and acknowledgement of the retained event.
+priv fn recover(url: str, topic: graphql_redis.Topic, rounds: u64) -> u8
+    needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Dns, std.sys.TlsRoots }
+    fails { graphql_redis.EventError, std.sys.IoError } {
+    let relay = std.sys.Env.var("LOST_REPLY_URL") ?? return 1
+    let writes = graphql_redis.topic(relay,"recovery","sequence")?
+    let log = graphql_redis.topic(url,"recovery","sequence")?.replay()
+    defer log.close()
+    let reader = topic.subscribe()?
+    defer reader.close()
+    let checkpoint = "0-0"
+    std.sys.Stdio.write_out("recovery\n")?
+    for i in 0..rounds {
+        let writer = writes.publisher()?
+        let outcome = try writer.append(i.to_i32(),rounds+1)
+        writer.close()
+        assert outcome is .Err(.Unavailable)
+        let first = log.after<i32>(checkpoint)? ?? return 11
+        if !deliver(first.value) { return 13 }
+
+        let input = std.bytes.Bytes.new()
+        if std.sys.Stdio.read_in(mut input)? == 0 { return 10 }
+        assert (try reader.next<i32>()) is .Err(.Unavailable)
+        let again = log.after<i32>(checkpoint)? ?? return 12
+        assert again.id == first.id && again.value == first.value
+        if !deliver(again.value) { return 13 }
+        checkpoint = move again.id
+        assert log.after<i32>(checkpoint)?.is_none()
+
+        reader.reconnect()?
+        std.sys.Stdio.write_out("ready\n")?
+        if !deliver(reader.next<i32>()?) { return 13 }
+    }
+    0
+}
+
 pub fn main() -> u8
     needs { std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Dns, std.sys.TlsRoots }
     fails { graphql_redis.EventError, std.sys.IoError } {
@@ -85,6 +122,7 @@ pub fn main() -> u8
     }
     let count = std.num.parse_u64(std.sys.Env.arg(1) ?? "10") ?? return 1
     if count > 1000000 { return 1 }
+    if std.sys.Env.arg(0) == .Some("recovery") { return recover(url,topic,count)? }
     if std.sys.Env.arg(0) == .Some("publish") {
         let writer = topic.publisher()?
         defer writer.close()

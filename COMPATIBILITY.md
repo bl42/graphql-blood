@@ -193,6 +193,21 @@ its result. The [backend test](docs/backend.md#typed-dataloader-providers)
 also confirmed that all PostgreSQL reader sessions closed under load over
 plain HTTP, with database TLS and with TLS on both connections.
 
+### v0.3.0 work in progress: backend recovery
+
+With Blood 0.0.25, AddressSanitizer and lock checking enabled:
+
+- [PostgreSQL 18.7](docs/backend.md#recovery-under-load) passed 100
+  active session failures under saturation followed by 1,000 pooled
+  requests. Another 30 rounds passed with HTTPS and PostgreSQL TLS.
+  The queued requests retained their database identity checks and the
+  replacement sessions reset successfully.
+- [Redis 8.12.2](docs/realtime.md#redis-recovery-under-load) retained
+  exactly 100 appends despite 50 dropped replies and 50 reply timeouts.
+  Each unacknowledged event replayed with its original ID. The uninterrupted
+  subscriber received all 1,700 events in order. A separate fan-out run
+  verified another 20,000 deliveries across two native subscribers.
+
 ### Apollo Server test correspondence
 
 The [Apollo Server 6.0.1 review](docs/apollo-server.md) compares both live listeners across 29 HTTP cases and 500 `Accept` combinations, and records two differences separately. These checks cover a different surface from the native tests below.

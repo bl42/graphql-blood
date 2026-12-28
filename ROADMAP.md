@@ -16,9 +16,10 @@ easier to build and operate. The library remains experimental.
 - [x] Verify [backend shutdown](docs/backend.md#typed-dataloader-providers)
   with four active PostgreSQL reads, two queued reads and a stalled HTTP
   request. Only the fixture's operator can initiate shutdown.
-- [ ] Repeat PostgreSQL and Redis failures under load. Check timeouts,
-  cancellation, session isolation, recovery and replay without duplicating
-  writes or crossing authorization boundaries.
+- [x] Repeat [PostgreSQL](docs/backend.md#recovery-under-load) and
+  [Redis](docs/realtime.md#redis-recovery-under-load) failures under load.
+  Check cancellation, session isolation, scope separation, redelivery
+  after reconnect and lost write acknowledgements without duplicate appends.
 - [x] Keep a short CI check and a longer [soak procedure](docs/realtime.md#verification).
   Record warmup, duration, active operations, descriptors and RSS.
 - [ ] Repeat the soak under AddressSanitizer and lock checking on the

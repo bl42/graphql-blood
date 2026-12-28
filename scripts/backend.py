@@ -226,6 +226,36 @@ def batches(server, env, reject_tls=False, stalled_tls=None):
         for conn in full:
             conn.close()
         sessions(0)
+        # Lose a live lease while the other three are occupied. The two
+        # queued operations must retain their own viewer and session policy.
+        rounds = int(os.environ.get("RECOVERY_ROUNDS", "3"))
+        assert rounds > 0
+        for index in range(rounds):
+            sql("SELECT pg_stat_statements_reset()")
+            victim = send("author","slow")
+            sessions(1)
+            pid = int(sql("""SELECT pid FROM pg_stat_activity WHERE usename='reader'
+                             AND state='active' AND query LIKE '%pg_sleep(3)%'"""))
+            busy = [send("author","slow") for _ in range(3)]
+            sessions(4)
+            changed = send("author copy:author","change-session")
+            denied = send("author", "change-password" if index%2 else "change-role")
+            assert read(send("author"))["errors"][0]["extensions"]["code"] == "OVERLOADED"
+            assert sql(f"SELECT pg_terminate_backend({pid}, 1000)") == "t"
+            assert read(victim)["errors"][0]["message"] == "Database read failed"
+            assert read(changed) == {"data":{"posts":rows}}
+            assert read(denied)["errors"][0]["message"] == "Database configuration changed"
+            sessions(3)
+            replacement = one_idle()
+            assert replacement != pid
+            assert read(send("author copy:author")) == {"data":{"posts":rows}}
+            assert one_idle() == replacement, "recovered session was not reset and reused"
+            assert sql("""SELECT sum(calls) FROM pg_stat_statements WHERE
+                          userid='reader'::regrole AND query LIKE '%FROM authors%'""") == "2"
+            for conn in busy:
+                conn.close()
+            sessions(0)
+        print(f"{rounds} active database failures under saturation: queued viewers, resets and cancellation passed")
         for _ in range(int(os.environ.get("BATCH_ABORTS", "8"))):
             dropped = send("title")
             with peer() as abandoned:
