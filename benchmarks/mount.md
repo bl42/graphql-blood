@@ -81,7 +81,7 @@ This check excludes the HTTP listener and reactor.
 
 The first command checks the archived schedule and counters offline.
 To run the experiment, use a checkout containing both commits, Linux,
-Python 3.12+, Go 1.27.4 and Blood 0.0.25. Adjust CPU affinity for your host.
+Python 3.12+, Go 1.27.4 and Blood 0.0.23. Adjust CPU affinity for your host.
 
 ```sh
 python3 -B benchmarks/mount.py --report benchmarks/mount.csv

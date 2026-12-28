@@ -127,6 +127,7 @@ def verify():
     roadmap.native(HERE / "stream-ordinary-isolated-repeat.csv", ISOLATED, 26, BEFORE_STREAMS, rounds=32)
     roadmap.native(HERE / "stream-ordinary-ready.csv", "b5b1a7ad821cbcaeb30cbaa1d93812ff954036e1", 10,
                    "9fed6f5557abf9a8fb0ec92ac3ad8c4800b5c1d6", rounds=16)
+    verify_blood_025()
     modes = ("worker", "reactor", "reactor", "worker", "worker", "reactor")
     roadmap.grid(HERE / "stream-transports.csv", ("series", "run", "mode"),
                  {(s, str(i), mode) for s in ("earlier", "final") for i, mode in enumerate(modes, 1)})
@@ -158,30 +159,69 @@ def verify():
     saturation.report(HERE / "saturation-typed.csv", saturation.TYPED, 3, (16,), (1024, 10000), 5)
 
 
-def stream_scaling():
-    allocations = HERE / "stream-allocations.csv"
+def verify_blood_025():
+    folder = HERE / "blood-025"
+    for name in ("native.csv", "native-repeat.csv"):
+        roadmap.native(folder / name, "5dcc7acf03cd45dae40c1e9031edcf54a526a5e5", 6,
+                       "a74e58d3a7beb229db4288288a45fbe32f64ab5d", rounds=24)
+    verify_allocations(folder / "allocations.csv", ("base", "candidate"))
+    verify_websocket(folder / "websocket.csv", ("0.0.23", "0.0.25"), 6)
+    pairs = {(v, str(i)) for v in ("0.0.23", "0.0.25") for i in range(1, 7)}
+    for suffix, short, long in (("", "4000", "32"), ("-repeat", "12000", "96")):
+        path = folder / f"streams{suffix}.csv"
+        cases = (("sse", "1", "2", short), ("multipart", "1", "", short),
+                 ("sse", "1", "4096", long), ("sse", "8", "4096", long))
+        roadmap.grid(path, ("server", "round", "clients", "transport", "shards", "events", "operations"),
+                     {(*pair, "4", *case) for pair in pairs for case in cases})
+        with path.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                if (not 0 < float(row["p50_ms"]) <= float(row["p95_ms"]) <= float(row["p99_ms"])
+                        or not float(row["ops_s"]) > 0 or int(row["peak_kib"]) <= 0):
+                    raise ValueError(f"invalid streaming result: {row}")
+        path = folder / f"postgres{suffix}.csv"
+        roadmap.grid(path, ("version", "round", "clients", "pool", "authors", "mode"),
+                     {(*pair, "64", "4", "10", postgres.SOCKETS) for pair in pairs})
+        with path.open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                total = int(row["requests"]) + int(row["warmup"])
+                postgres.check_reads(row["mode"], total, 10, int(row["post_calls"]), int(row["post_rows"]),
+                                     int(row["author_calls"]), int(row["author_rows"]))
+                if (int(row["resets"]) != 2 * total or int(row["requests"]) <= 0
+                        or int(row["elapsed_ns"]) <= 0 or int(row["rss_kib"]) <= 0
+                        or not 0 < int(row["p50_ns"]) <= int(row["p95_ns"]) <= int(row["p99_ns"])):
+                    raise ValueError(f"invalid PostgreSQL result: {row}")
+
+
+def verify_allocations(allocations, versions):
     roadmap.grid(allocations, ("version", "request"),
-                 {(v, str(i)) for v in ("base", "ready") for i in range(1, 33)})
+                 {(v, str(i)) for v in versions for i in range(1, 33)})
     with allocations.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
-    for version in ("base", "ready"):
+    for version in versions:
         profiles = {tuple(int(r[k]) for k in ("first_allocs", "first_bytes", "second_allocs", "second_bytes"))
                     for r in rows if r["version"] == version}
         if len(profiles) != 1 or min(next(iter(profiles))) <= 0:
             raise ValueError(f"inconsistent SSE allocation profile: {version}")
         print("SSE pull allocations and bytes", version, *profiles.pop())
-    websocket = HERE / "stream-websocket.csv"
+
+
+def verify_websocket(websocket, versions, rounds):
     roadmap.grid(websocket, ("version", "round"),
-                 {(v, str(i)) for v in ("base", "ready") for i in range(1, 5)})
+                 {(v, str(i)) for v in versions for i in range(1, rounds + 1)})
     with websocket.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
-    for v in ("base", "ready"):
+    for v in versions:
         group = [r for r in rows if r["version"] == v]
         for metric in ("ping_ms", "events_s", "nested_s", "peak_kib"):
             values = [float(r[metric]) for r in group]
             if not all(n > 0 for n in values):
                 raise ValueError(f"invalid WebSocket measurement: {metric}")
             print("WebSocket", v, metric, median(values))
+
+
+def stream_scaling():
+    verify_allocations(HERE / "stream-allocations.csv", ("base", "ready"))
+    verify_websocket(HERE / "stream-websocket.csv", ("base", "ready"), 4)
     stages = HERE / "stream-stages.csv"
     comparison = HERE / "stream-scaling.csv"
     columns = ("transport", "server", "round", "clients", "operations")

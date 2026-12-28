@@ -20,7 +20,7 @@ CASES = [("titles","blood",13000), ("repeated","blood",8000),
          ("hello","blood",100000)]
 
 
-def build(rev, directory, fixture=None, lto=None, *, standalone=False):
+def build(rev, directory, fixture=None, lto=None, *, standalone=False, compiler="blood"):
     sha = sp.check_output(["git","rev-parse","--verify","--end-of-options",rev+"^{commit}"], text=True).strip()
     source = directory.with_suffix(".src")
     paths = ["graphql","dataloader"]
@@ -49,15 +49,15 @@ def build(rev, directory, fixture=None, lto=None, *, standalone=False):
     original = run.ROOT
     try:
         run.ROOT = source
-        run.build_native(directory, fixture=fixture, lto=lto)
+        run.build_native(directory, fixture=fixture, lto=lto, compiler=compiler)
     finally:
         run.ROOT = original
     return sha
 
 
-def runners(directory):
+def runners(directory, compiler="blood"):
     """Inspect compiler output for the common fixture; this is a diagnostic, not a timing gate."""
-    sp.run(["blood","build","bench.main","--release","--emit","ir","-o","ir"], cwd=directory,check=True)
+    sp.run([compiler,"build","bench.main","--release","--emit","ir","-o","ir"], cwd=directory,check=True)
     bodies = {"Direct": [], "Loaded": [], "Timed": []}
     pattern = re.compile(r"^define [^\n]*?@blood\$bench_bench\.(Direct|Loaded|Timed)\.Runner_[^\n]+\n.*?^\}", re.M|re.S)
     stream_methods = set()
@@ -99,12 +99,15 @@ def main():
     parser.add_argument("--rounds",type=int,default=24)
     parser.add_argument("--lto", choices=("off", "thin", "full"), help="apply the same link-time optimization mode to both builds")
     parser.add_argument("--csv",type=Path,required=True)
+    parser.add_argument("--base-blood", type=Path, help="compiler executable for the base revision's locked workspace")
     parser.add_argument("--inspect-runners",action="store_true",help="compare generated LLVM runner definitions ignoring long hexadecimal identifiers")
     parser.add_argument("--ordinary-only",action="store_true",help="exclude reactor and worker entry points from both executables")
     parser.add_argument("--standalone",action="store_true",help="build only graphql, dataloader and the base fixture with the running compiler's packages")
     args = parser.parse_args()
     if args.standalone and not args.ordinary_only:
         parser.error("--standalone requires --ordinary-only")
+    if args.standalone and args.base_blood:
+        parser.error("--standalone uses the same compiler and packages for both revisions")
     if args.lto and args.inspect_runners:
         parser.error("runner inspection compares pre-link IR; run it separately without --lto")
     if args.rounds < 2 or args.rounds % 2:
@@ -119,14 +122,16 @@ def main():
         fixture = Path(work)/"benchmarks/native"
         if args.ordinary_only:
             ordinary_fixture(fixture)
-        revisions = [build(rev,d,fixture,args.lto,standalone=args.standalone) for rev,d in zip([base,args.candidate],dirs)]
+        compilers = [args.base_blood.resolve() if args.base_blood else "blood", "blood"]
+        revisions = [build(rev,d,fixture,args.lto,standalone=args.standalone,compiler=compiler)
+                     for rev,d,compiler in zip([base,args.candidate],dirs,compilers)]
         if args.standalone and (dirs[0]/"package.lock").read_bytes() != (dirs[1]/"package.lock").read_bytes():
             raise ValueError("different standalone dependencies")
         for d in dirs:
             binary = (d/"server").read_bytes()
             print(d.name, len(binary), "bytes, sha256:", hashlib.sha256(binary).hexdigest())
         if args.inspect_runners:
-            left, right = map(runners, dirs)
+            left, right = map(runners, dirs, compilers)
             for name, bodies in left.items():
                 if args.ordinary_only and name == "Timed":
                     if bodies or right[name]:

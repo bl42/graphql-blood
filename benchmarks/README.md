@@ -1,5 +1,7 @@
 # GraphQL benchmarks
 
+**[Blood 0.0.25 upgrade](blood-025/README.md)** compares this checkout with v0.1.0 on Blood 0.0.23 across ordinary execution, PostgreSQL, SSE, multipart and WebSockets.
+
 **[Application-owned HTTP server](mount.md)** measures CPU per request and throughput across the HTTP mount change. [Mounted PostgreSQL feed](proxy.md#mounted-server) covers direct HTTP, nginx and native HTTPS.
 
 **[A paginated feed behind nginx](proxy.md)** compares Blood, Apollo Server, Juniper and async-graphql with mixed PostgreSQL queries over direct HTTP and verified HTTPS.

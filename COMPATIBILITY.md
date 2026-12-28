@@ -86,6 +86,14 @@ Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
 
+On Blood 0.0.25, release, guarded and unsuppressed ASan runs each passed
+423/423 tests. Lock checking passed 76 focused tests. The eight-listener
+ASan check passed, and both live ASan runs kept seven descriptors across
+400 measured disconnect cycles per mode after 1,400 warmup cycles.
+That covered 6,400 reactor and 3,200 worker disconnects.
+See the [toolchain comparison](benchmarks/blood-025/README.md) for timing
+and memory measurements.
+
 With Blood 0.0.23 the full suite passed 423/423 with leak detection enabled,
 including the [five scheduling cases](graphql/readiness_tests.blood).
 [Blood #929](https://github.com/anomalyco/blood/pull/929), first included in
@@ -173,7 +181,7 @@ The comparisons cover observable behavior. JavaScript AST input, `rootValue` cal
 
 The [Apollo integration testing guide](https://www.apollographql.com/docs/apollo-server/testing/testing) exercises operations through the request pipeline. Here `execute` returns the wire status and JSON body, so assertions can cover the public result without a socket. HTTP tests additionally use Blood's `http.call_req` to exercise routing and content types. See [Apollo error handling](https://www.apollographql.com/docs/apollo-server/data/errors) for the reference error categories. Error wording, status choices and validation order may differ.
 
-The parser and schema routines have no host effects. `validate_request` checks the document before any mutation resolver runs. `Resolver` is a Blood service, and `Properties` is one possible implementation. On the development branch, resolvers can depend on `Context` directly. The HTTP handler binds request-specific providers before execution. The effect boundary allows test layers and production layers to share the same execution path. See Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/blood-style.md), [HTTP package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/http), `blood guide effects`, `blood guide packages`, and `blood guide testing`.
+The parser and schema routines have no host effects. `validate_request` checks the document before any mutation resolver runs. `Resolver` is a Blood service, and `Properties` is one possible implementation. Resolvers can depend on `Context` directly. The HTTP handler binds request-specific providers before execution. The effect boundary allows test layers and production layers to share the same execution path. See Blood's [style guide](https://github.com/anomalyco/blood/blob/v0.0.25/docs/style.md), [HTTP package](https://github.com/anomalyco/blood/tree/v0.0.25/pkg/http), `blood guide effects`, `blood guide packages`, and `blood guide testing`.
 
 ## Reproduce the checks
 

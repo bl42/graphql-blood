@@ -165,7 +165,8 @@ number of CPUs assigned to the server. Both the client and the server
 can limit throughput. The last source edit after timing retained timed
 checks for application cancellation; the fixture disables that watch.
 
-To reproduce, build `/tmp/realtime-base` from `9fed6f5`. For
+To reproduce this series, use Blood 0.0.23 and the `v0.1.0` checkout.
+Build `/tmp/realtime-base` from `9fed6f5`. For
 `/tmp/realtime-series-base` change only `count()` in that checkout to
 return `graphql.Stream.from_values<i32>([i.to_i32() for i in 1..=4096])`.
 Build the current executables as above, then run:
@@ -195,9 +196,11 @@ SSE speedup was established.
 
 ### Allocations during SSE delivery
 
-The [allocation probe](stream_allocations.py) builds `9fed6f5` and the
-working tree in temporary directories. Run `python3 -B benchmarks/stream_allocations.py`
-with Blood 0.0.23. After one warmup, all [32 requests per build](stream-allocations.csv)
+At `v0.1.0`, the allocation probe compared `9fed6f5` and the working tree
+in temporary directories. Run `python3 -B benchmarks/stream_allocations.py`
+in that checkout with Blood 0.0.23. The [current probe](stream_allocations.py)
+compares v0.1.0 with [Blood 0.0.25](blood-025/README.md).
+After one warmup, all [32 requests per build](stream-allocations.csv)
 gave the same counts. The listener snapshots `std.perf.heap_allocs()` and
 `heap_bytes()` around each pull through SSE framing, then appends the
 measurements in an SSE comment. The first pull includes source setup and

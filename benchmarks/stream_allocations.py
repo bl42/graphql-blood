@@ -1,4 +1,5 @@
 """Measure the first and second SSE pulls on the listener thread in disposable builds."""
+import argparse
 import csv
 import http.client
 import io
@@ -12,18 +13,23 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = "9fed6f5557abf9a8fb0ec92ac3ad8c4800b5c1d6"
+BASE = "a74e58d3a7beb229db4288288a45fbe32f64ab5d"
 PORT = int(os.getenv("PORT", "4520"))
 
 
-def build(work, version):
+def build(work, version, compiler):
     paths = ["graphql", "dataloader", "examples", "plugins", "workspace.blood", "package.lock"]
-    archive = sp.check_output(["git", "archive", BASE, *paths], cwd=ROOT)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as files:
-        files.extractall(work, filter="data")
-    if version == "ready":
-        shutil.copytree(ROOT / "graphql", work / "graphql", dirs_exist_ok=True)
-        shutil.copy2(ROOT / "examples/realtime/main.blood", work / "examples/realtime")
+    if version == "base":
+        archive = sp.check_output(["git", "archive", BASE, *paths], cwd=ROOT)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+            files.extractall(work, filter="data")
+    else:
+        for name in paths:
+            src = ROOT / name
+            if src.is_dir():
+                shutil.copytree(src, work / name)
+            else:
+                shutil.copy2(src, work)
     # Snapshot before next_mail and after framing. Append the counters only
     # after both snapshots, so formatting them cannot influence either pull.
     path = work / "graphql/sse.blood"
@@ -50,7 +56,8 @@ def build(work, version):
             raise ValueError(f"update allocation probe for {marker}")
         source = source.replace(marker, replacement)
     path.write_text(source)
-    sp.run(["blood", "build", "realtime.main", "--release", "-o", "listener"],
+    sp.run([compiler, "pkg", "fetch"], cwd=work, stdout=sys.stderr, check=True)
+    sp.run([compiler, "build", "realtime.main", "--release", "-o", "listener"],
            cwd=work, stdout=sys.stderr, check=True)
 
 
@@ -71,12 +78,15 @@ def request():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-blood", type=Path, required=True, help="Blood 0.0.23 executable for v0.1.0")
+    args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["version", "request", "first_allocs", "first_bytes", "second_allocs", "second_bytes"])
-    for version in ("base", "ready"):
+    for version, compiler in (("base", args.base_blood.resolve()), ("candidate", "blood")):
         with tempfile.TemporaryDirectory() as folder:
             work = Path(folder)
-            build(work, version)
+            build(work, version, compiler)
             server = sp.Popen([work / "listener", str(PORT)], env=dict(os.environ, BLOOD_THREADS="16"))
             try:
                 for _ in range(150):
