@@ -69,6 +69,20 @@ async function collect(source,query) {
 }
 try {
   await until(async()=> (await http('{online}')).data.online)
+  if(workerQueries) {
+    // Once the last worker completes a query, its slot must be reusable
+    // immediately, even with seven other workers held by idle readers.
+    const peer=await connect()
+    try {
+      for(let i=0;i<7;i++)peer.send(JSON.stringify({...idle,id:String(i)}))
+      await until(async()=> (await http('{active}')).data.active===7)
+      for(let i=0;i<64;i++) {
+        await assert.rejects(collect(client,'{missing}'),e=>e[0].extensions.code==='GRAPHQL_VALIDATION_FAILED')
+        assert.deepEqual(await collect(client,'{online}'),[{data:{online:true}}])
+      }
+    } finally { peer.terminate() }
+    await until(async()=> (await http('{active}')).data.active===0)
+  }
   await closeCode([],4408)
   await closeCode([idle],4401)
   await closeCode([{type:'connection_init'}],4403)
@@ -300,8 +314,13 @@ try {
     }
     const width=workers?8:16
     const peers=await Promise.all(Array.from({length:width},connect))
-    for(const peer of peers)peer.send(JSON.stringify(idle))
-    await until(async()=> (await http('{active}')).data.active===width)
+    const unexpected=[]
+    for(const peer of peers) {
+      peer.on('message',bytes=>unexpected.push(JSON.parse(bytes)))
+      peer.send(JSON.stringify(idle))
+    }
+    await until(async()=> unexpected.length>0 || (await http('{active}')).data.active===width)
+    assert.deepEqual(unexpected,[],`idle subscriptions at cycle ${i}: ${JSON.stringify(unexpected)}`)
     if(workerQueries) assert.equal((await parts(streamQuery))[0].errors[0].extensions.code,'OVERLOADED')
     else assert.deepEqual(await parts(streamQuery),streamed)
     for(const peer of peers)peer.terminate()

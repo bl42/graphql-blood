@@ -79,7 +79,7 @@ pub fn Delivery.send(d: Delivery, response: Response) -> bool {
             // Protocol-level validation errors terminate the operation. Field
             // errors inside an executed response still travel as ordinary data.
             q.failure = .Some(response.clone())
-            q.done = true
+            q.stopped = true
             false
         } else {
             q.bytes += response.body.len() + 64
@@ -104,24 +104,27 @@ pub layer Delivery.Watch(d: Delivery, kinds: Vec<OperationKind>): Cancellation {
 priv struct LiveJob { request: Request, session: std.json.Value, output: Delivery, permit: http.OffloadPermit }
 priv fn release_job(move job: LiveJob) { release_delivery(move job.output); job.permit.release() }
 
-priv fn operate(job: LiveJob) needs { Realtime } {
-    if job.output.cancelled() { return }
+priv fn operate(move job: LiveJob) needs { Realtime } {
+    if job.output.cancelled() { release_job(move job); return }
     let result = try Realtime.run(job.request, job.session, job.output)
+    // A client can submit another operation as soon as it sees the terminal
+    // frame. Return the slot before the listener can observe completion.
+    job.permit.release()
     job.output.queue.with_mutex(|mut q: Mailbox| {
-        if result is .Err(err) {
+        if q.failure.is_none() && result is .Err(err) {
             if err.response.body.len() + 64 > q.limit - q.bytes { q.overflow = true }
             else { q.failure = .Some(err.response.clone()) }
         }
         q.done = true
     })
     job.output.wake.signal()
+    release_delivery(move job.output)
 }
 
 priv fn live_worker(jobs: std.sync.Channel<LiveJob>) needs { Realtime } {
     loop {
         let job = jobs.recv() ?? return
-        defer release_job(move job)
-        operate(job)
+        operate(move job)
     }
 }
 
@@ -233,6 +236,7 @@ priv fn start_live(jobs: std.sync.Channel<LiveJob>, gate: http.OffloadGate, conf
 priv fn take_mail(d: Delivery) -> Mailbox {
     d.queue.with_mutex(|mut q: Mailbox| {
         q.bytes = 0
-        Mailbox {limit:q.limit,overflow:q.overflow,done:q.done,failure:q.failure.take(),replies:std.mem.take(mut q.replies)}
+        let failure: Option<Response> = if q.done { q.failure.take() } else { .None }
+        Mailbox {limit:q.limit,overflow:q.overflow,done:q.done,failure,replies:std.mem.take(mut q.replies)}
     })
 }
