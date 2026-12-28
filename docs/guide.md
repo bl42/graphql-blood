@@ -80,11 +80,12 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. Use Blood 0.0.25 for this checkout.
-For v0.1.0, use Blood 0.0.23 and replace `branch: "main"` with `tag: "v0.1.0"`
-in each graphql-blood Git dependency. Keep all packages on the same Git
-revision. The [external consumer test](../scripts/consumer.sh)
-does this with the local repository's committed `HEAD`.
+The manifests below follow `main`. To install v0.2.0, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.2.0"` in every graphql-blood
+Git dependency. Run `blood pkg lock` and rebuild your application.
+If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
+The [external consumer test](../scripts/consumer.sh) checks the packages
+together at the local repository's committed `HEAD`.
 
 **Upgrading from the root package:** add `path: "graphql"` to the Git source.
 The [standalone DataLoader package](../dataloader/README.md) lives in `dataloader/`.

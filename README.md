@@ -26,7 +26,7 @@ priv layer Site.Live: Site needs { graphql.HttpHandler, graphql.ResponsePolicy }
 
 ## Try the example
 
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16+ for this checkout. The [v0.1.0 release](https://github.com/bl42/graphql-blood/releases/tag/v0.1.0) uses Blood 0.0.23. Run from the repository root:
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16+ for graphql-blood v0.2.0. For Blood 0.0.23, use [v0.1.0](https://github.com/bl42/graphql-blood/releases/tag/v0.1.0). Run from the repository root:
 
 ```sh
 blood pkg fetch
