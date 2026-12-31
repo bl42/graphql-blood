@@ -210,7 +210,9 @@ pub struct ResultRow {
 pub struct Denied {}
 impl graphql.Error for Denied {
     fn public_error(e: Self) -> graphql.FieldError {
-        graphql.FieldError { message: "Denied", code: "FORBIDDEN" }
+        let metadata = std.json.object()
+        metadata.push("retryable",.Bool(false))
+        graphql.FieldError { message: "Denied", code: "FORBIDDEN", extensions: metadata.finish() }
     }
 }
 
@@ -244,7 +246,7 @@ priv fn collect_stock(parts: std.sync.Mutex<Vec<str>>) fails { graphql.Subscript
     provide { StockFeed.Live, graphql.Cancellation.Disabled, CollectStock(parts), StockFeed.Incremental } {
         graphql.incremental(graphql.Request {query:"{codes @stream(initialCount:1)}"})
         let denied = try StockFeed.subscribe(graphql.Request {query:"subscription{changes(room:0)}"})
-        assert denied is .Err(e) && e.response.body.contains("FORBIDDEN")
+        assert denied is .Err(e) && e.response.body.contains(r#""extensions":{"code":"FORBIDDEN","retryable":false}"#)
         StockFeed.subscribe(graphql.Request {query:"subscription{changes(room:1)}"})?
     }
 }
@@ -280,7 +282,8 @@ test "external projection, exposure rules and errors" {
         assert result.body == r#"{"data":{"rows":[{"name":"","tags":[]}]}}"#
         assert Inventory.execute(graphql.Request { query: "{helper}" }).status == 400
         assert Inventory.execute(graphql.Request { query: "{rows{secret}}" }).status == 400
-        assert Inventory.execute(graphql.Request { query: "mutation {save}" }).body.contains("FORBIDDEN")
+        let denied = Inventory.execute(graphql.Request { query: "mutation {save}" })
+        assert denied.body.contains(r#""extensions":{"code":"FORBIDDEN","retryable":false}"#)
     }
     provide { Inventory.Test, Inventory.Resolver } {
         assert graphql.execute(Greetings.schema()?, graphql.Request { query: "{hello}" }).body.contains("INTERNAL_SERVER_ERROR")

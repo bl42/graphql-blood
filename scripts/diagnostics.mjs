@@ -7,7 +7,7 @@ const { status, stdout, stderr } = spawnSync(process.argv[2], [], { timeout: 150
 assert.equal(status, 0, stderr.toString());
 assert.match(stderr.toString(), /Post\.author .*parents=2 keys=2 unique=1 deduplicated=1 batches=1/);
 assert.equal(stderr.toString().match(/graphql /g).length, 3);
-const secrets = /Private|sensitive|secret|private-id|fixture-only|Ada|First|Second|invalid/;
+const secrets = /Private|sensitive|secret|private-id|fixture-only|Ada|First|Second|invalid|POST_REMOVED/;
 assert.doesNotMatch(stderr.toString(), secrets);
 const counts = new Map();
 let operations = 0;

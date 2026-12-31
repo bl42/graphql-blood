@@ -59,7 +59,9 @@ priv fn viewer() -> str needs { graphql.Context } {
 priv fn answer(keys: Vec<str>) -> Vec<dataloader.Row<Option<str>,graphql.FieldError>> needs { graphql.Context } {
     assert keys.len() == 1 && keys[0] == "x"
     if viewer() == "error" {
-        return [dataloader.Row {key:"x",result:.Err(graphql.FieldError {message:"private"})}]
+        let metadata = std.json.object()
+        metadata.push("detail",.Str("private key"))
+        return [dataloader.Row {key:"x",result:.Err(graphql.FieldError {message:"private",extensions:metadata.finish()})}]
     }
     [dataloader.Row {key:"x",result:.Ok(.Some(viewer()))}]
 }
@@ -92,7 +94,11 @@ priv layer Blog.Live(state: std.sync.Mutex<State>, writers: std.sync.Channel<gra
     fn edit() -> Post { state.with(|mut s: State| { s.writes += 1 }); Post {id:"x"} }
     fn author(parent: Post) -> str fails { graphql.FieldError } {
         state.with(|mut s: State| { s.keys += 1 })
-        if viewer() == "denied" { fail graphql.FieldError {message:"denied",code:"FORBIDDEN"} }
+        if viewer() == "denied" {
+            let metadata = std.json.object()
+            metadata.push("retryable",.Bool(false))
+            fail graphql.FieldError {message:"denied",code:"FORBIDDEN",extensions:metadata.finish()}
+        }
         parent.id.clone()
     }
     fn users(mut batch: dataloader.Batch<str,Option<str>,graphql.FieldError,dataloader.Cache<Option<str>,graphql.FieldError>>) {

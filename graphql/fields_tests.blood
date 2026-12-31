@@ -52,6 +52,10 @@ priv layer Feed.Test: Feed needs { Trace } {
         let rows: Vec<dataloader.Row<Option<Writer>,LookupError>> = []
         for key in keys {
             if key == "missing" { continue }
+            if key == "stale" {
+                rows.push(dataloader.Row {key:key.clone(),result:.Err(.Stale)})
+                continue
+            }
             if key == "denied" {
                 rows.push(dataloader.Row {key:key.clone(),result:.Err(.Denied)})
                 continue
@@ -321,10 +325,35 @@ impl Output for Redacted {
 priv struct Summary { pub secret: Redacted, pub scores: Vec<Option<f64>>, pub rating: f64 }
 
 @derive(Copy)
-priv enum LookupError { Denied, Offline }
+priv enum LookupError { Denied, Offline, Stale }
 impl Error for LookupError {
     fn public_error(e: Self) -> FieldError {
+        if e is .Stale {
+            let metadata = std.json.object()
+            metadata.push("retryable",.Bool(false))
+            return FieldError {message:"Refresh",code:"STALE_CLIENT_STATE",extensions:metadata.finish()}
+        }
         FieldError { message: "Unavailable", code: "FORBIDDEN", stacktrace: ["lookup"] }
+    }
+}
+
+test "per-key extensions stay with their aliases and operation in an HTTP batch" {
+    provide { Trace.Test, Feed.Test, Feed.Runner, Production, TypedServer, HttpBatching(2) } {
+        let body = r#"[{"query":"{a:writer(id:\"stale\"){name} b:writer(id:\"denied\"){name} c:writer(id:\"stale\"){name} ok:writer(id:\"A\"){name}}"},{"query":"{a:writer(id:\"denied\"){name}}"}]"#
+        let reply = http.call_req(http.TestReq.post("/graphql").body_json(body))
+        assert reply.status == 200
+        let rows = std.json.Value.parse(reply.body_text()?)?
+        assert rows.at(0)?.get("data")?.encode() == r#"{"a":null,"b":null,"c":null,"ok":{"name":"A"}}"#
+        let errors = rows.at(0)?.get("errors")?
+        assert errors.len() == 3
+        for i in [0u64,2u64] {
+            let error = errors.at(i)?
+            assert error.get("path")?.at(0)?.as_str() == .Some(if i == 0 { "a" } else { "c" })
+            assert error.get("extensions")?.encode() == r#"{"code":"STALE_CLIENT_STATE","retryable":false}"#
+        }
+        let denied = r#"{"code":"FORBIDDEN"}"#
+        assert errors.at(1)?.get("extensions")?.encode() == denied
+        assert rows.at(1)?.get("errors")?.at(0)?.get("extensions")?.encode() == denied
     }
 }
 

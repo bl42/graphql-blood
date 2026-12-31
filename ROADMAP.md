@@ -1,8 +1,14 @@
 # graphql-blood roadmap
 
-Version 0.3.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
+Version 0.4.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
 and [verification results](COMPATIBILITY.md#sanitizer-results). The library
 remains experimental.
+
+## v0.4.0
+
+- [x] Support [public JSON metadata on field errors](docs/guide.md#field-error-extensions)
+  across direct execution, DataLoader, HTTP batches, incremental results and
+  subscriptions. Preserve reserved keys and production masking.
 
 ## v0.3.0
 
@@ -50,7 +56,7 @@ Avoid keeping a second API solely for compatibility.
 - [x] Check that ordinary requests retain their [allocation profile and
   throughput](docs/apollo-server.md#http-operation-batches) when batching is disabled.
 
-## After v0.3.0
+## After v0.4.0
 
 4. **Apollo Studio:** improve operation signatures and usage reporting,
    verify client attribution and keep sensitive inputs out of traces.

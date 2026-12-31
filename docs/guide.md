@@ -154,12 +154,15 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.3.0, use Blood 0.0.25
-and replace `branch: "main"` with `tag: "v0.3.0"` in every graphql-blood
+The manifests below follow `main`. To install v0.4.0, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.4.0"` in every graphql-blood
 Git dependency. Run `blood pkg lock` and rebuild your application.
 If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
 The [external consumer test](../scripts/consumer.sh) checks the packages
 together at the local repository's committed `HEAD`.
+
+**Upgrading from v0.3.0:** existing errors keep their response shape.
+Add [field error extensions](#field-error-extensions) where clients need more detail.
 
 **Upgrading from v0.2.0:** migrate [code-first interfaces](#typed-unions-and-interfaces)
 to field traits registered on the API service. HTTP batching stays off
@@ -217,6 +220,49 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 Mark roots with `@graphql.query`, `@graphql.mutation` or [`@graphql.subscription`](#subscription-streams). Include at least one query. Unmarked helpers stay hidden. `schema`, `execute` and `subscribe` are reserved. An operation may fail with `graphql.FieldError` or one domain error type implementing `graphql.Error.public_error`. Use an enum for multiple failure cases. See [typed object and mutation examples](../graphql/api_tests.blood).
 
 For an authorization example, see [Resolver policy with Blood services and effects](services-and-effects.md). It tests the same mutation with two viewers, verifies that a denied write leaves the draft unchanged, and checks the GraphQL error path separately.
+
+### Field error extensions
+
+Use `graphql.FieldError.extensions` to send public metadata with one error.
+For example, a current client can use `code` to decide when to refresh while
+an older client reads `exception.stale`. Put the conversion in
+`graphql.Error.public_error` so every resolver can just `fail .Stale`.
+
+```blood
+pub enum ScoreError { Stale }
+
+impl graphql.Error for ScoreError {
+    fn public_error(e: Self) -> graphql.FieldError {
+        let exception = std.json.object()
+        exception.push("stale", .Bool(true))
+        let metadata = std.json.object()
+        metadata.push("exception", exception.finish())
+        graphql.FieldError {
+            message: "Please refresh your app.",
+            code: "STALE_CLIENT_STATE",
+            extensions: metadata.finish()
+        }
+    }
+}
+```
+
+For `mutation { save }`, the error's `extensions` object is:
+
+```json
+{"code":"STALE_CLIENT_STATE","exception":{"stale":true}}
+```
+
+You can also set `extensions` directly when failing with `graphql.FieldError`.
+It accepts a `std.json.Value` and defaults to `.Null`. Only a JSON object
+contributes fields. The executor merges its top-level keys into that error
+alone, keeping the last value for duplicate keys. Nested objects and arrays
+pass through unchanged. The executor reserves `code` and `stacktrace` at
+the top level, even when stack traces are disabled.
+
+Only include information the client may see. [Production masking](plugins.md)
+removes custom metadata from `INTERNAL_SERVER_ERROR` along with the original
+message and stack frames. Public error metadata counts toward the response
+byte budget. Request extensions are separate and never copied automatically.
 
 ### Code-first scalars
 

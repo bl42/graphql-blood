@@ -37,7 +37,7 @@ provide { Blog.Live, Blog.Runner, graphql.Execution.Typed,
 
 - `graphql.Limits.Strict` lowers depth to at most 10 and complexity to at most 100. Depth starts at 1 for root fields; fragment wrappers add no field depth. Complexity counts expanded field visits per operation before merging, including aliases and skipped fields. Existing [hard limits](../COMPATIBILITY.md#design-notes) still apply. Neither setting bounds list sizes or time spent in resolvers.
 - `graphql.Introspection.Enabled` and `graphql.Introspection.Disabled` override just discovery. Disabling it rejects `__schema` and `__type` during validation across the document, including aliases, fragments and unselected operations. `__typename` remains available.
-- Masking replaces `INTERNAL_SERVER_ERROR` field messages with `Internal server error` and hides their frames. Locations, paths, partial data and public domain errors survive. Debug mode can include application-supplied `FieldError.stacktrace` strings in `extensions.stacktrace`; there is no native stack capture. Treat other error codes, custom responses and plugin output as public.
+- Masking replaces `INTERNAL_SERVER_ERROR` field messages with `Internal server error` and hides their frames and [custom extensions](guide.md#field-error-extensions). Locations, paths, partial data and public domain errors survive. Debug mode can include application-supplied `FieldError.stacktrace` strings in `extensions.stacktrace`; there is no native stack capture. Treat other error codes, custom responses and plugin output as public.
 
 ## Assemble a server
 

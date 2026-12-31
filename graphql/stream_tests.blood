@@ -65,7 +65,11 @@ priv layer Notices.Test: Notices needs { NoticeLog } {
         [dataloader.Row<str,FieldError> {key:k.clone(),result:.Ok(k.clone())} for k in keys]
     }
     fn title(parent: Notice) -> str fails { FieldError } {
-        if parent.id == 1 { fail FieldError {message:"Missing title"} }
+        if parent.id == 1 {
+            let metadata = std.json.object()
+            metadata.push("notice",std.json.Value.from_i64(1))
+            fail FieldError {message:"Missing title",code:"NOT_FOUND",extensions:metadata.finish()}
+        }
         "Second"
     }
 }
@@ -279,6 +283,7 @@ test "typed subscription null events and field errors allow subsequent data" {
         assert log[0] == r#"{"data":{"count":null}}"# && log[1] == r#"{"data":{"count":2}}"#
         assert log[2] == "open:42"
         assert log[3].contains(r#""data":null"#) && log[3].contains(r#""path":["p","t"]"#)
+        assert log[3].contains(r#""extensions":{"code":"NOT_FOUND","notice":1}"#)
         assert log[4] == r#"{"data":{"p":{"t":"Second"}}}"#
     }
 }

@@ -16,7 +16,9 @@ priv service Blog {
 
 priv layer Blog.Live: Blog {
     fn broken() -> Option<str> fails { graphql.FieldError } {
-        fail graphql.FieldError {message:"sensitive backend detail"}
+        let metadata = std.json.object()
+        metadata.push("reason",.Str("POST_REMOVED"))
+        fail graphql.FieldError {message:"Missing",code:"NOT_FOUND",extensions:metadata.finish()}
     }
     fn posts(filter: Option<str>) -> Vec<Post> {
         [Post {title:"First",author_key:"private-id"}, Post {title:"Second",author_key:"private-id"}]
@@ -56,7 +58,8 @@ priv fn query() needs { graphql.Handler } {
     }
     assert graphql.Handler.run(graphql.Request {query:"{invalid}"}).status == 400
     assert graphql.Handler.run(graphql.Request {query:"{"}).status == 400
-    assert graphql.Handler.run(graphql.Request {query:"{broken}"}).body.contains("errors")
+    let reply = graphql.Handler.run(graphql.Request {query:"{broken}"})
+    assert reply.body.contains("errors") && reply.body.contains("POST_REMOVED")
 }
 
 /// Both network destinations are stubbed. Emit the captured gzip report(s)

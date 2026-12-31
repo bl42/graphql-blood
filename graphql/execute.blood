@@ -61,6 +61,8 @@ pub struct FieldError {
     pub message: str
     pub code: str = "INTERNAL_SERVER_ERROR"
     pub stacktrace: Vec<str> = []
+    /// Public JSON object merged into this error's extensions. The executor owns code and stacktrace.
+    pub extensions: std.json.Value = .Null
 }
 
 /// Translate a domain error to the information a GraphQL client may receive.
@@ -821,13 +823,24 @@ priv fn field_problem(settings: Settings, error: FieldError, path: Vec<str>, at:
     if settings.mask_internal_errors && error.code == "INTERNAL_SERVER_ERROR" {
         return problem("Internal server error", error.code, path, at)
     }
+    let extra = ""
     if settings.include_stacktrace && !error.stacktrace.is_empty() {
-        return problem(error.message, error.code, path, at, .None, error.stacktrace)
+        extra.push(",\"stacktrace\":${std.json.encode(error.stacktrace)}")
     }
-    problem(error.message, error.code, path, at)
+    if error.extensions is .Object {keys,values} {
+        // JSON objects can contain duplicate keys. Match Value.get's last-value rule.
+        let fields = Map.new<str,u64>()
+        for i in 0..std.num.min(keys.len(),values.len()) {
+            if keys[i] != "code" && keys[i] != "stacktrace" { fields.insert(keys[i].clone(),i) }
+        }
+        fields.for_each(|key: str, i: u64| {
+            extra.push(",${std.json.encode(key)}:${values[i].encode()}")
+        })
+    }
+    problem(error.message, error.code, path, at, .None, extra)
 }
 
-priv fn problem(message: str, code: str, path: Vec<str>, at: Option<Location> = .None, related: Option<Location> = .None, frames: Vec<str> = []) -> str {
+priv fn problem(message: str, code: str, path: Vec<str>, at: Option<Location> = .None, related: Option<Location> = .None, extra: str = "") -> str {
     let location = ""
     if at is .Some(p) {
         location.push(",\"locations\":[{\"line\":${p.line},\"column\":${p.column}}")
@@ -835,8 +848,7 @@ priv fn problem(message: str, code: str, path: Vec<str>, at: Option<Location> = 
         location.push("]")
     }
     if !path.is_empty() { location.push(",\"path\":[${std.text.join(path, ",")}]") }
-    let trace = if frames.is_empty() { "" } else { ",\"stacktrace\":${std.json.encode(frames)}" }
-    "{\"message\":${std.json.encode(message)}$location,\"extensions\":{\"code\":${std.json.encode(code)}$trace}}"
+    "{\"message\":${std.json.encode(message)}$location,\"extensions\":{\"code\":${std.json.encode(code)}$extra}}"
 }
 
 priv fn report(mut state: ValidationState, error: Rejection, fallback: Location) fails { Rejection } {

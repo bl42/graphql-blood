@@ -84,6 +84,14 @@ pub fn collecting<T,L: LoadState>(mut f: Frame, c: LoadCache<T,L>, mut r: Record
 }
 
 @inline(always)
+priv fn gather_batch<T,L>(mut c: LoadCache<T,L>, key: u64) {
+    let batch = move c.active
+    c.active = LoadBatch {}
+    if c.first.is_none() { c.first = .Some((key, move batch)) }
+    else { c.gathered.insert(key, move batch) }
+}
+
+@inline(always)
 priv fn record_decision<T,L>(mut f: Frame, mut c: LoadCache<T,L>, index: u64) {
     let .Some(t) = f.current else { return }
     if t.parents.count == 1 {
@@ -97,11 +105,7 @@ priv fn record_decision<T,L>(mut f: Frame, mut c: LoadCache<T,L>, index: u64) {
     if f.cursor == t.parents.count {
         // Pop ready values and errors in parent order without cloning them.
         c.active.local.reverse()
-        if t.gather {
-            if c.first.is_none() { c.first = .Some((t.key, move c.active)) }
-            else { c.gathered.insert(t.key, move c.active) }
-            c.active = LoadBatch {}
-        }
+        if t.gather { gather_batch(mut c,t.key) }
     }
 }
 

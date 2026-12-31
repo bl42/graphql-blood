@@ -29,7 +29,11 @@ priv layer Stories(calls: Atomic<i32>): PatchNews {
     fn stories() -> Vec<PatchStory> { [PatchStory {title:"A"},PatchStory {title:"B"}] }
     fn rating(parent: PatchStory) -> i32 { let _ = calls.fetch_add(1,.Relaxed); 7 }
     fn detail(parent: PatchStory) -> Option<str> fails { FieldError } {
-        if parent.title == "B" { fail FieldError {message:"Missing"} }
+        if parent.title == "B" {
+            let metadata = std.json.object()
+            metadata.push("story",.Str(parent.title.clone()))
+            fail FieldError {message:"Missing",code:"NOT_FOUND",extensions:metadata.finish()}
+        }
         .Some(parent.title.clone())
     }
     fn tag(parent: PatchStory) -> dataloader.Load<str> { .Key("common") }
@@ -102,6 +106,7 @@ test "stream keeps cached keys across phases and reports late errors at the alia
     assert result[1].starts_with("1:")
     assert result[1].contains(r#""items":[{"tag":"common","rank":"B","d":null}]"#)
     assert result[1].contains(r#""path":["s",1,"d"]"#)
+    assert result[1].contains(r#""extensions":{"code":"NOT_FOUND","story":"B"}"#)
 }
 
 test "inactive directives yield one response and invalid directives reject before execution" {

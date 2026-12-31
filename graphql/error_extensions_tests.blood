@@ -1,0 +1,73 @@
+namespace graphql
+
+priv layer RejectField(error: FieldError): Resolver {
+    fn resolve(call: Call) -> std.json.Value fails { FieldError } { fail error.clone() }
+}
+
+priv fn rejected_field(error: FieldError, settings: Settings = Settings {}) -> Response fails { SchemaError } {
+    let schema = Schema.parse("type Query { save: Boolean! }")?
+    provide { RejectField(error) } {
+        execute(schema,Request {query:"{result:save}",settings})
+    }
+}
+
+test "a stale client receives both the resync code and legacy flag at the aliased field" {
+    let exception = std.json.object()
+    exception.push("stale",.Bool(true))
+    let metadata = std.json.object()
+    metadata.push("exception",exception.finish())
+    let reply = rejected_field(FieldError {message:"Please refresh your app.",code:"STALE_CLIENT_STATE",
+        extensions:metadata.finish()},Settings {mask_internal_errors:true})?
+    assert reply.status == 200
+    let body = std.json.Value.parse(reply.body)?
+    assert body.get("data")?.is_null()
+    let error = body.get("errors")?.at(0)?
+    assert error.get("message")?.as_str() == .Some("Please refresh your app.")
+    assert error.get("path")?.encode() == r#"["result"]"#
+    assert error.get("locations")?.encode() == r#"[{"line":1,"column":2}]"#
+    assert error.get("extensions")?.encode() == r#"{"code":"STALE_CLIENT_STATE","exception":{"stale":true}}"#
+}
+
+test "only the executor sets code and stacktrace while nested JSON and escaped keys survive" {
+    let metadata = std.json.Value.parse(r#"{"code":"fake","stacktrace":["fake"],"reason":"old","reason":"busy","a\"b":[false,7,null,{"code":"nested","text":"a\nb"}]}"#)?
+    let error = FieldError {message:"Busy",code:"CONFLICT",stacktrace:["resolver"],extensions:metadata}
+    for debug in [false,true] {
+        let reply = rejected_field(error,Settings {include_stacktrace:debug})?
+        let ext = std.json.Value.parse(reply.body)?.get("errors")?.at(0)?.get("extensions")?
+        assert ext.get("code")?.as_str() == .Some("CONFLICT")
+        assert ext.get("reason")?.as_str() == .Some("busy")
+        assert ext.get("a\"b")?.encode() == r#"[false,7,null,{"code":"nested","text":"a\nb"}]"#
+        if debug {
+            assert ext.len() == 4 && ext.get("stacktrace")?.encode() == r#"["resolver"]"#
+        } else { assert ext.len() == 3 && ext.get_view("stacktrace").is_none() }
+    }
+}
+
+test "non-object extensions and empty objects leave a field error unchanged" {
+    let plain = rejected_field(FieldError {message:"Declined",code:"STRIPE"})?
+    for text in ["null","true","42","\"text\"","[1]","{}"] {
+        let reply = rejected_field(FieldError {message:"Declined",code:"STRIPE",extensions:std.json.Value.parse(text)?})?
+        assert reply.body == plain.body
+    }
+}
+
+test "the response budget includes the encoded error extensions" {
+    let error = FieldError {message:"Conflict",code:"TABLE_ASSIGNMENT_CONFLICT",
+        extensions:std.json.Value.parse(r#"{"reason":"VENUE_LOCK_REFUSED","hostLocationId":42,"returnCode":-1}"#)?}
+    let full = rejected_field(error)?
+    assert full.body.contains("VENUE_LOCK_REFUSED")
+    let exact = Settings {budget:Budget {max_response_bytes:full.body.len()}}
+    assert rejected_field(error,exact)?.body == full.body
+    let short = Settings {budget:Budget {max_response_bytes:full.body.len()-1}}
+    let limited = rejected_field(error,short)?
+    assert limited.body.contains("EXECUTION_LIMIT_EXCEEDED") && !limited.body.contains("VENUE_LOCK_REFUSED")
+}
+
+test "masking strips internal field metadata even when debug frames are enabled" {
+    let error = FieldError {message:"private message",stacktrace:["private trace"],
+        extensions:std.json.Value.parse(r#"{"code":"PUBLIC","private":"detail"}"#)?}
+    let reply = rejected_field(error,Settings {mask_internal_errors:true,include_stacktrace:true})?
+    assert !reply.body.contains("private") && reply.body.contains("Internal server error")
+    let ext = std.json.Value.parse(reply.body)?.get("errors")?.at(0)?.get("extensions")?
+    assert ext.encode() == r#"{"code":"INTERNAL_SERVER_ERROR"}"#
+}

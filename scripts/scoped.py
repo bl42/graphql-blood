@@ -195,10 +195,11 @@ try:
     assert list(row) == ["author","title","copy"] and row == {"author":"slow","title":"title-slow","copy":"slow"}
     expect("10/8/2/18/2")
     denied = read(send("denied", "{posts{author}}"))
-    assert [e["extensions"]["code"] for e in denied["errors"]] == ["FORBIDDEN"]*2
+    assert [e["extensions"] for e in denied["errors"]] == [{"code":"FORBIDDEN","retryable":False}]*2
     expect("10/8/2/20/2")
     error = read(send("error", "{posts{a:author}}"))
     assert [e["path"] for e in error["errors"]] == [["posts",0,"a"],["posts",1,"a"]]
+    assert [e["extensions"] for e in error["errors"]] == [{"code":"INTERNAL_SERVER_ERROR"}]*2
     assert "private" not in str(error)
     limited = read(send("limited", "{posts{author}}"))
     assert limited["errors"][0]["extensions"]["code"] == "EXECUTION_LIMIT_EXCEEDED", limited
