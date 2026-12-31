@@ -45,7 +45,11 @@ pub fn Response.error(status: u16, message: str, code: str) -> Response {
 pub struct Call {
     pub directives: Vec<AppliedDirective> = []
     pub parent: str
+    /// Schema field name, independent of the client's alias.
     pub name: str
+    /// The executor supplies the alias or, for an unaliased field, `name`.
+    /// Only hand-built calls that omit this field default to an empty string.
+    pub response_name: str = ""
     pub source: std.json.Value
     pub args: std.json.Value
 }
@@ -110,6 +114,13 @@ priv struct Selection {
     scalar: bool
     trace_index: u32 = 0
     branches: Vec<Branch> = []
+}
+
+priv fn field_call(parent: str, field: Selection, source: std.json.Value) -> Call {
+    Call {
+        parent: parent.clone(), name: field.name.clone(), response_name: field.key.clone(),
+        source: source.clone(), args: field.args.clone(), directives: field.directives.clone(),
+    }
 }
 
 priv struct Branch {
@@ -856,7 +867,7 @@ priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: 
             stop_execution(mut usage, mut errors, "resolver calls", path, field.location)
             "null"
         } else {
-            let call = Call { parent: parent.clone(), name: field.name.clone(), source: source.clone(), args: field.args.clone(), directives: field.directives.clone() }
+            let call = field_call(parent, field, source)
             match (try Resolver.resolve(call)) {
                 .Ok(value) => complete(schema, settings, field.output, value, field, mut path, mut errors, mut usage, mut r, watch),
                 .Err(e) => {

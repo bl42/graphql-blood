@@ -14,7 +14,7 @@ priv layer Rooms: SourceStream needs { RoomLog } {
     fn open(call: Call) -> std.json.Value fails { FieldError } {
         let room = (call.args.get("room") ?? .Null).as_str() ?? ""
         if room == "private" { fail FieldError {message:"Access denied",code:"FORBIDDEN"} }
-        RoomLog.add("open:$room")
+        RoomLog.add("open:$room:${call.name}:${call.response_name}")
         .Str(room)
     }
     fn read(handle: std.json.Value, index: u64) -> Option<std.json.Value> fails { FieldError } {
@@ -47,7 +47,7 @@ test "subscription opens once, executes the root resolver for each event, and ca
         stream.cancel()
         stream.cancel()
         assert stream.next()?.is_none()
-        assert std.text.join(RoomLog.list(), ",") == "open:public,close:public"
+        assert std.text.join(RoomLog.list(), ",") == "open:public:message:msg,close:public"
     }
 }
 
@@ -64,7 +64,7 @@ test "host disconnect closes opted-in subscriptions once and leaves other stream
             stream.on_disconnect()
             assert stream.next()?.is_none()
         }
-        assert std.text.join(RoomLog.list(), ",") == "open:public,close:public"
+        assert std.text.join(RoomLog.list(), ",") == "open:public:message:message,close:public"
     }
 }
 
@@ -76,7 +76,7 @@ test "a subscription event exceeding its execution budget closes its source once
         assert stream.next()? is .Some(r) && r.body.contains("EXECUTION_LIMIT_EXCEEDED")
         assert stream.next()?.is_none()
         stream.cancel()
-        assert std.text.join(RoomLog.list(), ",") == "open:public,close:public"
+        assert std.text.join(RoomLog.list(), ",") == "open:public:message:message,close:public"
     }
 }
 
@@ -88,7 +88,7 @@ test "source setup failures omit data and terminal source failures close the str
         let stream = open_subscription(move s, Request {query:r#"subscription{message(room:"broken")}"#})?
         assert (try stream.next()).is_err()
         assert stream.next()?.is_none()
-        assert std.text.join(RoomLog.list(), ",") == "open:broken,close:broken"
+        assert std.text.join(RoomLog.list(), ",") == "open:broken:message:message,close:broken"
     }
 }
 

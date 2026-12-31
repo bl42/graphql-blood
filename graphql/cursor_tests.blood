@@ -104,7 +104,8 @@ test "aliased cursors have separate handles and a late non-null error leaves sib
 priv fn alias_parts(schema: Schema, log: std.sync.Mutex<Vec<str>>, calls: Atomic<i32>) {
     provide { Parts(log,calls,false), Cancellation.Disabled, ViewerFields } {
         stream_lists(schema, Request {query:"{first:nums @stream second:nums @stream}"},["Query.nums"],
-            |_call: Call, id: u64, index: u64| -> Result<Option<std.json.Value>,FieldError> {
+            |call: Call, id: u64, index: u64| -> Result<Option<std.json.Value>,FieldError> {
+                assert call.name == "nums" && call.response_name == (if id == 0 { "first" } else { "second" })
                 let _ = calls.fetch_add(1,.Relaxed)
                 if index == 2 { return .Ok(.None) }
                 if index == 1 && id == 0 { return .Ok(.Some(.Null)) }

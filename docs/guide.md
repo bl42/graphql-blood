@@ -575,8 +575,21 @@ Use `Profiles` as the `HttpHandler` in the [mounted app](#serving-graphql). Use 
 ### Manual schemas and effects
 
 - `graphql.Schema.new([graphql.Definition { name: "hello", type_name: "String!" }])?` validates before serving. Reuse the resulting schema with `graphql.execute(schema, request)` or install `graphql.HttpHandler.Manual(move schema)` with your `Resolver` on one HTTP loop. For function-valued scalar codecs, construct the schema and register the codecs inside `HttpHandler.run` before calling `graphql.execute`. This keeps those functions out of `BoundServer.run`'s service environment.
-- Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name`, `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](../graphql/execute_tests.blood) show nested fields, lists, errors and variables.
+- Implement `graphql.Resolver.resolve(call)` to access `parent` (type name), `name` (schema field), `response_name` (the key in the response), `args` and `source` (parent result). Declare database or other services on your layer with `needs`. Supply a deterministic layer in tests. [Execution tests](../graphql/execute_tests.blood) show nested fields, lists, errors and variables.
 - Return a JSON value or fail with `graphql.FieldError { message: "Access denied", code: "FORBIDDEN" }`. Both strings are public. Keep diagnostics and credentials out of errors.
+
+Use `call.parent` and `call.name` for dispatch and authorization. The client chooses `call.response_name` by aliasing the field:
+
+```graphql
+mutation {
+  first: releaseMatch(ids: ["1", "2"]) { matches { id } }
+  second: releaseMatch(ids: ["3"]) { matches { id } }
+}
+```
+
+Both root calls have `call.name == "releaseMatch"`. Their `call.response_name` values are `"first"` and `"second"`, respectively. Each nested field has its own response name: the unaliased `matches` field receives `"matches"` in both calls. Compatible selections with the same response name merge into one call per parent.
+
+If you construct `graphql.Call` directly in a test, set `response_name` to the alias or the field name. Existing literals that omit it default to `""`. The executor always supplies a response name.
 
 ### SDL and introspection
 
@@ -652,7 +665,9 @@ Run `blood run subscriptions.main` from this checkout. The [complete example](..
 
 #### Manual subscriptions
 
-For a source that owns resources, provide `graphql.SourceStream` and call `graphql.open_subscription(move schema, request)?`. Its `open` method receives the unaliased field and coerced arguments and returns a handle. Each `stream.next()?` reads one root value and executes the selection with your `graphql.Resolver` layer. The stream closes on exhaustion or source failure. Call `stream.cancel()` when a client disconnects early. Keep the same source provider active throughout the stream.
+Both `SourceStream.open` and `EventSource.next` receive a `graphql.Call` with the root field's schema name, response name and coerced arguments. For `subscription { latest: message }`, `call.name` is `"message"` and `call.response_name` is `"latest"`.
+
+For a source that owns resources, provide `graphql.SourceStream` and call `graphql.open_subscription(move schema, request)?`. Its `open` method returns a handle. Each `stream.next()?` reads one root value and executes the selection with your `graphql.Resolver` layer. The stream closes on exhaustion or source failure. Call `stream.cancel()` when a client disconnects early. Keep the same source provider active throughout the stream.
 
 Declare a `Subscription` root in SDL. Call `graphql.subscribe(move schema, request)?` once, then call `stream.next()` under request-scoped `graphql.EventSource` and `graphql.Resolver` layers. `EventSource.next(call, index)` returns `.Some(value)` for an event and `.None` to finish. Each event produces a separate response with its own errors. Drop the stream to stop reading. This synchronous API leaves transport and event delivery to the host. The built-in HTTP endpoint handles queries and mutations. See [subscription tests](../graphql/subscription_tests.blood).
 

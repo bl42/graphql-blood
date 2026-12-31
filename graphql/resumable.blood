@@ -17,14 +17,17 @@ priv fn open_frame(schema: Schema, request: Request) -> Frame needs { Cancellati
     start(schema,move Prepared {settings:request.settings,plan},mut recording)
 }
 
+priv fn task_call(f: Frame, task: Task, parent: u64) -> Call {
+    let slot = f.slots[parent]
+    if slot.payload is .Json { return field_call(task.parent, task.field, f.values[slot.index]) }
+    field_call(task.parent, task.field, .Null)
+}
+
 priv fn pull_call(schema: Schema, mut frame: Frame) -> Result<Call,Response> needs { Cancellation } {
     let recording = Recording {}
     if advance(mut frame,schema,mut recording) && begin_resolver(mut frame) {
         if frame.current is .Some(t) {
-            let slot = frame.slots[parent_at(t.parents,frame.cursor)]
-            let source = if slot.payload is .Json { frame.values[slot.index].clone() } else { std.json.Value.Null }
-            let call = Call {parent:t.parent.clone(),name:t.field.name.clone(),args:t.field.args.clone(),source,directives:t.field.directives.clone()}
-            return .Ok(call)
+            return .Ok(task_call(frame,t,parent_at(t.parents,frame.cursor)))
         }
     }
     .Err(finish_frame(frame,mut recording))

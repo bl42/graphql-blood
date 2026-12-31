@@ -37,10 +37,7 @@ priv fn pull_row(mut f: Frame, schema: Schema, list: u64, mut pull: Pull,
     if !can_pull(mut f) { return false }
     // The parent slot outlives all its children. Rebuild the callback input
     // here so queued aliases never retain copies of the full parent.
-    let parent = f.slots[list].parent
-    let source = if f.slots[parent].payload is .Json { f.values[f.slots[parent].index].clone() } else { std.json.Value.Null }
-    let call = Call {parent:pull.task.parent.clone(),name:pull.task.field.name.clone(),args:pull.task.field.args.clone(),
-        source,directives:pull.task.field.directives.clone()}
+    let call = task_call(f,pull.task,f.slots[list].parent)
     let result = next(call,pull.handle,pull.index)
     if !can_pull(mut f) { return false }
     let value = match move result {
@@ -123,9 +120,7 @@ priv fn cursor_fields(mut f: Frame, schema: Schema, mut p: Patches, mut delivery
             continue
         }
         let parent = parent_at(t.parents,f.cursor)
-        let s = f.slots[parent]
-        let source = if s.payload is .Json { f.values[s.index].clone() } else { std.json.Value.Null }
-        let call = Call {parent:t.parent.clone(),name:t.field.name.clone(),args:t.field.args.clone(),source,directives:t.field.directives.clone()}
+        let call = task_call(f,t,parent)
         match (try Resolver.resolve(call)) {
             .Ok(value) => {
                 let key = t.key

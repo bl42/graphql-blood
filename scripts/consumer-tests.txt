@@ -140,8 +140,26 @@ test "external clients can validate operations and inspect coordinates with cust
     explicit.validate("{foo(x:1)}")?
 }
 
+priv layer LabelFields: graphql.Resolver {
+    fn resolve(call: graphql.Call) -> std.json.Value {
+        let text = (call.args.get("text") ?? .Null).as_str() ?? ""
+        .Str("${call.name}:${call.response_name}:$text")
+    }
+}
+
+test "compiled resolvers distinguish response names even when the arguments match" {
+    let schema = graphql.Schema.parse("type Query { echo(text: String!): String! }")?
+    let request = graphql.Request {query:r#"query($t:String! = "a"){copy:echo(text:$t) echo(text:$t)}"#}
+    provide { LabelFields, graphql.Cancellation.Disabled, graphql.Compiled.Manual(schema,request) } {
+        assert graphql.Compiled.run(.Null).body == r#"{"data":{"copy":"echo:copy:a","echo":"echo:echo:a"}}"#
+        let vars = std.json.Value.parse(r#"{"t":"b"}"#)?
+        assert graphql.Compiled.run(vars).body == r#"{"data":{"copy":"echo:copy:b","echo":"echo:echo:b"}}"#
+    }
+}
+
 priv layer Notifications: graphql.EventSource {
     fn next(call: graphql.Call, index: u64) -> Option<std.json.Value> fails { graphql.FieldError } {
+        assert call.name == "note" && call.response_name == "latest"
         if index > 0 { return .None }
         .Some(.Str(call.directives[0].name.clone()))
     }
@@ -150,10 +168,10 @@ priv layer Notifications: graphql.EventSource {
 test "a consumer can expose a subscription and inspect annotations" {
     let schema = graphql.Schema.parse("directive @topic on OBJECT | FIELD_DEFINITION type Query{ok:Boolean} type Subscription @topic {note:String! @topic}")?
     assert schema.annotations_at("Subscription")[0].name == "topic"
-    let stream = graphql.subscribe(move schema, graphql.Request {query:"subscription{note}"})?
+    let stream = graphql.subscribe(move schema, graphql.Request {query:"subscription{latest:note}"})?
     provide { graphql.Context.Empty, graphql.Resolver.Properties, Notifications } {
         let result = stream.next() ?? graphql.Response { status: 0, body: "" }
-        assert result.body == r#"{"data":{"note":"topic"}}"#
+        assert result.body == r#"{"data":{"latest":"topic"}}"#
         assert stream.next().is_none()
     }
 }

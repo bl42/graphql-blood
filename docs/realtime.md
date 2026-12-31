@@ -221,9 +221,10 @@ graphql.stream_lists(schema, request, ["Viewer.posts", "Post.comments"], next_ro
 
 `next_row(call: graphql.Call, id: u64, index: u64)` returns
 `Result<Option<std.json.Value>,graphql.FieldError>`. `call.source` holds
-the projected parent and `call.args` holds validated arguments. Key backend
-cursors by the request-local `id`, which distinguishes even two aliases
-of the same field. `index` starts at zero for each cursor. Return
+the projected parent and `call.args` holds validated arguments. For
+`recent: posts`, `call.name` is `"posts"` and `call.response_name` is
+`"recent"`. Key backend cursors by the request-local `id` because the same
+response name can occur under several parents. `index` starts at zero for each cursor. Return
 `.Ok(.Some(graphql.Output.project(row)))` for one typed row, `.Ok(.None)`
 at EOF and `.Err(error)` on failure. Authorize the read inside the source.
 

@@ -176,7 +176,7 @@ priv layer PlainPatches.Live: PlainPatches { fn simple() -> Vec<i32> { [1,2,3] }
 
 priv fn plain_parts(log: std.sync.Mutex<Vec<str>>, calls: Atomic<i32>) fails { std.json.Bad } {
     provide { PlainPatches.Live, Parts(log,calls,false), Cancellation.Disabled, PlainPatches.Incremental } {
-        incremental(Request {query:r#"query($n:Int!){simple @stream(initialCount:$n)}"#,
+        incremental(Request {query:r#"query($n:Int!){numbers:simple @stream(initialCount:$n)}"#,
             variables:std.json.Value.parse(r#"{"n":1}"#)?})
     }
 }
@@ -187,5 +187,6 @@ test "simple generated APIs stream list values with variables" {
     let result = try plain_parts(log,calls)
     let entries = log.into_inner()
     result?
+    assert entries[0].contains(r#""data":{"numbers":[1]}"#) && entries[0].contains(r#""path":["numbers"]"#)
     assert entries.len() == 2 && entries[1].contains(r#""items":[2,3]"#)
 }

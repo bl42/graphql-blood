@@ -37,8 +37,7 @@ priv fn check_source(plan: Plan) fails { SubscriptionError } {
 }
 
 priv fn source_call(stream: Subscription) -> Call {
-    let field = stream.fields[0]
-    Call { parent: stream.schema.subscription_root.clone(), name: field.name.clone(), args: field.args.clone(), source: .Null, directives: field.directives.clone() }
+    field_call(stream.schema.subscription_root, stream.fields[0], .Null)
 }
 
 pub fn Subscription.next(mut stream: Subscription) -> Option<Response> needs { EventSource, Resolver } {

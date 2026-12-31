@@ -374,9 +374,7 @@ pub fn run_patches(schema: Schema, move op: Prepared, mut r: Recording, mut p: P
     while advance_patch(mut f,schema,mut r,mut p) {
         if !begin_resolver(mut f) { continue }
         let .Some(t) = f.current else { return }
-        let s = f.slots[parent_at(t.parents,f.cursor)]
-        let source = if s.payload is .Json { f.values[s.index].clone() } else { std.json.Value.Null }
-        let call = Call {parent:t.parent.clone(),name:t.field.name.clone(),args:t.field.args.clone(),source,directives:t.field.directives.clone()}
+        let call = task_call(f,t,parent_at(t.parents,f.cursor))
         match (try Resolver.resolve(call)) {
             .Ok(value) => accept(mut f,move value),
             .Err(e) => failed(mut f,e),

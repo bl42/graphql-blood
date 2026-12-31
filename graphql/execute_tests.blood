@@ -205,6 +205,47 @@ priv fn run_request(req: Request) -> Response {
     provide { Context.Empty, Example } { execute(fixture(), req) }
 }
 
+priv layer ReleaseMatches(log: std.sync.Mutex<Vec<str>>): Resolver {
+    fn resolve(call: Call) -> std.json.Value {
+        log.with(|mut calls: Vec<str>| { calls.push("${call.parent}.${call.name}:${call.response_name}") })
+        if call.name == "releaseMatch" { return call.args.get("ids") ?? .Null }
+        call.source.clone()
+    }
+}
+
+priv fn release_matches(query: str, log: std.sync.Mutex<Vec<str>>) -> Response fails { SchemaError } {
+    let schema = Schema.parse("type Query { ok: Boolean }
+        type Mutation { releaseMatch(ids: [ID!]!): Release! }
+        type Release { matches: [Match!]! }
+        type Match { id: ID! }")?
+    provide { ReleaseMatches(log) } { execute(schema, Request {query:query.clone()}) }
+}
+
+test "mutation resolvers see each response alias with its own arguments and the same schema name" {
+    let query = r#"mutation {
+        first: releaseMatch(ids: ["1", "2"]) { matches { id } }
+        second: releaseMatch(ids: ["3"]) { matches { id } }
+    }"#
+    let calls = std.sync.Mutex.new<Vec<str>>([])
+    let result = try release_matches(query,calls)
+    let trace = calls.into_inner()
+    assert result?.body == r#"{"data":{"first":{"matches":[{"id":"1"},{"id":"2"}]},"second":{"matches":[{"id":"3"}]}}}"#
+    assert trace == [
+        "Mutation.releaseMatch:first", "Release.matches:matches", "Match.id:id", "Match.id:id",
+        "Mutation.releaseMatch:second", "Release.matches:matches", "Match.id:id",
+    ]
+}
+
+test "merged fragments resolve once per response name at each nesting level" {
+    let query = r#"mutation { releaseMatch(ids:["4"]) { rows:matches { key:id } } ...More }
+        fragment More on Mutation { releaseMatch(ids:["4"]) { rows:matches { key:id id } } }"#
+    let calls = std.sync.Mutex.new<Vec<str>>([])
+    let result = try release_matches(query,calls)
+    let trace = calls.into_inner()
+    assert result?.body == r#"{"data":{"releaseMatch":{"rows":[{"key":"4","id":"4"}]}}}"#
+    assert trace == ["Mutation.releaseMatch:releaseMatch", "Release.matches:rows", "Match.id:key", "Match.id:id"]
+}
+
 test "fragment definitions can precede and follow operations and share variables" {
     let doc = r#"fragment Shared on Query { ...Words ... on Query { t:__typename } }
         query A($x:String!="a"){ ...Shared } query B($x:String!="b"){ ...Shared ...Words }
