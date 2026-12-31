@@ -1,8 +1,14 @@
 # graphql-blood roadmap
 
-Version 0.5.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
+Version 0.6.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
 and [verification results](COMPATIBILITY.md#sanitizer-results). The library
 remains experimental.
+
+## v0.6.0
+
+- [x] Expose [response names](docs/guide.md#manual-schemas-and-effects) on
+  `graphql.Call` for resolvers, continuations, cursors and subscription sources.
+  Keep `call.name` available for schema dispatch.
 
 ## v0.5.0
 
@@ -63,7 +69,7 @@ Avoid keeping a second API solely for compatibility.
 - [x] Check that ordinary requests retain their [allocation profile and
   throughput](docs/apollo-server.md#http-operation-batches) when batching is disabled.
 
-## After v0.5.0
+## After v0.6.0
 
 4. **Apollo Studio:** improve operation signatures and usage reporting,
    verify client attribution and keep sensitive inputs out of traces.

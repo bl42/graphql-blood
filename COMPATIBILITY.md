@@ -1,7 +1,8 @@
 # Compatibility and verification
 
-For v0.5.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
-and [validation limits](docs/plugins.md#validation-limits).
+For v0.6.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
+and [response names in manual resolvers](docs/guide.md#manual-schemas-and-effects).
+Version 0.5.0 introduced [request-specific validation limits](docs/plugins.md#validation-limits).
 Version 0.4.0 added [field error extensions](docs/guide.md#field-error-extensions).
 The [HTTP batching comparison](docs/apollo-server.md#http-operation-batches) covers v0.3.0.
 The [Blood 0.0.25 comparison](benchmarks/blood-025/README.md) covers v0.2.0.
@@ -9,7 +10,7 @@ The [v0.1.0 release audit](docs/release-audit.md) covers the previous toolchain.
 
 Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). This checkout targets [Blood v0.0.25](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
 
-| Area | v0.5.0 | Remaining gaps |
+| Area | v0.6.0 | Remaining gaps |
 | --- | --- | --- |
 | Schema | Code-first objects, typed IDs, input objects, enums, interfaces and unions with computed members, SDL parsing and printing, schema and type extensions, [typed interface inheritance](docs/guide.md#typed-unions-and-interfaces) and SDL inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives in SDL, [Federation 2 subgraphs](docs/federation.md) | Federation router |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
@@ -95,7 +96,7 @@ Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
 
-For v0.5.0 on Blood 0.0.25, all 457 tests passed locally in release,
+For v0.6.0 on Blood 0.0.25, all 459 tests passed locally in release,
 guarded and AddressSanitizer builds. The sanitizer run used `BLOOD_RT_LOCKDEP=1`.
 
 For v0.3.0 on Blood 0.0.25, all 440 tests passed in release, guarded and

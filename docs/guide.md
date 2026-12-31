@@ -154,12 +154,16 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.5.0, use Blood 0.0.25
-and replace `branch: "main"` with `tag: "v0.5.0"` in every graphql-blood
+The manifests below follow `main`. To install v0.6.0, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.6.0"` in every graphql-blood
 Git dependency. Run `blood pkg lock` and rebuild your application.
 If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
 The [external consumer test](../scripts/consumer.sh) checks the packages
 together at the local repository's committed `HEAD`.
+
+**Upgrading from v0.5.0:** keep using `call.name` for schema dispatch.
+Use [`call.response_name`](#manual-schemas-and-effects) to distinguish
+aliases of the same field. Existing `Call` literals can omit the new field.
 
 **Upgrading from v0.4.0:** move `Settings.max_depth` to `Settings.validation.max_depth`
 and replace `Settings.max_complexity` with `Settings.validation.max_expanded_fields`.
