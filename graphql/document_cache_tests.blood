@@ -71,8 +71,9 @@ test "cached plans respect discovery depth cost budgets and method restrictions"
     provide { EchoDoc, Cancellation.Disabled, Execution.Manual(schema), DocumentCache.Memory(8) } {
         assert Execution.run(Request {query:text.clone()}).status == 200
         assert Execution.run(Request {query:text.clone(),settings:Settings {introspection:false}}).status == 400
-        assert Execution.run(Request {query:text.clone(),settings:Settings {max_depth:1}}).status == 400
-        assert Execution.run(Request {query:text,settings:Settings {max_complexity:1}}).status == 413
+        assert Execution.run(Request {query:text.clone(),settings:Settings {validation:ValidationLimits {max_selections:1}}}).status == 400
+        assert Execution.run(Request {query:text.clone(),settings:Settings {validation:ValidationLimits {max_depth:1}}}).status == 400
+        assert Execution.run(Request {query:text,settings:Settings {validation:ValidationLimits {max_expanded_fields:1}}}).status == 413
         let ops = "mutation Write{save} query Read{ok}"
         assert Execution.run(Request {query:ops.clone(),operation_name:"Write"}).status == 200
         assert Execution.run(Request {query:ops.clone(),operation_name:"Write",read_only:true}).status == 405

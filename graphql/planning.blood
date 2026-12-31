@@ -1,0 +1,178 @@
+namespace graphql
+
+priv const PLAN_WEIGHT: u64 = 16777216
+priv const ARGUMENT_BYTES: u64 = 1048576
+
+// Document-wide bounds on physical work. These include grouping, discarded
+// selections and concrete projections, independently of the public field cost.
+@derive(Copy)
+priv struct PlanningWork {
+    visits: u64 = 65536
+    comparisons: u64 = 16777216
+    weight: u64 = PLAN_WEIGHT
+}
+
+priv fn visit(mut work: PlanningWork) fails { Rejection } {
+    if !spend(mut work.visits,1) { fail Rejection {status:413,message:"Selection planning limit exceeded."} }
+}
+
+priv fn compare_work(mut work: PlanningWork, count: u64) fails { Rejection } {
+    if !spend(mut work.comparisons,count) { fail Rejection {status:413,message:"Field comparison limit exceeded."} }
+}
+
+// Weight is a conservative allocation charge, not a heap measurement. Include
+// copied names: a long alias in a fragment can occur under many parents.
+priv fn reserve_plan(mut work: PlanningWork, amount: u64) fails { Rejection } {
+    if !spend(mut work.weight,amount) { fail Rejection {status:413,message:"Selection plan too large."} }
+}
+
+// Avoid a map allocation for the common case of a few sibling fields.
+priv const LINEAR_KEYS: u64 = 8
+
+priv fn field_slot(group: Branch, key: str) -> Option<u64> {
+    if group.fields.len() > LINEAR_KEYS { return group.keys.lookup(key) }
+    for i in 0..group.fields.len() {
+        if group.fields[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn scope_group(mut groups: Vec<Branch>, parent: str, mut work: PlanningWork) -> u64 fails { Rejection } {
+    compare_work(mut work,groups.len())?
+    for i in 0..groups.len() {
+        if groups[i].name == parent { return i }
+    }
+    visit(mut work)?
+    reserve_plan(mut work,256 + parent.len())?
+    groups.push(Branch {name:parent.clone()})
+    groups.len() - 1
+}
+
+// §5.3.2: compare completed declared scopes once, including unreachable and
+// skipped selections. Exclusive object fields can have different names and
+// arguments, but must still have the same response shape at every level.
+priv fn compare_scopes(schema: Schema, left: Branch, right: Branch, exclusive: bool, mut work: PlanningWork) fails { Rejection } {
+    compare_work(mut work,1 + left.fields.len())?
+    if left.fields.is_empty() || right.fields.is_empty() { return }
+    let distinct = exclusive || (left.name != right.name && !abstract_type(schema,left.name) && !abstract_type(schema,right.name))
+    for a in left.fields {
+        let .Some(i) = field_slot(right,a.key) else { continue }
+        let b = right.fields[i]
+        if !distinct && (a.name != b.name || !same_arguments(a.inputs,b.inputs,mut work)?) {
+            fail Rejection {message:"Conflicting fields for response key ${a.key}.",location:.Some(a.location),related:.Some(b.location)}
+        }
+        if !matching_wrappers(a.output,b.output) || ((a.scalar || b.scalar) && a.output != b.output) {
+            fail Rejection {message:"Incompatible return types for ${a.key}.",location:.Some(a.location),related:.Some(b.location)}
+        }
+        for x in a.branches {
+            for y in b.branches { compare_scopes(schema,x,y,distinct,mut work)? }
+        }
+    }
+}
+
+// Equal output contracts allow one selection set for every member, even for
+// recursive interfaces. A concrete default, directive, narrowed result or
+// refinement requires separate binding.
+priv fn uniform_scope(schema: Schema, group: Branch, mut work: PlanningWork) -> bool fails { Rejection } {
+    if !abstract_type(schema,group.name) { return true }
+    let .Some(t) = named_type(schema,group.name) else { return false }
+    for field in group.fields {
+        if field.name == "__typename" { continue }
+        let .Some(declared) = lookup(schema,group.name,field.name) else { return false }
+        if !declared.directives.is_empty() { return false }
+        for j in 0..t.values.len() {
+            visit(mut work)?
+            let .Some(actual) = lookup(schema,t.values[j],field.name) else { return false }
+            if actual.type_name != field.output || !actual.directives.is_empty() ||
+                actual.arguments.len() != declared.arguments.len() { return false }
+            for i in 0..actual.arguments.len() {
+                let a = actual.arguments[i]
+                let b = declared.arguments[i]
+                if a.name != b.name || a.type_name != b.type_name || a.default_value.is_some() || b.default_value.is_some() {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+// Different declared scopes may contribute to the same response path. Split
+// that path if any contribution needs dispatch, leaving unrelated paths shared.
+priv struct SelectionPaths {
+    paths: Map<(u64,str),u64> = Map.new()
+    split: Set<u64> = Set.new()
+}
+
+priv fn check_scopes(schema: Schema, groups: Vec<Branch>, path: u64, mut state: ValidationState) fails { Rejection } {
+    if !state.routes.split.contains(path) && (groups.len() > 1 || !uniform_scope(schema,groups[0],mut state.work)?) {
+        let _ = state.routes.split.insert(path)
+    }
+    for i in 0..groups.len() {
+        for j in 0..i { compare_scopes(schema,groups[i],groups[j],false,mut state.work)? }
+        for field in groups[i].fields {
+            if field.branches.is_empty() { continue }
+            let key = (path,field.key.clone())
+            let child = state.routes.paths.lookup(key) ?? {
+                let id = state.routes.paths.len()+1
+                state.routes.paths.insert(move key,id)
+                id
+            }
+            check_scopes(schema,field.branches,child,mut state)?
+        }
+    }
+}
+
+// Concrete outputs use children directly. For a uniform interface keep the
+// same children plus the dispatch names in the concrete resolver's enum order.
+priv fn finish_fields(schema: Schema, mut fields: Vec<Selection>, mut work: PlanningWork) fails { Rejection } {
+    fields.retain { field => field.included }
+    for field in mut fields {
+        if field.branches.is_empty() { continue }
+        if field.branches.len() == 1 {
+            let first = field.branches.pop() ?? continue
+            field.children = move first.fields
+            finish_fields(schema,mut field.children,mut work)?
+            let output = base_type(field.output)
+            if abstract_type(schema,output) && named_type(schema,output) is .Some(t) {
+                for member in t.values {
+                    visit(mut work)?
+                    reserve_plan(mut work,256 + member.len())?
+                    field.branches.push(Branch {name:member.clone()})
+                }
+            }
+        } else {
+            for branch in mut field.branches {
+                branch.visited = Set.new()
+                branch.keys = Map.new()
+                finish_fields(schema,mut branch.fields,mut work)?
+            }
+        }
+    }
+}
+
+priv fn plan_operation(schema: Schema, root: str, op: Operation, fragments: Vec<Fragment>, values: std.json.Value,
+    selected: bool, mut state: ValidationState) -> Vec<Selection> fails { Rejection } {
+    let groups: Vec<Branch> = []
+    let before = state.errors.len()
+    let available = state.remaining
+    collect(schema,root,op.fields,fragments,op.variables,values,true,1,mut state,mut groups)?
+    if state.errors.len() != before { return [] }
+    if state.has_scopes { check_scopes(schema,groups,0,mut state)? }
+    if !selected && op.kind != "Subscription" { return [] }
+    if state.recollect || !state.routes.split.is_empty() {
+        // Rebind only matching selections using actual definitions and their
+        // defaults. The two walks share one argument allowance: retain the
+        // larger charge, without double billing the same argument.
+        groups.clear()
+        let remaining = state.remaining
+        state.remaining = available
+        state.projecting = true
+        collect(schema,root,op.fields,fragments,op.variables,values,true,1,mut state,mut groups)?
+        state.remaining = std.num.min(state.remaining,remaining)
+    }
+    let root_group = groups.pop() ?? return []
+    let fields = move root_group.fields
+    finish_fields(schema,mut fields,mut state.work)?
+    move fields
+}

@@ -153,12 +153,32 @@ priv layer Desk.Test: Desk {
 }
 
 test "a shared interface loader batches across concrete types and cached plans" {
-    provide { Desk.Test, Desk.Runner, Execution.Typed, Production, DocumentCache.Memory(1) } {
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { Desk.Test, Desk.Runner, Execution.Typed, Production, DocumentCache.Memory(1), Capture(reports,1) } {
         for _ in 0..2 {
             let result = Handler.run(Request {query:"{entries{editor}}"})
             assert result.body == r#"{"data":{"entries":[{"editor":"A/2"},{"editor":"B/2"},{"editor":"A/2"}]}}"#
         }
         assert DocumentCache.stats().hits == 1
+    }
+    let traces = take_reports(reports)
+    assert traces.len() == 2
+    for trace in traces {
+        let cost = trace.cost()
+        assert cost.parents == 4 && cost.keys == 3 && cost.unique_keys == 2 && cost.batches == 1
+    }
+}
+
+test "a shared interface selection respects the most restrictive concrete cache hint" {
+    let req = Request {query:"{nodes{id}}",read_only:true}
+    let hints: Vec<CacheHint> = [CacheHint {field:"Query.nodes",max_age:60,personal:false},
+                                 CacheHint {field:"Story.id",max_age:30,personal:false},
+                                 CacheHint {field:"Reporter.id",max_age:5,personal:false}]
+    provide { std.sim.SimClockStore, std.sim.SimClock, Library.Test, ResponseCache.Memory(4) } {
+        provide { Production, Library.Runner, ResponseCache.Typed("public",hints,"") } { assert Handler.run(req).public_seconds == 5 }
+        hints[2].personal = true
+        provide { Production, Library.Runner, ResponseCache.Typed("private",hints,"") } { assert Handler.run(req).public_seconds == 0 }
     }
 }
 

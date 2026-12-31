@@ -1,11 +1,15 @@
 namespace graphql
 
+priv const DOCUMENT_BYTES: u64 = 65536
+priv const DEFAULT_SELECTIONS: u64 = 512
+
 priv struct SyntaxError { pub message: str, location: Location }
 
 @derive(Copy)
 priv struct Location { line: u64 = 1, column: u64 = 1 }
 
 priv struct Document {
+    selections: u64 = 0
     operations: Vec<Operation> = []
     fragments: Vec<Fragment> = []
 }
@@ -33,6 +37,7 @@ priv struct Variable {
 }
 
 priv struct Field {
+    argument_bytes: u64 = 0
     selected: bool = false
     location: Location,
     pub spread: Option<Spread> = .None,
@@ -47,7 +52,14 @@ priv struct Argument { location: Location, value_at: Location, pub name: str, pu
 priv struct Directive { location: Location = Location {}, pub name: str, pub arguments: Vec<Argument> }
 priv enum Input { Literal(std.json.Value), Variable(str), Symbol(str), List(Vec<Input>), Object(Vec<Argument>) }
 
-pub struct Parser { priv source: str, priv at: u64, priv fields: u64 = 0, priv scanned: u64 = 0, priv position: Location = Location {} }
+pub struct Parser {
+    priv source: str
+    priv at: u64
+    priv fields: u64 = 0
+    priv max_selections: u64 = DEFAULT_SELECTIONS
+    priv scanned: u64 = 0
+    priv position: Location = Location {}
+}
 
 priv fn position(p: Parser) -> Location {
     let loc = p.position
@@ -363,6 +375,8 @@ priv fn Parser.spread(mut p: Parser, depth: u64) -> Field fails { SyntaxError } 
     Field { spread: .Some(.Inline(condition)), directives, children, location }
 }
 
+priv fn selection_limit(limit: u64) -> str { "Document exceeds $limit selections" }
+
 priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { SyntaxError } {
     if depth > 64 { fail p.error("Selection depth exceeds 64") }
     p.expect("{")?
@@ -371,7 +385,7 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
     loop {
         p.fields += 1
         let location = mark(mut p)
-        if p.fields > 512 { fail p.error("Document exceeds 512 selections") }
+        if p.fields > p.max_selections { fail p.error(selection_limit(p.max_selections)) }
         if p.peek() == '.' {
             fields.push(p.spread(depth)?)
             if p.take('}') { break }
@@ -379,18 +393,20 @@ priv fn Parser.selections(mut p: Parser, depth: u64) -> Vec<Field> fails { Synta
         }
         let alias = p.name()?
         let name = if p.take(':') { p.name()? } else { alias.clone() }
+        let start = p.at
         let arguments: Vec<Argument> = if p.peek() == '(' { p.arguments()? } else { [] }
+        let argument_bytes = p.at - start
         let directives: Vec<Directive> = if p.peek() == '@' { p.directives()? } else { [] }
         let selected = p.peek() == '{'
         let children: Vec<Field> = if selected { p.selections(depth + 1)? } else { [] }
-        fields.push(Field { name, alias, arguments, children, directives, location, selected })
+        fields.push(Field { name, alias, arguments, argument_bytes, children, directives, location, selected })
         if p.take('}') { break }
     }
     fields
 }
 
-priv fn parse(source: str) -> Document fails { SyntaxError } {
-    let p = Parser { source: source.clone(), at: 0 }
+priv fn parse(source: str, max_selections: u64 = DEFAULT_SELECTIONS) -> Document fails { SyntaxError } {
+    let p = Parser { source: source.clone(), at: 0, max_selections }
     p.ignore()
     let doc = Document {}
     loop {
@@ -426,5 +442,6 @@ priv fn parse(source: str) -> Document fails { SyntaxError } {
         doc.operations.push(Operation { location, name_at, kind, name, fields, variables, directives })
         if p.at == source.len() { break }
     }
+    doc.selections = p.fields
     doc
 }

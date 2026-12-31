@@ -22,15 +22,17 @@ pub layer Settings.Development: Validation {
 
 pub layer Settings.Production: Validation {
     fn settings(request: Request) -> Settings {
-        Settings { introspection: false, mask_internal_errors: true, max_depth: 20, max_complexity: 256 }
+        Settings { introspection: false, mask_internal_errors: true,
+            validation: ValidationLimits { max_depth: 20, max_expanded_fields: 256 } }
     }
 }
 
 pub layer Limits.Strict: Validation needs { Validation } {
     fn settings(request: Request) -> Settings fails { ValidationError } {
         let policy = Validation.settings(request)?
-        policy.max_depth = std.num.min(policy.max_depth, 10u64)
-        policy.max_complexity = std.num.min(policy.max_complexity, 100u64)
+        policy.validation.max_selections = std.num.min(policy.validation.max_selections, DEFAULT_SELECTIONS)
+        policy.validation.max_depth = std.num.min(policy.validation.max_depth, 10u64)
+        policy.validation.max_expanded_fields = std.num.min(policy.validation.max_expanded_fields, 100u64)
         policy
     }
 }

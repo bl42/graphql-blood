@@ -14,8 +14,9 @@ The first argument is the port. Omit the duration to keep serving. The example a
 | Setting | `Development` and ordinary requests | `Production` |
 | --- | --- | --- |
 | `introspection` | `true` | `false` |
-| `max_depth` | 64 | 20 |
-| `max_complexity` | 512 | 256 |
+| `validation.max_selections` | 512 | 512 |
+| `validation.max_expanded_fields` | 512 | 256 |
+| `validation.max_depth` | 64 | 20 |
 | `mask_internal_errors` | `false` | `true` |
 | `include_stacktrace` | `false` | `false` |
 
@@ -24,8 +25,10 @@ The first argument is the port. Omit the duration to keep serving. The example a
 Configured HTTP moves each decoded operation through the built-in handlers. For disposable input, `graphql.Handler.run_owned(move request)` uses the same path. `Handler.run(request)` preserves the caller's input by copying it before document preparation. Existing `Handler` and `HttpHandler` layers that implement only `run` still receive requests. If you also implement `run_owned`, apply the same authorization checks in both methods.
 
 ```blood
-let policy = graphql.Settings { introspection: false, max_depth: 8,
-                                max_complexity: 80, mask_internal_errors: true }
+let policy = graphql.Settings {
+    introspection: false, mask_internal_errors: true,
+    validation: graphql.ValidationLimits { max_depth: 8, max_expanded_fields: 80 },
+}
 provide { Blog.Live, Blog.Runner, graphql.Execution.Typed,
           graphql.Plugins, graphql.Settings.Fixed(policy) } {
     let reply = graphql.Handler.run(graphql.Request { query: "{hello}" })
@@ -35,9 +38,51 @@ provide { Blog.Live, Blog.Runner, graphql.Execution.Typed,
 
 `Execution.Typed` builds the generated schema once per `provide` and can fail with `graphql.SchemaError`. For a manual schema, supply a `graphql.Resolver` and `graphql.Execution.Manual(schema)` instead of the generated service, runner and typed execution layer. The direct APIs `schema.validate(document, policy)` and `graphql.subscribe(move schema, request)` use the same validation rules.
 
-- `graphql.Limits.Strict` lowers depth to at most 10 and complexity to at most 100. Depth starts at 1 for root fields; fragment wrappers add no field depth. Complexity counts expanded field visits per operation before merging, including aliases and skipped fields. Existing [hard limits](../COMPATIBILITY.md#design-notes) still apply. Neither setting bounds list sizes or time spent in resolvers.
+- `graphql.Limits.Strict` caps selections at 512, expanded fields at 100 and field depth at 10. It preserves any tighter settings.
 - `graphql.Introspection.Enabled` and `graphql.Introspection.Disabled` override just discovery. Disabling it rejects `__schema` and `__type` during validation across the document, including aliases, fragments and unselected operations. `__typename` remains available.
 - Masking replaces `INTERNAL_SERVER_ERROR` field messages with `Internal server error` and hides their frames and [custom extensions](guide.md#field-error-extensions). Locations, paths, partial data and public domain errors survive. Debug mode can include application-supplied `FieldError.stacktrace` strings in `extensions.stacktrace`; there is no native stack capture. Treat other error codes, custom responses and plugin output as public.
+
+## Validation limits
+
+`graphql.ValidationLimits` has three inclusive `u64` limits. Zero permits zero units. The server checks every operation before starting the selected one.
+
+| Limit | What counts | Error when exceeded |
+| --- | --- | --- |
+| `max_selections` | Fields, named spreads and inline fragments in the whole document. Count each fragment definition's contents once, even if unused. | 400 `GRAPHQL_PARSE_FAILED` |
+| `max_expanded_fields` | Field occurrences per operation after following fragments in their declared types. Count aliases, duplicates before merging, skipped fields and all type refinements. | 413 `GRAPHQL_VALIDATION_FAILED` |
+| `max_depth` | Longest field path, starting at one for a root field. Fragment boundaries add no field depth. | 400 `GRAPHQL_VALIDATION_FAILED` |
+
+For example, `{a:node{...F ...F} b:node{...F}} fragment F on Node {id}`
+has six source selections, four expanded fields and depth two. The two
+spreads under `a` share one fragment body. `b` expands it again. A skipped
+first spread still counts; a later included use can contribute data.
+`{node{next{next{next{id}}}}}` costs five fields even when each `next`
+can return any of twenty implementations. [Internal safeguards](../COMPATIBILITY.md#design-notes)
+also bound recursion, argument expansion, comparisons and plan size.
+
+Choose the policy from trusted application state. For example, install
+this layer alongside `graphql.Production` in the authenticated request
+scope. Have the application pass `approved` after checking the caller's
+permissions; anonymous callers keep the preset. The layer changes only
+validation limits, preserving masking, discovery and execution settings.
+
+```blood
+priv layer AccountPolicy(approved: bool, limits: graphql.ValidationLimits): graphql.Validation
+    needs { graphql.Validation } {
+    fn settings(request: graphql.Request) -> graphql.Settings fails { graphql.ValidationError } {
+        let policy = graphql.Validation.settings(request)?
+        if approved { policy.validation = limits }
+        policy
+    }
+}
+```
+
+For a staging trial, pass `AccountPolicy(approved, limits)` with
+`let limits = graphql.ValidationLimits { max_selections: 2048, max_expanded_fields: 4096, max_depth: 20 }`.
+Measure validation time, memory and execution cost with your own schema,
+operations and variables before deploying larger allowances. Document lookup
+precedes `Validation.settings`; a client-supplied operation name or an
+automatically registered hash alone cannot establish permission.
 
 ## Assemble a server
 
@@ -239,7 +284,7 @@ Keep cheap in-memory resolvers serial. Run `BLOOD_THREADS=4 blood run --release 
 
 ### Execution budgets
 
-Depth and complexity bound the document. A small query such as `{posts{author{name}}}` can still return thousands of posts. Use `Limits.Execution` to cap the work each validated operation can perform:
+A small query such as `{posts{author{name}}}` can still return thousands of posts. Use `Limits.Execution` to cap the work each validated operation can perform:
 
 ```blood
 let budget = graphql.Budget {
@@ -344,7 +389,7 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 }
 ```
 
-Each installation wraps one typed or manual executor and its schema. A successful validation can populate one entry per exact query text, operation name, GET restriction, discovery permission, depth limit and complexity limit. Entries expire in insertion order when the capacity is reached. Zero disables storage. `graphql.DocumentCache.stats()` reports `entries`, `hits` and `misses` for this installation.
+Each installation wraps one typed or manual executor and its schema. A successful validation can populate one entry per exact query text, operation name, GET restriction, discovery permission and complete `ValidationLimits` value. Entries expire in insertion order at the configured capacity or an internal 64 MiB weight estimate, whichever comes first. Actual heap use can differ. Zero capacity disables storage. `graphql.DocumentCache.stats()` reports `entries`, `hits` and `misses` for this installation.
 
 Static operations and simple single-operation variable documents reuse the selected plan. Each variable hit binds fresh values and defaults, checks coercion and charges the expansion limit again. Variable documents with directives, spreads, abstract selections, repeated response keys or multiple operations reuse the validated document and rebuild the selection. `stats().plan_hits` counts the subset of hits that can reuse a selection plan.
 
@@ -430,8 +475,10 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 }
 ```
 
-Installation parses each document and requires one operation. Validate the
-manifest against your deployment schema in CI. Clients must supply the same
+Installation checks syntax, the 64 KiB envelope, structural nesting and the
+single-operation requirement. Request policy supplies all three validation
+limits after lookup. Validate the manifest against your deployment schema
+and intended policies in CI. Clients must supply the same
 version-1 extension as APQ. An absent or unknown ID returns 403, a malformed
 extension or mismatched document returns 400. A matching document may accompany
 the ID. Clients cannot add registrations. Authorization and variable validation
@@ -482,6 +529,7 @@ Studio sends traces only. If GraphOS replies with `tracesIgnored: true`, those t
 
 - `parse`, `validation`, `execution` and `serialization` are optional intervals in nanoseconds relative to the start. Fixed plan hits skip parse and validation; variable hits include binding time in validation. `cache_hit` tracks document reuse and `response_cache_hit` tracks response reuse independently. Response hits retain the selected coordinates and omit resolver timings. The manual executor completes JSON inside execution and times the final response envelope separately. Total duration also includes document lookup, policy and response formatting.
 - `trace.cost()` totals observed parent positions, keyed decisions, unique misses and dispatches. OpenTelemetry exports these on the request span as well as the individual field spans. These are sampled execution counts. The host sets admission limits independently.
+- Uniform abstract selections aggregate timings and counts at the declared interface or union. Selections that require concrete dispatch retain separate groups.
 - Fields use schema names and parent indices. The typed runner times a selection across parents as one group. Gathering and completing the same loader selection contribute to one duration. `keys` counts keyed decisions, `unique_keys` counts new misses, and `batches` counts actual DataLoader source calls on the dispatching selection. Siblings can share that call. Local values and failed decisions contribute no keys. Scalar projections fused into an object are included in its timing. Planned selections with zero parents have no separate span. Manual fields aggregate inclusive time over recursive visits. Avoid adding child durations to parent durations.
 - Outcomes distinguish rejected requests, parse and validation failures, field errors (including HTTP 200), limits and disconnects. Requests rejected outside the configured handler never reach these hooks. Custom `Execution` wrappers keep their authorization path; only built-in execution and document caching supply internal measurements.
 - No operation names, aliases, variables, arguments, keys, result data, credentials or error text are collected. Schema names **are** exported. Studio uses anonymous signatures from sorted, selected schema fields, concrete field references and a trace node per timed group. Arguments are omitted and directives affect the selected shape. This can group operations differently from Apollo Server. Counts cover sampled operations only. Policy rejections before parsing are excluded. Local protobuf verification does not establish acceptance by a hosted graph.

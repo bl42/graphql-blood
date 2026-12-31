@@ -1,8 +1,15 @@
 # graphql-blood roadmap
 
-Version 0.4.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
+Version 0.5.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
 and [verification results](COMPATIBILITY.md#sanitizer-results). The library
 remains experimental.
+
+## v0.5.0
+
+- [x] Configure [document selections, expanded fields and field depth](docs/plugins.md#validation-limits)
+  independently. Apply the caller's policy to cached, persisted and live operations.
+- [x] Count fields in declared scopes, compare completed response groups and
+  share uniform interface selections. Bound planning before resolver dispatch.
 
 ## v0.4.0
 
@@ -56,7 +63,7 @@ Avoid keeping a second API solely for compatibility.
 - [x] Check that ordinary requests retain their [allocation profile and
   throughput](docs/apollo-server.md#http-operation-batches) when batching is disabled.
 
-## After v0.4.0
+## After v0.5.0
 
 4. **Apollo Studio:** improve operation signatures and usage reporting,
    verify client attribution and keep sensitive inputs out of traces.

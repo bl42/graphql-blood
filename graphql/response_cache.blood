@@ -54,7 +54,8 @@ pub layer ResponseCache.Memory(capacity: u64): ResponseStore {
 
 priv struct CacheDecision { age: u32 = std.u32.MAX, personal: bool = false, key: str = "" }
 
-priv fn hints(fields: Vec<Selection>, parent: str, rules: Vec<CacheHint>, mut decision: CacheDecision) -> bool {
+priv fn hints(fields: Vec<Selection>, parent: str, rules: Vec<CacheHint>, mut decision: CacheDecision,
+    coordinates_only: bool = false) -> bool {
     for f in fields {
         if f.argument_error.is_some() || f.name.starts_with("__") { return false }
         let coordinate = "$parent.${f.name}"
@@ -67,9 +68,18 @@ priv fn hints(fields: Vec<Selection>, parent: str, rules: Vec<CacheHint>, mut de
             decision.personal = decision.personal || rule.personal
         }
         if !found { return false }
-        if !f.children.is_empty() && !hints(f.children,base_type(f.output),rules,mut decision) { return false }
-        for branch in f.branches {
-            if !hints(branch.fields,branch.name,rules,mut decision) { return false }
+        if coordinates_only { continue }
+        if f.branches.is_empty() {
+            if !f.children.is_empty() && !hints(f.children,base_type(f.output),rules,mut decision) { return false }
+        } else {
+            // A shared subtree has identical descendants, but its immediate
+            // fields may have a different cache policy on each implementation.
+            for i in 0..f.branches.len() {
+                let branch = f.branches[i]
+                if !f.children.is_empty() {
+                    if !hints(f.children,branch.name,rules,mut decision,i != 0) { return false }
+                } else if !hints(branch.fields,branch.name,rules,mut decision) { return false }
+            }
         }
     }
     true

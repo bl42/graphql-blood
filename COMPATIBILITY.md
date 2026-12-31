@@ -1,14 +1,15 @@
 # Compatibility and verification
 
-For v0.4.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
-and [field error extensions](docs/guide.md#field-error-extensions).
+For v0.5.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
+and [validation limits](docs/plugins.md#validation-limits).
+Version 0.4.0 added [field error extensions](docs/guide.md#field-error-extensions).
 The [HTTP batching comparison](docs/apollo-server.md#http-operation-batches) covers v0.3.0.
 The [Blood 0.0.25 comparison](benchmarks/blood-025/README.md) covers v0.2.0.
 The [v0.1.0 release audit](docs/release-audit.md) covers the previous toolchain.
 
 Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). This checkout targets [Blood v0.0.25](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
 
-| Area | v0.4.0 | Remaining gaps |
+| Area | v0.5.0 | Remaining gaps |
 | --- | --- | --- |
 | Schema | Code-first objects, typed IDs, input objects, enums, interfaces and unions with computed members, SDL parsing and printing, schema and type extensions, [typed interface inheritance](docs/guide.md#typed-unions-and-interfaces) and SDL inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives in SDL, [Federation 2 subgraphs](docs/federation.md) | Federation router |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
@@ -17,7 +18,7 @@ Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). 
 | Transport | JSON POST, [bounded operation arrays](docs/guide.md#http-operation-batching), preflight-protected GET, operationName and variables, method restrictions, two JSON response media types, [shared HTTP routes](README.md#one-http-server), [native HTTPS or a reverse proxy](docs/reactor.md#native-https), optional CORS, automatic persisted queries, [disconnect cancellation by operation kind](docs/plugins.md#client-disconnects), response policy, graceful shutdown, [WebSocket and distinct-connection SSE](docs/realtime.md), [multipart query delivery](docs/multipart.md) | Native TLS WebSocket upgrades, configurable preflight headers, landing page |
 | Operations | In-process execution, [settings and plugin layers](docs/plugins.md), `Cache-Control: no-store` by default, Prometheus counters, [diagnostics](docs/plugins.md#execution-diagnostics) for console, OpenTelemetry and Apollo Studio, [plan reuse](docs/plugins.md#document-cache), [persisted operation allowlists](docs/plugins.md#persisted-operation-allowlist), memory and Redis query stores, [response caching and field hints](docs/plugins.md#response-cache), [Redis replay](docs/realtime.md#retained-events-and-replay) | Full Apollo signature and usage reporting parity, JS plugin compatibility, automatic client acknowledgements |
 
-HTTP validates `extensions` and passes it to the application. Only configured handlers support hash-only requests. Inputs larger than 64 KiB of query text or 1 MiB of expanded argument values are refused. Documents allow 512 field selections, 64 selection levels and 16 nested list wrappers in input syntax. Applications can lower the field-depth and complexity limits. Optional [execution budgets](docs/plugins.md#execution-budgets) cap resolver calls, result list items, unique loader keys, encoded response bytes and elapsed execution time. A running resolver can still exhaust resources. Authentication, authorization and request throttling belong to the host application.
+HTTP validates `extensions` and passes it to the application. Only configured handlers support hash-only requests. Inputs larger than 64 KiB of query text or 1 MiB of expanded argument values are refused. Input syntax permits 16 nested list wrappers. Applications can raise or lower [selection, expanded field and depth limits](docs/plugins.md#validation-limits). Optional [execution budgets](docs/plugins.md#execution-budgets) cap resolver calls, result list items, unique loader keys, encoded response bytes and elapsed execution time. A running resolver can still exhaust resources. Authentication, authorization and request throttling belong to the host application.
 
 ## Design notes
 
@@ -31,7 +32,9 @@ Document validation reports up to 100 distinct errors. Independent invalid selec
 
 [Code-first subscriptions](docs/guide.md#subscription-streams) use `@graphql.subscription` and `graphql.Stream<T>`. `Api`, `ConcurrentApi` and `ReactorApi` reserve `subscribe` for the generated method. It delivers ordered event responses to a `Subscriber` layer. `ReactorApi` also supports demand-driven events through `resume_live`. `graphql.subscribe` remains a synchronous pull API for manual schemas with an `EventSource` layer. [Realtime transport](docs/realtime.md) is opt-in.
 
-The 512 parsed selections include spreads. Collection also limits each operation to 512 expanded field visits, the document to 4,096 selection visits, and traversal to 64 levels including fragment boundaries. Skipped branches are checked. A repeated named spread is collected once per merged parent group; a skipped spread can be revisited when included later.
+**Breaking change in v0.5.0:** `Settings.validation` defaults to 512 source selections per document, 512 expanded fields per operation and field depth 64. `Production` uses 512, 256 and 20 respectively. Each merged declared parent group expands a named fragment once. Fields inside skipped and unreachable branches count. Adding interface implementations no longer multiplies the expanded field count.
+
+The parser and expanded traversal each stop at 64 structural levels including fragment boundaries. Independent document-wide guards cover planning visits, response shape comparisons and estimated plan weight. These can reject work with 413 even when it fits the application's limits. The planner compares completed declared scopes, shares uniform child selections across implementations and binds concrete defaults and narrower outputs before execution. See the [boundary and interface tests](graphql/validation_limits_tests.blood).
 
 Following GraphQL.js, introspection rejects a third nested selection of `fields`, `interfaces`, `possibleTypes` or `inputFields` along one path. Aliases and fragment boundaries preserve this count. Standard introspection queries can still traverse type wrappers via `ofType`.
 
@@ -91,6 +94,9 @@ and [paired ordinary builds](benchmarks/concurrency.md#ordinary-execution).
 Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
+
+For v0.5.0 on Blood 0.0.25, all 457 tests passed locally in release,
+guarded and AddressSanitizer builds. The sanitizer run used `BLOOD_RT_LOCKDEP=1`.
 
 For v0.3.0 on Blood 0.0.25, all 440 tests passed in release, guarded and
 unsuppressed AddressSanitizer builds with `BLOOD_RT_LOCKDEP=1`. The

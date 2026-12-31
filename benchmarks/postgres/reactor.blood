@@ -154,7 +154,8 @@ priv layer Public(pool: graphql.Parked<Feed.Suspended>): graphql.ReactorHandler
     fn tick() { Source.tick() }
     fn authenticate(req: http.Request) -> std.json.Value { .Null }
     fn run(identity: std.json.Value, schema: graphql.Schema, mut turn: graphql.ReactorTurn) -> graphql.Progress {
-        let policy = graphql.Settings {introspection:false,mask_internal_errors:true,max_depth:20,max_complexity:256,max_pending:1}
+        let policy = graphql.Settings {introspection:false,mask_internal_errors:true,max_pending:1,
+            validation:graphql.ValidationLimits {max_depth:20,max_expanded_fields:256}}
         provide { graphql.Settings.Fixed(policy), Feed.Turns(pool) } { graphql.proceed(schema,mut turn) }
     }
 }

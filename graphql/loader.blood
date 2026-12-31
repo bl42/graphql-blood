@@ -62,14 +62,14 @@ priv fn observe_keys<T,L: LoadState>(f: Frame, c: LoadCache<T,L>, mut r: Recordi
     let .Some(t) = f.current else { return }
     let i = t.field.trace_index.to_u64()
     // A separate gather pass has already counted the decisions.
-    if r.active[0].fields[i].parents != 0 { return }
+    if r.counted.contains(t.key) { return }
     let local = c.active.local.len()
     if t.gather {
         if c.first is .Some((key, batch)) && key == t.key { local = batch.local.len() }
         else if c.gathered.get_view(t.key) is .Some(batch) { local = batch.local.len() }
     }
-    r.active[0].fields[i].keys = t.parents.count - local
-    r.active[0].fields[i].unique_keys = LoadState.outstanding(c.cache).saturating_sub(r.pending)
+    r.active[0].fields[i].keys += t.parents.count - local
+    r.active[0].fields[i].unique_keys += LoadState.outstanding(c.cache).saturating_sub(r.pending)
 }
 
 pub fn collecting<T,L: LoadState>(mut f: Frame, c: LoadCache<T,L>, mut r: Recording) -> bool needs { Cancellation } {

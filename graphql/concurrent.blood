@@ -149,6 +149,9 @@ priv fn uses_loader(loaders: Vec<str>, parent: str, field: Selection) -> bool {
         for child in field.children { if uses_loader(loaders, name, child) { return true } }
     }
     for branch in field.branches {
+        for child in field.children {
+            if loaders.contains("${branch.name}.${child.name}") { return true }
+        }
         for child in branch.fields { if uses_loader(loaders, branch.name, child) { return true } }
     }
     false

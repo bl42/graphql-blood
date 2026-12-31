@@ -74,7 +74,7 @@ priv fn bind_plan(schema: Schema, move plan: Plan, operation: Operation, params:
     -> Plan fails { Rejection } {
     let values = bind_variables(schema,operation,variables)?
     let index = 0u64
-    let remaining = 1048576u64
+    let remaining = ARGUMENT_BYTES
     rebind(schema,mut plan.fields,params,operation.variables,values,mut index,mut remaining)?
     plan
 }

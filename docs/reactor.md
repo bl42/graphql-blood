@@ -197,8 +197,8 @@ only route, `graphql.EmptyExchange` supplies the empty app, adapter and
 four `None` layers. Pass the same configuration to the server and reactor.
 
 Install `DocumentCache.Reactor` last among document layers. Its bounded
-cache separates listeners, operations, HTTP method restrictions, discovery,
-depth and complexity policy. Every request still runs authentication,
+cache separates listeners, operations, HTTP method restrictions, discovery
+and all [validation limits](plugins.md#validation-limits). Every request still runs authentication,
 document preparation and validation policy. Variable values are coerced
 anew on hits. `Cors.Reactor` handles preflight before authentication and
 applies the allowlist to successful and rejected GraphQL requests. The

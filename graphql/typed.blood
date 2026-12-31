@@ -106,27 +106,6 @@ priv fn add_prefix(mut f: Frame, name: str, first: bool, count: u64) {
 // Paths only need the quoted name, without the delimiter and colon.
 priv fn path_key(key: str) -> str { key[1..key.len() - 1].clone() }
 
-// Validation collects all possible types of the declared interface. A
-// concrete resolver can return a narrower enum (with its own branch order)
-// or a plain object (with no enum tag at all).
-priv fn narrow_result(schema: Schema, mut field: Selection) {
-    let result = base_type(field.output)
-    if named_type(schema,result) is .Some(t) && (t.kind == "INTERFACE" || t.kind == "UNION") {
-        for i in 0..t.values.len() {
-            for j in i..field.branches.len() {
-                if field.branches[j].name != t.values[i] { continue }
-                if i != j { field.branches.swap(i,j) }
-                break
-            }
-        }
-        field.branches.truncate(t.values.len())
-    } else {
-        for branch in move std.mem.take(mut field.branches) {
-            if branch.name == result { field.children = move branch.fields; break }
-        }
-    }
-}
-
 priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Selection>, move parents: Parents, gather: bool = true) {
     if parents.count == 0 { return }
     let first = f.stack.len()
@@ -136,13 +115,12 @@ priv fn schedule(mut f: Frame, schema: Schema, parent: str, move fields: Vec<Sel
     let single_member = fields.len() == 1 && parents.first != 0 && !schema.incremental
     while !fields.is_empty() {
         let field = fields.pop() catch { NotFound { .. } => return }
-        if field.abstract_parent && !field.branches.is_empty() { narrow_result(schema,mut field) }
         let coordinate = "$parent.${field.name}"
         let batch = schema.batches.contains(coordinate)
         let key = f.keys.len()
         add_prefix(mut f, field.key, fields.is_empty(), parents.count)
         let leaf_key: Option<u64> = .None
-        if !field.children.is_empty() && !field.output.starts_with("[") && scalar_selection(field.children) {
+        if field.branches.is_empty() && !field.children.is_empty() && !field.output.starts_with("[") && scalar_selection(field.children) {
             leaf_key = .Some(f.keys.len())
             for j in 0..field.children.len() { add_prefix(mut f, field.children[j].key, j == 0, parents.count) }
         }
@@ -186,7 +164,12 @@ priv fn schedule_groups(mut f: Frame, schema: Schema) {
     while !f.groups.is_empty() {
         let group = f.groups.pop() catch { NotFound { .. } => return }
         let i = f.groups.len()
-        let fields = std.mem.take(mut done.field.branches[i].fields)
+        if group.count == 0 { continue }
+        // Only live variants need an owned task list. Leave the common
+        // selection intact until the last group takes it.
+        let fields = if done.field.children.is_empty() { std.mem.take(mut done.field.branches[i].fields) }
+            else if i == 0 { std.mem.take(mut done.field.children) }
+            else { done.field.children.clone() }
         schedule(mut f, schema, done.field.branches[i].name, move fields, move group, false)
     }
     gather_fields(mut f, schema, first)
@@ -615,7 +598,9 @@ pub fn advance(mut f: Frame, schema: Schema, mut r: Recording) -> bool needs { C
                             if f.slots[i].payload is .Json && f.values[f.slots[i].index].get_view("__typename") is .Some(kind) &&
                                 kind.as_str_view() is .Some(name) && name == branch.name { group.append(i) }
                         }
-                        schedule(mut f, schema, branch.name, move branch.fields, move group)
+                        if group.count == 0 { continue }
+                        let fields = if done.field.children.is_empty() { move branch.fields } else { done.field.children.clone() }
+                        schedule(mut f, schema, branch.name, move fields, move group)
                     }
                 }
             } else if !f.groups.is_empty() { schedule_groups(mut f, schema) }

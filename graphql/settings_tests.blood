@@ -24,18 +24,18 @@ priv layer NeverResolve: Resolver {
     }
 }
 
-test "field depth ignores fragment wrappers and complexity counts aliases before merging" {
+test "field depth ignores fragment wrappers and expanded fields count aliases before merging" {
     let schema = Schema.parse("type Query { user: User } type User { name: String }")?
-    let settings = Settings { max_depth: 2, max_complexity: 2 }
+    let settings = Settings { validation: ValidationLimits { max_depth: 2, max_expanded_fields: 2 } }
     schema.validate("query { ...F } fragment F on Query { user { ... on User { name } } }", settings)?
-    assert (try schema.validate("{user{name}}", Settings { max_depth: 1 })) is .Err(e) && e.response.body.contains("depth")
+    assert (try schema.validate("{user{name}}", Settings { validation: ValidationLimits { max_depth: 1 } })) is .Err(e) && e.response.body.contains("depth")
     assert (try schema.validate("{user{name b:name}}", settings)) is .Err(e) && e.response.status == 413
     assert (try schema.validate("{user{name name}}", settings)) is .Err(_)
-    assert (try schema.validate("{__typename}", Settings { max_complexity: 0 })) is .Err(_)
+    assert (try schema.validate("{__typename}", Settings { validation: ValidationLimits { max_expanded_fields: 0 } })) is .Err(_)
 }
 
 test "subscriptions enforce depth before opening a source" {
-    let settings = Settings { max_depth: 1 }
+    let settings = Settings { validation: ValidationLimits { max_depth: 1 } }
     let schema = Schema.parse("type Query { ok: Boolean } type Subscription { user: User } type User { name: String }")?
     assert (try subscribe(move schema, Request {query:"subscription{user{name}}", settings})) is .Err(e) && e.response.body.contains("depth")
 }
@@ -72,9 +72,14 @@ test "request policy can grant discovery for one caller without changing the nex
 
 test "strict limits never relax a smaller configured limit" {
     let s = Schema.parse("type Query { ok: Boolean }")?
-    provide { NeverResolve, Execution.Manual(s), Plugins, Settings.Fixed(Settings { max_complexity: 1 }), Limits.Strict } {
+    provide { NeverResolve, Execution.Manual(s), Plugins, Settings.Fixed(Settings { validation: ValidationLimits { max_expanded_fields: 1 } }), Limits.Strict } {
         assert Handler.run(Request { query: "{__typename}" }).status == 200
         assert Handler.run(Request { query: "{__typename b:__typename}" }).status == 413
+    }
+    let limits = ValidationLimits {max_selections:2,max_expanded_fields:2000,max_depth:3}
+    provide { Settings.Fixed(Settings {validation:limits}), Limits.Strict } {
+        let policy = Validation.settings(Request {query:"{ok}"})?
+        assert policy.validation == ValidationLimits {max_selections:2,max_expanded_fields:100,max_depth:3}
     }
 }
 

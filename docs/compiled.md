@@ -3,7 +3,7 @@
 ```blood
 let template = graphql.Request {
     query:r#"query Read($id:String!){writer(id:$id){name}}"#,
-    settings:graphql.Settings {introspection:false,max_depth:5},
+    settings:graphql.Settings {introspection:false,validation:graphql.ValidationLimits {max_depth:5}},
 }
 provide { Blog.Live, Blog.Runner, graphql.Cancellation.Disabled, graphql.Compiled.Typed(template) } {
     let response = graphql.Compiled.run(variables)

@@ -51,13 +51,13 @@ test "owned and borrowed requests apply document rewrites before policy and pres
     let schema = Schema.parse("type Query { echo(text:String!):String }")?
     provide { PublicApi, Cancellation.Disabled, Execution.Manual(schema), Rewrite, PreparedPolicy, Errors.Public, Handler.Live } {
         let request = Request { query: "{unknown}", variables: std.json.Value.parse(r#"{"text":"prepared"}"#)?,
-                                settings: Settings { max_complexity: 0 } }
+                                settings: Settings { validation: ValidationLimits { max_expanded_fields: 0 } } }
         assert Handler.run(request).status == 403
         assert request.query == "{unknown}" && request.operation_name.is_empty()
         assert Handler.run_owned(Request { query: "{unknown}" }).status == 403
         request.extensions = std.json.Value.parse(r#"{"allow":true}"#)?
         assert Handler.run(request).body == r#"{"data":{"echo":"prepared"}}"#
-        assert request.query == "{unknown}" && request.operation_name.is_empty() && request.settings.max_complexity == 0
+        assert request.query == "{unknown}" && request.operation_name.is_empty() && request.settings.validation.max_expanded_fields == 0
         assert Handler.run_owned(move request).body == r#"{"data":{"echo":"prepared"}}"#
     }
 }

@@ -630,6 +630,41 @@ test "live plans rebind subscription variables and enforce admission and authori
     verify_live_cache(pool,log)?
 }
 
+test "routing a large subscription defers selection policy until before opening the source" {
+    let pool = parked<FeedTurns.Suspended>()
+    defer close_parked(move pool)
+    let log = std.sync.Mutex.new<Vec<str>>([])
+    defer { let _ = log.into_inner() }
+    verify_live_limits(pool,log)?
+}
+
+priv fn verify_live_limits(pool: Parked<FeedTurns.Suspended>, log: std.sync.Mutex<Vec<str>>) fails { SubscriptionError, Rejection } {
+    let plans = LivePlans.new(2)
+    defer plans.release()
+    let query = r#"subscription {updates(owner:"A"){"#
+    for _ in 0..512 { query.push("id ") }
+    query.push("}}")
+    let req = Request {query:query.clone()}
+    assert req.operation_kind()? == .Subscription
+    provide { Cancellation.Disabled, FeedTurns.Test(log), FeedTurns.Turns(pool) } {
+        for limit in [513u64,512,513] {
+            let settings = Settings {validation:ValidationLimits {max_selections:limit,max_expanded_fields:513}}
+            let turn = LiveTurn {id:3,kind:.Subscription,limit:4096,input:.Start(req.clone()),document:.Some(parse_document(query)?)}
+            let count = 0u64
+            while !turn.finished {
+                plans.resume(mut turn,settings)
+                if turn.reply.take() is .Some(reply) {
+                    count += 1
+                    if limit == 512 { assert reply.status == 400 && reply.body.contains("GRAPHQL_PARSE_FAILED") }
+                    else { assert reply.status == 200 && reply.body.contains("\"id\"") }
+                }
+            }
+            assert count == (if limit == 512 {1} else {2})
+        }
+        assert log.with(|mut v: Vec<str>| { std.text.join(v,";") }) == "open;open"
+    }
+}
+
 test "cached live directives recheck stream counts and select the named operation" {
     let plans = LivePlans.new(2)
     defer plans.release()
@@ -658,7 +693,7 @@ priv fn verify_live_cache(pool: Parked<FeedTurns.Suspended>, log: std.sync.Mutex
             let turn = LiveTurn {id:3,kind:.Subscription,limit:4096,input:.Start(req)}
             let settings = Settings {}
             if owner == "limited" { settings.budget.max_resolver_calls = 0 }
-            if owner == "deep" { settings.max_depth = 1 }
+            if owner == "deep" { settings.validation.max_depth = 1 }
             let replies: Vec<str> = []
             while !turn.finished {
                 plans.resume(mut turn,settings)

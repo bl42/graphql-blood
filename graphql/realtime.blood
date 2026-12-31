@@ -29,8 +29,10 @@ pub fn Request.is_subscription(request: Request) -> bool fails { SubscriptionErr
     request.operation_kind()? == .Subscription
 }
 
+/// Identify the route before installing policy. Execution checks the caller's
+/// selection limits, even if this parse succeeded.
 pub fn Request.operation_kind(request: Request) -> OperationKind fails { SubscriptionError } {
-    let doc = parse_request(request) catch { e => fail SubscriptionError {response:request_error(e)} }
+    let doc = parse_document(request.query) catch { e => fail SubscriptionError {response:request_error(e)} }
     document_kind(doc,request)?
 }
 
@@ -44,7 +46,7 @@ priv fn document_kind(doc: Document, request: Request) -> OperationKind fails { 
 
 priv fn live_route(request: Request, mime: bool) -> Option<(OperationKind,Document)> needs { Realtime } {
     if !mime && !Realtime.resumable(.Query) && !Realtime.resumable(.Subscription) { return .None }
-    let doc = parse_request(request) ?? return .None
+    let doc = parse_document(request.query) ?? return .None
     let kind = document_kind(doc,request) ?? return .None
     .Some((kind,move doc))
 }

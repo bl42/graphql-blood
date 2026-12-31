@@ -21,14 +21,18 @@ priv struct DocumentKey {
     operation: str
     read_only: bool
     introspection: bool
-    depth: u64
-    complexity: u64
+    validation: ValidationLimits
 }
+
+// A large document can produce a much larger plan. Also bound the estimated
+// weight retained across entries, even for installations with high capacity.
+priv const CACHE_WEIGHT: u64 = 67108864
 
 priv struct PlanCache {
     capacity: u64
+    weight: u64 = 0
     entries: Map<DocumentKey,Program> = Map.new()
-    order: std.VecDeque<DocumentKey> = std.VecDeque.new<DocumentKey>()
+    order: std.VecDeque<(DocumentKey,u64)> = std.VecDeque.new<(DocumentKey,u64)>()
     stats: CacheStats = CacheStats {}
 }
 
@@ -83,7 +87,7 @@ priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<Plan
 }
 
 priv fn cacheable(request: Request) -> bool {
-    request.query.len() <= 65536 && request.operation_name.len() <= request.query.len() &&
+    request.query.len() <= DOCUMENT_BYTES && request.operation_name.len() <= request.query.len() &&
         (request.variables.is_null() || request.variables.is_object())
 }
 
@@ -117,7 +121,7 @@ priv fn cache_program(schema: Schema, move doc: Document, plan: Plan) -> Program
 priv fn document_key(request: Request, move operation_key: str) -> DocumentKey {
     DocumentKey { query:request.query.clone(), operation:operation_key,
         read_only:request.read_only, introspection:request.settings.introspection,
-        depth:request.settings.max_depth, complexity:request.settings.max_complexity }
+        validation:request.settings.validation }
 }
 
 priv fn find_program(mut c: PlanCache, key: DocumentKey) -> Option<Program> {
@@ -129,8 +133,19 @@ priv fn find_program(mut c: PlanCache, key: DocumentKey) -> Option<Program> {
 
 priv fn save_program(mut c: PlanCache, key: DocumentKey, program: Program) {
     if c.capacity == 0 || c.entries.contains(key) { return }
-    if c.entries.len() >= c.capacity && c.order.pop_front() is .Some(old) { let _ = c.entries.remove(old) }
-    c.order.push_back(key.clone())
+    let weight = 2 * (key.query.len()+key.operation.len()) + match program {
+        .Fixed(plan) => plan.weight,
+        .Bind {plan,..} => plan.weight,
+        .Conditional(doc) => 256 * doc.selections + key.query.len(),
+    }
+    if weight > CACHE_WEIGHT { return }
+    while c.entries.len() >= c.capacity || c.weight + weight > CACHE_WEIGHT {
+        let .Some((old,size)) = c.order.pop_front() else { return }
+        let _ = c.entries.remove(old)
+        c.weight -= size
+    }
+    c.weight += weight
+    c.order.push_back((key.clone(),weight))
     c.entries.insert(key.clone(),program.clone())
     c.stats.entries = c.entries.len()
 }

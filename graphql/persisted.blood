@@ -62,7 +62,7 @@ priv fn persisted_id(ext: std.json.Value) -> str fails { ValidationError } {
 priv fn manifest(queries: Vec<str>) -> Map<str,str> fails { ValidationError } {
     let entries: Map<str,str> = Map.new()
     for query in queries {
-        let doc = parse_request(Request {query:query.clone()}) catch { e => fail ValidationError {response:request_error(e)} }
+        let doc = parse_document(query) catch { e => fail ValidationError {response:request_error(e)} }
         if doc.operations.len() != 1 { fail invalid_persisted() }
         entries.insert(std.enc.hex_32(std.crypto.sha256(query)),query.clone())
     }
@@ -101,7 +101,7 @@ pub layer PersistedQueries.Automatic: Documents needs { Documents, QueryStore } 
             }
             request.query = text
         }
-        if request.query.len() > 65536 || std.enc.hex_32(std.crypto.sha256(request.query)) != hash {
+        if request.query.len() > DOCUMENT_BYTES || std.enc.hex_32(std.crypto.sha256(request.query)) != hash {
             fail invalid_persisted()
         }
         if register { .Some(hash) } else { .None }

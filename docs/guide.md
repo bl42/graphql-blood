@@ -42,7 +42,7 @@ provide { Blog.Live, Blog.Runner, graphql.Production, graphql.TypedServer,
 }
 ```
 
-`Production` disables `__schema` and `__type`, keeps `__typename`, masks internal field errors and limits each operation to depth 20 and 256 expanded fields. `Development` enables discovery with limits of 64 and 512. Both omit stack frames. `graphql.Plugins, graphql.Settings.Fixed(graphql.Settings { max_depth: 8 })` supplies custom settings in place of a preset.
+`Production` disables `__schema` and `__type`, keeps `__typename`, masks internal field errors and limits each operation to depth 20 and 256 expanded fields. `Development` enables discovery with limits of 64 and 512. Both allow 512 source selections per document and omit stack frames. See [validation limits](plugins.md#validation-limits) to choose settings per caller.
 
 Add `graphql.Limits.Execution(graphql.Budget { max_list_items: 1000, timeout_ms: 500 })` to bound work after validation. [Execution budgets](plugins.md#execution-budgets) can also cap resolver calls, unique loader keys and response bytes. All five limits are opt-in.
 
@@ -154,12 +154,35 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.4.0, use Blood 0.0.25
-and replace `branch: "main"` with `tag: "v0.4.0"` in every graphql-blood
+The manifests below follow `main`. To install v0.5.0, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.5.0"` in every graphql-blood
 Git dependency. Run `blood pkg lock` and rebuild your application.
 If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
 The [external consumer test](../scripts/consumer.sh) checks the packages
 together at the local repository's committed `HEAD`.
+
+**Upgrading from v0.4.0:** move `Settings.max_depth` to `Settings.validation.max_depth`
+and replace `Settings.max_complexity` with `Settings.validation.max_expanded_fields`.
+Both old fields have been removed. For example:
+
+```blood
+let policy = graphql.Settings {
+    validation: graphql.ValidationLimits {
+        max_selections: 512,
+        max_expanded_fields: 256,
+        max_depth: 20,
+    },
+    introspection: false,
+    mask_internal_errors: true,
+}
+```
+
+Review any previous value above 512: the old clamp is gone. Interface
+implementations no longer multiply the field count, so the same numeric
+limits can admit more operations. Recheck your documents with
+`schema.validate(text, policy)` and test representative variables and
+responses. `Settings.budget` is unchanged. See [counting rules and
+request-specific policies](plugins.md#validation-limits).
 
 **Upgrading from v0.3.0:** existing errors keep their response shape.
 Add [field error extensions](#field-error-extensions) where clients need more detail.

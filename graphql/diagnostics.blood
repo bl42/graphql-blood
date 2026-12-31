@@ -111,6 +111,7 @@ pub fn OperationTrace.result(t: OperationTrace) -> str {
 /// disabled path. Timers and field storage belong only to sampled operations.
 pub struct Recording {
     priv active: Vec<OperationTrace> = []
+    priv counted: Set<u64> = Set.new()
     priv start: u64 = 0
     priv phase: u64 = 0
     priv group: u64 = 0
@@ -140,6 +141,7 @@ priv fn trace_plan(mut fields: Vec<Selection>, parent: str, ancestor: Option<u64
 
 priv fn begin_execution(mut r: Recording, mut plan: Plan) {
     if r.active.is_empty() { return }
+    r.counted = Set.new()
     r.active[0].kind = .Some(plan.kind)
     trace_plan(mut plan.fields, plan.root, .None, mut r.active[0].fields)
     r.phase = std.perf.now_ns()
@@ -156,7 +158,9 @@ priv fn end_group(f: Frame, mut r: Recording) {
     if r.group == 0 { return }
     let .Some(t) = f.current else { return }
     let i = t.field.trace_index.to_u64()
-    let count = if r.active[0].fields[i].parents == 0 { t.parents.count } else { 0u64 }
+    // A shared selection can run for several concrete groups. A gather
+    // and its completion share the same task key and count only once.
+    let count = if r.counted.insert(t.key) { t.parents.count } else { 0u64 }
     add_group(mut r.active[0].fields[i], r.group - r.start, std.perf.now_ns() - r.group, count, f.errors.len() - r.before)
     r.group = 0
 }

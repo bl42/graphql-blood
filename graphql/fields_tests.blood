@@ -212,7 +212,7 @@ test "cached typed operations reuse validation but never loader rows or mutation
 }
 
 test "configured typed server applies limits before dispatching a loader" {
-    provide { Context.Empty, Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Plugins, Settings.Fixed(Settings { max_depth: 1 }) } {
+    provide { Context.Empty, Trace.Test, Feed.Test, Feed.Runner, Execution.Typed, Plugins, Settings.Fixed(Settings { validation: ValidationLimits { max_depth: 1 } }) } {
         let r = Handler.run(Request { query: "{articles{author{name}}}" })
         assert r.status == 400 && r.body.contains("depth") && Trace.list().is_empty()
         assert Handler.run(Request { query: "{articles{title}}" }).status == 400

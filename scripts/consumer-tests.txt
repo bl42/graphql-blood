@@ -16,6 +16,30 @@ priv layer EchoStock: Stock {
     fn code(value: StockCode) -> StockCode { value.clone() }
 }
 
+priv layer AccountPolicy(approved: bool, limits: graphql.ValidationLimits): graphql.Validation needs { graphql.Validation } {
+    fn settings(request: graphql.Request) -> graphql.Settings fails { graphql.ValidationError } {
+        let policy = graphql.Validation.settings(request)?
+        if approved { policy.validation = limits }
+        policy
+    }
+}
+
+test "an installed account policy can raise validation limits while retaining production discovery rules" {
+    let query = "{"
+    for _ in 0..513 { query.push("__typename ") }
+    query.push("}")
+    let limits = graphql.ValidationLimits {max_selections:513,max_expanded_fields:513,max_depth:20}
+    let req = graphql.Request {query,settings:graphql.Settings {validation:limits}}
+    for approved in [true,false,true] {
+        provide { graphql.Production, AccountPolicy(approved,limits), EchoStock, Stock.Runner, graphql.Execution.Typed } {
+            let reply = graphql.Handler.run(req)
+            if approved { assert reply.body == r#"{"data":{"__typename":"Query"}}"# }
+            else { assert reply.status == 400 && reply.body.contains("512 selections") }
+            assert graphql.Handler.run(graphql.Request {query:"{__schema{queryType{name}}}"}).status == 400
+        }
+    }
+}
+
 test "an installed allowlist reuses a variable plan and binds each custom scalar independently" {
     let query = r"query Lookup($value:StockCode!){code(value:$value)}"
     let hash = std.enc.hex_32(std.crypto.sha256(query))

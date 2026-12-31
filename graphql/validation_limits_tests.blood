@@ -1,0 +1,170 @@
+namespace graphql
+
+test "large source documents have independent document and per-operation allowances" {
+    let schema = Schema.parse("type Query { ok: Boolean }")?
+    let query = "query A {"
+    for i in 0..600 { query.push("a$i:ok ") }
+    query.push("} query B {")
+    for i in 0..519 { query.push("b$i:ok ") }
+    query.push("}")
+    let limits = ValidationLimits {max_selections:1119,max_expanded_fields:600,max_depth:1}
+    schema.validate(query,Settings {validation:limits})?
+    limits.max_selections = 1118
+    assert (try schema.validate(query,Settings {validation:limits})) is .Err(e) &&
+        e.response.status == 400 && e.response.body.contains("1118 selections")
+    limits.max_selections = 1119
+    limits.max_expanded_fields = 599
+    provide { NeverResolve } {
+        let response = execute(schema,Request {query,operation_name:"B",settings:Settings {validation:limits}})
+        assert response.status == 413 && response.body.contains("599 fields")
+    }
+}
+
+test "spreads count as source selections and expand once per merged parent including skipped uses" {
+    let schema = Schema.parse("type Query { viewer: Member } type Member { id: ID }")?
+    let query = "{viewer{...F @skip(if:true)} viewer{...F} other:viewer{...F}} fragment F on Member {id}"
+    let limits = ValidationLimits {max_selections:7,max_expanded_fields:5,max_depth:2}
+    provide { Context.Fixed(std.json.Value.parse(r#"{"viewer":{"id":"42"}}"#)?), Resolver.Properties } {
+        let r = execute(schema,Request {query:query.clone(),settings:Settings {validation:limits}})
+        assert r.body == r#"{"data":{"viewer":{"id":"42"},"other":{"id":"42"}}}"#
+    }
+    limits.max_expanded_fields = 4
+    assert (try schema.validate(query,Settings {validation:limits})) is .Err(e) && e.response.status == 413
+    limits.max_expanded_fields = 5
+    limits.max_selections = 6
+    assert (try schema.validate(query,Settings {validation:limits})) is .Err(e) && e.response.status == 400
+    limits.max_selections = 0
+    assert (try schema.validate("{__typename}",Settings {validation:limits})).is_err()
+    schema.validate("{}",Settings {validation:limits})?
+}
+
+test "expanded fields can exceed the source allowance without relaxing it" {
+    let schema = Schema.parse("type Query { viewer: Member } type Member { id: ID }")?
+    let query = "{"
+    for i in 0..64 { query.push("p$i:viewer{...F} ") }
+    query.push("} fragment F on Member {")
+    for i in 0..63 { query.push("f$i:id ") }
+    query.push("}")
+    let policy = Settings {validation:ValidationLimits {max_selections:191,max_expanded_fields:4096}}
+    schema.validate(query,policy)?
+    policy.validation.max_expanded_fields = 4095
+    assert (try schema.validate(query,policy)) is .Err(e) && e.response.status == 413
+}
+
+test "large fragment copies can exhaust planning before a mutation or persisted registration" {
+    let schema = Schema.parse("type Query{ok:Boolean} type Mutation{save:Item} type Item{id:ID}")?
+    let alias = "long"
+    for _ in 0..13 { alias.push(alias.clone()) }
+    let query = "mutation {"
+    for i in 0..300 { query.push("s$i:save{...F} ") }
+    query.push("} fragment F on Item {$alias:id}")
+    let hash = std.enc.hex_32(std.crypto.sha256(query))
+    let extensions = std.json.Value.parse("{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}}")?
+    let limits = ValidationLimits {max_selections:1024,max_expanded_fields:1024}
+    provide { NeverResolve, Plugins, Settings.Fixed(Settings {validation:limits}), Execution.Manual(schema),
+              PersistedQueries.Memory(2), PersistedQueries.Automatic, DocumentCache.Memory(2) } {
+        let r = Handler.run(Request {query,extensions})
+        assert r.status == 413 && r.body.contains("GRAPHQL_VALIDATION_FAILED")
+        assert QueryStore.lookup(hash).is_none() && DocumentCache.stats().entries == 0
+        assert Handler.run(Request {query:"{__typename}"}).status == 200
+    }
+}
+
+test "recursive interfaces keep five logical fields as implementations are added" {
+    let sdl = "type Query { node: Node } interface Node { id: ID next: Node }"
+    let query = "{node{next{next{next{id}}}}}"
+    let limited = Settings {validation:ValidationLimits {max_expanded_fields:4}}
+    let exact = Settings {validation:ValidationLimits {max_expanded_fields:5},budget:Budget {max_resolver_calls:5}}
+    let ctx = std.json.Value.parse(r#"{"node":{"__typename":"N0","next":{"__typename":"N1","next":{"__typename":"N0","next":{"__typename":"N3","id":"ok"}}}}}"#)?
+    for i in 0..20 {
+        sdl.push(" type N$i implements Node { id: ID next: Node }")
+        if i != 3 && i != 4 && i != 19 { continue }
+        let schema = Schema.parse(sdl)?
+        schema.validate(query,exact)?
+        assert (try schema.validate(query,limited)) is .Err(e) && e.response.status == 413
+        provide { Context.Fixed(ctx), Resolver.Properties, Cancellation.Disabled, Execution.Manual(schema), DocumentCache.Memory(2) } {
+            let req = Request {query:query.clone(),settings:exact}
+            let expected = r#"{"data":{"node":{"next":{"next":{"next":{"id":"ok"}}}}}}"#
+            assert Execution.run(req).body == expected
+            assert Execution.run(Request {query:query.clone(),settings:limited}).status == 413
+            assert Execution.run(req).body == expected
+            provide { Compiled.Manual(schema,req) } { assert Compiled.run(.Null).body == expected }
+        }
+    }
+}
+
+test "inline refinements count once each even when only one player matches" {
+    let sdl = "type Query{viewer:Viewer} interface Viewer{matches:[Match]} type Match{home:Player} interface Player{id:ID}"
+    for i in 0..5 { sdl.push(" type Viewer$i implements Viewer{matches:[Match]}") }
+    sdl.push(" type Eight implements Player{id:ID points:Int racks:Int} type Nine implements Player{id:ID points:Int balls:Int}")
+    for i in 0..3 { sdl.push(" type Other$i implements Player{id:ID}") }
+    let schema = Schema.parse(sdl)?
+    let q = "{viewer{matches{home{id ... on Eight{points racks} ... on Nine{points balls}}}}}"
+    let settings = Settings {validation:ValidationLimits {max_selections:10,max_expanded_fields:8,max_depth:4}}
+    let context = std.json.Value.parse(r#"{"viewer":{"__typename":"Viewer3","matches":[{"home":{"__typename":"Nine","id":"9","points":5,"balls":3}}]}}"#)?
+    provide { Context.Fixed(context), Resolver.Properties } {
+        let res = execute(schema,Request {query:q.clone(),settings})
+        assert res.body == r#"{"data":{"viewer":{"matches":[{"home":{"id":"9","points":5,"balls":3}}]}}}"#
+    }
+    settings.validation.max_expanded_fields = 7
+    assert (try schema.validate(q,settings)) is .Err(e) && e.response.status == 413
+}
+
+test "repeated abstract parents preserve response order and conflicts across wide scopes" {
+    let sdl = "type Query { node: Node } interface Node { id: ID }"
+    for i in 0..5 { sdl.push(" type N$i implements Node { id: ID number: Int }") }
+    let schema = Schema.parse(sdl)?
+    let ctx = std.json.Value.parse(r#"{"node":{"__typename":"N0","id":"ok"}}"#)?
+    let grouped = "{node{"
+    let repeated = "{"
+    for i in 0..20 {
+        grouped.push("a$i:id ")
+        repeated.push("node{a$i:id} ")
+    }
+    provide { Context.Fixed(ctx), Resolver.Properties } {
+        let a = execute(schema,Request {query:"$grouped}}"})
+        let b = execute(schema,Request {query:"$repeated}"})
+        assert a.status == 200 && b.body == a.body && b.body.contains("a19")
+    }
+    provide { NeverResolve } {
+        let bad = execute(schema,Request {query:"$repeated node{... on N4 {a19:number @skip(if:true)}}}"})
+        assert bad.status == 400 && std.json.Value.parse(bad.body)?.get("errors")?.at(0)?.get("locations")?.len() == 2
+    }
+}
+
+test "variable plans enforce the current policy while rebinding arguments and skipped fields" {
+    let schema = Schema.parse("type Query { echo(text:String!):String }")?
+    provide { PublicApi, Cancellation.Disabled, Execution.Manual(schema), DocumentCache.Memory(4) } {
+        for query in [r"query($v:String!){echo(text:$v)}", r"query($v:String!){echo(text:$v) @skip(if:false)}"] {
+            let req = Request {query:query.clone(),variables:std.json.Value.parse(r#"{"v":"first"}"#)?}
+            assert Execution.run(req).body.contains("first")
+            req.settings.validation.max_expanded_fields = 0
+            assert Execution.run(req).status == 413
+            req.settings.validation.max_expanded_fields = 512
+            req.variables = std.json.Value.parse(r#"{"v":"last"}"#)?
+            assert Execution.run(req).body == r#"{"data":{"echo":"last"}}"#
+        }
+    }
+}
+
+test "a large registered query uses the caller's document limits even on a warm cache" {
+    let schema = Schema.parse("type Query { ok:Boolean }")?
+    let query = "{"
+    for _ in 0..513 { query.push("ok ") }
+    query.push("}")
+    let hash = std.enc.hex_32(std.crypto.sha256(query))
+    let ext = std.json.Value.parse("{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}}")?
+    let req = Request {query:"",extensions:ext}
+    let allowed = Settings {validation:ValidationLimits {max_selections:513,max_expanded_fields:513}}
+    provide { PublicApi, Cancellation.Disabled, Execution.Manual(schema), DocumentCache.Memory(2) } {
+        for limit in [513u64,512,513] {
+            let settings = allowed
+            settings.validation.max_selections = limit
+            provide { Plugins, Settings.Fixed(settings), PersistedQueries.Allowlist([query.clone()]) } {
+                let r = Handler.run(req)
+                if limit == 512 { assert r.status == 400 && r.body.contains("512 selections") }
+                else { assert r.status == 200 && r.body.contains("ok") }
+            }
+        }
+    }
+}
