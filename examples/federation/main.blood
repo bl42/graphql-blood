@@ -56,11 +56,26 @@ priv layer Lookup(shipping_only: bool): graphql.Entities {
     }
 }
 
+// Keep the listener free of function-valued codecs. A real service can
+// choose the viewer, grants and scalar bindings here from trusted identity.
+priv layer CatalogRequest(template: graphql.SubgraphTemplate): graphql.HttpHandler
+    needs { graphql.Resolver, graphql.Entities } {
+    fn run(req: http.Request, operation: graphql.Request) -> graphql.Response {
+        template.with_codecs([]) { g =>
+            provide { graphql.Production.WithMiddleware, graphql.ExecutionScope.Federated(g),
+                      graphql.ExecutionScope.AllowRoots(["products","_entities","_service","__typename"],[]) } {
+                graphql.Handler.run(operation)
+            }
+        } ?? graphql.Response.error(500,"Invalid schema","INTERNAL_SERVER_ERROR")
+    }
+}
+
 pub fn host(move g: graphql.Subgraph, port: u16)
     needs { graphql.Resolver, graphql.Entities, std.sys.Clock, std.sys.Net, std.sys.Poll }
     fails { graphql.SchemaError, std.sys.IoError, http.RouteConflict } {
-    provide { graphql.Production, graphql.Execution.Federated(move g),
-              graphql.Server, graphql.AppExchange } {
+    let template = g.for_requests()?
+    defer template.close()
+    provide { CatalogRequest(template), graphql.Transport, graphql.AppExchange } {
         let (server,handle) = http.BoundServer.bind(http.ServerConfig {port})?
         defer handle.release()
         server.run()?

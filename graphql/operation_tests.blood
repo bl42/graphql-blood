@@ -1,0 +1,357 @@
+namespace graphql
+
+priv service History {
+    fn add(event: str)
+    fn events() -> str
+}
+
+priv layer History.Log: History {
+    let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn add(event: str) { log.with_mutex(|mut xs: Vec<str>| { xs.push(event.clone()) }) }
+    fn events() -> str { log.with_mutex(|mut xs: Vec<str>| { std.text.join(xs,",") }) }
+}
+
+priv layer CatalogRoute(shard: str): ExecutionScope needs { ExecutionScope, History } {
+    fn run(move call: Invocation) -> Completion {
+        if call.kind() != .Mutation { return call.next() }
+        let roots = call.included_roots() catch { e => return call.reject(move e) }
+        if roots.is_empty() { return call.next() }
+        if roots.len() != 1 || roots[0].name != "renameProduct" || roots[0].response_name != "first" ||
+           (roots[0].args.get("id") ?? .Null).as_str() != .Some("1") ||
+           roots[0].output_type != "Product" {
+            return call.reject(OperationError {message:"Cannot route",code:"BAD_ROUTE"})
+        }
+        History.add(shard)
+        call.next()
+    }
+}
+
+priv layer Products: Resolver needs { History } {
+    fn resolve(call: Call) -> std.json.Value {
+        if call.parent == "Mutation" {
+            History.add(call.name)
+            return call.args.clone()
+        }
+        call.source.get(call.name) ?? .Null
+    }
+}
+
+test "permission includes skipped fragment roots while transactions use only merged included writes" {
+    let g = Subgraph.parse(r#"type Product @key(fields:"id"){id:ID!}
+        type Mutation {renameProduct(id:ID!,name:String!):Product deleteProduct(id:ID!):Product other:Boolean}"#)?
+    let query = r#"mutation Update($hide:Boolean!){
+        first:renameProduct(id:1,name:"Desk"){id}
+        ...AdminFields
+        ... on Mutation {first:renameProduct(id:1,name:"Desk"){id}}
+    }
+    fragment AdminFields on Mutation {deleteProduct(id:2) @skip(if:$hide){id}}
+    mutation Other {other}"#
+    let request = Request {query,operation_name:"Update",variables:std.json.Value.parse(r#"{"hide":true}"#)?}
+    provide { History.Log, Products, Entities.None, Production.WithMiddleware, ExecutionScope.Federated(g),
+              CatalogRoute("west"), ExecutionScope.AllowRoots([],["renameProduct"]) } {
+        assert Handler.run(request).status == 403
+        assert History.events().is_empty()
+    }
+    provide { History.Log, Products, Entities.None, Production.WithMiddleware, ExecutionScope.Federated(g),
+              CatalogRoute("west"), ExecutionScope.AllowRoots([],["renameProduct","deleteProduct"]),
+              DocumentCache.Memory(2) } {
+        assert Handler.run(request).body == r#"{"data":{"first":{"id":"1"}}}"#
+        request.variables = std.json.Value.parse(r#"{"hide":false}"#)?
+        assert Handler.run_owned(move request).body.contains("BAD_ROUTE")
+        assert DocumentCache.stats().hits == 1
+        assert History.events() == "west,renameProduct"
+    }
+}
+
+@derive(Api, CachePolicy)
+priv service Inventory {
+    @query
+    @cache(max_age:60)
+    fn count() -> i32
+    @mutation
+    fn reserve() -> i32 fails { FieldError }
+}
+
+priv layer Stock: Inventory {
+    let reads: Atomic<i32> = Atomic.new(0)
+    fn count() -> i32 { reads.fetch_add(1,.Relaxed) }
+    fn reserve() -> i32 fails { FieldError } { fail FieldError {message:"Sold out",code:"SOLD_OUT"} }
+}
+
+test "a revoked viewer cannot read a warm response through a persisted document or an HTTP batch" {
+    let text = "query Read {n:count}"
+    let hash = std.enc.hex_32(std.crypto.sha256(text))
+    let extensions = std.json.Value.parse("{\"persistedQuery\":{\"version\":1,\"sha256Hash\":\"$hash\"}}")?
+    let metrics = OperationMetrics.new()
+    defer metrics.close()
+    let reports = std.sync.Shared.new_mutex<Vec<OperationTrace>>([])
+    defer reports.release_mutex()
+    provide { std.sys.Clock.Live, ResponseCache.Memory(4), PersistedQueries.Memory(4), Stock } {
+        provide { Production.WithMiddleware, PersistedQueries.Automatic, Inventory.Runner, ExecutionScope.Typed,
+                  ResponseCache.Scope("v1",Inventory.cache_hints(),"alice"), ExecutionScope.AllowRoots(["count"],[]),
+                  Metrics.Operations(metrics), DocumentCache.Memory(2), Capture(reports,1) } {
+            let first = Handler.run(Request {query:text.clone(),extensions:extensions.clone()})
+            assert first.body == r#"{"data":{"n":0}}"#
+            assert Handler.run_owned(Request {query:"",extensions:extensions.clone()}).body == first.body
+            assert DocumentCache.stats().plan_hits == 1
+        }
+        provide { Production.WithMiddleware, PersistedQueries.Automatic, Inventory.Runner, ExecutionScope.Typed,
+                  ResponseCache.Scope("v1",Inventory.cache_hints(),"alice"), ExecutionScope.AllowRoots([],[]),
+                  Metrics.Operations(metrics), DocumentCache.Memory(2), Capture(reports,1),
+                  Server, HttpBatching(2) } {
+            let item = "{\"extensions\":${extensions.encode()}}"
+            let reply = http.call_req(http.TestReq.post("/graphql").body_json("[$item,$item]"))
+            assert reply.status == 403 && !reply.body_text()?.contains("data")
+            assert DocumentCache.stats().plan_hits == 1
+            assert Handler.run(Request {query:"{missing}"}).status == 400
+        }
+        assert Inventory.count() == 1
+    }
+    let traces = take_reports(reports)
+    assert traces.len() == 5 && traces[1].response_cache_hit && traces[1].cache_hit
+    assert traces[2].outcome == .Rejected && traces[3].outcome == .Rejected && !traces[3].response_cache_hit
+    assert metrics.render().contains("kind=\"query\",outcome=\"rejected\"} 2\n")
+    assert metrics.render().contains("kind=\"query\",outcome=\"success\"} 2\n")
+}
+
+priv layer AtomicWrites(veto: bool): ExecutionScope needs { ExecutionScope, History } {
+    fn run(move call: Invocation) -> Completion {
+        if call.kind() != .Mutation { return call.next() }
+        let roots = call.included_roots() catch { e => return call.reject(move e) }
+        if roots.is_empty() { return call.next() }
+        History.add("begin")
+        defer History.add("release")
+        let done = call.next()
+        if done.outcome() != .Success || veto {
+            History.add("rollback")
+            return done.abort("ROLLED_BACK")
+        }
+        History.add("commit")
+        move done
+    }
+}
+
+test "invalid operations and skipped writes leave the database session idle" {
+    let schema = Schema.parse("type Query {x:Int} type Mutation {write(id:ID!):Product} type Product {id:ID!}")?
+    let request = Request {query:r"mutation Update($id:ID!, $skip:Boolean!){write(id:$id) @skip(if:$skip){id}}"}
+    provide { History.Log, Products, Production.WithMiddleware, ExecutionScope.Manual(schema),
+              AtomicWrites(false), DocumentCache.Memory(4) } {
+        assert Handler.run(Request {query:"mutation { missing }"}).status == 400
+        request.variables = std.json.Value.parse(r#"{"id":1,"skip":true}"#)?
+        assert Handler.run(request).body == r#"{"data":{}}"#
+        request.variables = std.json.Value.parse(r#"{"skip":false}"#)?
+        assert Handler.run(request).status == 400
+        assert History.events().is_empty()
+        request.variables = std.json.Value.parse(r#"{"id":2,"skip":false}"#)?
+        assert Handler.run(request).body == r#"{"data":{"write":{"id":"2"}}}"#
+        assert History.events() == "begin,write,commit,release"
+    }
+}
+
+test "strict preflight prevents an earlier write when a later bound argument is invalid" {
+    let schema = Schema.parse("type Query {x:Int} type Mutation {write(id:ID! = 1):Product} type Product {id:ID!}")?
+    let text = r"mutation Save($id:ID){one:write{id} two:write(id:$id){id}}"
+    let bad = Request {query:text.clone(),variables:std.json.Value.parse(r#"{"id":null}"#)?}
+    provide { History.Log, Products, Production.WithMiddleware, ExecutionScope.Manual(schema),
+              AtomicWrites(false), DocumentCache.Memory(4) } {
+        assert Handler.run(bad).status == 400
+        assert History.events().is_empty()
+        assert Handler.run(Request {query:text}).body == r#"{"data":{"one":{"id":"1"},"two":{"id":"1"}}}"#
+        assert Handler.run(bad).body.contains("BAD_USER_INPUT")
+        assert DocumentCache.stats().plan_hits == 2
+        assert History.events() == "begin,write,write,commit,release"
+    }
+    provide { History.Log, Products, Production.WithMiddleware, ExecutionScope.Manual(schema) } {
+        let partial = Handler.run(bad)
+        assert partial.status == 200 && partial.body.contains(r#""two":null"#)
+        assert History.events() == "write"
+    }
+}
+
+test "transactions see nested errors and response limits before publishing unsampled writes" {
+    let schema = Schema.parse("type Query {x:Int} type Mutation {write(id:ID! = 1):Product} type Product {id:ID! name:String!}")?
+    let metrics = OperationMetrics.new()
+    defer metrics.close()
+    provide { History.Log, Products, Production.WithMiddleware, ExecutionScope.Manual(schema),
+              AtomicWrites(false), Metrics.Operations(metrics) } {
+        let partial = Handler.run(Request {query:"mutation{first:write{id} second:write{name}}"})
+        assert partial.status == 200 && partial.body.contains(r#""data":null"#) && partial.body.contains("ROLLED_BACK")
+        assert partial.body.contains(r#""path":["second","name"]"#)
+        let limited = Execution.run(Request {query:"mutation{write{id}}",settings:Settings {budget:Budget {max_response_bytes:1}}})
+        assert limited.status == 200 && limited.body.contains("EXECUTION_LIMIT_EXCEEDED")
+        assert History.events() == "begin,write,write,rollback,release,begin,write,rollback,release"
+    }
+    provide { History.Log, Products, Production.WithMiddleware, ExecutionScope.Manual(schema),
+              AtomicWrites(true), Metrics.Operations(metrics) } {
+        let veto = Handler.run(Request {query:"mutation{write{id}}"})
+        assert veto.body.contains("ROLLED_BACK") && veto.body.contains(r#""data":null"#)
+        assert History.events() == "begin,write,rollback,release"
+    }
+    for result in ["field_error","limited","rejected"] {
+        assert metrics.render().contains("kind=\"mutation\",outcome=\"$result\"} 1\n")
+    }
+}
+
+priv layer WatchWrites(already_gone: bool): Cancellation needs { Cancellation, History } {
+    fn watches(kind: OperationKind) -> bool { kind == .Mutation }
+    fn disconnected() -> bool { already_gone || History.events().contains("write") }
+    ..
+}
+
+test "watched cancellation stops acquisition or rolls back an in-flight mutation" {
+    let schema = Schema.parse("type Query {x:Int} type Mutation {write(id:ID! = 1):Product} type Product {id:ID!}")?
+    for before in [true,false] {
+        provide { History.Log, Products, Production.WithMiddleware, WatchWrites(before),
+                  ExecutionScope.Manual(schema), AtomicWrites(false) } {
+            assert Handler.run(Request {query:"mutation{write{id}}"}).status == 499
+            if before { assert History.events().is_empty() }
+            else { assert History.events() == "begin,write,rollback,release" }
+        }
+    }
+}
+
+test "typed execution signals field failures even without a diagnostic sample" {
+    provide { History.Log, Stock, Inventory.Runner, Production.WithMiddleware, ExecutionScope.Typed,
+              AtomicWrites(false) } {
+        let reply = Handler.run(Request {query:"mutation{reserve}"})
+        assert reply.status == 200 && reply.body.contains("SOLD_OUT") && reply.body.contains("ROLLED_BACK")
+        assert History.events() == "begin,rollback,release"
+    }
+}
+
+priv fn west(value: std.json.Value) -> Option<std.json.Value> {
+    let name = value.as_str() ?? return .None
+    .Some(.Str("west:$name"))
+}
+
+priv fn east(value: std.json.Value) -> Option<std.json.Value> {
+    let name = value.as_str() ?? return .None
+    .Some(.Str("east:$name"))
+}
+
+priv layer Tenant: Resolver {
+    fn resolve(call: Call) -> std.json.Value {
+        if call.name == "lookup" { return call.args.get("key") ?? .Null }
+        call.source.get(call.name) ?? .Null
+    }
+}
+
+priv layer TenantItems(viewer: str): Entities {
+    fn resolve(representations: Vec<std.json.Value>) -> Vec<std.json.Value> {
+        let rows: Vec<std.json.Value> = []
+        for rep in representations {
+            let row = std.json.object()
+            row.push("__typename",.Str("Item"))
+            row.push("id",rep.get("id") ?? .Null)
+            row.push("owner",.Str(viewer.clone()))
+            rows.push(row.finish())
+        }
+        rows
+    }
+}
+
+priv fn tenant_request(base: SubgraphTemplate, id: u64) -> Response {
+    let codec = if id%2 == 0 { ScalarCodec {name:"Key",parse_value:west,serialize:west} }
+                else { ScalarCodec {name:"Key",parse_value:east,serialize:east} }
+    let names: Vec<str> = ["_service","_entities"]
+    if id%3 != 0 { names.push("lookup") }
+    let vars = std.json.object()
+    vars.push("key",.Str("key-$id"))
+    let query = r#"query Get($key:Key!){
+        lookup(key:$key) _service{sdl}
+        _entities(representations:[{__typename:"Item",id:1},{__typename:"Item",id:1}]){...on Item{id owner}}
+    }"#
+    let request = Request {query,variables:vars.finish()}
+    base.with_codecs([move codec]) { graph =>
+        provide { Tenant, TenantItems("viewer-$id"), Production.WithMiddleware, ExecutionScope.Federated(graph),
+                  ExecutionScope.AllowRoots(names,[]) } {
+            Handler.run(request)
+        }
+    } ?? internal.invalid_schema()
+}
+
+test "concurrent operations reuse a parsed subgraph with independent grants, codecs, entities and inputs" {
+    let g = Subgraph.parse(r#"scalar Key type Query {lookup(key:Key!):Key!}
+        type Item @key(fields:"id") {id:ID! owner:String!}"#)?
+    let sdl = g.sdl.clone()
+    let base = g.for_requests()?
+    defer base.close()
+    let ids = [i for i in 0..24]
+    provide { std.tasks.PoolTasks } {
+        let replies = std.tasks.par_map(ids.view_of(),|id: u64| -> Response { tenant_request(base,id) })
+        for i in 0..replies.len() {
+            if i%3 == 0 { assert replies[i].status == 403; continue }
+            let data = std.json.Value.parse(replies[i].body)?.get("data")?
+            let site = if i%2 == 0 { "west" } else { "east" }
+            assert data.get("lookup")?.as_str() == .Some("$site:$site:key-$i")
+            assert data.get("_service")?.get("sdl")?.as_str() == .Some(sdl.clone())
+            let item = "{\"id\":\"1\",\"owner\":\"viewer-$i\"}"
+            assert data.get("_entities")?.encode() == "[$item,$item]"
+        }
+    }
+}
+
+test "a shared response store never substitutes a result from a different subgraph codec" {
+    let base = Subgraph.parse("scalar Key type Query {lookup(key:Key!):Key!}")?.for_requests()?
+    defer base.close()
+    let request = Request {query:r#"{lookup(key:"desk")}"#,read_only:true}
+    let hints: Vec<CacheHint> = [CacheHint {field:"Query.lookup",max_age:60,personal:false}]
+    provide { std.sys.Clock.Live, ResponseCache.Memory(4), Tenant, Entities.None } {
+        for site in ["west","east","west"] {
+            let codec = if site == "west" { ScalarCodec {name:"Key",parse_value:west,serialize:west} }
+                        else { ScalarCodec {name:"Key",parse_value:east,serialize:east} }
+            let result = base.with_codecs([move codec]) { graph =>
+                provide { Production.WithMiddleware, ExecutionScope.Federated(graph), ResponseCache.Scope("v1",hints,""),
+                          ExecutionScope.AllowRoots(["lookup"],[]) } {
+                    Handler.run(request)
+                }
+            }?
+            assert result.public_seconds == 0
+            assert std.json.Value.parse(result.body)?.get("data")?.get("lookup")?.as_str() == .Some("$site:$site:desk")
+        }
+    }
+}
+
+test "federation reserves representation decoding and rejects changed codecs for stored defaults" {
+    let g = Subgraph.parse(r#"scalar Key input Lookup {key:Key} type Query {item(by:Lookup={key:"a"}):Key}"#)?.for_requests()?
+    defer g.close()
+    for name in ["Key","_Any","_FieldSet","ID","Missing"] {
+        let rejected = try g.with_codecs([ScalarCodec {name:name.clone(),parse_value:west,serialize:east}]) { graph =>
+            Response {status:200,body:graph.sdl.clone()}
+        }
+        assert rejected.is_err()
+    }
+}
+
+priv layer RootAudit(label: str): ExecutionScope needs { ExecutionScope, History } {
+    fn run(move call: Invocation) -> Completion {
+        let fields = call.included_roots() catch { e => return call.reject(move e) }
+        for name in call.declared_roots() { History.add("declared:$name") }
+        for field in fields {
+            History.add("${field.response_name}:${field.name}:${field.line}:${field.column}")
+        }
+        let done = call.next()
+        if done.response().status == 200 { History.add(label) }
+        move done
+    }
+}
+
+test "routing follows the first included occurrence even when the first spread was skipped" {
+    let schema = Schema.parse("type Query { stock:Int total:Int price:Int }")?
+    let request = Request {query:"query Order {
+  ...More @skip(if:true)
+  n:total
+  ...More
+  again:stock
+  price @include(if:false)
+}
+fragment More on Query {
+  first:stock
+}"}
+    provide { History.Log, Context.Empty, Resolver.Properties, Development, ExecutionScope.Manual(schema),
+              RootAudit("ok"), Execution.WithMiddleware, DocumentCache.Memory(2) } {
+        let reply = Handler.run(request)
+        assert reply.body == r#"{"data":{"n":null,"first":null,"again":null}}"#
+        assert History.events() == "declared:stock,declared:total,declared:price,n:total:3:3,first:stock:9:3,again:stock:5:3,ok"
+    }
+}

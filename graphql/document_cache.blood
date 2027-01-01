@@ -81,6 +81,7 @@ pub layer DocumentCache.Reactor(capacity: u64): DocumentCache, Documents needs {
     }
 }
 
+@inline(always)
 priv fn cached_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Plan fails { Rejection } {
     if !cacheable(request) { return observed_plan(schema,request,mut r)? }
     lookup_plan(schema,request,cache,mut r,move request.operation_name.clone())?
@@ -124,11 +125,12 @@ priv fn document_key(request: Request, move operation_key: str) -> DocumentKey {
         validation:request.settings.validation }
 }
 
+@inline(always)
 priv fn find_program(mut c: PlanCache, key: DocumentKey) -> Option<Program> {
-    let value = c.entries.lookup(key)
-    if value.is_some() { c.stats.hits += 1 } else { c.stats.misses += 1 }
-    if value is .Some(program) && !(program is .Conditional(_)) { c.stats.plan_hits += 1 }
-    move value
+    let .Some(program) = c.entries.get_view(key) else { c.stats.misses += 1; return .None }
+    c.stats.hits += 1
+    if !(program is .Conditional(_)) { c.stats.plan_hits += 1 }
+    .Some(program.to_owned())
 }
 
 priv fn save_program(mut c: PlanCache, key: DocumentKey, program: Program) {
@@ -153,7 +155,9 @@ priv fn save_program(mut c: PlanCache, key: DocumentKey, program: Program) {
 priv fn lookup_plan(schema: Schema, request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording,
     move operation_key: str) -> Plan fails { Rejection } {
     let key = document_key(request,move operation_key)
-    let hit = cache.with(|mut c: PlanCache| { find_program(mut c,key) })
+    // Avoid moving an entire Program through the mutex callback's return value.
+    let hit: Option<Program> = .None
+    cache.with(|mut c: PlanCache| { hit = find_program(mut c,key) })
     if !r.active.is_empty() { r.active[0].cache_hit = hit.is_some() }
     if move hit is .Some(program) {
         match move program {

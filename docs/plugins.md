@@ -117,9 +117,71 @@ pub fn main() needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
 | `Documents` | Resolve source text before policy evaluation. Remember a verified registration after execution returns 200. |
 | `Validation` | Choose settings once or reject with `ValidationError { response }`. |
 | `Execution` | Parse, validate, coerce and resolve. |
+| `ExecutionScope` | Opt-in middleware around a prepared query or mutation, including cache lookup, rejection and post-execution work. |
 | `Errors` | Format the GraphQL response, including early document and policy errors. |
 | `ResponsePolicy` | Modify HTTP replies, including decoding and negotiation errors. CORS preflight returns directly from the outer middleware. |
 | `Lifecycle` | `AppExchange` installs `Lifecycle.Ticker`, which calls `start` on entry and `stop` on exit. Set `tick_ms:.Some(100)` on the host to check `stopping()` every 100 ms. The default drain timeout is 5,000 ms. The host supplies the stop signal. |
+
+### Operation middleware
+
+`Production.WithMiddleware` runs your layers after validation and variable
+binding, before the first resolver. Replace `Production` and the ordinary
+executor with this preset and one base: `ExecutionScope.Typed` alongside
+the generated runner, `ExecutionScope.Manual(schema)` alongside a resolver,
+or `ExecutionScope.Federated(graph)` alongside a resolver and entity provider.
+For a typed HTTP server use `Server` in place of `TypedServer`, which
+already supplies an executor.
+
+```blood
+let counts = graphql.OperationMetrics.new()
+defer counts.close()
+provide { Blog.Live, Blog.Runner, graphql.Production.WithMiddleware, graphql.ExecutionScope.Typed,
+          graphql.ExecutionScope.AllowRoots(["hello"],[]),
+          graphql.Metrics.Operations(counts), graphql.DocumentCache.Memory(128) } {
+    let reply = graphql.Handler.run(graphql.Request {query:"{hello}"})
+    assert reply.status == 200
+}
+```
+
+The last parameterized scope runs first. Use parameterized layers when
+order matters; Blood orders bare wrappers separately. Here metrics include denials. To
+cache responses, install `ResponseCache.Scope(scope,hints,identity)` **before**
+`AllowRoots` in the list, so permission checks run **before** lookup. Use the
+[same stores, hints and identity rules](#response-cache) as `ResponseCache.Typed`.
+`AllowRoots(queries,mutations)` checks every declared schema name, including
+skipped fragments, against trusted grants. Keep row checks in data access.
+`counts.render()` exports `graphql_operations_total` by kind and outcome,
+independently of diagnostic sampling. Request metrics still include failures
+that occur before middleware runs.
+
+Any package can wrap `graphql.ExecutionScope`. For example:
+
+```blood
+pub layer ReadOnly: graphql.ExecutionScope needs { graphql.ExecutionScope } {
+    fn run(move op: graphql.Invocation) -> graphql.Completion {
+        if op.kind() == .Mutation {
+            return op.reject(graphql.OperationError {
+                status:403, message:"Writes are disabled", code:"READ_ONLY"
+            })
+        }
+        op.next()
+    }
+}
+```
+
+`op.next()` consumes the invocation. To run code after execution, save
+`let done = op.next()` and check `done.outcome()` before returning it.
+`op.declared_roots()` includes skipped fields. `op.included_roots()` gives
+the merged, ordered writes with aliases and coerced arguments, or fails
+before you acquire resources. See the [application quota](services-and-effects.md#check-the-whole-mutation-before-writing)
+and [transaction and cache examples](../design/operation-middleware/README.md).
+
+For custom settings, install `Plugins`, your `Validation` provider and
+`Execution.WithMiddleware` instead of `Production.WithMiddleware`.
+
+Scopes run once per successfully prepared batch element. Direct execution,
+`Compiled`, reactor turns, subscriptions and incremental delivery use their
+own entry points. Route protected operations through the configured handler.
 
 ### Overlap pending reads
 

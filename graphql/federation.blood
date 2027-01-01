@@ -62,10 +62,14 @@ priv fn store_graph(move g: Subgraph) -> StoredSubgraph {
     StoredSubgraph {schema:store_schema(move g.schema),sdl:move g.sdl,keys:move g.keys}
 }
 
-priv fn graph_slot(move g: Subgraph) -> std.sync.Mutex<Option<StoredSubgraph>> fails { SchemaError } {
+priv fn check_graph_codecs(g: Subgraph) fails { SchemaError } {
     if g.schema.codecs.len() != 1 || g.schema.codecs[0].name != "_Any" {
         fail SchemaError {message:"Install custom scalar codecs inside the request scope"}
     }
+}
+
+priv fn graph_slot(move g: Subgraph) -> std.sync.Mutex<Option<StoredSubgraph>> fails { SchemaError } {
+    check_graph_codecs(g)?
     std.sync.Mutex.new<Option<StoredSubgraph>>(.Some(store_graph(move g)))
 }
 
@@ -155,6 +159,80 @@ pub fn Subgraph.parse(source: str, move codecs: Vec<ScalarCodec> = []) -> Subgra
     }
     finish_schema(mut schema)?
     Subgraph {schema,keys,sdl:if linked { source.clone() } else { "${federation_link()}\n$source" }}
+}
+
+// SDL defaults and applied directives are already decoded. Check the
+// reachable input types once, even for recursive input object definitions.
+priv fn stored_inputs(schema: Schema) -> Set<str> {
+    let pending: Vec<str> = []
+    for field in schema.fields {
+        for p in field.arguments { if p.default_value.is_some() { pending.push(base_type(p.type_name)) } }
+    }
+    for t in schema.types {
+        for p in t.inputs { if p.default_value.is_some() { pending.push(base_type(p.type_name)) } }
+    }
+    let applied: Set<str> = Set.new()
+    for annotation in schema.annotations {
+        for d in annotation.directives { let _ = applied.insert(d.name.clone()) }
+    }
+    for d in schema.directives {
+        for p in d.arguments {
+            if p.default_value.is_some() || applied.contains(d.name) { pending.push(base_type(p.type_name)) }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    while pending.try_pop() is .Some(name) {
+        if !seen.insert(name.clone()) { continue }
+        if named_type(schema,name) is .Some(t) {
+            for p in t.inputs { pending.push(base_type(p.type_name)) }
+        }
+    }
+    seen
+}
+
+/// Shareable parsed data without function pointers. Workers can bind their
+/// own codecs without taking an exclusive slot or parsing the SDL again.
+pub struct SubgraphTemplate {
+    priv graph: StoredSubgraph
+    priv stored: Set<str>
+    priv idle: std.sync.Shared<std.sync.Mutex<Option<StoredSubgraph>>>
+}
+
+pub fn Subgraph.for_requests(move graph: Subgraph) -> SubgraphTemplate fails { SchemaError } {
+    check_graph_codecs(graph)?
+    let stored = stored_inputs(graph.schema)
+    SubgraphTemplate {graph:store_graph(move graph),stored,idle:std.sync.Shared.new_mutex<Option<StoredSubgraph>>(.None)}
+}
+
+pub fn SubgraphTemplate.close(move template: SubgraphTemplate) { template.idle.release_mutex() }
+
+/// Reuse one idle copy of the parsed data. Overlapping callers can always
+/// clone from the original. No codec, permission or result enters the slot.
+pub fn SubgraphTemplate.with_codecs(template: SubgraphTemplate, move codecs: Vec<ScalarCodec>,
+    body: |Subgraph| -> Response) -> Response fails { SchemaError } {
+    let names: Set<str> = Set.new()
+    for c in codecs {
+        let i = template.graph.schema.index.types.lookup_str(c.name) ?? fail SchemaError {message:"Unknown scalar ${c.name}"}
+        if c.name == "_Any" || c.name == "_FieldSet" || is_scalar(c.name) ||
+           template.graph.schema.types[i].kind != "SCALAR" || !names.insert(c.name.clone()) {
+            fail SchemaError {message:"Invalid subgraph scalar ${c.name}"}
+        }
+        if template.stored.contains(c.name) {
+            fail SchemaError {message:"Bind ${c.name} when parsing SDL defaults or directives"}
+        }
+    }
+    let idle = template.idle.with_mutex(|mut item: Option<StoredSubgraph>| { item.take() })
+    let saved = move idle ?? template.graph.clone()
+    let schema = restore_schema(move saved.schema)
+    codecs.push(any_codec())
+    schema.codecs = move codecs
+    let graph = Subgraph {schema,sdl:move saved.sdl,keys:move saved.keys}
+    let reply = body(graph)
+    let returned = Option.Some(store_graph(move graph))
+    template.idle.with_mutex(|mut item: Option<StoredSubgraph>| {
+        if item.is_none() { item = returned.take() }
+    })
+    reply
 }
 
 priv fn matches_key(schema: Schema, parent: str, fields: Vec<Field>, rep: std.json.Value) -> bool {

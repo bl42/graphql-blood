@@ -67,6 +67,47 @@ test "removed responses are absent and the same key can be saved again" {
     }
 }
 
+priv layer StoredReply(body: str): ResponseStore {
+    fn lookup(key: str) -> Option<CachedResponse> { .Some(CachedResponse {body:body.clone(),expires:1}) }
+    fn save(key: str, value: CachedResponse, seconds: u32) {}
+    fn remove(key: str) -> bool { false }
+}
+
+test "only complete data envelopes without top-level errors may skip resolvers" {
+    let request = Request {query:"{count}"}
+    provide { std.sim.SimClockStore, std.sim.SimClock, Tally } {
+        for body in [r#"{"data":{"count":42},"err\u006frs":[]}"#, r#"{"data":{"count":42}}{}"#,
+                     r#"{"data":{"count":42,}}"#, r#"{"extensions":{}}"#, r#"{"data":{"count":42}"#] {
+            provide { Production, Counts.Runner, StoredReply(body), ResponseCache.Typed("v1",Counts.cache_hints(),"alice") } {
+                assert Handler.run(request).body != body
+            }
+        }
+        let valid = r#"{"d\u0061ta":{"count":42},"extensions":{"errors":[]}} "#
+        provide { Production, Counts.Runner, StoredReply(valid), ResponseCache.Typed("v1",Counts.cache_hints(),"alice") } {
+            assert Handler.run(request).body == valid
+        }
+        assert Counts.count() == 5
+    }
+}
+
+test "a long query keeps private responses separate for viewers and request extensions" {
+    let comment = std.text.join(["# inventory \"snapshot\" \n" for _ in 0..32],"")
+    let request = Request {query:"${comment}query Read { count }",operation_name:"Read"}
+    let hints = Counts.cache_hints()
+    provide { std.sim.SimClockStore, std.sim.SimClock, Tally, ResponseCache.Memory(8) } {
+        for viewer in ["a\"b","a\\b"] {
+            provide { Production, Counts.Runner, ResponseCache.Typed("shop",hints,viewer) } {
+                for locale in ["en","fr"] {
+                    request.extensions = std.json.Value.parse("{\"locale\":\"$locale\"}")?
+                    let first = Handler.run(request)
+                    assert first.status == 200 && first.body == Handler.run(request).body
+                }
+            }
+        }
+        assert Counts.count() == 4
+    }
+}
+
 test "response caching enforces identity, TTL, invalidation, budgets and public GET policy" {
     let req = Request {query:"{count}"}
     let rules = Counts.cache_hints()

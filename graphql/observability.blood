@@ -5,6 +5,49 @@ pub service Metrics {
 }
 
 @derive(Copy)
+priv struct OperationCount { kind: OperationKind, outcome: Outcome, count: u64 }
+
+/// Share across request-local scopes. Only fixed enum labels are retained.
+pub struct OperationMetrics {
+    priv counts: std.sync.Shared<std.sync.Mutex<Vec<OperationCount>>>
+}
+
+pub fn OperationMetrics.new() -> OperationMetrics {
+    OperationMetrics {counts:std.sync.Shared.new_mutex<Vec<OperationCount>>([])}
+}
+
+pub fn OperationMetrics.close(move m: OperationMetrics) { m.counts.release_mutex() }
+
+pub fn OperationMetrics.render(m: OperationMetrics) -> str {
+    let snapshot = m.counts.with_mutex(|mut counts: Vec<OperationCount>| { counts.clone() })
+    let text = "# TYPE graphql_operations_total counter\n"
+    for row in snapshot {
+        let label = OperationTrace {kind:.Some(row.kind),outcome:row.outcome}
+        text.push("graphql_operations_total{kind=\"${label.operation()}\",outcome=\"${label.result()}\"} ${row.count}\n")
+    }
+    text
+}
+
+priv fn count_operation(mut counts: Vec<OperationCount>, kind: OperationKind, outcome: Outcome) {
+    for c in mut counts {
+        if c.kind == kind && c.outcome == outcome { c.count += 1; return }
+    }
+    counts.push(OperationCount {kind,outcome,count:1})
+}
+
+/// Outside authorization this includes policy denials; inside a cache it
+/// counts only executions. Parse and validation errors stay with Handler.
+pub layer Metrics.Operations(m: OperationMetrics): ExecutionScope needs { ExecutionScope } {
+    fn run(move call: Invocation) -> Completion {
+        let kind = call.kind()
+        let done = call.next()
+        let outcome = done.outcome()
+        m.counts.with_mutex(|mut counts: Vec<OperationCount>| { count_operation(mut counts,kind,outcome) })
+        move done
+    }
+}
+
+@derive(Copy)
 priv struct Counters {
     requests: u64 = 0
     rejected: u64 = 0

@@ -80,6 +80,34 @@ mutation returns a non-null Boolean.
 blood test examples/greetings/publishing_tests.blood --engine native
 ```
 
+## Check the whole mutation before writing
+
+Suppose one operation may publish at most once. The resolver sees only
+its own call. An [operation layer](plugins.md#operation-middleware) can
+check the complete list of writes before the first resolver runs:
+
+```blood
+priv layer SinglePublication(limit: u64): graphql.ExecutionScope needs { graphql.ExecutionScope } {
+    fn run(move call: graphql.Invocation) -> graphql.Completion {
+        if call.kind() == .Mutation {
+            let writes = call.included_roots() catch { e => return call.reject(move e) }
+            if writes.len() > limit {
+                return call.reject(graphql.OperationError {message:"Too many writes",code:"WRITE_LIMIT"})
+            }
+        }
+        call.next()
+    }
+}
+```
+
+The [publication test](../examples/greetings/publishing_tests.blood)
+installs `Publishing.Runner`, `graphql.Production.WithMiddleware`,
+`graphql.ExecutionScope.Typed` and `SinglePublication(1)` with the
+viewer and draft. `first:publish second:publish` fails before either write.
+Adding `@include(if:false)` to the second alias leaves one write. The
+resolver still checks ownership. For a permission rule that applies even
+to skipped fields use `call.declared_roots()`.
+
 ## Where the check belongs in a running application
 
 - **Identity:** authenticate at the request boundary. Bind `Viewer` from

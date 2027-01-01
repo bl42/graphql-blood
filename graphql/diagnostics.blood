@@ -110,6 +110,9 @@ pub fn OperationTrace.result(t: OperationTrace) -> str {
 /// Opaque state passed through generated runners. The empty vector is the
 /// disabled path. Timers and field storage belong only to sampled operations.
 pub struct Recording {
+    // Middleware needs the outcome even when no diagnostic trace is sampled.
+    priv scoped: bool = false
+    priv outcome: Outcome = .Success
     priv active: Vec<OperationTrace> = []
     priv counted: Set<u64> = Set.new()
     priv start: u64 = 0
@@ -166,18 +169,20 @@ priv fn end_group(f: Frame, mut r: Recording) {
 }
 
 priv fn begin_serialization(mut r: Recording, errors: u64) {
+    if errors > 0 { r.outcome = .FieldError }
     if r.active.is_empty() { return }
     let now = std.perf.now_ns()
     r.active[0].execution = .Some(interval(r, now))
     r.active[0].errors = errors
-    if errors > 0 { r.active[0].outcome = .FieldError }
+    r.active[0].outcome = r.outcome
     r.phase = now
 }
 
 priv fn end_serialization(mut r: Recording, limited: bool) {
+    if limited { r.outcome = .Limited }
     if r.active.is_empty() { return }
     r.active[0].serialization = .Some(interval(r, std.perf.now_ns()))
-    if limited { r.active[0].outcome = .Limited }
+    r.active[0].outcome = r.outcome
 }
 
 priv fn observed_parse(request: Request, mut r: Recording) -> Document fails { Rejection } {
@@ -193,9 +198,9 @@ priv fn observed_parse(request: Request, mut r: Recording) -> Document fails { R
 
 priv fn observed_validation(schema: Schema, request: Request, doc: Document, mut r: Recording,
     validated: bool = false) -> Plan fails { Rejection } {
-    if r.active.is_empty() { return validate_document(schema, request, doc, false, false, validated)? }
+    if r.active.is_empty() { return validate_document(schema, request, doc, false, false, validated, r.scoped)? }
     r.phase = std.perf.now_ns()
-    let result = try validate_document(schema, request, doc, false, false, validated)
+    let result = try validate_document(schema, request, doc, false, false, validated, r.scoped)
     finish_validation(move result,mut r)?
 }
 

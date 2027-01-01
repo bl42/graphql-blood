@@ -16,6 +16,32 @@ priv layer EchoStock: Stock {
     fn code(value: StockCode) -> StockCode { value.clone() }
 }
 
+priv layer AssignedCode(allowed: str): graphql.ExecutionScope needs { graphql.ExecutionScope } {
+    fn run(move op: graphql.Invocation) -> graphql.Completion {
+        let fields = op.included_roots() catch { e => return op.reject(move e) }
+        for field in fields {
+            if field.name == "code" && (field.args.get("value") ?? .Null).as_str() != .Some(allowed.clone()) {
+                return op.reject(graphql.OperationError {status:403,message:"Unassigned code",code:"FORBIDDEN"})
+            }
+        }
+        op.next()
+    }
+}
+
+test "a consumer checks the current stock code on every plan hit" {
+    let query = r"query Lookup($value:StockCode!){item:code(value:$value)}"
+    provide { EchoStock, Stock.Runner, graphql.Production.WithMiddleware, graphql.ExecutionScope.Typed,
+              AssignedCode("A"), graphql.ExecutionScope.AllowRoots(["code"],[]), graphql.DocumentCache.Memory(2) } {
+        for value in ["A","B","A"] {
+            let variables = std.json.Value.parse("{\"value\":\"$value\"}")?
+            let reply = graphql.Handler.run_owned(graphql.Request {query:query.clone(),variables})
+            if value == "A" { assert reply.body == r#"{"data":{"item":"A"}}"# }
+            else { assert reply.status == 403 && reply.body.contains("FORBIDDEN") }
+        }
+        assert graphql.DocumentCache.stats().plan_hits == 2
+    }
+}
+
 priv layer AccountPolicy(approved: bool, limits: graphql.ValidationLimits): graphql.Validation needs { graphql.Validation } {
     fn settings(request: graphql.Request) -> graphql.Settings fails { graphql.ValidationError } {
         let policy = graphql.Validation.settings(request)?

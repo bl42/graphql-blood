@@ -52,7 +52,15 @@ pub layer ResponseCache.Memory(capacity: u64): ResponseStore {
     }
 }
 
-priv struct CacheDecision { age: u32 = std.u32.MAX, personal: bool = false, key: str = "" }
+/// Derived from every selected coordinate, including concrete branches.
+pub struct CacheDecision {
+    priv age: u32 = std.u32.MAX
+    priv personal: bool = false
+    priv key: str = ""
+    priv public_get: bool = false
+}
+
+pub struct CacheHit { priv reply: Response }
 
 priv fn hints(fields: Vec<Selection>, parent: str, rules: Vec<CacheHint>, mut decision: CacheDecision,
     coordinates_only: bool = false) -> bool {
@@ -85,14 +93,40 @@ priv fn hints(fields: Vec<Selection>, parent: str, rules: Vec<CacheHint>, mut de
     true
 }
 
+// Keep the v0.6.1 JSON array format, borrowing the original strings.
+// put_str counts the full escaped length even when the buffer is short.
+priv fn write_key(parts: [view str;8], mut out: [u8]) -> u64 {
+    let at = 0u64
+    std.json.put(mut out,mut at,"[")
+    for i in 0..8 {
+        if i > 0 { std.json.put(mut out,mut at,",") }
+        std.json.put_str(mut out,mut at,parts[i])
+    }
+    std.json.put(mut out,mut at,"]")
+    at
+}
+
+priv fn response_key(req: Request, scope: str, subject: str, age: u32) -> str {
+    let vars = if req.variables.is_null() { "null" } else { req.variables.encode() }
+    let extensions = if req.extensions.is_null() { "null" } else { req.extensions.encode() }
+    let method = "${req.read_only}"
+    let ttl = "$age"
+    let parts: [view str;8] = [scope,subject,req.query,req.operation_name,vars,extensions,method,ttl]
+    let buf: [u8;256] = [0u8;256]
+    let n = write_key(parts,mut buf[..])
+    if n <= 256 { return std.enc.hex_32(std.crypto.sha256(buf[..n])) }
+    let full = std.bytes.Bytes.zeroed(n)
+    let written = write_key(parts,mut full.slice_mut(0,n))
+    assert written == n
+    std.enc.hex_32(std.crypto.sha256(full.view_of()))
+}
+
 priv fn cache_decision(plan: Plan, req: Request, scope: str, rules: Vec<CacheHint>, identity: str) -> Option<CacheDecision> {
     if plan.kind != .Query || plan.fields.is_empty() || scope.trim().is_empty() { return .None }
     let d = CacheDecision {}
     if !hints(plan.fields,plan.root,rules,mut d) || (d.personal && identity.trim().is_empty()) { return .None }
-    let subject = if d.personal { identity.clone() } else { "" }
-    let parts: Vec<str> = [scope.clone(),subject,req.query.clone(),req.operation_name.clone(),
-        req.variables.encode(),req.extensions.encode(),"${req.read_only}","${d.age}"]
-    d.key = std.enc.hex_32(std.crypto.sha256(std.json.encode(parts)))
+    d.key = response_key(req,scope,if d.personal { identity } else { "" },d.age)
+    d.public_get = req.read_only && !d.personal
     .Some(d)
 }
 
@@ -111,37 +145,84 @@ priv fn cache_time() -> u64 needs { std.sys.Clock } {
 
 priv fn cacheable_body(body: str) -> bool {
     if body.len() > 1_048_576 { return false }
-    let data = std.json.Value.parse(body) ?? return false
-    data.get_view("data").is_some() && data.get_view("errors").is_none()
+    // Validate the entire envelope, including nested values and trailing
+    // bytes, without allocating a JSON tree just to check two root keys.
+    let cursor = std.json.Cursor.new(body)
+    let data = false
+    while (cursor.next_field() ?? return false) is .Some(field) {
+        if field.key_eq("errors") { return false }
+        if field.key_eq("data") { data = true }
+    }
+    data && cursor.at_end()
 }
 
-priv fn run_cached(schema: Schema, request: Request, move plan: Plan, scope: str, rules: Vec<CacheHint>, identity: str, mut r: Recording) -> Response
+priv fn unmetered(b: Budget) -> bool {
+    b.timeout_ms == std.u64.MAX && b.max_list_items == std.u64.MAX && b.max_response_bytes == std.u64.MAX &&
+        b.max_loader_keys == std.u64.MAX && b.max_resolver_calls == std.u64.MAX
+}
+
+pub fn Invocation.cache_policy(call: Invocation, scope: str, rules: Vec<CacheHint>, identity: str) -> Option<CacheDecision> {
+    if !unmetered(call.request.settings.budget) { return .None }
+    // A request-local federation codec can change the interpretation of
+    // identical literals and variables. The store has no codec identity.
+    if call.schema.codecs.len() > 1 {
+        for c in call.schema.codecs { if c.name == "_Any" { return .None } }
+    }
+    cache_decision(call.plan,call.request,scope,rules,identity)
+}
+
+pub fn CacheDecision.lookup(d: CacheDecision) -> Option<CacheHit> needs { ResponseStore, std.sys.Clock } {
+    let .Some(hit) = ResponseStore.lookup(d.key) else { return .None }
+    let now = cache_time()
+    if hit.expires <= now || hit.expires - now > d.age.to_u64() || !cacheable_body(hit.body) { return .None }
+    let ttl = if d.public_get { (hit.expires-now).to_u32() } else { 0u32 }
+    .Some(CacheHit {reply:Response {status:200,body:move hit.body,public_seconds:ttl}})
+}
+
+pub fn Invocation.cached(move call: Invocation, move hit: CacheHit) -> Completion needs { Cancellation } {
+    if call.plan.kind != .Query || !unmetered(call.request.settings.budget) {
+        return call.reject(OperationError {status:500,message:"Invalid cache hit.",code:"INTERNAL_SERVER_ERROR"})
+    }
+    let Invocation {plan,recording,..} = move call
+    if !recording.active.is_empty() {
+        recording.active[0].response_cache_hit = true
+        trace_plan(mut plan.fields,plan.root,.None,mut recording.active[0].fields)
+    }
+    completed(move hit.reply,move recording,.Query)
+}
+
+pub fn CacheDecision.save(d: CacheDecision, mut done: Completion) needs { ResponseStore, std.sys.Clock } {
+    if done.outcome() != .Success || done.reply.status != 200 || !cacheable_body(done.reply.body) { return }
+    let entry = CachedResponse {body:done.reply.body.clone(),expires:cache_time()+d.age.to_u64()}
+    ResponseStore.save(d.key,entry,d.age)
+    if d.public_get { done.reply.public_seconds = d.age }
+}
+
+/// Place inside authorization and outside resource acquisition.
+pub layer ResponseCache.Scope(scope: str, rules: Vec<CacheHint>, identity: str): ExecutionScope
+    needs { ExecutionScope, Cancellation, std.sys.Clock, ResponseStore } {
+    fn run(move call: Invocation) -> Completion {
+        let .Some(policy) = call.cache_policy(scope,rules,identity) else { return call.next() }
+        if policy.lookup() is .Some(hit) { return call.cached(move hit) }
+        let done = call.next()
+        policy.save(mut done)
+        move done
+    }
+}
+
+// Compatibility for callers using the reusable HTTP schema slot.
+priv layer BoundRunner: ExecutionScope needs { internal.Runner, Cancellation } {
+    fn run(move call: Invocation) -> Completion { run_typed_scope(move call) }
+}
+
+priv fn run_cached(slot: std.sync.Mutex<Option<HttpSchema>>, request: Request, cache: Option<view std.sync.Mutex<PlanCache>>,
+    scope: str, rules: Vec<CacheHint>, identity: str, mut r: Recording) -> Response
     needs { internal.Runner, Cancellation, std.sys.Clock, ResponseStore } {
-    // Requests with execution ceilings still run through all the normal meters.
-    let b = request.settings.budget
-    let allowed = b.timeout_ms == std.u64.MAX && b.max_list_items == std.u64.MAX &&
-        b.max_response_bytes == std.u64.MAX && b.max_loader_keys == std.u64.MAX && b.max_resolver_calls == std.u64.MAX
-    let decision: Option<CacheDecision> = if allowed { cache_decision(plan,request,scope,rules,identity) } else { .None }
-    if decision is .Some(d) && ResponseStore.lookup(d.key) is .Some(hit) {
-        let now = cache_time()
-        if hit.expires > now && hit.expires - now <= d.age.to_u64() && cacheable_body(hit.body) {
-            if Cancellation.watches(.Query) && Cancellation.disconnected() { return disconnected_response() }
-            if !r.active.is_empty() {
-                r.active[0].response_cache_hit = true
-                r.active[0].kind = .Some(.Query)
-                trace_plan(mut plan.fields,plan.root,.None,mut r.active[0].fields)
-            }
-            let ttl = if request.read_only && !d.personal { (hit.expires-now).to_u32() } else { 0u32 }
-            return Response {status:200,body:hit.body,public_seconds:ttl}
-        }
+    let schema = take_schema(slot) ?? return internal.invalid_schema()
+    defer put_schema(slot,move schema)
+    provide { BoundRunner, ResponseCache.Scope(scope,rules,identity) } {
+        invoke_scope(schema,request,cache,mut r)
     }
-    let reply = internal.Runner.run(schema,move Prepared {settings:request.settings,plan},mut r)
-    if decision is .Some(d) && reply.status == 200 && cacheable_body(reply.body) {
-        let entry = CachedResponse {body:reply.body.clone(),expires:cache_time()+d.age.to_u64()}
-        ResponseStore.save(d.key,entry,d.age)
-        if request.read_only && !d.personal { reply.public_seconds = d.age }
-    }
-    reply
 }
 
 /// Install inside the authenticated request scope. The scope versions the
@@ -152,21 +233,12 @@ pub layer ResponseCache.Typed(scope: str, rules: Vec<CacheHint>, identity: str):
     defer drop_schema_slot(move slot)
     fn run(request: Request) -> Response {
         let r = Recording {}
-        let schema = take_schema(slot) ?? return internal.invalid_schema()
-        defer put_schema(slot,move schema)
-        let plan = observed_plan(schema,request,mut r) catch { e => return request_error(e) }
-        run_cached(schema,request,move plan,scope,rules,identity,mut r)
+        run_cached(slot,request,.None,scope,rules,identity,mut r)
     }
     fn observed(request: Request, mut r: Recording) -> Response {
-        let schema = take_schema(slot) ?? return internal.invalid_schema()
-        defer put_schema(slot,move schema)
-        let plan = observed_plan(schema,request,mut r) catch { e => return request_error(e) }
-        run_cached(schema,request,move plan,scope,rules,identity,mut r)
+        run_cached(slot,request,.None,scope,rules,identity,mut r)
     }
     fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> {
-        let schema = take_schema(slot) ?? return .Some(internal.invalid_schema())
-        defer put_schema(slot,move schema)
-        let plan = cached_plan(schema,request,cache,mut r) catch { e => return .Some(request_error(e)) }
-        .Some(run_cached(schema,request,move plan,scope,rules,identity,mut r))
+        .Some(run_cached(slot,request,.Some(cache),scope,rules,identity,mut r))
     }
 }

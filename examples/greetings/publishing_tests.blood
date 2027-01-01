@@ -62,3 +62,30 @@ test "GraphQL reports a denied publication at the requested alias" {
         assert !Draft.published()
     }
 }
+
+// The operation rule covers the whole document before a write begins.
+// The resolver still checks the current owner when it changes the draft.
+priv layer SinglePublication(limit: u64): graphql.ExecutionScope needs { graphql.ExecutionScope } {
+    fn run(move call: graphql.Invocation) -> graphql.Completion {
+        if call.kind() == .Mutation {
+            let writes = call.included_roots() catch { e => return call.reject(move e) }
+            if writes.len() > limit {
+                return call.reject(graphql.OperationError {message:"Too many writes",code:"WRITE_LIMIT"})
+            }
+        }
+        call.next()
+    }
+}
+
+test "a second alias cannot publish twice and skipped writes consume no quota" {
+    provide { Viewer.Fixed("ada"), Draft.Memory("ada"), Publishing.Live, Publishing.Runner,
+              graphql.Production.WithMiddleware, graphql.ExecutionScope.Typed,
+              SinglePublication(1), graphql.DocumentCache.Memory(4) } {
+        let query = r"mutation Save($again:Boolean!){first:publish second:publish @include(if:$again)}"
+        let denied = graphql.Handler.run(graphql.Request {query:query.clone(),variables:std.json.Value.parse(r#"{"again":true}"#)?})
+        assert denied.status == 400 && denied.body.contains("WRITE_LIMIT")
+        assert !Draft.published()
+        let allowed = graphql.Handler.run(graphql.Request {query,variables:std.json.Value.parse(r#"{"again":false}"#)?})
+        assert allowed.body == r#"{"data":{"first":true}}"# && Draft.published()
+    }
+}

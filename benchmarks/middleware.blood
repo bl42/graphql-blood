@@ -1,0 +1,82 @@
+namespace bench
+
+@derive(graphql.Api, graphql.CachePolicy)
+pub service Shop {
+    @graphql.query
+    @graphql.cache(max_age:3600)
+    fn stock() -> i32
+}
+
+pub layer Shop.Live: Shop {
+    fn stock() -> i32 { 42 }
+}
+
+pub fn time_case(name: str, n: u64, expected: str, run: || -> graphql.Response)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for _ in 0..2000 { assert run().body == expected }
+    let allocs = std.perf.heap_allocs()
+    let bytes = std.perf.heap_bytes()
+    let start = std.perf.now_ns()
+    for _ in 0..n {
+        let res = run()
+        assert res.status == 200 && res.body == expected
+    }
+    let elapsed = std.perf.now_ns()-start
+    let allocations = std.perf.heap_allocs()-allocs
+    let allocated = std.perf.heap_bytes()-bytes
+    std.sys.Stdio.write_out("$name,$n,$elapsed,$allocations,$allocated\n")?
+}
+
+pub fn measure(name: str) needs { graphql.Handler, std.sys.Stdio } fails { std.sys.IoError } {
+    let req = graphql.Request {query:"query Read {stock}"}
+    time_case(name,50000,r#"{"data":{"stock":42}}"#) { graphql.Handler.run(req) }?
+}
+
+pub fn catalog() -> graphql.Subgraph fails { graphql.SchemaError } {
+    graphql.Subgraph.parse("type Product {id:ID!}
+        type Mutation {renameProduct(id:ID!,name:String!):Product deleteProduct(id:ID!):Product}")?
+}
+
+pub layer Catalog: graphql.Resolver {
+    fn resolve(call: graphql.Call) -> std.json.Value {
+        if call.parent == "Mutation" { return call.args.clone() }
+        call.source.get(call.name) ?? .Null
+    }
+}
+
+pub fn update() -> graphql.Request {
+    let values = std.json.object()
+    values.push("hide",.Bool(true))
+    graphql.Request {query:r#"mutation Update($hide:Boolean!){
+        first:renameProduct(id:1,name:"Desk"){id}
+        ...AdminFields
+    } fragment AdminFields on Mutation {deleteProduct(id:2) @skip(if:$hide){id}}"#,variables:values.finish()}
+}
+
+pub fn baseline() needs { std.sys.Stdio, std.sys.Clock } fails { graphql.SchemaError, std.sys.IoError } {
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.Execution.Typed } {
+        measure("typed")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.Execution.Typed, graphql.DocumentCache.Memory(8) } {
+        measure("plan")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.Execution.Scoped } {
+        measure("server")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.Execution.Scoped, graphql.DocumentCache.Memory(8) } {
+        measure("server-plan")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.ResponseCache.Memory(8),
+              graphql.ResponseCache.Typed("bench",Shop.cache_hints(),"reader"), graphql.DocumentCache.Memory(8) } {
+        measure("response")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.ResponseCache.Memory(8),
+              graphql.ResponseCache.Typed("bench",Shop.cache_hints(),"reader") } {
+        measure("response-no-plan")?
+    }
+    let graph = catalog()?
+    let req = update()
+    provide { Catalog, graphql.Entities.None, graphql.Production, graphql.Execution.Federated(move graph) } {
+        time_case("federated",10000,r#"{"data":{"first":{"id":"1"}}}"#) { graphql.Handler.run(req) }?
+    }
+}

@@ -10,7 +10,13 @@ let g = graphql.Subgraph.parse(r#"type Product @key(fields:"id") {
 }"#)?
 ```
 
-Provide `graphql.Resolver` and `graphql.Entities`, then `graphql.Production`, `graphql.Execution.Federated(move g)`, `graphql.Server` and `graphql.AppExchange` around the application's `http.BoundServer`. This reuses the validated SDL and reinstalls `_Any` for each request. For additional scalar codecs construct the subgraph inside the request scope with `graphql.Federation(g)` and `graphql.Execution.Manual(g.schema)`. The runtime adds `_service` even to a subgraph without application query fields. `_service.sdl` preserves your source and adds a Federation v2.9 `@link` unless already supplied. Execution-only definitions stay out of composition.
+For a single event loop with fixed services, provide `graphql.Resolver` and `graphql.Entities`, then `graphql.Production`, `graphql.Execution.Federated(move g)`, `graphql.Server` and `graphql.AppExchange` around the application's `http.BoundServer`. This reuses the validated SDL and reinstalls `_Any` for each request.
+
+The [example](../examples/federation/main.blood) uses [operation middleware](plugins.md#operation-middleware). It builds `let template = g.for_requests()?` at startup and calls `defer template.close()`. Inside `HttpHandler`, `template.with_codecs(codecs) { graph => ... }` lends an independent subgraph to the callback. Bind the caller, resolver, entity provider, `Production.WithMiddleware`, `ExecutionScope.Federated(graph)` and policies together there. The callback returns a `graphql.Response`. A failed binding raises `SchemaError` before entering it.
+
+The template stores parsed data and reuses one idle copy. Overlapping calls can clone the parsed data. Pass `[]` for the built-in `_Any` codec alone. Custom codecs belong to each binding and disable response caching on this path. A scalar reachable from an SDL default or an applied directive argument may already have decoded values. Bind those codecs at `Subgraph.parse` and use the resulting graph directly in a request-local `ExecutionScope.Federated(graph)`. `for_requests()` accepts only the built-in codec.
+
+The runtime adds `_service` even to a subgraph without application query fields. `_service.sdl` preserves your source and adds a Federation v2.9 `@link` unless already supplied. Execution-only definitions stay out of composition.
 
 SDL accepts `@cost(weight:2)` and `@listSize(assumedSize:3)` for router demand control. Code-first references also accept `@graphql.cost(field:"name",weight:2)` and `@graphql.tag(field:"name",name:"catalog")`. These annotations inform composition and routing. Configure local execution budgets independently.
 

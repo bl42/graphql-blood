@@ -1,0 +1,49 @@
+namespace bench
+
+priv layer Pass: graphql.ExecutionScope needs { graphql.ExecutionScope } {
+    fn run(move call: graphql.Invocation) -> graphql.Completion { call.next() }
+}
+
+priv layer SingleWrite(shard: str): graphql.ExecutionScope needs { graphql.ExecutionScope } {
+    fn run(move call: graphql.Invocation) -> graphql.Completion {
+        let roots = call.included_roots() catch { e => return call.reject(move e) }
+        if roots.len() != 1 || (roots[0].args.get("id") ?? .Null).as_str() != .Some(shard.clone()) {
+            return call.reject(graphql.OperationError {message:"Wrong shard",code:"BAD_ROUTE"})
+        }
+        call.next()
+    }
+}
+
+pub fn scopes() needs { std.sys.Stdio, std.sys.Clock } fails { graphql.SchemaError, std.sys.IoError } {
+    let metrics = graphql.OperationMetrics.new()
+    defer metrics.close()
+    provide { Shop.Live, Shop.Runner, graphql.Production.WithMiddleware, graphql.ExecutionScope.Typed, Pass } {
+        measure("scope")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production.WithMiddleware, graphql.ExecutionScope.Typed,
+              Pass, graphql.DocumentCache.Memory(8) } {
+        measure("scope-plan")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production.WithMiddleware, graphql.ExecutionScope.Typed,
+              graphql.ExecutionScope.AllowRoots(["stock"],[]), graphql.Metrics.Operations(metrics),
+              graphql.DocumentCache.Memory(8) } {
+        measure("policy-metrics-plan")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production.WithMiddleware, graphql.ResponseCache.Memory(8),
+              graphql.ExecutionScope.Typed, graphql.ResponseCache.Scope("bench",Shop.cache_hints(),"reader"),
+              graphql.ExecutionScope.AllowRoots(["stock"],[]), graphql.Metrics.Operations(metrics),
+              graphql.DocumentCache.Memory(8) } {
+        measure("policy-metrics-response")?
+    }
+    let template = catalog()?.for_requests()?
+    defer template.close()
+    let req = update()
+    time_case("federated-policy-route",10000,r#"{"data":{"first":{"id":"1"}}}"#) {
+        template.with_codecs([]) { g =>
+            provide { Catalog, graphql.Entities.None, graphql.Production.WithMiddleware, graphql.ExecutionScope.Federated(g),
+                      SingleWrite("1"), graphql.ExecutionScope.AllowRoots([],["renameProduct","deleteProduct"]) } {
+                graphql.Handler.run(req)
+            }
+        } ?? graphql.Response.error(500,"Invalid schema","INTERNAL_SERVER_ERROR")
+    }?
+}

@@ -752,10 +752,8 @@ priv fn render_tail(errors: Vec<str>, mut out: [u8], start: u64, max_bytes: u64)
 }
 
 pub fn finish_frame(f: Frame, mut r: Recording) -> Response needs { Cancellation } {
-    if !r.active.is_empty() {
-        end_group(f, mut r)
-        begin_serialization(mut r, f.errors.len())
-    }
+    if !r.active.is_empty() { end_group(f, mut r) }
+    begin_serialization(mut r, f.errors.len())
     let limited = f.usage.stopped
     let result = serialize_frame(f, mut limited)
     end_serialization(mut r, limited)

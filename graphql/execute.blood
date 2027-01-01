@@ -456,6 +456,8 @@ priv fn same_input(a: Input, b: Input, mut work: PlanningWork) -> bool fails { R
 
 priv struct ValidationState {
     settings: Settings
+    capture_roots: bool = false
+    declared: DeclaredRoots = DeclaredRoots {}
     field_depth: u64 = 0
     errors: Vec<str> = []
     // Only the declared walk charges the caller's field allowance. Operations
@@ -663,6 +665,11 @@ priv fn collect_selection(schema: Schema, parent: str, group: u64, field: Field,
             state.fields += 1
             if state.fields > limits.max_expanded_fields {
                 fail Rejection { message: "Expanded operation exceeds ${limits.max_expanded_fields} fields.", status: 413 }
+            }
+            // Record in source order before projection drops skipped fields
+            // or regroups fragment selections by concrete type.
+            if state.capture_roots && state.field_depth == 1 {
+                declare_root(mut state.declared,field.name,mut state.work)?
             }
         }
         let def = field_definition(schema, parent, field)?
@@ -889,7 +896,13 @@ priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: 
     "{${std.text.join(entries, ",")}}"
 }
 
-priv struct Plan { root: str, kind: OperationKind, fields: Vec<Selection>, weight: u64 }
+priv struct Plan {
+    root: str
+    kind: OperationKind
+    fields: Vec<Selection>
+    weight: u64
+    declared: DeclaredRoots
+}
 
 /// Passed by ownership to the generated executor so it can consume the selections.
 pub struct Prepared { priv settings: Settings, priv plan: Plan }
@@ -921,7 +934,7 @@ priv fn validate_request(schema: Schema, request: Request, stream: bool = false,
 }
 
 priv fn validate_document(schema: Schema, request: Request, doc: Document, stream: bool, check_only: bool,
-                          validated: bool = false) -> Plan fails { Rejection } {
+                          validated: bool = false, capture_roots: bool = false) -> Plan fails { Rejection } {
     if doc.selections > request.settings.validation.max_selections {
         fail Rejection { message: selection_limit(request.settings.validation.max_selections), code: "GRAPHQL_PARSE_FAILED" }
     }
@@ -971,6 +984,7 @@ priv fn validate_document(schema: Schema, request: Request, doc: Document, strea
             }
         } else { .Null }
         state.fields = 0
+        state.capture_roots = capture_roots && i == selected
         state.has_scopes = false
         state.recollect = false
         state.projecting = false
@@ -1010,7 +1024,7 @@ priv fn validate_document(schema: Schema, request: Request, doc: Document, strea
     if deferred is .Some(error) { fail error }
     let kind: OperationKind = if op.kind == "Mutation" { .Mutation } else if op.kind == "Subscription" { .Subscription } else { .Query }
     let weight = (PLAN_WEIGHT - state.work.weight) + (ARGUMENT_BYTES - state.remaining)
-    Plan { root: root_type(schema, op.kind), kind, fields: plan, weight }
+    Plan { root: root_type(schema, op.kind), kind, fields: plan, weight, declared:move state.declared }
 }
 
 priv fn response(data: str, errors: Vec<str>) -> Response {

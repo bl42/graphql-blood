@@ -1,0 +1,206 @@
+namespace graphql
+
+/// One selected, validated and bound query or mutation. A wrapper consumes
+/// the invocation by forwarding it, rejecting it or serving a cache hit.
+pub service ExecutionScope {
+    fn run(move call: Invocation) -> Completion
+}
+
+/// Replace Production and the ordinary executor with this preset, one
+/// ExecutionScope base and the application's operation layers.
+pub bundle graphql.Production.WithMiddleware = { Production, Execution.WithMiddleware }
+
+pub linear struct Invocation {
+    priv schema: view Schema
+    priv request: view Request
+    priv plan: Plan
+    priv recording: Recording
+}
+
+pub struct RootField {
+    pub name: view str
+    pub response_name: view str
+    pub args: view std.json.Value
+    pub output_type: view str
+    pub line: u64
+    pub column: u64
+}
+
+pub struct OperationError {
+    pub message: str
+    pub code: str
+    pub status: u16 = 400
+}
+
+pub struct Completion {
+    priv reply: Response
+    priv recording: Recording
+}
+
+pub fn Invocation.kind(call: Invocation) -> OperationKind { call.plan.kind }
+
+/// Forward once to the next installed scope. Consumes the invocation.
+@inline(always)
+pub fn Invocation.next(move call: Invocation) -> Completion needs { ExecutionScope } {
+    ExecutionScope.run(move call)
+}
+
+// The common single-root operation needs no separate name buffer, even
+// when a cached plan is cloned for a fresh set of variables.
+priv struct DeclaredRoots { first: [str;1] = [""], many: Vec<str> = [] }
+
+priv fn root_names(names: DeclaredRoots) -> [str] {
+    if names.first[0].is_empty() { return names.many.view_of() }
+    names.first[..]
+}
+
+priv fn declare_root(mut names: DeclaredRoots, name: str, mut work: PlanningWork) fails { Rejection } {
+    let current = root_names(names)
+    compare_work(mut work,current.len)?
+    for prior in current { if prior == name { return } }
+    reserve_plan(mut work,24 + name.len())?
+    if current.len == 0 { names.first[0] = name.clone(); return }
+    if current.len == 1 { names.many.push(std.mem.take(mut names.first[0])) }
+    names.many.push(name.clone())
+}
+
+/// Unique schema names from this operation, including skipped spreads.
+pub fn Invocation.declared_roots(call: Invocation) -> [str] { root_names(call.plan.declared) }
+
+/// Strict preflight for routing. An uncoercible argument on any included
+/// root makes the entire route unavailable, even for nullable fields.
+pub fn Invocation.included_roots(call: Invocation) -> Vec<RootField> fails { OperationError } {
+    let roots = Vec.with_capacity<RootField>(call.plan.fields.len())
+    for field in call.plan.fields {
+        if field.argument_error is .Some(message) {
+            fail OperationError {message:message.clone(),code:"BAD_USER_INPUT"}
+        }
+        roots.push(RootField {name:field.name,response_name:field.key,args:field.args,
+            output_type:field.output,line:field.location.line,column:field.location.column})
+    }
+    roots
+}
+
+pub fn Invocation.reject(move call: Invocation, move error: OperationError) -> Completion {
+    let Invocation {recording,..} = move call
+    recording.outcome = .Rejected
+    let status = if error.status >= 400 && error.status <= 599 { error.status } else { 400u16 }
+    Completion {reply:Response.error(status,error.message,error.code),recording}
+}
+
+pub fn Completion.outcome(done: Completion) -> Outcome { done.recording.outcome }
+pub fn Completion.response(done: Completion) -> view Response { done.reply }
+
+/// Suppress uncommitted data. Preserve a rejection, cancellation, or an
+/// execution limit (which already suppresses all data).
+pub fn Completion.abort(move done: Completion, code: str) -> Completion {
+    let outcome = done.outcome()
+    if outcome != .Success && outcome != .FieldError { return move done }
+    let errors: Vec<str> = []
+    if outcome == .FieldError {
+        if (try std.json.Value.parse(done.reply.body)) is .Ok(body) && body.get_view("errors") is .Some(list) {
+            for i in 0..list.len() { errors.push((list.at(i) ?? continue).encode()) }
+        }
+    } else { done.recording.outcome = .Rejected }
+    errors.push(problem("Operation aborted.",code,[]))
+    done.reply = response("null",errors)
+    move done
+}
+
+// Paired with the innermost scope. Middleware never sees a mutable plan
+// or gets to substitute a different schema between binding and execution.
+priv service ScopeSource {
+    fn with_schema(body: |Schema| -> ())
+}
+
+priv fn completed(move reply: Response, move recording: Recording, kind: OperationKind) -> Completion needs { Cancellation } {
+    if reply.status == 499 || (Cancellation.watches(kind) && Cancellation.disconnected()) {
+        recording.outcome = .Cancelled
+        reply = disconnected_response()
+    } else if reply.status >= 400 { recording.outcome = .Rejected }
+    Completion {reply,recording}
+}
+
+priv fn run_manual_scope(move call: Invocation) -> Completion needs { Resolver, Cancellation } {
+    let Invocation {schema,request,plan,recording} = move call
+    let kind = plan.kind
+    let reply = execute_prepared(schema,move Prepared {settings:request.settings,plan},mut recording)
+    completed(move reply,move recording,kind)
+}
+
+pub layer ExecutionScope.Manual(schema: Schema): ScopeSource, ExecutionScope needs { Resolver, Cancellation } {
+    fn with_schema(body: |Schema| -> ()) { if !schema.typed { body(schema) } }
+    fn run(move call: Invocation) -> Completion { run_manual_scope(move call) }
+}
+
+pub layer ExecutionScope.Federated(graph: Subgraph): ScopeSource, ExecutionScope needs { Resolver, Entities, Cancellation } {
+    fn with_schema(body: |Schema| -> ()) { body(graph.schema) }
+    fn run(move call: Invocation) -> Completion {
+        provide { Federation(graph) } { run_manual_scope(move call) }
+    }
+}
+
+priv fn run_typed_scope(move call: Invocation) -> Completion needs { internal.Runner, Cancellation } {
+    let Invocation {schema,request,plan,recording} = move call
+    let kind = plan.kind
+    let reply = internal.Runner.run(schema,move Prepared {settings:request.settings,plan},mut recording)
+    completed(move reply,move recording,kind)
+}
+
+pub layer ExecutionScope.Typed: ScopeSource, ExecutionScope needs { internal.Runner, Cancellation } fails { SchemaError } {
+    let slot: std.sync.Mutex<Option<HttpSchema>> = schema_slot()?
+    defer drop_schema_slot(move slot)
+    fn with_schema(body: |Schema| -> ()) {
+        let schema = take_schema(slot) ?? return
+        defer put_schema(slot,move schema)
+        body(schema)
+    }
+    fn run(move call: Invocation) -> Completion { run_typed_scope(move call) }
+}
+
+priv fn invoke_scope(schema: Schema, request: Request, cache: Option<view std.sync.Mutex<PlanCache>>, mut r: Recording)
+    -> Response needs { ExecutionScope, Cancellation } {
+    let plan = if cache is .Some(c) {
+        cached_plan(schema,request,c,mut r) catch { e => return request_error(e) }
+    } else { observed_plan(schema,request,mut r) catch { e => return request_error(e) } }
+    if !r.active.is_empty() { r.active[0].kind = .Some(plan.kind) }
+    if Cancellation.watches(plan.kind) && Cancellation.disconnected() { return disconnected_response() }
+    let recording = std.mem.replace(mut r,Recording {})
+    let done = ExecutionScope.run(move Invocation {schema,request,plan,recording})
+    r = move done.recording
+    if !r.active.is_empty() { r.active[0].outcome = r.outcome }
+    move done.reply
+}
+
+priv fn run_scopes(request: Request, cache: Option<view std.sync.Mutex<PlanCache>>, mut r: Recording) -> Response
+    needs { ScopeSource, ExecutionScope, Cancellation } {
+    r.scoped = true
+    let reply: Option<Response> = .None
+    ScopeSource.with_schema { schema => reply = .Some(invoke_scope(schema,request,cache,mut r)) }
+    move reply ?? internal.invalid_schema()
+}
+
+pub layer Execution.WithMiddleware: Execution needs { ScopeSource, ExecutionScope, Cancellation } {
+    fn run(request: Request) -> Response {
+        let r = Recording {}
+        run_scopes(request,.None,mut r)
+    }
+    fn observed(request: Request, mut r: Recording) -> Response { run_scopes(request,.None,mut r) }
+    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> {
+        .Some(run_scopes(request,.Some(cache),mut r))
+    }
+}
+
+/// Install outside any response cache. The per-request grants use schema
+/// names, including introspection and federation roots when permitted.
+pub layer ExecutionScope.AllowRoots(queries: Vec<str>, mutations: Vec<str>): ExecutionScope needs { ExecutionScope } {
+    fn run(move call: Invocation) -> Completion {
+        for name in call.declared_roots() {
+            let allowed = if call.kind() == .Query { queries.contains(name) } else { mutations.contains(name) }
+            if !allowed {
+                return call.reject(OperationError {status:403,message:"Forbidden",code:"FORBIDDEN"})
+            }
+        }
+        call.next()
+    }
+}
