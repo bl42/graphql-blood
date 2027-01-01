@@ -154,12 +154,16 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.6.0, use Blood 0.0.25
-and replace `branch: "main"` with `tag: "v0.6.0"` in every graphql-blood
+The manifests below follow `main`. To install v0.6.1, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.6.1"` in every graphql-blood
 Git dependency. Run `blood pkg lock` and rebuild your application.
 If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
 The [external consumer test](../scripts/consumer.sh) checks the packages
 together at the local repository's committed `HEAD`.
+
+**Upgrading from v0.6.0:** no application changes are required. Reuse the
+schema across requests to benefit from [indexed validation](../benchmarks/validation.md).
+SDL, code-first and federated schemas build the indexes automatically.
 
 **Upgrading from v0.5.0:** keep using `call.name` for schema dispatch.
 Use [`call.response_name`](#manual-schemas-and-effects) to distinguish

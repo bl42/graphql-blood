@@ -26,7 +26,7 @@ priv layer Site.Live: Site needs { graphql.HttpHandler, graphql.ResponsePolicy }
 
 ## Try the example
 
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16+ for graphql-blood v0.6.0. [Manual resolvers](docs/guide.md#manual-schemas-and-effects) can read response aliases through `call.response_name`. [Migrate validation settings](docs/guide.md#use-as-a-package) when upgrading from v0.4.0. For Blood 0.0.23, use [v0.1.0](https://github.com/bl42/graphql-blood/releases/tag/v0.1.0). Run from the repository root:
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) and Clang 16+ for graphql-blood v0.6.1. See the [large-schema validation benchmarks](benchmarks/validation.md) and [package upgrade steps](docs/guide.md#use-as-a-package). For Blood 0.0.23, use [v0.1.0](https://github.com/bl42/graphql-blood/releases/tag/v0.1.0). Run from the repository root:
 
 ```sh
 blood pkg fetch

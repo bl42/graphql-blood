@@ -1,8 +1,14 @@
 # graphql-blood roadmap
 
-Version 0.6.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
+Version 0.6.1 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
 and [verification results](COMPATIBILITY.md#sanitizer-results). The library
 remains experimental.
+
+## v0.6.1
+
+- [x] Reuse field and type indexes across operations, including variable
+  validation with custom scalars. [Compare setup and uncached validation](benchmarks/validation.md)
+  on schemas with 10, 100 and 500 unrelated types.
 
 ## v0.6.0
 
@@ -69,7 +75,7 @@ Avoid keeping a second API solely for compatibility.
 - [x] Check that ordinary requests retain their [allocation profile and
   throughput](docs/apollo-server.md#http-operation-batches) when batching is disabled.
 
-## After v0.6.0
+## After v0.6.1
 
 4. **Apollo Studio:** improve operation signatures and usage reporting,
    verify client attribution and keep sensitive inputs out of traces.
