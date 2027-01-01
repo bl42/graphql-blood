@@ -1,0 +1,87 @@
+namespace bench
+
+priv struct Sample {
+    allocations: u64
+    bytes: u64
+    start: u64
+}
+
+priv fn begin() -> Sample {
+    Sample {allocations:std.perf.heap_allocs(), bytes:std.perf.heap_bytes(), start:std.perf.now_ns()}
+}
+
+priv fn report(s: Sample, schema: str, size: u64, name: str, calls: u64)
+    needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let elapsed = std.perf.now_ns() - s.start
+    let allocations = std.perf.heap_allocs() - s.allocations
+    let bytes = std.perf.heap_bytes() - s.bytes
+    std.sys.Stdio.write_out("$schema,$size,$name,$calls,$elapsed,$allocations,$bytes\n")?
+}
+
+priv fn measure(schema: graphql.Schema, label: str, size: u64, name: str, query: str, calls: u64)
+    needs { std.sys.Stdio } fails { std.sys.IoError, graphql.ValidationError } {
+    for _ in 0..3 { schema.validate(query)? }
+    let s = begin()
+    for _ in 0..calls { schema.validate(query)? }
+    report(s,label,size,name,calls)?
+}
+
+priv fn queries(schema: graphql.Schema, label: str, size: u64)
+    needs { std.sys.Stdio } fails { std.sys.IoError, graphql.ValidationError } {
+    measure(schema,label,size,"literal","{ product(id: 1) { id } }",1000)?
+    measure(schema,label,size,"variable",r"query Product($id: Int!) { product(id: $id) { id } }",100)?
+    measure(schema,label,size,"fragment","{product(id:1){...P}} fragment P on Product {id}",1000)?
+    measure(schema,label,size,"introspection",r#"{__type(name:"Product"){kind fields{name}}}"#,500)?
+}
+
+// Issue #1: federation installs _Any even when there are no entity keys.
+priv fn subgraph(size: u64) needs { std.sys.Stdio }
+    fails { std.sys.IoError, graphql.SchemaError, graphql.ValidationError } {
+    let sdl = ""
+    for i in 0..size {
+        sdl.push("type Item$i { a: String b: String c: String d: String e: String f: String }\n")
+    }
+    sdl.push("type Product { id: Int! }\ntype Query { product(id: Int!): Product }")
+    let s = begin()
+    let graph = graphql.Subgraph.parse(sdl)?
+    report(s,"subgraph",size,"setup",1)?
+    queries(graph.schema,"subgraph",size)?
+}
+
+priv fn identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
+
+// Explicit OBJECT definitions exercise type lookup as well as field lookup.
+priv fn manual(size: u64) needs { std.sys.Stdio }
+    fails { std.sys.IoError, graphql.SchemaError, graphql.ValidationError } {
+    let fields: Vec<graphql.Definition> = []
+    let types: Vec<graphql.TypeDefinition> = []
+    for i in 0..size {
+        types.push(graphql.TypeDefinition {name:"Item$i",kind:"OBJECT"})
+        for name in ["a","b","c","d","e","f"] {
+            fields.push(graphql.Definition {parent:"Item$i",name:name.clone(),type_name:"String"})
+        }
+    }
+    types.push(graphql.TypeDefinition {name:"JSON",kind:"SCALAR"})
+    types.push(graphql.TypeDefinition {name:"Node",kind:"INTERFACE",values:["Product","User"]})
+    types.push(graphql.TypeDefinition {name:"Result",kind:"UNION",values:["Product","User"]})
+    for name in ["Node","Product","User"] {
+        fields.push(graphql.Definition {parent:name.clone(),name:"id",type_name:"Int!"})
+    }
+    fields.push(graphql.Definition {name:"product",type_name:"Product",arguments:[graphql.Parameter {name:"id",type_name:"Int!"}]})
+    fields.push(graphql.Definition {name:"node",type_name:"Node"})
+    fields.push(graphql.Definition {name:"result",type_name:"Result"})
+    let s = begin()
+    let schema = graphql.Schema.new(move fields,move types)?
+    schema.scalar("JSON",identity,identity)?
+    report(s,"manual",size,"setup",1)?
+    queries(schema,"manual",size)?
+    measure(schema,"manual",size,"interface","{node{id}}",1000)?
+    measure(schema,"manual",size,"union","{result{...on Product{id} ...on User{id}}}",1000)?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, graphql.SchemaError, graphql.ValidationError } {
+    for size in [10u64,100u64,500u64] {
+        subgraph(size)?
+        manual(size)?
+    }
+}

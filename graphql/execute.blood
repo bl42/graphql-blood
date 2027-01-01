@@ -166,7 +166,6 @@ priv fn validate_variables(schema: Schema, op: Operation, mut state: ValidationS
     // Ordinary argument compatibility implies the type is referenced. A
     // variable embedded in a custom scalar has no typed argument position.
     let check_membership = !schema.codecs.is_empty()
-    let available: Vec<str> = if check_membership { type_names(schema) } else { [] }
     for i in 0..op.variables.len() {
         let v = op.variables[i]
         let name = base_type(v.type_name)
@@ -176,7 +175,7 @@ priv fn validate_variables(schema: Schema, op: Operation, mut state: ValidationS
                 break
             }
         }
-        if !input_type(schema, name) || (check_membership && !available.contains(name)) {
+        if !input_type(schema, name) || (check_membership && !schema.index.type_names.contains(name)) {
             report(mut state,Rejection {message:"Invalid variable declaration: ${v.name}."},v.location)?
             continue
         }
@@ -957,7 +956,7 @@ priv fn validate_document(schema: Schema, request: Request, doc: Document, strea
         let current = doc.operations[i]
         let root = root_type(schema, current.kind)
         let before = state.errors.len()
-        if current.kind != "Query" && !object_names(schema).contains(root) {
+        if current.kind != "Query" && !schema.index.fields.contains(root) {
             report(mut state,Rejection {message:"Missing ${current.kind} root."},current.location)?
             continue
         }

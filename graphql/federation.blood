@@ -145,11 +145,15 @@ pub fn Subgraph.parse(source: str, move codecs: Vec<ScalarCodec> = []) -> Subgra
         }
     }
     if !members.is_empty() {
-        schema.types.push(TypeDefinition {name:"_Entity",kind:"UNION",values:members})
-        schema.fields.push(Definition {parent:schema.query_root.clone(),name:"_entities",type_name:"[_Entity]!",
-            arguments:[Parameter {name:"representations",type_name:"[_Any!]!"}]})
+        let entity = TypeDefinition {name:"_Entity",kind:"UNION",values:members}
+        let field = Definition {parent:schema.query_root.clone(),name:"_entities",type_name:"[_Entity]!",
+            arguments:[Parameter {name:"representations",type_name:"[_Any!]!"}]}
+        record_type(mut schema.index, entity, schema.types.len())
+        record_field(mut schema.index, field, schema.fields.len())
+        schema.types.push(move entity)
+        schema.fields.push(move field)
     }
-    validate_schema(schema) catch { CoercionError {message} => fail SchemaError {message} }
+    finish_schema(mut schema)?
     Subgraph {schema,keys,sdl:if linked { source.clone() } else { "${federation_link()}\n$source" }}
 }
 

@@ -14,6 +14,7 @@ pub struct HttpSchema {
     priv fields: Vec<Definition>
     priv types: Vec<TypeDefinition>
     priv directives: Vec<DirectiveDefinition>
+    priv index: SchemaIndex
     priv batches: Vec<str>
     priv loaders: Vec<str>
     priv asynchronous: Vec<str>
@@ -41,16 +42,16 @@ pub fn Schema.for_reactor(move s: Schema) -> HttpSchema needs { ReactorHandler }
 
 priv fn store_schema(move s: Schema) -> HttpSchema {
     let Schema {incremental,annotations,description,query_root,mutation_root,subscription_root,
-        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed,..} = move s
+        explicit_roots,fields,types,directives,index,batches,loaders,asynchronous,typed,..} = move s
     HttpSchema {incremental,annotations,description,query_root,mutation_root,subscription_root,
-        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed}
+        explicit_roots,fields,types,directives,index,batches,loaders,asynchronous,typed}
 }
 
 priv fn restore_schema(move s: HttpSchema) -> Schema {
     let HttpSchema {incremental,annotations,description,query_root,mutation_root,subscription_root,
-        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed} = move s
+        explicit_roots,fields,types,directives,index,batches,loaders,asynchronous,typed} = move s
     Schema {incremental,annotations,description,query_root,mutation_root,subscription_root,
-        explicit_roots,fields,types,directives,batches,loaders,asynchronous,typed}
+        explicit_roots,fields,types,directives,index,batches,loaders,asynchronous,typed}
 }
 
 priv fn schema_slot() -> std.sync.Mutex<Option<HttpSchema>> needs { internal.Runner } fails { SchemaError } {

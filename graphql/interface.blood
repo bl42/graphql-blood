@@ -86,6 +86,7 @@ priv fn interface_schema(s: std.meta.Schema, contracts: Map<str,Vec<std.meta.FnS
             list.push(info.name.clone())
             parents.insert(child.clone(),move list)
         }
+        record_type(mut schema.index, t, schema.types.len())
         schema.types.push(move t)
     }
     for name in contracts.keys_view() {
@@ -112,6 +113,7 @@ priv fn interface_schema(s: std.meta.Schema, contracts: Map<str,Vec<std.meta.FnS
                 }
                 field.arguments.push(Parameter {name:p.name.clone(),type_name:api_type(s,p.ty,true,mut inputs,0)?})
             }
+            record_field(mut schema.index, field, schema.fields.len())
             schema.fields.push(move field)
         }
     }

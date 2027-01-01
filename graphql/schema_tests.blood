@@ -19,11 +19,10 @@ test "manual schema defaults are validated and normalized before reaching resolv
 }
 
 test "field lookup respects the parent and defaults to Query" {
-    let schema = Schema { fields: [
+    let schema = Schema.new([
         Definition { name: "node", type_name: "[Node!]!", arguments: [Parameter { name: "ids", type_name: "[ID!]!" }] },
         Definition { parent: "Node", name: "node", type_name: "Node" },
-    ] }
-    validate_schema(schema)?
+    ])?
     assert lookup(schema, "Query", "node").map { move f => f.arguments[0].name.clone() } == .Some("ids")
     assert lookup(schema, "Node", "node").map { move f => f.type_name } == .Some("Node")
     assert lookup(schema, "Mutation", "node").is_none()
@@ -34,15 +33,15 @@ test "field lookup respects the parent and defaults to Query" {
 test "schema rejects missing roots, conflicting fields, invalid names and unknown types" {
     let field = Definition { name: "a", type_name: "Int" }
     assert (try Schema.new([])).is_err()
-    assert (try validate_schema(Schema { fields: [field.clone(), field.clone()] })).is_err()
+    assert (try Schema.new([field.clone(), field.clone()])).is_err()
     for name in ["", "0a", "a-b", "__internal", "é"] {
-        assert (try validate_schema(Schema { fields: [Definition { name: name.clone(), type_name: "Int" }] })).is_err()
+        assert (try Schema.new([Definition { name: name.clone(), type_name: "Int" }])).is_err()
     }
     for type_name in ["", "Unknown", "Int!!", "[]", "[Int", "Int]", "Int![]", "[Int!!]"] {
-        assert (try validate_schema(Schema { fields: [Definition { name: "x", type_name: type_name.clone() }] })).is_err()
+        assert (try Schema.new([Definition { name: "x", type_name: type_name.clone() }])).is_err()
     }
     for parent in ["String", "bad-name", "__Type"] {
-        assert (try validate_schema(Schema { fields: [field.clone(), Definition { parent: parent.clone(), name: "b", type_name: "ID" }] })).is_err()
+        assert (try Schema.new([field.clone(), Definition { parent: parent.clone(), name: "b", type_name: "ID" }])).is_err()
     }
 }
 
@@ -50,8 +49,7 @@ test "arguments require distinct valid names and scalar input types" {
     let arg = Parameter { name: "id", type_name: "ID!" }
     let cases: Vec<Vec<Parameter>> = [[arg.clone(), arg], [Parameter { name: "__id", type_name: "ID" }], [Parameter { name: "x", type_name: "[Query!]" }]]
     for arguments in cases {
-        let schema = Schema { fields: [Definition { name: "a", type_name: "String", arguments: arguments.clone() }] }
-        assert (try validate_schema(schema)).is_err()
+        assert (try Schema.new([Definition { name: "a", type_name: "String", arguments: arguments.clone() }])).is_err()
     }
 }
 

@@ -46,6 +46,18 @@ test "federation exposes annotated SDL without execution-only definitions" {
     assert subgraph_call(g,Request {query:"{_entities(representations:[]){__typename}}"}).status == 400
 }
 
+test "the custom query root and entity union include all federation additions" {
+    let g = Subgraph.parse(r#"schema {query: Read} type Read {hello: String} type User @key(fields:"id") {id: ID!}"#)?
+    g.schema.validate(r"query($r:[_Any!]!){_entities(representations:$r){...on User{id}}}")?
+    let result = subgraph_call(g, Request {query:r#"{
+        __schema{queryType{name fields{name}}}
+        __type(name:"_Entity"){kind possibleTypes{name}}
+    }"#})
+    let data = std.json.Value.parse(result.body)?.get("data")?
+    assert data.get("__schema")?.get("queryType")?.encode() == r#"{"name":"Read","fields":[{"name":"hello"},{"name":"_service"},{"name":"_entities"}]}"#
+    assert data.get("__type")?.encode() == r#"{"kind":"UNION","possibleTypes":[{"name":"User"}]}"#
+}
+
 test "entity results preserve mixed order, missing rows, duplicates and compound keys" {
     let g = Subgraph.parse(r#"type User @key(fields:"id"){id:ID!}
         type Book @key(fields:"isbn owner { id }"){isbn:String! owner:User!}"#)?

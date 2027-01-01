@@ -45,7 +45,7 @@ priv fn resolve_coordinate(schema: Schema, key: str) -> Option<SchemaElement> fa
     let path = owner.split(".")
     let name = path[0]
     if path.len() > 2 || !schema_name(name) { fail invalid }
-    let exists = type_names(schema).contains(name)
+    let exists = schema.index.type_names.contains(name)
     let kind = type_kind(schema, name)
     if path.len() == 1 {
         if !arg.is_empty() { fail invalid }

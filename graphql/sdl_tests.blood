@@ -98,6 +98,44 @@ test "custom codecs supplied before SDL coercion can normalize structured defaul
 
 priv fn json_identity(value: std.json.Value) -> Option<std.json.Value> { .Some(value.clone()) }
 
+test "scalar variables and introspection include references from arguments, input extensions and directives in order" {
+    let schema = Schema.parse(r#"
+        scalar Bag
+        directive @limit(max: Int!) on FIELD
+        "First object" type Other { label: String }
+        input Page { term: String }
+        type Query { echo(text: Bag): Bag search(weights: [[Float!]!]): Other }
+        extend input Page { after: [ID!] }
+        extend type Other { visible: Boolean }
+    "#)?
+    schema.scalar("Bag", json_identity, json_identity)?
+    schema.validate(r"query($f:Float!, $i:Int!, $id:ID, $b:Boolean, $s:String, $p:Page) {
+        echo(text:{f:$f, i:$i, id:$id, b:$b, s:$s, p:$p})
+    }")?
+    provide { Context.Empty, Resolver.Properties } {
+        let r = execute(schema, Request {query:r#"{__schema{types{name}} __type(name:"Other"){fields{name}}}"#})
+        let data = std.json.Value.parse(r.body)?.get("data")?
+        let types = data.get("__schema")?.get("types")?
+        let expected = ["Other","Query","Bag","Page","String","Boolean","__Schema","__Type","__Field",
+            "__EnumValue","__InputValue","__Directive","__DirectiveLocation","__TypeKind","Float","ID","Int"]
+        assert types.len() == expected.len()
+        for i in 0..expected.len() { assert types.at(i)?.get("name")?.as_str() == .Some(expected[i].clone()) }
+        assert data.get("__type")?.get("fields")?.encode() == r#"[{"name":"label"},{"name":"visible"}]"#
+    }
+}
+
+test "a late code-first codec rejects absent built-ins at the variable declaration" {
+    let schema = Schema.new([Definition {name:"echo",type_name:"Bag",arguments:[Parameter {name:"text",type_name:"Bag"}]}],
+        [TypeDefinition {name:"Bag",kind:"SCALAR"}])?
+    let .Err(before) = try schema.validate(r"query Q($v:ID){echo(text:$v)}") else { assert false; return }
+    assert before.response.body.contains("Variable v has type ID; expected Bag.")
+    schema.scalar("Bag", json_identity, json_identity)?
+    schema.validate(r"query Q($v:Boolean){echo(text:{flag:$v})}")?
+    assert schema.coordinate("ID")?.is_none()
+    let .Err(e) = try schema.validate(r"query Q($v:ID){echo(text:{id:$v})}") else { assert false; return }
+    assert e.response.body == r#"{"errors":[{"message":"Invalid variable declaration: v.","locations":[{"line":1,"column":9}],"extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}"#
+}
+
 test "structured custom scalar literals preserve nested variables with list and object semantics" {
     let schema = Schema.parse("scalar JSON type Query {echo(text:JSON!):JSON! count:Int}")?
     schema.scalar("JSON", json_identity, json_identity)?

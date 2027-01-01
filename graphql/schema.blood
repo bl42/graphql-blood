@@ -12,10 +12,42 @@ pub struct Schema {
     priv fields: Vec<Definition>,
     priv types: Vec<TypeDefinition> = [],
     priv directives: Vec<DirectiveDefinition> = [],
+    priv index: SchemaIndex = SchemaIndex {},
     priv typed: bool = false,
     priv batches: Vec<str> = [],
     priv loaders: Vec<str> = [],
     priv asynchronous: Vec<str> = [],
+}
+
+// Positions stay valid while SDL applies defaults, annotations and extensions.
+// Keep the first occurrence so validation can diagnose duplicates in source order.
+priv struct SchemaIndex {
+    fields: Map<str,Map<str,u64>> = Map.new()
+    types: Map<str,u64> = Map.new()
+    // Includes implicit objects, introspection types and referenced built-ins.
+    type_names: Set<str> = Set.new()
+}
+
+priv fn record_field(mut index: SchemaIndex, field: Definition, i: u64) {
+    let parent = index.fields.ensure_str(field.parent, Map.new())
+    let groups = index.fields.values_view_mut()
+    let _ = groups[parent].ensure_str(field.name, i)
+}
+
+priv fn record_type(mut index: SchemaIndex, t: TypeDefinition, i: u64) {
+    let _ = index.types.ensure_str(t.name, i)
+}
+
+priv fn index_definitions(schema: Schema) -> SchemaIndex {
+    let index = SchemaIndex {}
+    for i in 0..schema.fields.len() { record_field(mut index, schema.fields[i], i) }
+    for i in 0..schema.types.len() { record_type(mut index, schema.types[i], i) }
+    index
+}
+
+priv fn field_index(schema: Schema, parent: str, name: str) -> Option<u64> {
+    let .Some(fields) = schema.index.fields.get_view_str(parent) else { return .None }
+    fields.lookup_str(name)
 }
 
 priv struct Annotation { coordinate: str, directives: Vec<AppliedDirective> }
@@ -99,10 +131,8 @@ pub fn Schema.scalar(mut schema: Schema, name: str, parse_value: fn(std.json.Val
 }
 
 priv fn named_type(schema: Schema, name: str) -> Option<view TypeDefinition> from { schema } {
-    for i in 0..schema.types.len() {
-        if schema.types[i].name == name { return schema.types.get_view(i) }
-    }
-    Option<view TypeDefinition>.None
+    let .Some(i) = schema.index.types.lookup_str(name) else { return Option<view TypeDefinition>.None }
+    schema.types.get_view(i)
 }
 
 priv fn leaf(schema: Schema, name: str) -> bool {
@@ -139,11 +169,19 @@ priv struct CoercionError {
 
 pub struct SchemaError { pub message: str }
 
-pub fn Schema.new(move fields: Vec<Definition>, move types: Vec<TypeDefinition> = [], move directives: Vec<DirectiveDefinition> = []) -> Schema fails { SchemaError } {
-    let schema = Schema { fields, types, directives }
+// Federation may add definitions after reading SDL. Collect the ordered names
+// only once, when all field, input and directive type references are final.
+priv fn finish_schema(mut schema: Schema) fails { SchemaError } {
     validate_schema(schema) catch {
         CoercionError { message } => fail SchemaError { message },
     }
+    schema.index.type_names = type_names(schema)
+}
+
+pub fn Schema.new(move fields: Vec<Definition>, move types: Vec<TypeDefinition> = [], move directives: Vec<DirectiveDefinition> = []) -> Schema fails { SchemaError } {
+    let schema = Schema { fields, types, directives }
+    schema.index = index_definitions(schema)
+    finish_schema(mut schema)?
     for i in 0..schema.types.len() {
         for j in 0..schema.types[i].inputs.len() {
             let value = normalized_default(schema, schema.types[i].inputs[j])?
@@ -186,10 +224,8 @@ priv fn lookup(schema: Schema, parent: str, name: str) -> Option<Definition> {
         for field in meta_fields(if parent == schema.query_root { "Query" } else { parent }) { if field.name == name { return .Some(field.clone()) } }
         return .None
     }
-    for field in schema.fields {
-        if field.parent == parent && field.name == name { return .Some(field.clone()) }
-    }
-    .None
+    let .Some(i) = field_index(schema, parent, name) else { return .None }
+    schema.fields.get_cloned(i)
 }
 
 priv fn is_scalar(type_name: str) -> bool {
@@ -312,9 +348,7 @@ priv fn check_directive_dependencies(schema: Schema, name: str) fails { Coercion
 }
 
 priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
-    let objects: Set<str> = Set.new()
-    let fields: Set<str> = Set.new()
-    let names: Set<str> = Set.new()
+    let objects = schema.index.fields
     check_input_cycles(schema)?
     let directives: Vec<str> = ["include", "skip", "deprecated", "specifiedBy", "oneOf"]
     for d in schema.directives {
@@ -338,8 +372,9 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
             seen.push(arg.name.clone())
         }
     }
-    for t in schema.types {
-        if !schema_name(t.name) || is_scalar(t.name) || !names.insert(t.name.clone()) {
+    for i in 0..schema.types.len() {
+        let t = schema.types[i]
+        if !schema_name(t.name) || is_scalar(t.name) || schema.index.types.lookup_str(t.name) != .Some(i) {
             fail CoercionError { message: "Invalid or duplicate type ${t.name}" }
         }
         let seen: Set<str> = Set.new()
@@ -359,7 +394,7 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
                 }
             }
         } else if t.kind == "UNION" || t.kind == "INTERFACE" {
-            if t.kind == "INTERFACE" && !object_names(schema).contains(t.name) { fail CoercionError { message: "Empty interface ${t.name}" } }
+            if t.kind == "INTERFACE" && !objects.contains(t.name) { fail CoercionError { message: "Empty interface ${t.name}" } }
             if t.kind == "UNION" && t.values.is_empty() { fail CoercionError { message: "Empty union ${t.name}" } }
             for ancestor in t.parents {
                 if ancestor == t.name || type_kind(schema, ancestor) != "INTERFACE" || implements_type(schema, ancestor, t.name) {
@@ -373,34 +408,35 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
                 }
             }
             for n in members {
-                if !seen.insert(n.clone()) || (type_kind(schema, n) != "OBJECT" && !interfaces(schema, n).contains(t.name)) || !object_names(schema).contains(n) {
+                if !seen.insert(n.clone()) || (type_kind(schema, n) != "OBJECT" && !interfaces(schema, n).contains(t.name)) || !objects.contains(n) {
                     fail CoercionError { message: "Invalid member $n of ${t.name}" }
                 }
                 if t.kind == "INTERFACE" {
                     for ancestor in t.parents {
                         if !implements_type(schema, n, ancestor) { fail CoercionError { message: "$n must implement $ancestor" } }
                     }
-                    for f in schema.fields {
-                        if f.parent != t.name { continue }
+                    let .Some(required) = objects.get_view_str(t.name) else { continue }
+                    for j in required.values_view() {
+                        let f = schema.fields[j]
                         let .Some(actual) = lookup(schema, n, f.name) else { fail CoercionError { message: "$n must implement ${t.name}.${f.name}" } }
                         check_implementation(schema, actual, f)?
                     }
                 }
             }
-        } else if t.kind == "OBJECT" && object_names(schema).contains(t.name) {
+        } else if t.kind == "OBJECT" && objects.contains(t.name) {
             continue
         } else if t.kind != "SCALAR" || !is_scalar(t.representation) {
             fail CoercionError { message: "Invalid definition for ${t.name}" }
         }
     }
-    for field in schema.fields {
+    for i in 0..schema.fields.len() {
+        let field = schema.fields[i]
         let key = "${field.parent}.${field.name}"
         let kind = type_kind(schema, field.parent)
         if !schema_name(field.parent) || (kind != "OBJECT" && kind != "INTERFACE") || !schema_name(field.name) {
             fail CoercionError { message: "Invalid field $key" }
         }
-        if !fields.insert(key.clone()) { fail CoercionError { message: "Duplicate field $key" } }
-        let _ = objects.insert(field.parent.clone())
+        if field_index(schema, field.parent, field.name) != .Some(i) { fail CoercionError { message: "Duplicate field $key" } }
         let args: Set<str> = Set.new()
         for arg in field.arguments {
             if !schema_name(arg.name) || !args.insert(arg.name.clone()) {
@@ -415,7 +451,7 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     let roots: Vec<str> = []
     for kind in ["Query", "Mutation", "Subscription"] {
         let name = root_type(schema, kind)
-        if name.is_empty() || (!schema.explicit_roots && !objects.contains(name) && !names.contains(name)) { continue }
+        if name.is_empty() || (!schema.explicit_roots && !objects.contains(name) && !schema.index.types.contains(name)) { continue }
         if roots.contains(name) || !objects.contains(name) || abstract_type(schema, name) {
             fail CoercionError { message: "Invalid $kind root $name" }
         }

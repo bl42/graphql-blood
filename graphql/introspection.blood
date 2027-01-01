@@ -34,39 +34,24 @@ priv fn meta_enum(name: str) -> Vec<str> {
     []
 }
 
-priv fn object_names(schema: Schema) -> Vec<str> {
-    let names: Vec<str> = []
-    for field in schema.fields {
-        if !names.contains(field.parent) { names.push(field.parent.clone()) }
-    }
-    names
-}
-
-priv fn type_names(schema: Schema) -> Vec<str> {
-    let names = object_names(schema)
-    for t in schema.types { if !names.contains(t.name) { names.push(t.name.clone()) } }
+// Set iteration follows first insertion. Referenced scalars come last, in
+// field/argument, input field, then directive argument order.
+priv fn type_names(schema: Schema) -> Set<str> {
+    let names: Set<str> = Set.new()
+    for name in schema.index.fields.keys_view() { let _ = names.insert(name.clone()) }
+    for t in schema.types { let _ = names.insert(t.name.clone()) }
     for name in ["String", "Boolean", "__Schema", "__Type", "__Field", "__EnumValue", "__InputValue", "__Directive", "__DirectiveLocation", "__TypeKind"] {
-        names.push(name.clone())
+        let _ = names.insert(name.clone())
     }
     for f in schema.fields {
-        let name = base_type(f.type_name)
-        if !names.contains(name) { names.push(name.clone()) }
-        for a in f.arguments {
-            let arg = base_type(a.type_name)
-            if !names.contains(arg) { names.push(arg.clone()) }
-        }
+        let _ = names.insert(base_type(f.type_name))
+        for a in f.arguments { let _ = names.insert(base_type(a.type_name)) }
     }
     for t in schema.types {
-        for p in t.inputs {
-            let n = base_type(p.type_name)
-            if !names.contains(n) { names.push(n.clone()) }
-        }
+        for p in t.inputs { let _ = names.insert(base_type(p.type_name)) }
     }
     for d in schema.directives {
-        for a in d.arguments {
-            let arg = base_type(a.type_name)
-            if !names.contains(arg) { names.push(arg.clone()) }
-        }
+        for a in d.arguments { let _ = names.insert(base_type(a.type_name)) }
     }
     names
 }
@@ -80,7 +65,7 @@ priv fn type_kind(schema: Schema, t: str) -> str {
     "OBJECT"
 }
 
-priv fn labels(names: Vec<str>) -> std.json.Value {
+priv fn labels(names: [str]) -> std.json.Value {
     let items = std.buf.new<std.json.Value>()
     for name in names { items.push(.Str(name.clone())) }
     .List { items }
@@ -106,9 +91,10 @@ priv fn meta_inputs(schema: Schema, params: Vec<Parameter>) -> std.json.Value {
 
 priv fn meta_output_fields(schema: Schema, name: str, deprecated: bool) -> std.json.Value {
     let items = std.buf.new<std.json.Value>()
-    let fields = if name.starts_with("__") { meta_fields(name) } else {
-        [f.clone() for f in schema.fields if f.parent == name]
-    }
+    let fields = if name.starts_with("__") { meta_fields(name) }
+        else if schema.index.fields.get_view_str(name) is .Some(group) {
+            [schema.fields[i].clone() for i in group.values_view()]
+        } else { [] }
     for f in fields {
         if !deprecated && f.deprecated.is_some() { continue }
         let obj = std.json.object()
@@ -171,16 +157,16 @@ priv fn introspect(schema: Schema, parent: str, source: std.json.Value, field: S
     if parent == schema.query_root {
         if name == "__schema" { return .Bool(true) }
         let t = (field.args.get("name") ?? .Null).as_str() ?? ""
-        if type_names(schema).contains(t) { return .Str(t.clone()) }
+        if schema.index.type_names.contains(t) { return .Str(t.clone()) }
         return .Null
     }
     let include_old = (field.args.get("includeDeprecated") ?? .Null).as_bool() ?? false
     if parent == "__Schema" {
         if name == "description" && !schema.description.is_empty() { return .Str(schema.description.clone()) }
-        if name == "types" { return labels(type_names(schema)) }
+        if name == "types" { return labels(schema.index.type_names.items_view()) }
         if name == "queryType" { return .Str(schema.query_root.clone()) }
-        if name == "mutationType" && object_names(schema).contains(schema.mutation_root) { return .Str(schema.mutation_root.clone()) }
-        if name == "subscriptionType" && object_names(schema).contains(schema.subscription_root) { return .Str(schema.subscription_root.clone()) }
+        if name == "mutationType" && schema.index.fields.contains(schema.mutation_root) { return .Str(schema.mutation_root.clone()) }
+        if name == "subscriptionType" && schema.index.fields.contains(schema.subscription_root) { return .Str(schema.subscription_root.clone()) }
         if name == "directives" { return meta_directives(schema, include_old) }
         return .Null
     }

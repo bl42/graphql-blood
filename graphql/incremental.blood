@@ -37,6 +37,7 @@ priv fn enable_patches(mut schema: Schema) {
     schema.directives.push(DirectiveDefinition {name:"defer",arguments:args.clone(),locations:["INLINE_FRAGMENT","FRAGMENT_SPREAD"]})
     args.push(Parameter {name:"initialCount",type_name:"Int!",default_value:.Some(.Number(std.json.Number {text:"0"}))})
     schema.directives.push(DirectiveDefinition {name:"stream",arguments:args,locations:["FIELD"]})
+    let _ = schema.index.type_names.insert("Int")
 }
 
 priv fn enabled(args: std.json.Value) -> bool { (args.get("if") ?? .Null).as_bool() != .Some(false) }

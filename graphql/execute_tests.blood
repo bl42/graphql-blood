@@ -1,7 +1,7 @@
 namespace graphql
 
 test "independent declaration errors do not hide field errors in other operations" {
-    let s = fixture()
+    let s = fixture()?
     let doc = r"query A($x:Missing,$y:Unknown) {echo(text:$x) b:echo(text:$y)}
         query B @wrong {bad}
         query C {other}"
@@ -29,7 +29,7 @@ test "validation caps nested diagnostics at one hundred across the document" {
 
 test "standalone validation and execution report independent errors with precise locations" {
     let query = "{\n  missing\n  viewer { bad }\n  echo(wrong:1)\n  secret @unknown\n  echo(text:3)\n}"
-    let s = fixture()
+    let s = fixture()?
     let checked = try s.validate(query)
     let .Err(e) = checked else { assert false; return }
     let r = run_request(Request {query})
@@ -91,7 +91,7 @@ test "numeric result coercion distinguishes empty strings from whitespace" {
 }
 
 test "standalone validation checks all operations without binding variables or requiring an operation name" {
-    let s = fixture()
+    let s = fixture()?
     s.validate(r"query Q($v:String!){echo(text:$v)} mutation M{save}")?
     assert (try s.validate("query A{viewer{name}} query B{unknown}")).is_err()
     assert (try s.validate("query A{secret} query A{secret}")).is_err()
@@ -177,15 +177,15 @@ test "nested repeated variable expansion respects the operation budget" {
     }
 }
 
-priv fn fixture() -> Schema {
-    Schema { fields: [
+priv fn fixture() -> Schema fails { SchemaError } {
+    Schema.new([
         Definition { name: "echo", type_name: "String!", arguments: [Parameter { name: "text", type_name: "String!" }] },
         Definition { name: "viewer", type_name: "User" },
         Definition { name: "users", type_name: "[User]" },
         Definition { parent: "User", name: "name", type_name: "String!" },
         Definition { name: "secret", type_name: "String" },
         Definition { parent: "Mutation", name: "save", type_name: "Boolean!" },
-    ] }
+    ])?
 }
 
 priv layer Example: Resolver needs { Context } {
@@ -202,7 +202,8 @@ priv layer Example: Resolver needs { Context } {
 }
 
 priv fn run_request(req: Request) -> Response {
-    provide { Context.Empty, Example } { execute(fixture(), req) }
+    let schema = fixture() ?? { assert false; return internal.invalid_schema() }
+    provide { Context.Empty, Example } { execute(schema, req) }
 }
 
 priv layer ReleaseMatches(log: std.sync.Mutex<Vec<str>>): Resolver {
@@ -262,7 +263,7 @@ test "fragment directives preserve first included order and exclude skipped chil
     } fragment Fields on Query {viewer{name}}"#
     let ctx = std.json.Value.parse(r#"{"viewer":{"name":"Ben"}}"#)?
     provide { Context.Fixed(ctx), Example } {
-        let res = execute(fixture(), Request { query })
+        let res = execute(fixture()?, Request { query })
         assert res.body == r#"{"data":{"t":"Query","viewer":{"name":"Ben","__typename":"User"}}}"#
     }
 }
@@ -288,8 +289,8 @@ test "fragment conflicts compare original arguments and skipped nested selection
 }
 
 test "fragment merging accepts reordered arguments and emits one result" {
-    let schema = Schema { fields: [Definition { name: "echo", type_name: "String!",
-        arguments: [Parameter { name: "text", type_name: "String!" }, Parameter { name: "flag", type_name: "Boolean" }] }] }
+    let schema = Schema.new([Definition { name: "echo", type_name: "String!",
+        arguments: [Parameter { name: "text", type_name: "String!" }, Parameter { name: "flag", type_name: "Boolean" }] }])?
     provide { Context.Empty, Example } {
         let res = execute(schema, Request { query: r#"{echo(text:"x",flag:true) echo(flag:true,text:"x")}"# })
         assert res.body == r#"{"data":{"echo":"x"}}"#
@@ -302,7 +303,7 @@ test "fragment reuse is scoped to each parent and deduplicates diamonds" {
     doc.push(" fragment F24 on User {name}")
     let ctx = std.json.Value.parse(r#"{"viewer":{"name":"Ben"}}"#)?
     provide { Context.Fixed(ctx), Example } {
-        assert execute(fixture(), Request { query: doc }).body == r#"{"data":{"a":{"name":"Ben"},"b":{"name":"Ben"}}}"#
+        assert execute(fixture()?, Request { query: doc }).body == r#"{"data":{"a":{"name":"Ben"},"b":{"name":"Ben"}}}"#
     }
 }
 
@@ -346,7 +347,7 @@ test "fragment merging yields one error per path and preserves distinct aliases"
 
 test "named operation, default argument, alias, directive and context" {
     let ctx = std.json.Value.parse(r#"{"viewer":{"name":"Ben"}}"#)?
-    let response = provide { Context.Fixed(ctx), Example } { execute(fixture(), Request {
+    let response = provide { Context.Fixed(ctx), Example } { execute(fixture()?, Request {
         query: r#"query A { secret } query B($x: String! = "ok") { out: echo(text: $x) viewer { __typename name } secret @skip(if: true) }"#,
         operation_name: "B",
     }) }
@@ -374,9 +375,9 @@ test "syntax and selection errors omit data" {
 }
 
 test "list variables, literals and singleton coercion" {
-    let schema = Schema { fields: [
+    let schema = Schema.new([
         Definition { name: "echo", type_name: "[String!]!", arguments: [Parameter { name: "text", type_name: "[String!]!" }] },
-    ] }
+    ])?
     provide { Context.Empty, Example } {
         for query in [r#"{echo(text:["a","b"])}"#, r#"query($xs:[String!]! = ["a","b"]){echo(text:$xs)}"#] {
             assert execute(schema, Request { query: query.clone() }).body == r#"{"data":{"echo":["a","b"]}}"#
@@ -427,7 +428,7 @@ test "bound selection count even for shallow queries" {
 }
 
 test "root non-null failure bubbles to data" {
-    let schema = Schema { fields: [Definition { name: "secret", type_name: "String!" }] }
+    let schema = Schema.new([Definition { name: "secret", type_name: "String!" }])?
     provide { Context.Empty, Example } {
         let result = execute(schema, Request { query: "{secret}" })
         assert result.status == 200

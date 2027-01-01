@@ -128,8 +128,8 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
     let defaults: Vec<PendingDefault> = []
     let annotations: Vec<PendingDirectives> = []
     let implementations: Vec<Implementation> = []
-    let names: Vec<str> = []
-    let objects: Vec<str> = []
+    let names: Set<str> = Set.new()
+    let objects: Set<str> = Set.new()
     let extensions: Vec<str> = []
     let additions: Vec<TypeDefinition> = []
     let schema_defined = false
@@ -198,9 +198,8 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
             if kind == "type" { extensions.push(name.clone()) }
         }
         else {
-            if names.contains(name) { fail p.error("Duplicate type $name") }
-            names.push(name.clone())
-            if kind == "type" { objects.push(name.clone()) }
+            if !names.insert(name.clone()) { fail p.error("Duplicate type $name") }
+            if kind == "type" { let _ = objects.insert(name.clone()) }
         }
         if kind == "type" || kind == "interface" {
             if kind == "type" && !description.is_empty() {
@@ -302,13 +301,13 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
         if !found { fail p.error("Cannot extend unknown directive @${ext.name}") }
     }
     if federated {
-        if !schema_defined && !objects.contains("Query") { objects.push("Query") }
+        if !schema_defined { let _ = objects.insert("Query") }
         let root = if schema_defined { schema.query_root.clone() } else { "Query" }
         schema.fields.push(Definition {parent:root,name:"_service",type_name:"_Service!"})
     }
-    let populated = object_names(schema)
-    for name in objects {
-        if !populated.contains(name) { fail p.error("Empty object $name") }
+    schema.index = index_definitions(schema)
+    for name in objects.items_view() {
+        if !schema.index.fields.contains(name) { fail p.error("Empty object $name") }
     }
     if schema.explicit_roots && !schema_defined {
         if objects.contains("Query") && schema.query_root.is_empty() { schema.query_root = "Query" }
@@ -316,37 +315,28 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
         if objects.contains("Subscription") && schema.subscription_root.is_empty() { schema.subscription_root = "Subscription" }
     }
     for addition in additions {
-        let found = false
-        for t in mut schema.types {
-            if t.name != addition.name || t.kind != addition.kind { continue }
-            found = true
-            if t.kind == "SCALAR" && !addition.specified_by.is_empty() {
-                if !t.specified_by.is_empty() { fail p.error("Invalid scalar extension") }
-                t.specified_by = addition.specified_by.clone()
-            }
-            t.inputs.append_cloned(addition.inputs)
-            t.values.append_cloned(addition.values)
-            t.enum_metadata.append_cloned(addition.enum_metadata)
+        let i = schema.index.types.lookup_str(addition.name) ?? fail p.error("Unknown extension target ${addition.name}")
+        if schema.types[i].kind != addition.kind { fail p.error("Unknown extension target ${addition.name}") }
+        if addition.kind == "SCALAR" && !addition.specified_by.is_empty() {
+            if !schema.types[i].specified_by.is_empty() { fail p.error("Invalid scalar extension") }
+            schema.types[i].specified_by = addition.specified_by.clone()
         }
-        if !found { fail p.error("Unknown extension target ${addition.name}") }
+        schema.types[i].inputs.append_cloned(addition.inputs)
+        schema.types[i].values.append_cloned(addition.values)
+        schema.types[i].enum_metadata.append_cloned(addition.enum_metadata)
     }
     for extension in extensions {
         if !objects.contains(extension) { fail p.error("Cannot extend unknown object $extension") }
     }
     for entry in implementations {
-        let found = false
-        let derived = type_kind(schema, entry.name) == "INTERFACE"
-        for t in mut schema.types {
-            if derived && t.name == entry.name {
-                if t.parents.contains(entry.interface_name) { fail p.error("Duplicate interface") }
-                t.parents.push(entry.interface_name.clone())
-            }
-            if t.name == entry.interface_name && t.kind == "INTERFACE" {
-                if !derived { t.values.push(entry.name.clone()) }
-                found = true
-            }
+        let parent = schema.index.types.lookup_str(entry.interface_name) ?? fail p.error("Unknown interface ${entry.interface_name}")
+        if schema.types[parent].kind != "INTERFACE" { fail p.error("Unknown interface ${entry.interface_name}") }
+        if schema.index.types.lookup_str(entry.name) is .Some(i) && schema.types[i].kind == "INTERFACE" {
+            if schema.types[i].parents.contains(entry.interface_name) { fail p.error("Duplicate interface") }
+            schema.types[i].parents.push(entry.interface_name.clone())
+        } else {
+            schema.types[parent].values.push(entry.name.clone())
         }
-        if !found { fail p.error("Unknown interface ${entry.interface_name}") }
     }
     let configured: Set<str> = Set.new()
     for codec in schema.codecs {
@@ -361,18 +351,16 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
         let before = unresolved
         for d in defaults {
             if !d.field.is_empty() { continue }
-            for i in 0..schema.types.len() {
-                if schema.types[i].name != d.parent { continue }
-                for j in 0..schema.types[i].inputs.len() {
-                    let param = schema.types[i].inputs[j]
-                    if param.name != d.name || param.default_value.is_some() { continue }
-                    if !defaults_ready(schema, defaults, d.value, param.type_name) { continue }
-                    let value = input_value(schema, d.value, param.type_name, [], .Null) catch {
-                        Rejection { message, .. } => fail p.error(message),
-                    }
-                    schema.types[i].inputs[j].default_value = value
-                    unresolved -= 1
+            let .Some(i) = schema.index.types.lookup_str(d.parent) else { continue }
+            for j in 0..schema.types[i].inputs.len() {
+                let param = schema.types[i].inputs[j]
+                if param.name != d.name || param.default_value.is_some() { continue }
+                if !defaults_ready(schema, defaults, d.value, param.type_name) { continue }
+                let value = input_value(schema, d.value, param.type_name, [], .Null) catch {
+                    Rejection { message, .. } => fail p.error(message),
                 }
+                schema.types[i].inputs[j].default_value = value
+                unresolved -= 1
             }
         }
         if before == unresolved { fail p.error("Cyclic input field defaults") }
@@ -387,14 +375,11 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
                 }
                 schema.directives[i].arguments[d.index].default_value = value
             }
-        } else {
-            for i in 0..schema.fields.len() {
-                if schema.fields[i].parent != d.parent || schema.fields[i].name != d.field { continue }
-                let value = input_value(schema, d.value, schema.fields[i].arguments[d.index].type_name, [], .Null) catch {
-                    Rejection { message, .. } => fail p.error(message),
-                }
-                schema.fields[i].arguments[d.index].default_value = value
+        } else if field_index(schema, d.parent, d.field) is .Some(i) {
+            let value = input_value(schema, d.value, schema.fields[i].arguments[d.index].type_name, [], .Null) catch {
+                Rejection { message, .. } => fail p.error(message),
             }
+            schema.fields[i].arguments[d.index].default_value = value
         }
     }
     for annotation in annotations {
@@ -403,9 +388,8 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
             Rejection { message, .. } => fail p.error(message),
         }
         if annotation.location == "FIELD_DEFINITION" {
-            for field in mut schema.fields {
-                if "${field.parent}.${field.name}" == annotation.coordinate { field.directives = applied.clone() }
-            }
+            let parts = annotation.coordinate.split(".")
+            if field_index(schema, parts[0], parts[1]) is .Some(i) { schema.fields[i].directives = applied.clone() }
         }
         schema.annotations.push(Annotation { coordinate: annotation.coordinate.clone(), directives: applied })
     }
@@ -414,7 +398,7 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
 
 pub fn Schema.parse(source: str, move codecs: Vec<ScalarCodec> = []) -> Schema fails { SchemaError } {
     let parsed = read_sdl(source, move codecs) catch { SyntaxError { message, .. } => fail SchemaError { message } }
-    validate_schema(parsed) catch { CoercionError { message } => fail SchemaError { message } }
+    finish_schema(mut parsed)?
     parsed
 }
 
@@ -557,7 +541,7 @@ priv fn render_sdl(schema: Schema, tags_by_name: Map<str,str>) -> str {
         } else { continue }
         blocks.push(text)
     }
-    for name in object_names(schema) {
+    for name in schema.index.fields.keys_view() {
         let prefix = if type_kind(schema, name) == "INTERFACE" { "interface" } else { "type" }
         let text = "$prefix $name"
         if named_type(schema, name) is .Some(t) && !t.description.is_empty() { text = "${std.json.encode(t.description)}\n$text" }
@@ -566,8 +550,9 @@ priv fn render_sdl(schema: Schema, tags_by_name: Map<str,str>) -> str {
         text.push(print_annotations(schema, name))
         if tags_by_name.lookup(name) is .Some(tags) { text.push(tags) }
         text.push(" {\n")
-        for field in schema.fields {
-            if field.parent != name { continue }
+        let .Some(group) = schema.index.fields.get_view_str(name) else { continue }
+        for i in group.values_view() {
+            let field = schema.fields[i]
             if !field.description.is_empty() { text.push("  ${std.json.encode(field.description)}\n") }
             text.push("  ${field.name}")
             let owner = "$name.${field.name}"
