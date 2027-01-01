@@ -1,7 +1,8 @@
 # Compatibility and verification
 
-For v0.6.1, see the [package upgrade steps](docs/guide.md#use-as-a-package)
-and [large-schema validation benchmarks](benchmarks/validation.md).
+For v0.7.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
+and [operation middleware benchmarks](design/operation-middleware/performance.md).
+Version 0.6.1 added [indexed schema validation](benchmarks/validation.md).
 Version 0.6.0 added [response names in manual resolvers](docs/guide.md#manual-schemas-and-effects).
 Version 0.5.0 introduced [request-specific validation limits](docs/plugins.md#validation-limits).
 Version 0.4.0 added [field error extensions](docs/guide.md#field-error-extensions).
@@ -11,7 +12,7 @@ The [v0.1.0 release audit](docs/release-audit.md) covers the previous toolchain.
 
 Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). This checkout targets [Blood v0.0.25](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46). [Apollo Server 6](https://www.apollographql.com/docs/apollo-server/api/apollo-server) supplies additional API examples. The table includes optional tooling and transport features alongside core language behavior.
 
-| Area | v0.6.1 | Remaining gaps |
+| Area | v0.7.0 | Remaining gaps |
 | --- | --- | --- |
 | Schema | Code-first objects, typed IDs, input objects, enums, interfaces and unions with computed members, SDL parsing and printing, schema and type extensions, [typed interface inheritance](docs/guide.md#typed-unions-and-interfaces) and SDL inheritance, scalar codecs, nested defaults, `@oneOf`, deprecations, custom type-system directives in SDL, [Federation 2 subgraphs](docs/federation.md) | Federation router |
 | Documents | Queries, mutations, subscription streams, variables in lists and objects, defaults, descriptions, aliases, block strings, Unicode escapes, fragments, `@skip`, `@include`, executable directive validation, introspection | Experimental fragment arguments |
@@ -23,6 +24,13 @@ Core target: [GraphQL September 2026](https://spec.graphql.org/September2026/). 
 HTTP validates `extensions` and passes it to the application. Only configured handlers support hash-only requests. Inputs larger than 64 KiB of query text or 1 MiB of expanded argument values are refused. Input syntax permits 16 nested list wrappers. Applications can raise or lower [selection, expanded field and depth limits](docs/plugins.md#validation-limits). Optional [execution budgets](docs/plugins.md#execution-budgets) cap resolver calls, result list items, unique loader keys, encoded response bytes and elapsed execution time. A running resolver can still exhaust resources. Authentication, authorization and request throttling belong to the host application.
 
 ## Design notes
+
+The opt-in [operation middleware](docs/plugins.md#operation-middleware) wraps
+configured, single-result queries and mutations on typed, manual and federated
+executors. Each prepared HTTP batch element runs its own layers. Direct calls,
+compiled operations, suspended reactor turns, subscriptions and incremental
+delivery retain their existing entry points. A cache hit skips inner layers;
+put authorization outside response caching. The application owns transactions.
 
 The development branch supports named spreads and inline fragments with or without a type condition. Interfaces and unions select branches using the concrete object's `__typename`. All operations are checked for field conflicts, fragment references, cycles, and variable declarations. Only the selected operation binds supplied variables. Compatible fields merge recursively in first-included order, including at mutation roots. When runtime dispatch excludes spreads, validation also checks their declared scopes for conflicting fields.
 
@@ -96,6 +104,14 @@ and [paired ordinary builds](benchmarks/concurrency.md#ordinary-execution).
 Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
+
+For v0.7.0 on Blood 0.0.25, all 476 tests passed locally in release,
+guarded and release AddressSanitizer builds with `BLOOD_RT_LOCKDEP=1`.
+The [GraphQL.js comparison](scripts/validation.sh) found zero unexpected
+mismatches. Apollo Gateway composed and queried both the SDL and generated
+subgraphs. The [middleware tests](graphql/operation_tests.blood) cover
+rollback, cancellation, revoked permissions on cache hits and concurrent
+request-local bindings.
 
 For v0.6.1 on Blood 0.0.25, all 462 tests passed locally in release,
 guarded and AddressSanitizer builds. The sanitizer run used `BLOOD_RT_LOCKDEP=1`.

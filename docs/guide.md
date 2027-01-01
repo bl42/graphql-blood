@@ -154,12 +154,18 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.6.1, use Blood 0.0.25
-and replace `branch: "main"` with `tag: "v0.6.1"` in every graphql-blood
+The manifests below follow `main`. To install v0.7.0, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.7.0"` in every graphql-blood
 Git dependency. Run `blood pkg lock` and rebuild your application.
 If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
 The [external consumer test](../scripts/consumer.sh) checks the packages
 together at the local repository's committed `HEAD`.
+
+**Upgrading from v0.6.1:** existing callers need no changes. To add
+[operation middleware](plugins.md#operation-middleware), use
+`graphql.Production.WithMiddleware` with one `ExecutionScope` base and your
+layers. Keep using `ResponseCache.Typed` on its own or install `ResponseCache.Scope`
+inside your authorization layer. See [migration by executor](../design/operation-middleware/README.md#wiring).
 
 **Upgrading from v0.6.0:** no application changes are required. Reuse the
 schema across requests to benefit from [indexed validation](../benchmarks/validation.md).

@@ -1,8 +1,18 @@
 # graphql-blood roadmap
 
-Version 0.6.1 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
+Version 0.7.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
 and [verification results](COMPATIBILITY.md#sanitizer-results). The library
 remains experimental.
+
+## v0.7.0
+
+- [x] Wrap prepared queries and mutations with [Blood layers](docs/plugins.md#operation-middleware).
+  Check declared permissions before response cache lookup, route included
+  writes with coerced arguments and report the outcome before returning data.
+- [x] Reuse [parsed subgraphs](docs/federation.md) with request-local codecs,
+  resolvers and entity providers. Test overlapping callers and rejected writes.
+- [x] Use the same plugin API for root permissions, caching and metrics.
+  [Measure ordinary execution and opt-in layers](design/operation-middleware/performance.md).
 
 ## v0.6.1
 
@@ -75,7 +85,7 @@ Avoid keeping a second API solely for compatibility.
 - [x] Check that ordinary requests retain their [allocation profile and
   throughput](docs/apollo-server.md#http-operation-batches) when batching is disabled.
 
-## After v0.6.1
+## After v0.7.0
 
 4. **Apollo Studio:** improve operation signatures and usage reporting,
    verify client attribution and keep sensitive inputs out of traces.
