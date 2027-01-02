@@ -173,6 +173,38 @@ priv layer LabelFields: graphql.Resolver {
     }
 }
 
+priv fn trimmed(value: std.json.Value) -> Option<std.json.Value> {
+    let text = value.as_str() ?? return .None
+    .Some(.Str(text.trim()))
+}
+
+@derive(graphql.ScalarCodecs)
+priv fn text_policy() -> Vec<graphql.ScalarCodec> {
+    [graphql.ScalarCodec {name:"String",parse_value:trimmed}]
+}
+
+test "a consumer can customize just one String input path" {
+    let source = "type Query {echo(text:String!):String!}"
+    let variables = graphql.Schema.parse(source,text_policy())?
+    let literals = graphql.Schema.parse(source,[graphql.ScalarCodec {name:"String",parse_literal:.Use(trimmed)}])?
+    let request = graphql.Request {query:r#"query($v:String!){a:echo(text:$v) b:echo(text:" x ")}"#,
+        variables:std.json.Value.parse(r#"{"v":" x "}"#)?}
+    provide { LabelFields } {
+        assert graphql.execute(variables,request).body == r#"{"data":{"a":"echo:a:x","b":"echo:b: x "}}"#
+        assert graphql.execute(literals,request).body == r#"{"data":{"a":"echo:a: x ","b":"echo:b:x"}}"#
+        provide { graphql.Production, text_policy.Provider, graphql.Execution.Sdl(source) } {
+            assert graphql.Handler.run(request).body == graphql.execute(variables,request).body
+        }
+        provide { graphql.Development.WithMiddleware, text_policy.Provider, graphql.ExecutionScope.Sdl(source),
+                  graphql.ExecutionScope.AllowRoots(["echo"],[]) } {
+            assert graphql.Handler.run(request).body == graphql.execute(variables,request).body
+        }
+        provide { graphql.Production, graphql.ScalarCodecs.Standard, graphql.Execution.Sdl(source) } {
+            assert graphql.Handler.run(request).body == r#"{"data":{"a":"echo:a: x ","b":"echo:b: x "}}"#
+        }
+    }
+}
+
 test "compiled resolvers distinguish response names even when the arguments match" {
     let schema = graphql.Schema.parse("type Query { echo(text: String!): String! }")?
     let request = graphql.Request {query:r#"query($t:String! = "a"){copy:echo(text:$t) echo(text:$t)}"#}

@@ -9,6 +9,7 @@ pub service ExecutionScope {
 /// Replace Production and the ordinary executor with this preset, one
 /// ExecutionScope base and the application's operation layers.
 pub bundle graphql.Production.WithMiddleware = { Production, Execution.WithMiddleware }
+pub bundle graphql.Development.WithMiddleware = { Development, Execution.WithMiddleware }
 
 pub linear struct Invocation {
     priv schema: view Schema

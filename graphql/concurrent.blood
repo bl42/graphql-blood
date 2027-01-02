@@ -22,13 +22,14 @@ pub struct HttpSchema {
 }
 
 pub fn Schema.for_http(move s: Schema) -> HttpSchema fails { SchemaError } {
-    if !s.codecs.is_empty() { fail SchemaError {message:"Install scalar codecs inside the HTTP request handler"} }
+    if !s.codecs.is_empty() { fail SchemaError {message:"Use Execution.Sdl with a scalar provider for HTTP"} }
     store_schema(move s)
 }
 
 /// For a Reactor mount in the same handler scope. Check the binding at
 /// startup so a missing adapter cannot silently change input coercion.
 pub fn Schema.for_reactor(move s: Schema) -> HttpSchema needs { ReactorHandler } fails { SchemaError } {
+    if frozen_codecs(s.codecs) { fail SchemaError {message:"Scalar policies require synchronous SDL execution"} }
     let expected = [codec.name.clone() for codec in s.codecs]
     s.codecs = []
     ReactorHandler.bind_scalars(mut s)
@@ -253,6 +254,7 @@ priv fn finish_joined(data: Joined, usage: Meter, mut r: Recording) -> Response 
 
 pub fn run_concurrent(schema: Schema, move op: Prepared, mut r: Recording, width: u64) -> Response
     needs { internal.Runner, internal.QueryWorker, Cancellation, std.tasks.Tasks } {
+    if frozen_codecs(schema.codecs) { return internal.invalid_schema() }
     if width < 2 || !independent(schema, op) || std.tasks.Tasks.width() < 2 {
         return internal.Runner.run(schema, move op, mut r)
     }

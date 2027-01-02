@@ -171,7 +171,7 @@ priv fn lookup_plan(schema: Schema, request: Request, cache: std.sync.Mutex<Plan
             },
         }
     }
-    let doc = observed_parse(request, mut r)?
+    let doc = observed_parse(schema,request, mut r)?
     let plan = observed_validation(schema, request, doc, mut r)?
     // Never retain a variable value, a resolver result or a request context.
     let program = cache_program(schema,move doc,plan)

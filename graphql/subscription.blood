@@ -22,6 +22,7 @@ pub fn subscribe(move schema: Schema, request: Request) -> Subscription fails { 
 }
 
 priv fn subscription_plan(schema: Schema, request: Request) -> Plan fails { SubscriptionError } {
+    if frozen_codecs(schema.codecs) { fail SubscriptionError {response:internal.invalid_schema()} }
     let plan = validate_request(schema, request, true) catch {
         e => fail SubscriptionError { response: request_error(e) },
     }

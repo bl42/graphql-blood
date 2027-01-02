@@ -94,7 +94,7 @@ pub fn resume_live(mut turn: LiveTurn, settings: Settings = Settings {}) needs {
     if !runnable(mut turn) { return }
     let schema = live_schema(move turn.schema.take(),turn.kind) ?? { reject_live(mut turn,move internal.invalid_schema()); return }
     drive_live(schema,mut turn,settings,|s: Schema, request: Request, move saved: Option<Document>, sub: bool| {
-        let doc = saved ?? (parse_request(request) catch { e => return .Err(e) })
+        let doc = saved ?? (parse_request(s,request) catch { e => return .Err(e) })
         try live_document(s,request,doc,sub,false)
     })
     if !turn.finished { turn.schema = .Some(store_schema(move schema)) }
@@ -119,7 +119,7 @@ priv fn cached_live_plan(plans: LivePlans, schema: Schema, request: Request, mov
             }
         }
     }
-    let doc = saved ?? parse_request(request)?
+    let doc = saved ?? parse_request(schema,request)?
     let plan = live_document(schema,request,doc,sub,false)?
     if enabled {
         let program = cache_program(schema,move doc,plan)

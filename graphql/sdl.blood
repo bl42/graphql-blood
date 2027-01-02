@@ -123,6 +123,8 @@ priv fn defaults_ready(schema: Schema, pending: Vec<PendingDefault>, input: Inpu
 
 priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = false) -> Schema fails { SyntaxError } {
     let p = Parser { source: source.clone(), at: 0 }
+    let frozen = frozen_codecs(codecs)
+    if federated && frozen { fail p.error("Scalar policies require synchronous SDL execution") }
     p.ignore()
     let schema = Schema { fields: [], codecs }
     let defaults: Vec<PendingDefault> = []
@@ -340,7 +342,7 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
     }
     let configured: Set<str> = Set.new()
     for codec in schema.codecs {
-        if !configured.insert(codec.name.clone()) || is_scalar(codec.name) || type_kind(schema, codec.name) != "SCALAR" {
+        if !configured.insert(codec.name.clone()) || type_kind(schema, codec.name) != "SCALAR" {
             fail p.error("Invalid scalar registration ${codec.name}")
         }
     }
@@ -391,7 +393,17 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
             let parts = annotation.coordinate.split(".")
             if field_index(schema, parts[0], parts[1]) is .Some(i) { schema.fields[i].directives = applied.clone() }
         }
-        schema.annotations.push(Annotation { coordinate: annotation.coordinate.clone(), directives: applied })
+        // Print the original expressions, including omitted arguments, so
+        // reparsing cannot apply a non-idempotent literal parser twice.
+        let source = ""
+        if frozen {
+            for d in annotation.list {
+                source.push(" @${d.name}")
+                let args = ["${a.name}: ${print_input(a.value)}" for a in d.arguments]
+                if !args.is_empty() { source.push("(${std.text.join(args, ", ")})") }
+            }
+        }
+        schema.annotations.push(Annotation { coordinate: annotation.coordinate.clone(), directives: applied, source })
     }
     schema
 }
@@ -463,7 +475,10 @@ priv fn print_directives(schema: Schema, directives: Vec<AppliedDirective>) -> s
 
 priv fn print_annotations(schema: Schema, coordinate: str) -> str {
     for entry in schema.annotations {
-        if entry.coordinate == coordinate { return print_directives(schema, entry.directives) }
+        if entry.coordinate == coordinate {
+            if !entry.source.is_empty() { return entry.source.clone() }
+            return print_directives(schema, entry.directives)
+        }
     }
     ""
 }
@@ -558,7 +573,8 @@ priv fn render_sdl(schema: Schema, tags_by_name: Map<str,str>) -> str {
             let owner = "$name.${field.name}"
             if !field.arguments.is_empty() { text.push("(${print_params(schema, owner, field.arguments, ", ")})") }
             text.push(": ${field.type_name}")
-            text.push(print_directives(schema, field.directives))
+            if !field.directives.is_empty() && frozen_codecs(schema.codecs) { text.push(print_annotations(schema,owner)) }
+            else { text.push(print_directives(schema, field.directives)) }
             if tags_by_name.lookup(owner) is .Some(tags) { text.push(tags) }
             if field.deprecated is .Some(reason) { text.push(" @deprecated(reason: ${std.json.encode(reason)})") }
             text.push("\n")

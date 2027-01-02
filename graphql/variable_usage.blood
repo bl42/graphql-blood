@@ -1,0 +1,66 @@
+namespace graphql
+
+// A single String or Boolean can supply both an application argument
+// and a GraphQL control such as __type(name:) or @skip(if:).
+@derive(Copy, Eq)
+priv enum VariableUsage { Application, Control, Both }
+
+priv struct VariableUses {
+    application: Set<str> = Set.new()
+    control: Set<str> = Set.new()
+    fragments: Set<str> = Set.new()
+}
+
+priv fn note_uses(args: Vec<Argument>, control: bool, mut uses: VariableUses) {
+    for arg in args { note_input(arg.value,control,mut uses) }
+}
+
+priv fn note_input(input: Input, control: bool, mut uses: VariableUses) {
+    match input {
+        .Variable(name) => {
+            if control { let _ = uses.control.insert(name.clone()) }
+            else { let _ = uses.application.insert(name.clone()) }
+        },
+        .List(items) => for item in items { note_input(item,control,mut uses) },
+        .Object(fields) => note_uses(fields,control,mut uses),
+        _ => {},
+    }
+}
+
+priv fn note_directives(directives: Vec<Directive>, mut uses: VariableUses) {
+    for d in directives { note_uses(d.arguments,d.name == "skip" || d.name == "include",mut uses) }
+}
+
+// Walk each reachable fragment once, including statically skipped uses.
+// Validation still diagnoses unknown fragments, cycles and excessive depth.
+priv fn note_fields(fields: Vec<Field>, fragments: Vec<Fragment>, meta: bool, depth: u64, mut uses: VariableUses) {
+    if depth > 64 { return }
+    for f in fields {
+        note_directives(f.directives,mut uses)
+        if f.spread is .Some(.Named(name)) {
+            if !uses.fragments.insert(name.clone()) { continue }
+            let index = fragment_index(fragments,name) ?? continue
+            let frag = fragments[index]
+            note_directives(frag.directives,mut uses)
+            note_fields(frag.fields,fragments,frag.condition.starts_with("__"),depth+1,mut uses)
+            continue
+        }
+        let control = meta || f.name.starts_with("__")
+        note_uses(f.arguments,control,mut uses)
+        if !f.children.is_empty() { note_fields(f.children,fragments,control,depth+1,mut uses) }
+    }
+}
+
+priv fn classify_variables(mut doc: Document) {
+    for op in mut doc.operations {
+        if op.variables.is_empty() { continue }
+        let uses = VariableUses {}
+        note_directives(op.directives,mut uses)
+        note_fields(op.fields,doc.fragments,false,0,mut uses)
+        for v in mut op.variables {
+            if uses.control.contains(v.name) {
+                v.usage = if uses.application.contains(v.name) { .Both } else { .Control }
+            }
+        }
+    }
+}

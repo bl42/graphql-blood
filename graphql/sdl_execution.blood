@@ -1,0 +1,94 @@
+namespace graphql
+
+// Only generated providers and Standard can supply this service. Both
+// startup and execution call the same stateless declaration.
+priv service ScalarCodecsProvider {
+    fn codecs() -> Vec<ScalarCodec>
+}
+
+/// Derive a server provider from a deterministic fn() -> Vec<ScalarCodec>.
+@deriver(derive_scalar_codecs, outputs:["layer {T}.Provider"], uses:[ScalarCodecsProvider])
+pub trait ScalarCodecs {}
+
+pub fn derive_scalar_codecs(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try {
+        let info = std.meta.def_info(s,s.target)
+        let error = std.meta.DerivePlan.Refuse {field:"",reason:"Expected a pure fn() -> Vec<graphql.ScalarCodec>"}
+        let .Fn {sig,..} = info.shape else { return error }
+        if !sig.needs.is_empty() || !sig.fails.is_empty() || !sig.params.is_empty() { return error }
+        let b = std.meta.builder(s)
+        let call = std.meta.fn_call(mut b,s.target,[])
+        std.meta.items(b,[.Layer {name:"${info.name}.Provider",params:[],needs:[],
+            target:.Some(std.meta.declared_use(s,"graphql.ScalarCodecsProvider")?),
+            ops:[std.meta.ImplFn {name:"codecs",overflow:.Default,body:call}]}])
+    } catch { std.meta.Refused {field,reason} => .Refuse {field,reason} }
+}
+
+/// Choose the normal GraphQL scalar rules for an SDL server.
+pub layer ScalarCodecs.Standard: ScalarCodecsProvider {
+    fn codecs() -> Vec<ScalarCodec> { [] }
+}
+
+// BoundServer can keep portable schema data but cannot retain callbacks.
+// Keep a second copy for overlapping requests; never lock over user code.
+priv struct SdlSchema {
+    names: Vec<str>
+    base: HttpSchema
+    idle: std.sync.Mutex<Option<HttpSchema>>
+}
+
+priv fn install_sdl(source: str) -> SdlSchema needs { ScalarCodecsProvider } fails { SchemaError } {
+    let schema = Schema.parse(source, ScalarCodecsProvider.codecs())?
+    let names = [c.name.clone() for c in schema.codecs]
+    let base = store_schema(move schema)
+    SdlSchema {names,base:base.clone(),idle:std.sync.Mutex.new<Option<HttpSchema>>(.Some(move base))}
+}
+
+priv fn release_sdl(move s: SdlSchema) { drop_schema_slot(move s.idle) }
+
+priv fn with_sdl(s: SdlSchema, body: |Schema| -> ()) needs { ScalarCodecsProvider } {
+    let codecs = ScalarCodecsProvider.codecs()
+    if s.names.len() != codecs.len() { return }
+    for i in 0..s.names.len() { if s.names[i] != codecs[i].name { return } }
+    let saved = s.idle.with(|mut item: Option<HttpSchema>| { item.take() })
+    let schema = restore_schema(move saved ?? s.base.clone())
+    schema.codecs = move codecs
+    defer put_schema(s.idle,move schema)
+    body(schema)
+}
+
+priv fn run_sdl(s: SdlSchema, request: Request, cache: Option<view std.sync.Mutex<PlanCache>>, mut r: Recording)
+    -> Response needs { ScalarCodecsProvider, Resolver, Cancellation } {
+    let reply: Option<Response> = .None
+    with_sdl(s) { schema =>
+        provide { Execution.Manual(schema) } {
+            if cache is .Some(c) { reply = Execution.cached(request,c,mut r) }
+            else if r.active.is_empty() { reply = .Some(Execution.run(request)) }
+            else { reply = .Some(Execution.observed(request,mut r)) }
+        }
+    }
+    move reply ?? internal.invalid_schema()
+}
+
+/// Parse once at startup, before binding the listener.
+pub layer Execution.Sdl(source: str): Execution needs { ScalarCodecsProvider, Resolver, Cancellation } fails { SchemaError } {
+    let schema: SdlSchema = install_sdl(source)?
+    defer release_sdl(move schema)
+    fn run(request: Request) -> Response {
+        let r = Recording {}
+        run_sdl(schema,request,.None,mut r)
+    }
+    fn observed(request: Request, mut r: Recording) -> Response { run_sdl(schema,request,.None,mut r) }
+    fn cached(request: Request, cache: std.sync.Mutex<PlanCache>, mut r: Recording) -> Option<Response> {
+        .Some(run_sdl(schema,request,.Some(cache),mut r))
+    }
+}
+
+/// The same installation for applications using operation middleware.
+pub layer ExecutionScope.Sdl(source: str): ScopeSource, ExecutionScope
+    needs { ScalarCodecsProvider, Resolver, Cancellation } fails { SchemaError } {
+    let schema: SdlSchema = install_sdl(source)?
+    defer release_sdl(move schema)
+    fn with_schema(body: |Schema| -> ()) { with_sdl(schema,body) }
+    fn run(move call: Invocation) -> Completion { run_manual_scope(move call) }
+}

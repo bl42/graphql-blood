@@ -50,7 +50,7 @@ priv fn field_index(schema: Schema, parent: str, name: str) -> Option<u64> {
     fields.lookup_str(name)
 }
 
-priv struct Annotation { coordinate: str, directives: Vec<AppliedDirective> }
+priv struct Annotation { coordinate: str, directives: Vec<AppliedDirective>, source: str = "" }
 
 /// Custom type-system directives in source order, keyed by schema coordinate.
 /// The empty coordinate denotes the schema itself.
@@ -113,21 +113,45 @@ pub struct TypeDefinition {
     pub representation: str = "String"
 }
 
-pub struct ScalarCodec {
-    pub name: str
-    pub parse_value: fn(std.json.Value) -> Option<std.json.Value>
-    pub serialize: fn(std.json.Value) -> Option<std.json.Value>
+priv fn identity_codec() -> fn(std.json.Value) -> Option<std.json.Value> {
+    |value: std.json.Value| { .Some(value.clone()) }
 }
 
-/// Register pure scalar codecs. None rejects a value without exposing its contents.
+/// Default preserves standard built-in literals and the existing custom
+/// scalar fallback to parse_value.
+pub enum LiteralParser {
+    Default,
+    SameAsValue,
+    Use(fn(std.json.Value) -> Option<std.json.Value>),
+}
+
+/// Pure conversions on non-null values. Built-ins pass canonical values
+/// to the hooks. None, null or an invalid result rejects the value.
+pub struct ScalarCodec {
+    pub name: str
+    /// Supplied variables, including scalar leaves inside lists and objects.
+    pub parse_value: fn(std.json.Value) -> Option<std.json.Value> = identity_codec()
+    pub serialize: fn(std.json.Value) -> Option<std.json.Value> = identity_codec()
+    pub parse_literal: LiteralParser = .Default
+}
+
+priv fn frozen_codecs(codecs: Vec<ScalarCodec>) -> bool {
+    for c in codecs {
+        if is_scalar(c.name) || !(c.parse_literal is .Default) { return true }
+    }
+    false
+}
+
+/// Late registration is for legacy custom scalars only. Bind a complete
+/// policy in Schema.parse before decoding defaults and annotations.
 pub fn Schema.scalar(mut schema: Schema, name: str, parse_value: fn(std.json.Value) -> Option<std.json.Value>,
     serialize: fn(std.json.Value) -> Option<std.json.Value>) fails { SchemaError } {
-    if named_type(schema, name) is .Some(t) && t.kind == "SCALAR" {
-        schema.codecs.retain { c => c.name != name }
-        schema.codecs.push(ScalarCodec { name: name.clone(), parse_value, serialize })
-        return
+    if is_scalar(name) || frozen_codecs(schema.codecs) {
+        fail SchemaError { message: "Register all scalar codecs in Schema.parse" }
     }
-    fail SchemaError { message: "Unknown scalar $name" }
+    if type_kind(schema, name) != "SCALAR" { fail SchemaError { message: "Unknown scalar $name" } }
+    schema.codecs.retain { c => c.name != name }
+    schema.codecs.push(ScalarCodec { name: name.clone(), parse_value, serialize })
 }
 
 priv fn named_type(schema: Schema, name: str) -> Option<view TypeDefinition> from { schema } {
@@ -208,7 +232,7 @@ priv fn normalized_default(schema: Schema, param: Parameter) -> Option<std.json.
         fail SchemaError {message:"Schema.new requires default_value; default_literal is reserved for SDL"}
     }
     if param.default_value is .Some(raw) {
-        let value = coerce_input(schema, param.type_name, raw, 0, true) catch {
+        let value = coerce_input(schema, param.type_name, raw, .SchemaDefault) catch {
             CoercionError { message } => fail SchemaError { message: "Invalid default for ${param.name}: $message" },
         }
         return .Some(value)
@@ -465,15 +489,35 @@ priv fn validate_schema(schema: Schema) -> () fails { CoercionError } {
     }
 }
 
-/// Output conversion is deliberately more permissive than input coercion.
-priv fn serialize_scalar(schema: Schema, output: str, value: std.json.Value) -> Option<std.json.Value> {
+// A hook cannot use the more permissive output conversion to change type.
+priv fn canonical_scalar(name: str, value: std.json.Value) -> bool {
+    if name == "String" || name == "ID" { return value.is_str() }
+    if name == "Boolean" { return value.is_bool() }
+    if name == "Float" { return std.f64.is_finite(value.as_f64() ?? return false) }
+    let n = value.as_i64() ?? return false
+    n >= -2147483648 && n <= 2147483647
+}
+
+priv fn serialize_scalar(schema: Schema, output: str, value: std.json.Value, meta: bool = false) -> Option<std.json.Value> {
     let name = base_type(output)
     for codec in schema.codecs {
+        if meta { break }
         if codec.name != name { continue }
         let encode = codec.serialize
+        if is_scalar(name) {
+            let standard = serialize_builtin(output,name,value) ?? return .None
+            let .Some(result) = encode(standard) else { return .None }
+            if !canonical_scalar(name,result) { return .None }
+            return .Some(result.clone())
+        }
         if encode(value) is .Some(result) && !result.is_null() { return .Some(result.clone()) }
         return .None
     }
+    if is_scalar(name) { return serialize_builtin(output, name, value) }
+    (try coerce_input(schema, output, value)).ok()
+}
+
+priv fn serialize_builtin(output: str, name: str, value: std.json.Value) -> Option<std.json.Value> {
     if name == "String" && (value.is_bool() || value.as_f64().is_some()) { return .Some(.Str(value.encode())) }
     if name == "Boolean" && value.as_f64() is .Some(n) { return .Some(.Bool(n != 0.0)) }
     if name == "Int" || name == "Float" {
@@ -493,7 +537,7 @@ priv fn serialize_scalar(schema: Schema, output: str, value: std.json.Value) -> 
         if n < -2147483648.0 || n > 2147483647.0 || n.trunc() != n { return .None }
         return .Some(std.json.Value.from_i64(n.to_i64()))
     }
-    (try coerce_input(schema, output, value)).ok()
+    (try coerce_builtin(output, name, value)).ok()
 }
 
 priv fn coerce(type_name: str, value: std.json.Value) -> std.json.Value fails { CoercionError } {
@@ -503,7 +547,12 @@ priv fn coerce(type_name: str, value: std.json.Value) -> std.json.Value fails { 
     coerce_input(Schema { fields: [] }, type_name, value)?
 }
 
-priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 = 0, building_defaults: bool = false) -> std.json.Value fails { CoercionError } {
+// Internal checks such as federation key validation have no supplied
+// variable or literal to transform.
+@derive(Copy)
+priv enum InputSource { Internal, Variable, Literal, SchemaDefault }
+
+priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, source: InputSource = .Internal, depth: u64 = 0) -> std.json.Value fails { CoercionError } {
     if depth > 64 { fail CoercionError { message: "Input nesting exceeds 64" } }
     let end = t.len()
     if t.ends_with("!") {
@@ -516,24 +565,38 @@ priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 =
         let items: buf<std.json.Value> = std.buf.new<std.json.Value>()
         if value is .List(input) {
             for i in 0..input.len() {
-                items.push(coerce_input(schema, inner, input[i], depth + 1, building_defaults)?)
+                items.push(coerce_input(schema, inner, input[i], source, depth + 1)?)
             }
         } else {
-            items.push(coerce_input(schema, inner, value, depth + 1, building_defaults)?)
+            items.push(coerce_input(schema, inner, value, source, depth + 1)?)
         }
         return .List { items }
     }
     let name = t[0..end].clone()
     if name.starts_with("__") && value.as_str() is .Some(v) && meta_enum(name).contains(v) { return value.clone() }
+    for codec in schema.codecs {
+        if codec.name != name { continue }
+        let builtin = is_scalar(name)
+        if builtin && source is .Internal { break }
+        let decode = codec.parse_value
+        if source is .Literal | .SchemaDefault {
+            match codec.parse_literal {
+                .Default => if builtin { break },
+                .SameAsValue => {},
+                .Use(parse) => decode = parse,
+            }
+        }
+        if builtin {
+            let standard = coerce_builtin(t,name,value)?
+            if decode(standard) is .Some(parsed) && canonical_scalar(name,parsed) { return parsed.clone() }
+            fail CoercionError { message: "Invalid $name" }
+        }
+        let .Some(parsed) = decode(value) else { fail CoercionError { message: "Invalid $name" } }
+        if parsed.is_null() { fail CoercionError { message: "Invalid $name" } }
+        return parsed.clone()
+    }
     if named_type(schema, name) is .Some(def) {
         if def.kind == "SCALAR" {
-            for codec in schema.codecs {
-                if codec.name != name { continue }
-                let decode = codec.parse_value
-                let .Some(parsed) = decode(value) else { fail CoercionError { message: "Invalid $name" } }
-                if parsed.is_null() { fail CoercionError { message: "Invalid $name" } }
-                return parsed.clone()
-            }
             return coerce(def.representation, value)?
         }
         if def.kind == "ENUM" && value.as_str() is .Some(label) && def.values.contains(label) { return value.clone() }
@@ -549,17 +612,21 @@ priv fn coerce_input(schema: Schema, t: str, value: std.json.Value, depth: u64 =
             let result = std.json.object()
             for p in def.inputs {
                 if value.get_view(p.name) is .Some(raw) {
-                    result.push(p.name, coerce_input(schema, p.type_name, raw, depth + 1, building_defaults)?)
+                    result.push(p.name, coerce_input(schema, p.type_name, raw, source, depth + 1)?)
                 } else if p.default_value is .Some(v) {
                     // Schema.new may still have forward references to raw defaults.
                     // During execution each default is already a resolver value.
-                    if building_defaults { result.push(p.name, coerce_input(schema, p.type_name, v, depth + 1, true)?) }
+                    if source is .SchemaDefault { result.push(p.name, coerce_input(schema, p.type_name, v, source, depth + 1)?) }
                     else { result.push(p.name, v) }
                 } else if p.type_name.ends_with("!") { fail CoercionError { message: "Missing $name.${p.name}" } }
             }
             return result.finish()
         }
     }
+    coerce_builtin(t, name, value)?
+}
+
+priv fn coerce_builtin(t: str, name: str, value: std.json.Value) -> std.json.Value fails { CoercionError } {
     if (name == "String" || name == "ID") && value.is_str() { return value.clone() }
     if name == "Boolean" && value.is_bool() { return value.clone() }
     if name == "Float" && value.as_f64().is_some() { return value.clone() }

@@ -51,8 +51,14 @@ pub fn declare_scalar<T: std.Json + Output>(mut draft: internal.Draft, name: str
     internal.codec(mut draft,scalar_codec<T>(name))
 }
 
+// These two helpers are generated-code entry points. Only Schema.parse
+// can install a policy that changes the meaning of stored SDL inputs.
 pub fn bind_scalar<T: std.Json + Output>(mut schema: Schema, name: str) {
+    assert !is_scalar(name) && !frozen_codecs(schema.codecs)
     schema.codecs.push(scalar_codec<T>(name))
 }
 
-pub fn install_scalars(mut schema: Schema, move codecs: Vec<ScalarCodec>) { schema.codecs = move codecs }
+pub fn install_scalars(mut schema: Schema, move codecs: Vec<ScalarCodec>) {
+    assert !frozen_codecs(schema.codecs) && !frozen_codecs(codecs)
+    schema.codecs = move codecs
+}

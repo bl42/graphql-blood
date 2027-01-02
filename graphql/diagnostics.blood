@@ -185,10 +185,10 @@ priv fn end_serialization(mut r: Recording, limited: bool) {
     r.active[0].outcome = r.outcome
 }
 
-priv fn observed_parse(request: Request, mut r: Recording) -> Document fails { Rejection } {
-    if r.active.is_empty() { return parse_request(request)? }
+priv fn observed_parse(schema: Schema, request: Request, mut r: Recording) -> Document fails { Rejection } {
+    if r.active.is_empty() { return parse_request(schema,request)? }
     r.phase = std.perf.now_ns()
-    let parsed = try parse_request(request)
+    let parsed = try parse_request(schema,request)
     r.active[0].parse = .Some(interval(r, std.perf.now_ns()))
     match move parsed {
         .Ok(doc) => doc,
@@ -217,7 +217,7 @@ priv fn finish_validation(move result: Result<Plan,Rejection>, mut r: Recording)
 }
 
 priv fn observed_plan(schema: Schema, request: Request, mut r: Recording) -> Plan fails { Rejection } {
-    let doc = observed_parse(request, mut r)?
+    let doc = observed_parse(schema,request, mut r)?
     observed_validation(schema, request, doc, mut r)?
 }
 

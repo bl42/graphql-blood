@@ -1,6 +1,7 @@
 namespace graphql
 
 pub fn generated_subgraph(schema: Schema, annotations: str) -> Subgraph fails { SchemaError } {
+    if frozen_codecs(schema.codecs) { fail SchemaError {message:"Scalar policies require synchronous SDL execution"} }
     let tags: Map<str,str> = Map.new()
     for line in annotations.lines() {
         let i = line.find(" ") ?? fail SchemaError {message:"Invalid generated annotation"}

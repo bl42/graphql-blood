@@ -28,6 +28,7 @@ priv struct Operation {
 }
 
 priv struct Variable {
+    usage: VariableUsage = .Application
     location: Location
     name_at: Location
     directives: Vec<Directive>

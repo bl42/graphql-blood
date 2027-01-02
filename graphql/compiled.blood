@@ -32,7 +32,7 @@ priv fn compile_plan(schema: Schema, template: Request) -> Program fails { Rejec
     if !template.variables.is_null() || !template.extensions.is_null() {
         fail Rejection {message:"Keep variables and extensions out of the operation template."}
     }
-    let doc = parse_request(template)?
+    let doc = parse_request(schema,template)?
     if doc.operations.len() != 1 { fail Rejection {message:"Compile exactly one operation."} }
     let _ = select_operation(doc.operations,template.operation_name)?
     let op = doc.operations[0]
@@ -52,13 +52,14 @@ priv fn compile_program(schema: Schema, template: Request) -> Program fails { Va
 }
 
 priv fn rebind(schema: Schema, mut fields: Vec<Selection>, params: Vec<Vec<Parameter>>, vars: Vec<Variable>,
-               values: std.json.Value, mut index: u64, mut remaining: u64) fails { Rejection } {
+               values: std.json.Value, mut index: u64, mut remaining: u64, meta: bool = false) fails { Rejection } {
     for field in mut fields {
+        let control = meta || field.name.starts_with("__")
         if !params[index].is_empty() {
             let available = remaining
             let names: Vec<str> = []
             for i in 0..field.inputs.len() { mark_variables(field.inputs[i].value,values,mut available,mut names)? }
-            field.args = coerce_fields(schema,field.inputs,params[index],vars,values) catch {
+            field.args = coerce_fields(schema,field.inputs,params[index],vars,values,false,control) catch {
                 e => { field.argument_error = .Some(e.message); std.json.Value.Null },
             }
             if !spend(mut remaining,field.args.encode().len()) {
@@ -66,7 +67,7 @@ priv fn rebind(schema: Schema, mut fields: Vec<Selection>, params: Vec<Vec<Param
             }
         }
         index += 1
-        rebind(schema,mut field.children,params,vars,values,mut index,mut remaining)?
+        rebind(schema,mut field.children,params,vars,values,mut index,mut remaining,control)?
     }
 }
 

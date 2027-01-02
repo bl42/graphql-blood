@@ -180,7 +180,7 @@ priv fn validate_variables(schema: Schema, op: Operation, mut state: ValidationS
             continue
         }
         if v.fallback is .Some(default_value) {
-            let _ = input_value(schema, default_value, v.type_name, [], .Null) catch {
+            let _ = input_value(schema, default_value, v.type_name, [], .Null,false,v.usage == .Control) catch {
                 e => { report(mut state,e,v.location)?; continue },
             }
         }
@@ -193,16 +193,23 @@ priv fn bind_variables(schema: Schema, op: Operation, supplied: std.json.Value) 
     }
     let obj = std.json.object()
     for v in op.variables {
+        let control = v.usage == .Control
         if supplied.get_view(v.name).is_none() && v.fallback is .Some(fallback) {
-            obj.push(v.name, input_value(schema, fallback, v.type_name, [], .Null)? ?? .Null)
+            obj.push(v.name, input_value(schema, fallback, v.type_name, [], .Null,false,control)? ?? .Null)
+            if v.usage == .Both {
+                obj.push("$$${v.name}",input_value(schema,fallback,v.type_name,[],.Null,false,true)? ?? .Null)
+            }
             continue
         }
         let raw = supplied.get(v.name) ?? .Null
-        let value = coerce_input(schema, v.type_name, raw) catch {
+        let value = coerce_input(schema, v.type_name, raw, if control { .Internal } else { .Variable }) catch {
             CoercionError { message } => fail Rejection { message, code: "BAD_USER_INPUT", location: .Some(v.location) },
         }
         if supplied.get_view(v.name).is_some() || v.fallback.is_some() {
             obj.push(v.name, value)
+            // '$' cannot start a GraphQL name. The only mixed-use inputs
+            // are String and Boolean, whose canonical input equals the raw value.
+            if v.usage == .Both { obj.push("$$${v.name}",raw) }
         }
     }
     obj.finish()
@@ -252,7 +259,8 @@ priv fn scalar_literal(input: Input, vars: Vec<Variable>, values: std.json.Value
     }
 }
 
-priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Variable>, values: std.json.Value, location_default: bool = false) -> Option<std.json.Value> fails { Rejection } {
+priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Variable>, values: std.json.Value,
+    location_default: bool = false, control: bool = false) -> Option<std.json.Value> fails { Rejection } {
     let name = nullable(expected)
     if name.starts_with("[") && !(input is .Variable(_)) && !(input is .Literal(.Null)) {
         let inner = name[1..name.len()-1].clone()
@@ -264,13 +272,13 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
         } else { items.push(input_value(schema, input, inner, vars, values)? ?? .Null) }
         return .Some(.List { items })
     }
-    if !schema.codecs.is_empty() && !(input is .Variable(_)) && !(input is .Literal(_)) {
+    if !schema.codecs.is_empty() && !(input is .Variable(_)) && !(input is .Literal(_)) && !is_scalar(name) {
         for codec in schema.codecs {
             if codec.name != name { continue }
             let unresolved = false
             let raw = scalar_literal(input, vars, values, mut unresolved)? ?? .Null
             if unresolved { return .None }
-            let value = coerce_input(schema, expected, raw) catch {
+            let value = coerce_input(schema, expected, raw, .Literal) catch {
                 CoercionError { message } => fail Rejection { message },
             }
             return .Some(value)
@@ -304,7 +312,7 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
             if !value.is_null() && named_type(schema, name) is .Some(t) && t.kind == "ENUM" {
                 fail Rejection { message: "Expected enum $name." }
             }
-            let result = coerce_input(schema, expected, value) catch {
+            let result = coerce_input(schema, expected, value, if control { .Internal } else { .Literal }) catch {
                 CoercionError { message } => fail Rejection { message },
             }
             .Some(result)
@@ -317,7 +325,8 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
                     if !compatible(t, expected, fallback || location_default) {
                         fail Rejection { message: "Variable $name has type $t; expected $expected.", related: .Some(v.location) }
                     }
-                    let .Some(value) = values.get_view(name) else { return .None }
+                    let bound = if control && v.usage == .Both { values.get_view("$$$name") } else { values.get_view(name) }
+                    let .Some(value) = bound else { return .None }
                     if value.is_null() && expected.ends_with("!") {
                         fail Rejection { message: "Variable $name cannot be null.", code: "BAD_USER_INPUT" }
                     }
@@ -329,7 +338,8 @@ priv fn input_value(schema: Schema, input: Input, expected: str, vars: Vec<Varia
     }
 }
 
-priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Parameter>, vars: Vec<Variable>, values: std.json.Value, one_of: bool = false) -> std.json.Value fails { Rejection } {
+priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Parameter>, vars: Vec<Variable>,
+    values: std.json.Value, one_of: bool = false, control: bool = false) -> std.json.Value fails { Rejection } {
     let obj = std.json.object()
     let seen: Vec<str> = []
     for arg in fields {
@@ -345,7 +355,7 @@ priv fn coerce_fields(schema: Schema, fields: Vec<Argument>, params: Vec<Paramet
                 // §5.8.5: a OneOf member is a non-null position for variable use.
                 let parsed = try {
                     if one_of { input_value(schema, arg.value, "${param.type_name}!", vars, values)? }
-                    else { input_value(schema, arg.value, param.type_name, vars, values, param.default_value.is_some())? }
+                    else { input_value(schema, arg.value, param.type_name, vars, values, param.default_value.is_some(),control)? }
                 } catch {
                     e => fail located(e, arg.value_at),
                 }
@@ -412,7 +422,7 @@ priv fn included(schema: Schema, directives: Vec<Directive>, location: str, vars
         if !allowed || directive.arguments.len() != 1 || directive.arguments[0].name != "if" {
             fail Rejection { message: "Invalid directive ${directive.name}.",location:.Some(directive.location) }
         }
-        let condition = input_value(schema, directive.arguments[0].value, "Boolean!", vars, values) catch {
+        let condition = input_value(schema, directive.arguments[0].value, "Boolean!", vars, values,false,true) catch {
             e => fail located(e, directive.arguments[0].value_at),
         }
         let flag = condition ?? .Null
@@ -679,12 +689,13 @@ priv fn collect_selection(schema: Schema, parent: str, group: u64, field: Field,
         }
         let argument_error: Option<str> = .None
         let args = if field.arguments.is_empty() && def.arguments.is_empty() { std.json.object().finish() } else {
-            coerce_fields(schema, field.arguments, def.arguments, vars, values) catch {
+            let control = parent.starts_with("__") || field.name.starts_with("__")
+            coerce_fields(schema, field.arguments, def.arguments, vars, values,false,control) catch {
                 e => {
                     if values.is_null() || vars.is_empty() { fail e }
                     // A runtime conversion failure must not hide a static validation
                     // error later in this argument list. Recheck without bindings.
-                    let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null)?
+                    let _ = coerce_fields(schema, field.arguments, def.arguments, vars, .Null,false,control)?
                     argument_error = .Some(e.message)
                     std.json.Value.Null
                 },
@@ -793,7 +804,7 @@ priv fn rejection(status: u16, message: str, code: str, location: Option<Locatio
     Response { status, body: "{\"errors\":[${problem(message, code, [], location)}]}" }
 }
 
-priv fn complete(schema: Schema, settings: Settings, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, mut r: Recording, watch: bool = false) -> str needs { Resolver, Cancellation } {
+priv fn complete(schema: Schema, settings: Settings, output: str, value: std.json.Value, selection: Selection, mut path: Vec<str>, mut errors: Vec<str>, mut usage: Meter, mut r: Recording, watch: bool = false, meta: bool = false) -> str needs { Resolver, Cancellation } {
     // Only the root result starts a new subtree. Its list and nested fields
     // share the operation deadline without reading the clock per item.
     if path.len() == 1 && watch && Cancellation.disconnected() { return "null" }
@@ -817,7 +828,7 @@ priv fn complete(schema: Schema, settings: Settings, output: str, value: std.jso
         let items: Vec<str> = []
         for i in 0..value.len() {
             path.push("$i")
-            let result = complete(schema, settings, item, value.at(i) ?? .Null, selection, mut path, mut errors, mut usage, mut r, watch)
+            let result = complete(schema, settings, item, value.at(i) ?? .Null, selection, mut path, mut errors, mut usage, mut r, watch,meta)
             let _ = path.pop() ?? ""
             if usage.stopped { return "null" }
             if result == "null" && item.ends_with("!") { return "null" }
@@ -843,7 +854,7 @@ priv fn complete(schema: Schema, settings: Settings, output: str, value: std.jso
         if !selection.scalar {
             return resolve_object(schema, settings, base_type(output), value, selection.children, mut path, mut errors, mut usage, mut r, watch)
         }
-        if serialize_scalar(schema, output, value) is .Some(scalar) { return scalar.encode() }
+        if serialize_scalar(schema, output, value,meta) is .Some(scalar) { return scalar.encode() }
     }
     errors.push(field_problem(settings, FieldError {message:"Invalid result for $output."}, path, .Some(selection.location)))
     "null"
@@ -868,7 +879,7 @@ priv fn resolve_object(schema: Schema, settings: Settings, parent: str, source: 
             std.json.encode(parent)
         } else if parent.starts_with("__") || field.name.starts_with("__") {
             let value = introspect(schema, parent, source, field)
-            complete(schema, settings, field.output, value, field, mut path, mut errors, mut usage, mut r, watch)
+            complete(schema, settings, field.output, value, field, mut path, mut errors, mut usage, mut r, watch,true)
         } else if !spend(mut usage.left.max_resolver_calls, 1) {
             stop_execution(mut usage, mut errors, "resolver calls", path, field.location)
             "null"
@@ -916,8 +927,15 @@ pub fn Schema.validate(schema: Schema, source: str, settings: Settings = Setting
     }
 }
 
-priv fn parse_request(request: Request) -> Document fails { Rejection } {
-    parse_document(request.query,request.settings.validation.max_selections)?
+priv fn parse_request(schema: Schema, request: Request) -> Document fails { Rejection } {
+    let doc = parse_document(request.query,request.settings.validation.max_selections)?
+    for codec in schema.codecs {
+        if codec.name == "String" || codec.name == "Boolean" {
+            if request.query.contains("__") || request.query.contains("@") { classify_variables(mut doc) }
+            break
+        }
+    }
+    doc
 }
 
 // Manifest installation and realtime routing precede request policy. The
@@ -930,7 +948,7 @@ priv fn parse_document(text: str, max_selections: u64 = DOCUMENT_BYTES) -> Docum
 }
 
 priv fn validate_request(schema: Schema, request: Request, stream: bool = false, check_only: bool = false) -> Plan fails { Rejection } {
-    validate_document(schema, request, parse_request(request)?, stream, check_only)?
+    validate_document(schema, request, parse_request(schema,request)?, stream, check_only)?
 }
 
 priv fn validate_document(schema: Schema, request: Request, doc: Document, stream: bool, check_only: bool,

@@ -11,7 +11,7 @@ pub fn suspendable(move schema: Schema, request: Request) -> Turn needs { Cancel
 }
 
 priv fn open_frame(schema: Schema, request: Request) -> Frame needs { Cancellation } fails { Response } {
-    if schema.typed || schema.incremental { fail internal.invalid_schema() }
+    if schema.typed || schema.incremental || frozen_codecs(schema.codecs) { fail internal.invalid_schema() }
     let plan = validate_request(schema,request) catch { e => fail request_error(e) }
     let recording = Recording {}
     start(schema,move Prepared {settings:request.settings,plan},mut recording)
