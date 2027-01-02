@@ -154,12 +154,18 @@ The server resolves `author` once per post and combines the requested fields. Wi
 
 ## Use as a package
 
-The manifests below follow `main`. To install v0.7.0, use Blood 0.0.25
-and replace `branch: "main"` with `tag: "v0.7.0"` in every graphql-blood
+The manifests below follow `main`. To install v0.8.0, use Blood 0.0.25
+and replace `branch: "main"` with `tag: "v0.8.0"` in every graphql-blood
 Git dependency. Run `blood pkg lock` and rebuild your application.
 If you're staying on Blood 0.0.23, use `tag: "v0.1.0"` instead.
 The [external consumer test](../scripts/consumer.sh) checks the packages
 together at the local repository's committed `HEAD`.
+
+**Upgrading from v0.7.0:** existing applications keep their current wiring.
+To customize [scalar coercion](#scalar-coercion) on a manual schema, supply
+codecs to `Schema.parse` or use `Execution.Sdl` with a derived provider.
+Reinstall the document cache and version any shared response cache when
+changing a policy.
 
 **Upgrading from v0.6.1:** existing callers need no changes. To add
 [operation middleware](plugins.md#operation-middleware), use
@@ -620,11 +626,63 @@ input SearchBy @oneOf { title: String author: String }
 type Query { search(by: SearchBy!, limit: Int = 10): [Hit!]! }
 ```
 
-Return a JSON object with a concrete `__typename` for each interface or union result. Field directives on the schema and the request appear in `call.directives` with coerced arguments. SDL scalars use strings by default. Register pure conversion functions with `schema.scalar("Email", parse_email, serialize_email)?`; each takes `std.json.Value` and returns `Option<std.json.Value>`. Return `.None` to reject a value. See [SDL examples](../graphql/sdl_tests.blood).
-
-If the schema itself uses a custom scalar in defaults or annotations, register the codec during parsing: `graphql.Schema.parse(source, [graphql.ScalarCodec { name: "Email", parse_value: parse_email, serialize: serialize_email }])?`. Later registration only affects future coercion.
+Return a JSON object with a concrete `__typename` for each interface or union result. Field directives on the schema and the request appear in `call.directives` with coerced arguments.
 
 To inspect custom SDL directives, use `schema.annotations_at("Query.search")` for a field, `schema.annotations_at("Query.search(limit:)")` for an argument, or `schema.annotations_at("")` for the schema. Extensions contribute directives in source order. `schema.sdl()` prints the merged definitions. Your application supplies the behavior of custom directives.
+
+### Scalar coercion
+
+On a manual schema, register a codec by GraphQL type name. For example, trim `String` variables and resolver results while preserving spaces in query literals and defaults:
+
+```blood
+priv fn trim_text(value: std.json.Value) -> Option<std.json.Value> {
+    let text = value.as_str() ?? return .None
+    .Some(.Str(text.trim()))
+}
+
+@derive(graphql.ScalarCodecs)
+priv fn store_scalars() -> Vec<graphql.ScalarCodec> {
+    [graphql.ScalarCodec { name: "String", parse_value: trim_text, serialize: trim_text }]
+}
+```
+
+For direct execution, pass `store_scalars()` to `graphql.Schema.parse(sdl, store_scalars())?` and use `graphql.execute` as usual. The derive is optional for this path.
+
+With `{"text":"  desk  "}`, a resolver that counts characters receives `"desk"` for `length(text: $text)` and `"  desk  "` for `length(text: "  desk  ")`. A `label` result of `"  desk  "` becomes `"desk"`. `ID` keeps its own rules.
+
+For synchronous HTTP, provide the generated layer alongside your resolver (`Fields` here). `Execution.Sdl` parses and validates SDL once, before the listener binds. See the [complete server and query](../design/scalar-coercion/README.md#one-declaration-two-call-sites).
+
+```blood
+provide { Fields, store_scalars.Provider, graphql.Production,
+          graphql.Execution.Sdl(sdl), graphql.DocumentCache.Memory(128),
+          graphql.Server, graphql.AppExchange } {
+    let (server, handle) = http.BoundServer.bind(http.ServerConfig { port: 4000 })?
+    defer handle.release()
+    server.run()?
+}
+```
+
+With [operation middleware](plugins.md#operation-middleware), use `graphql.Production.WithMiddleware` and `graphql.ExecutionScope.Sdl(sdl)`. Both presets also have `Development` variants. Choose exactly one provider for the SDL layer: `store_scalars.Provider` or `graphql.ScalarCodecs.Standard` for ordinary coercion. The declaration must be deterministic, take no arguments and have no `needs` or `fails`. The server rebuilds the callback list on each operation.
+
+For `String`, `ID`, `Int`, `Float` and `Boolean`, set any combination of these fields:
+
+| Field | When it runs |
+| --- | --- |
+| `parse_value` | Once per supplied non-null scalar when binding variables, including leaves of input objects and lists. Reusing a variable reuses its parsed value. |
+| `parse_literal` | On inline literals, operation and SDL defaults, and application directive arguments. `.Default` preserves standard built-in behavior. `.SameAsValue` reuses `parse_value`; `.Use(f)` chooses a separate parser. |
+| `serialize` | On each non-null resolver result of this scalar type, including list items. |
+
+Hooks receive a `std.json.Value` and return `Option<std.json.Value>`. They must be pure and bounded. A literal can be checked more than once or reused from a cached plan. Nulls bypass the hooks. Introspection, `__typename`, `@skip` and `@include` always use GraphQL rules, even when a variable also supplies an application argument.
+
+Built-ins apply standard coercion **before** calling the hook. For example, integer `ID` input `42` reaches the parser as `"42"`. The hook must return a string for `String` or `ID`, a boolean for `Boolean`, a signed 32-bit JSON integer for `Int`, or a finite number for `Float`. Use `std.json.Value.from_i64` for integer results.
+
+`.None`, `.Some(.Null)` or a wrong built-in result type rejects a value. A rejected variable produces `BAD_USER_INPUT`, a rejected query literal fails validation, and a rejected result produces a field error with its response path. Invalid SDL defaults, unknown names and duplicate registrations fail installation with `SchemaError`.
+
+Custom SDL scalars use strings by default. Existing `schema.scalar("Email", parse_email, serialize_email)?` calls still work on custom-only schemas. `.Default` on a custom codec sends literals through `parse_value`. Register all codecs together in `Schema.parse` to affect defaults and annotations. Adding a built-in codec or selecting an explicit literal parser freezes the whole list. Build a new schema to change it.
+
+Install a fresh `DocumentCache.Memory` with each executor. A response cache stores serialized bodies. Give every policy version its own `ResponseCache.Scope` in any shared or reused store, including memory (for example `store:v3:trim-v1` and `store:v3:standard`). Supply the same scope to `invalidate_response`.
+
+The new policies cover manual single-result queries and mutations, including `Compiled.Manual`. Generated typed servers, reactors, workers, subscriptions, incremental delivery and federation retain their existing scalar APIs. See [built-in](../graphql/builtin_scalar_tests.blood) and [custom scalar examples](../graphql/sdl_tests.blood).
 
 ### Why no custom directives in the code-first API?
 

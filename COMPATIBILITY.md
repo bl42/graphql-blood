@@ -1,7 +1,8 @@
 # Compatibility and verification
 
-For v0.7.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
-and [operation middleware benchmarks](design/operation-middleware/performance.md).
+For v0.8.0, see the [package upgrade steps](docs/guide.md#use-as-a-package)
+and [scalar coercion benchmarks](design/scalar-coercion/performance.md).
+Version 0.7.0 added [operation middleware](design/operation-middleware/performance.md).
 Version 0.6.1 added [indexed schema validation](benchmarks/validation.md).
 Version 0.6.0 added [response names in manual resolvers](docs/guide.md#manual-schemas-and-effects).
 Version 0.5.0 introduced [request-specific validation limits](docs/plugins.md#validation-limits).
@@ -104,6 +105,13 @@ and [paired ordinary builds](benchmarks/concurrency.md#ordinary-execution).
 Run them separately or choose disjoint physical cores, including SMT siblings.
 
 ### Sanitizer results
+
+For v0.8.0 on Blood 0.0.25, all 495 tests passed locally in release,
+guarded and release AddressSanitizer builds with `BLOOD_RT_LOCKDEP=1`.
+The [GraphQL.js comparison](scripts/validation.sh) found zero unexpected
+mismatches, including 1,260 execution cases and 174 introspection round trips.
+The [scalar tests](graphql/builtin_scalar_tests.blood) cover overlapping
+requests, cache isolation, metadata and invalid inputs in HTTP batches.
 
 For v0.7.0 on Blood 0.0.25, all 476 tests passed locally in release,
 guarded and release AddressSanitizer builds with `BLOOD_RT_LOCKDEP=1`.

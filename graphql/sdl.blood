@@ -395,15 +395,15 @@ priv fn read_sdl(source: str, move codecs: Vec<ScalarCodec>, federated: bool = f
         }
         // Print the original expressions, including omitted arguments, so
         // reparsing cannot apply a non-idempotent literal parser twice.
-        let source = ""
+        let expressions = ""
         if frozen {
             for d in annotation.list {
-                source.push(" @${d.name}")
+                expressions.push(" @${d.name}")
                 let args = ["${a.name}: ${print_input(a.value)}" for a in d.arguments]
-                if !args.is_empty() { source.push("(${std.text.join(args, ", ")})") }
+                if !args.is_empty() { expressions.push("(${std.text.join(args, ", ")})") }
             }
         }
-        schema.annotations.push(Annotation { coordinate: annotation.coordinate.clone(), directives: applied, source })
+        schema.annotations.push(Annotation { coordinate: annotation.coordinate.clone(), directives: applied, source:expressions })
     }
     schema
 }

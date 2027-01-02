@@ -1,8 +1,17 @@
 # graphql-blood roadmap
 
-Version 0.7.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
+Version 0.8.0 targets Blood 0.0.25. See the [upgrade guide](docs/guide.md#use-as-a-package)
 and [verification results](COMPATIBILITY.md#sanitizer-results). The library
 remains experimental.
+
+## v0.8.0
+
+- [x] Customize [variable, literal and result coercion](docs/guide.md#scalar-coercion)
+  independently on manual SDL schemas. Preserve defaults, standard metadata
+  and existing custom scalar codecs.
+- [x] Reuse one declaration for direct execution and synchronous HTTP,
+  including [operation middleware](docs/plugins.md#operation-middleware).
+  [Compare ordinary execution and opt-in costs](design/scalar-coercion/performance.md).
 
 ## v0.7.0
 
@@ -85,7 +94,7 @@ Avoid keeping a second API solely for compatibility.
 - [x] Check that ordinary requests retain their [allocation profile and
   throughput](docs/apollo-server.md#http-operation-batches) when batching is disabled.
 
-## After v0.7.0
+## After v0.8.0
 
 4. **Apollo Studio:** improve operation signatures and usage reporting,
    verify client attribution and keep sensitive inputs out of traces.

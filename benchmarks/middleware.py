@@ -1,4 +1,4 @@
-"""Compare the same configured operation on v0.6.1, this tree and opt-in middleware."""
+"""Compare current execution with v0.6.1 (middleware) or v0.7.0 (scalar coercion)."""
 import argparse
 import csv
 import io
@@ -14,10 +14,10 @@ from pathlib import Path
 import run
 
 
-def build(work, baseline):
+def build(work, baseline, scalars=False):
     paths = ["graphql", "dataloader", "plugins", "examples", "package.lock", "workspace.blood"]
     if baseline:
-        data = sp.check_output(["git", "archive", "v0.6.1", *paths], cwd=run.ROOT)
+        data = sp.check_output(["git", "archive", "v0.7.0" if scalars else "v0.6.1", *paths], cwd=run.ROOT)
         with tarfile.open(fileobj=io.BytesIO(data)) as files:
             files.extractall(work, filter="data")
     else:
@@ -31,15 +31,20 @@ def build(work, baseline):
     fixture.mkdir()
     shutil.copyfile(run.HERE / "native/package.blood", fixture / "package.blood")
     shutil.copyfile(run.HERE / "middleware.blood", fixture / "middleware.blood")
+    if scalars:
+        shutil.copyfile(run.HERE / "scalar_controls.blood", fixture / "scalar_controls.blood")
     if not baseline:
-        shutil.copyfile(run.HERE / "scopes.blood", fixture / "scopes.blood")
+        extra = "scalar_hooks.blood" if scalars else "scopes.blood"
+        shutil.copyfile(run.HERE / extra, fixture / extra)
     sp.run(["blood", "pkg", "fetch"], cwd=work, check=True)
-    for entry in (["baseline"] if baseline else ["baseline", "scopes"]):
+    entries = ["controls", "hooks"] if scalars else ["baseline", "scopes"]
+    for entry in entries[:1] if baseline else entries:
         (fixture / "main.blood").write_text(
             "namespace bench\npub fn main() needs { std.sys.Stdio, std.sys.Clock } "
             "fails { graphql.SchemaError, std.sys.IoError } { " + entry + "()? }\n"
         )
         sp.run(["blood", "build", "bench.main", "--release", "-o", entry], cwd=work, check=True)
+    return [work / entry for entry in entries]
 
 
 def main():
@@ -47,14 +52,15 @@ def main():
     parser.add_argument("--rounds", type=int, default=12)
     parser.add_argument("--cpu", type=int, default=min(os.sched_getaffinity(0)))
     parser.add_argument("--csv", type=Path)
+    parser.add_argument("--scalars", action="store_true", help="compare scalar coercion against v0.7.0")
     args = parser.parse_args()
     rows = []
     samples = defaultdict(list)
     with tempfile.TemporaryDirectory() as tmp:
         base, tree = Path(tmp) / "base", Path(tmp) / "tree"
-        build(base, True)
-        build(tree, False)
-        entries = [("v0.6.1", base / "baseline"), ("tree", tree / "baseline"), ("tree", tree / "scopes")]
+        old, _ = build(base, True, args.scalars)
+        same, extra = build(tree, False, args.scalars)
+        entries = [("v0.7.0" if args.scalars else "v0.6.1", old), ("tree", same), ("tree", extra)]
         for i in range(args.rounds):
             for order, (rev, exe) in enumerate(entries):
                 data = sp.check_output(["taskset", "-c", str(args.cpu), exe], text=True)

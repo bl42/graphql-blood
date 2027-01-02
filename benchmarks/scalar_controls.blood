@@ -1,0 +1,40 @@
+namespace bench
+
+pub const SOURCE: str = "type Query {length(text:String!):Int! label:String!}"
+pub const STANDARD: str = r#"{"data":{"variable":8,"literal":8,"label":"  desk  "}}"#
+
+pub layer Fields: graphql.Resolver {
+    fn resolve(call: graphql.Call) -> std.json.Value {
+        if call.name == "label" { return .Str("  desk  ") }
+        let text = (call.args.get("text") ?? .Null).as_str() ?? ""
+        std.json.Value.from_u64(text.len())
+    }
+}
+
+pub fn compare_request() -> graphql.Request {
+    let vars = std.json.object()
+    vars.push("text",.Str("  desk  "))
+    graphql.Request {query:r#"query Compare($text:String!){variable:length(text:$text) literal:length(text:"  desk  ") label}"#,
+        variables:vars.finish()}
+}
+
+pub fn compare(name: str, expected: str) needs { graphql.Handler, std.sys.Stdio } fails { std.sys.IoError } {
+    let req = compare_request()
+    time_case(name,12000,expected) { graphql.Handler.run(req) }?
+}
+
+pub fn controls() needs { std.sys.Stdio, std.sys.Clock } fails { graphql.SchemaError, std.sys.IoError } {
+    let schema = graphql.Schema.parse(SOURCE)?
+    provide { Fields, graphql.Production, graphql.Execution.Manual(schema) } {
+        compare("manual",STANDARD)?
+    }
+    provide { Fields, graphql.Production, graphql.Execution.Manual(schema), graphql.DocumentCache.Memory(8) } {
+        compare("manual-plan",STANDARD)?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.Execution.Scoped } {
+        measure("typed")?
+    }
+    provide { Shop.Live, Shop.Runner, graphql.Production, graphql.Execution.Scoped, graphql.DocumentCache.Memory(8) } {
+        measure("typed-plan")?
+    }
+}

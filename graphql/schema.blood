@@ -119,6 +119,7 @@ priv fn identity_codec() -> fn(std.json.Value) -> Option<std.json.Value> {
 
 /// Default preserves standard built-in literals and the existing custom
 /// scalar fallback to parse_value.
+@derive(Copy)
 pub enum LiteralParser {
     Default,
     SameAsValue,
